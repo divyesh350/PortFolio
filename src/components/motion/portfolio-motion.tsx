@@ -146,21 +146,7 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       });
 
       const experience = document.getElementById("experience");
-      const spineProgress = document.querySelector(".experience-spine-progress");
-      if (experience && spineProgress) {
-        gsap.to(spineProgress, {
-          scaleY: 1,
-          ease: "none",
-          immediateRender: false,
-          scrollTrigger: {
-            trigger: experience,
-            start: "top 70%",
-            end: "bottom 30%",
-            scrub: true,
-            invalidateOnRefresh: true,
-          },
-        });
-
+      if (experience) {
         gsap.from(".experience-card", {
           opacity: 0,
           y: 48,

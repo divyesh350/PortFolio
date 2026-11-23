@@ -401,6 +401,20 @@ a {
   animation: experience-pulse 2.2s ease-in-out infinite;
 }
 
+.experience-spine-progress {
+  box-shadow: 0 0 10px var(--color-red);
+}
+
+.experience-spine-head {
+  box-shadow: 0 0 12px var(--color-red);
+}
+
+.experience-card.is-reached .experience-node {
+  background: var(--color-red);
+  box-shadow: 0 0 10px var(--color-red);
+  animation: none;
+}
+
 @keyframes experience-pulse {
   0%,
   100% {

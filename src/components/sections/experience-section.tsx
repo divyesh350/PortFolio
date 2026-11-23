@@ -1,11 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useRef, useState } from "react";
 
 import { SectionHeading } from "@/components/ui/section-heading";
 import { usePersonalInfo } from "@/context/personal-info-context";
+import { useGsapReady } from "@/hooks/use-gsap-ready";
 import { cn } from "@/lib/cn";
+import { prefersReducedMotion } from "@/lib/reduced-motion";
 import type { ExperienceRecord } from "@/types/portfolio";
+
+gsap.registerPlugin(ScrollTrigger);
 
 const MOBILE_HIGHLIGHT_PREVIEW = 3;
 
@@ -123,6 +130,57 @@ function ExperienceCard({ entry, index }: ExperienceCardProps) {
 
 export function ExperienceSection({ experiences }: ExperienceSectionProps) {
   const { sections } = usePersonalInfo();
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const progressRef = useRef<HTMLDivElement | null>(null);
+  const gsapReady = useGsapReady();
+
+  useGSAP(() => {
+    if (!gsapReady) {
+      return;
+    }
+
+    const timeline = timelineRef.current;
+    const progress = progressRef.current;
+
+    if (!timeline || !progress) {
+      return;
+    }
+
+    const cards = timeline.querySelectorAll<HTMLElement>(".experience-card");
+
+    if (prefersReducedMotion()) {
+      progress.style.height = "100%";
+      cards.forEach((card) => card.classList.add("is-reached"));
+      return;
+    }
+
+    const trigger = ScrollTrigger.create({
+      trigger: timeline,
+      start: "top 72%",
+      end: "bottom 38%",
+      scrub: 0.45,
+      invalidateOnRefresh: true,
+      onUpdate(self) {
+        progress.style.height = `${self.progress * 100}%`;
+
+        cards.forEach((card, index) => {
+          const threshold =
+            cards.length <= 1 ? 0 : index / Math.max(cards.length - 1, 1);
+          card.classList.toggle("is-reached", self.progress + 0.02 >= threshold);
+        });
+      },
+    });
+
+    const refresh = () => ScrollTrigger.refresh();
+    const frame = requestAnimationFrame(refresh);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      trigger.kill();
+      progress.style.height = "0%";
+      cards.forEach((card) => card.classList.remove("is-reached"));
+    };
+  }, [gsapReady, experiences.length]);
 
   if (experiences.length === 0) {
     return null;
@@ -134,15 +192,27 @@ export function ExperienceSection({ experiences }: ExperienceSectionProps) {
       aria-label="Professional experience"
       className="experience-section relative px-(--gutter-x) py-20 md:py-[14vh]"
     >
-      <div className="experience-spine pointer-events-none absolute top-0 bottom-0 left-[calc(var(--gutter-x)+5px)] w-px origin-top bg-line md:left-[calc(var(--gutter-x)+12px)]">
-        <div className="experience-spine-progress h-full w-full origin-top scale-y-0 bg-red" />
-      </div>
-
       <SectionHeading className="mb-10 md:mb-14">
         {sections.experienceHeading}
       </SectionHeading>
 
-      <div className="experience-timeline relative space-y-8 md:space-y-10">
+      <div
+        ref={timelineRef}
+        className="experience-timeline relative space-y-8 md:space-y-10"
+      >
+        <div
+          className="experience-spine pointer-events-none absolute top-3 bottom-3 left-0 w-0.5 bg-line md:-left-3"
+          aria-hidden
+        >
+          <div
+            ref={progressRef}
+            className="experience-spine-progress relative w-full bg-red"
+            style={{ height: "0%" }}
+          >
+            <span className="experience-spine-head absolute bottom-0 left-1/2 h-2.5 w-2.5 -translate-x-1/2 translate-y-1/2 rounded-full bg-red" />
+          </div>
+        </div>
+
         {experiences.map((entry, index) => (
           <ExperienceCard key={entry.id} entry={entry} index={index} />
         ))}
