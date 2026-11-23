@@ -49,7 +49,7 @@ export function SkillsSection({
         {skillGroups.map((group) => (
           <div
             key={group.id}
-            className="skill-group-card border-t border-line pt-[18px]"
+            className="skill-group-card border-t border-line pt-4.5"
           >
             <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-group text-gold uppercase">
               {group.title}

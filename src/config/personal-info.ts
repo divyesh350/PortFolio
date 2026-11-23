@@ -36,12 +36,12 @@ export const PERSONAL_INFO: PersonalInfo = {
   },
   contact: {
     heading: "Let's talk",
-    email: "YOUR_EMAIL@example.com",
+    email: "bakaraniyadivyesh@outlook.com",
     socialLinks: [
-      { label: "GitHub", href: "https://github.com/YOUR_USERNAME" },
+      { label: "GitHub", href: "https://github.com/divyesh350" },
       {
         label: "LinkedIn",
-        href: "https://www.linkedin.com/in/YOUR_USERNAME",
+        href: "https://www.linkedin.com/in/divyeshbakaraniya",
       },
     ],
   },
