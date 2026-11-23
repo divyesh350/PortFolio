@@ -36,7 +36,7 @@ export function WorkSection({ projects }: WorkSectionProps) {
           {projects.map((project) => (
             <TiltCard
               key={project.id}
-              className="panel flex h-[min(56vh,470px)] shrink-0 basis-[min(540px,82vw)] flex-col justify-between border border-line bg-(--color-surface-card) p-[34px] transition-[border-color,background] duration-300 hover:border-red hover:bg-(--color-surface-card-hover)"
+              className="panel flex h-[min(56vh,470px)] shrink-0 basis-[min(540px,82vw)] flex-col justify-between border border-line bg-surface-card p-8.5 transition-[border-color,background] duration-300 hover:border-red hover:bg-(--color-surface-card-hover)"
             >
               <div>
                 <h3 className="m-0 mb-3.5 font-display text-(length:--text-panel-title) leading-display-tight font-black uppercase">
