@@ -1,5 +1,8 @@
 "use client";
 
+import { useRef } from "react";
+
+import { SkillsMarqueeScroll } from "@/components/motion/skills-marquee-scroll";
 import { VelocityMarqueeRow } from "@/components/motion/velocity-marquee-row";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { usePersonalInfo } from "@/context/personal-info-context";
@@ -15,25 +18,39 @@ export function SkillsSection({
   marqueeRows,
 }: SkillsSectionProps) {
   const { sections } = usePersonalInfo();
+  const sectionRef = useRef<HTMLElement>(null);
 
   return (
-    <section id="skills" className="overflow-hidden pt-[18vh] pb-[10vh]">
+    <section
+      id="skills"
+      ref={sectionRef}
+      className="overflow-hidden pt-[18vh] pb-[10vh]"
+    >
+      <SkillsMarqueeScroll
+        sectionRef={sectionRef}
+        rowCount={marqueeRows.length}
+      />
       <SectionHeading className="px-[var(--gutter-x)] pb-[6vh]">
         {sections.skillsHeading}
       </SectionHeading>
-      <div className="space-y-2">
+      <div className="skills-marquee space-y-2">
         {marqueeRows.map((row) => (
           <VelocityMarqueeRow
             key={row.id}
             items={row.items}
             direction={row.direction}
-            shiftPercent={row.direction === "left" ? -row.shiftPercent : row.shiftPercent}
+            shiftPercent={
+              row.direction === "left" ? -row.shiftPercent : row.shiftPercent
+            }
           />
         ))}
       </div>
       <div className="groups mt-[9vh] grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-8 px-[var(--gutter-x)]">
         {skillGroups.map((group) => (
-          <div key={group.id} className="border-t border-line pt-[18px]">
+          <div
+            key={group.id}
+            className="skill-group-card border-t border-line pt-[18px]"
+          >
             <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-[0.03em] text-gold uppercase">
               {group.title}
             </h3>

@@ -9,12 +9,29 @@
   --color-ink-soft: #d6d1c8;
   --color-ink-body: #cfc9bf;
   --color-mute: #8f8b86;
-  --color-red: #c8102e;
+  --color-primary: #c8102e;
+  --color-red: var(--color-primary);
   --color-red-glow: rgba(200, 16, 46, 0.24);
   --color-gold: #b99a5b;
   --color-arc: #9fe8ff;
   --color-line: rgba(235, 231, 223, 0.14);
   --color-stroke-subtle: rgba(235, 231, 223, 0.45);
+  --color-on-difference: #ffffff;
+  --shadow-arc: 0 0 12px var(--color-arc);
+  --shadow-arc-sm: 0 0 6px var(--color-arc);
+
+  /* Three.js / studio (must match cssVarToHex fallbacks in design-colors.ts) */
+  --color-scene-studio: #0c090b;
+  --color-iron-shell: #b0101f;
+  --color-iron-trim: #d8aa4e;
+  --color-iron-shadow: #1a1214;
+  --color-iron-eye: #dffcff;
+  --color-light-warm: #fff1dd;
+  --color-light-rim-hot: #ff3344;
+  --color-rim-red: #ff2a3a;
+  --color-light-key: #ffe6c0;
+  --color-light-ambient: #5a3a44;
+  --color-particle: #e0b46a;
 
   --font-display: var(--font-big-shoulders), "Arial Narrow", Impact, sans-serif;
   --font-body: var(--font-manrope), system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -55,10 +72,12 @@
   --color-ink-soft: var(--color-ink-soft);
   --color-ink-body: var(--color-ink-body);
   --color-mute: var(--color-mute);
+  --color-primary: var(--color-primary);
   --color-red: var(--color-red);
   --color-gold: var(--color-gold);
   --color-arc: var(--color-arc);
   --color-line: var(--color-line);
+  --color-on-difference: var(--color-on-difference);
   --font-display: var(--font-display);
   --font-body: var(--font-body);
 }
@@ -156,6 +175,14 @@ a {
   display: inline-block;
 }
 
+.say-word {
+  opacity: 0.14;
+}
+
+.skill-group-card {
+  opacity: 1;
+}
+
 .reduced-motion .pin {
   height: auto;
   padding: 12vh var(--gutter-x);
@@ -174,6 +201,74 @@ a {
   .custom-cursor {
     display: none !important;
   }
+}
+
+.custom-cursor {
+  background: var(--color-on-difference);
+}
+
+.header-on-difference {
+  color: var(--color-on-difference);
+}
+
+.brand {
+  position: relative;
+}
+
+.brand::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 0;
+  height: 1px;
+  background: var(--color-primary);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brand:hover::after,
+.brand:focus-visible::after {
+  width: 100%;
+}
+
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -6px;
+  width: 100%;
+  height: 1px;
+  background: var(--color-primary);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link:hover::after,
+.nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.nav-link:focus-visible {
+  outline: none;
+}
+
+.status-dot {
+  background: var(--color-arc);
+  box-shadow: var(--shadow-arc);
+}
+
+.boot-ring-track {
+  stroke: var(--color-line);
+}
+
+.boot-ring-progress {
+  stroke: var(--color-arc);
+  filter: drop-shadow(var(--shadow-arc-sm));
+}
+
+.reduced-motion .work-track {
+  flex-wrap: wrap;
 }
 
 @media (max-width: 860px) {

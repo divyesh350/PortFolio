@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { cssVarToHex } from "@/lib/design-colors";
+
 interface ProceduralBustResult {
   rig: THREE.Group;
   bust: THREE.Group;
@@ -49,27 +51,27 @@ function ring(
 
 export function createProceduralBust(): ProceduralBustResult {
   const red = new THREE.MeshStandardMaterial({
-    color: 0xb0101f,
+    color: cssVarToHex("--color-iron-shell"),
     metalness: 0.85,
     roughness: 0.28,
   });
   const gold = new THREE.MeshStandardMaterial({
-    color: 0xd8aa4e,
+    color: cssVarToHex("--color-iron-trim"),
     metalness: 1,
     roughness: 0.22,
   });
   const dark = new THREE.MeshStandardMaterial({
-    color: 0x1a1214,
+    color: cssVarToHex("--color-iron-shadow"),
     metalness: 0.8,
     roughness: 0.45,
   });
   const eyeM = new THREE.MeshBasicMaterial({
-    color: 0xdffcff,
+    color: cssVarToHex("--color-iron-eye"),
     transparent: true,
     opacity: 0,
   });
   const arcM = new THREE.MeshBasicMaterial({
-    color: 0x9fe8ff,
+    color: cssVarToHex("--color-arc"),
     transparent: true,
     opacity: 0,
   });
@@ -110,7 +112,7 @@ export function createProceduralBust(): ProceduralBustResult {
     head.add(mesh(new THREE.BoxGeometry(0.34, 0.018, 0.03), dark, [0, y, 1.085]));
   });
 
-  const eyeL = new THREE.PointLight(0x9fe8ff, 0, 6, 0);
+  const eyeL = new THREE.PointLight(cssVarToHex("--color-arc"), 0, 6, 0);
   eyeL.position.set(0, 0.15, 1.7);
   head.add(eyeL);
 
@@ -121,15 +123,15 @@ export function createProceduralBust(): ProceduralBustResult {
   bust.add(mesh(new THREE.TorusGeometry(0.27, 0.045, 16, 48), arcM, [0, -2.05, 0.985]));
   bust.add(mesh(new THREE.CircleGeometry(0.2, 32), arcM, [0, -2.05, 0.98]));
 
-  const arcL = new THREE.PointLight(0x9fe8ff, 0, 5, 0);
+  const arcL = new THREE.PointLight(cssVarToHex("--color-arc"), 0, 5, 0);
   arcL.position.set(0, -2.05, 1.7);
   bust.add(arcL);
   bust.position.y = 0.8;
 
   rig.add(bust);
 
-  const r1 = ring(2.5, 0xb99a5b, 1.2, 0.2, rig);
-  const r2 = ring(3.1, 0x9fe8ff, 1.75, -0.35, rig);
+  const r1 = ring(2.5, cssVarToHex("--color-gold"), 1.2, 0.2, rig);
+  const r2 = ring(3.1, cssVarToHex("--color-arc"), 1.75, -0.35, rig);
 
   return {
     rig,

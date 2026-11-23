@@ -4,6 +4,10 @@ import type {
   PortfolioContent,
   SkillMarqueeToken,
 } from "@/types/portfolio";
+import {
+  formatDatabaseUnavailableReason,
+  isDatabaseReachable,
+} from "@/server/db/check-database";
 import { listPublishedProjects } from "@/server/repositories/project.repository";
 import {
   listPublishedMarqueeRows,
@@ -33,7 +37,22 @@ function parseMarqueeItems(value: unknown): SkillMarqueeToken[] {
 }
 
 async function fetchPortfolioContent(): Promise<PortfolioContent> {
+  const empty: PortfolioContent = {
+    projects: [],
+    skillGroups: [],
+    marqueeRows: [],
+  };
+
   try {
+    const reachable = await isDatabaseReachable();
+    if (!reachable) {
+      console.warn(
+        "[portfolio] %s Using FALLBACK_PORTFOLIO for this build/request.",
+        formatDatabaseUnavailableReason({ code: "P1001" }),
+      );
+      return empty;
+    }
+
     const [projects, skillGroups, marqueeRows] = await Promise.all([
       listPublishedProjects(),
       listPublishedSkillGroups(),
@@ -70,8 +89,11 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
       })),
     };
   } catch (error) {
-    console.error("Failed to load portfolio content", error);
-    return { projects: [], skillGroups: [], marqueeRows: [] };
+    console.warn(
+      "[portfolio] %s",
+      formatDatabaseUnavailableReason(error),
+    );
+    return empty;
   }
 }
 

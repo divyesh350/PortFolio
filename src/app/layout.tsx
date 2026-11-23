@@ -7,6 +7,9 @@ const bigShoulders = Big_Shoulders({
   subsets: ["latin"],
   weight: ["700", "900"],
   display: "swap",
+  // Variable "Big Shoulders" has no capsize metrics in Next yet (unlike legacy Display).
+  adjustFontFallback: false,
+  fallback: ["Arial Narrow", "Impact", "sans-serif"],
 });
 
 const manrope = Manrope({

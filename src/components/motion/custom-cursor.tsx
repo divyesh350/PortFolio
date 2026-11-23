@@ -57,7 +57,7 @@ export function CustomCursor() {
   return (
     <div
       ref={ref}
-      className="custom-cursor pointer-events-none fixed top-0 left-0 z-(--z-cursor) h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 mix-blend-difference"
+      className="custom-cursor pointer-events-none fixed top-0 left-0 z-(--z-cursor) h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0 mix-blend-difference"
     />
   );
 }

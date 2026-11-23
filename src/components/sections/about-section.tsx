@@ -4,16 +4,22 @@ import { usePersonalInfo } from "@/context/personal-info-context";
 
 export function AboutSection() {
   const { about } = usePersonalInfo();
+  const words = about.statement.split(" ");
 
   return (
-    <section id="about" className="px-[var(--gutter-x)] py-[16vh]">
+    <section id="about" className="px-(--gutter-x) py-[16vh]">
       <p
         id="say"
-        className="say m-0 mb-[8vh] max-w-[17em] font-display text-[length:var(--text-say)] leading-[1.04] font-bold uppercase"
+        className="say m-0 mb-[8vh] max-w-[17em] font-display text-(length:--text-say) leading-[1.04] font-bold uppercase"
       >
-        {about.statement}
+        {words.map((word, index) => (
+          <span key={`${word}-${index}`}>
+            <span className="say-word">{word}</span>
+            {index < words.length - 1 ? " " : null}
+          </span>
+        ))}
       </p>
-      <div className="two grid max-w-[880px] grid-cols-1 gap-[6vw] md:grid-cols-2">
+      <div className="two grid max-w-220 grid-cols-1 gap-[6vw] md:grid-cols-2">
         {about.paragraphs.map((paragraph) => (
           <p key={paragraph} className="m-0 text-ink-body">
             {paragraph}

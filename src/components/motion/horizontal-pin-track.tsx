@@ -3,33 +3,72 @@
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import type { RefObject } from "react";
+
+import { useClientReady } from "@/hooks/use-client-ready";
+import { prefersReducedMotion } from "@/lib/reduced-motion";
 
 gsap.registerPlugin(ScrollTrigger);
 
-export function HorizontalPinTrack() {
-  useGSAP(() => {
-    const track = document.querySelector(".track") as HTMLElement | null;
+interface HorizontalPinTrackProps {
+  trackRef: RefObject<HTMLElement | null>;
+  pinRef: RefObject<HTMLElement | null>;
+  projectCount: number;
+}
 
-    if (!track) {
+export function HorizontalPinTrack({
+  trackRef,
+  pinRef,
+  projectCount,
+}: HorizontalPinTrackProps) {
+  const ready = useClientReady();
+
+  useGSAP(() => {
+    if (!ready || prefersReducedMotion()) {
+      return;
+    }
+
+    const track = trackRef.current;
+    const pin = pinRef.current;
+
+    if (!track || !pin) {
       return;
     }
 
     const getDistance = () =>
       Math.max(0, track.scrollWidth - window.innerWidth + window.innerWidth * 0.08);
 
-    gsap.to(track, {
+    const tween = gsap.to(track, {
       x: () => -getDistance(),
       ease: "none",
       scrollTrigger: {
         trigger: "#work",
         start: "top top",
         end: () => `+=${getDistance()}`,
-        pin: ".pin",
+        pin,
         scrub: 1,
         invalidateOnRefresh: true,
+        anticipatePin: 1,
       },
     });
-  }, []);
+
+    const refresh = () => {
+      ScrollTrigger.refresh();
+    };
+
+    window.addEventListener("resize", refresh);
+    const frame = requestAnimationFrame(refresh);
+    const delayed = window.setTimeout(refresh, 400);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(delayed);
+      window.removeEventListener("resize", refresh);
+      tween.scrollTrigger?.kill();
+      tween.kill();
+      gsap.set(track, { clearProps: "transform" });
+    };
+  }, [ready, projectCount, trackRef, pinRef]);
 
   return null;
 }

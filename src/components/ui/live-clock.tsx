@@ -29,5 +29,5 @@ export function LiveClock({ timeZone }: LiveClockProps) {
     return () => window.clearInterval(interval);
   }, [timeZone]);
 
-  return <span>{clock}</span>;
+  return <span suppressHydrationWarning>{clock}</span>;
 }

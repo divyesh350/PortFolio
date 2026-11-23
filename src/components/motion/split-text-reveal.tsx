@@ -3,31 +3,35 @@
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 
+import { useGsapReady } from "@/hooks/use-gsap-ready";
+
 interface SplitTextRevealProps {
   selector: string;
 }
 
 export function SplitTextReveal({ selector }: SplitTextRevealProps) {
+  const gsapReady = useGsapReady();
+
   useGSAP(() => {
-    const words = document.querySelectorAll(`${selector} i`);
+    if (!gsapReady) {
+      return;
+    }
 
-    words.forEach((word) => {
-      const element = word as HTMLElement;
-      element.innerHTML = element.textContent
-        ?.split("")
-        .map((char) => `<span class="ch">${char}</span>`)
-        .join("") ?? "";
-    });
+    const chars = document.querySelectorAll(`${selector} .ch`);
+    if (!chars.length) {
+      return;
+    }
 
-    gsap.from(`${selector} .ch`, {
+    gsap.from(chars, {
       yPercent: 115,
       rotate: 7,
       duration: 1.1,
       ease: "expo.out",
       stagger: 0.035,
       delay: 1.35,
+      immediateRender: false,
     });
-  }, [selector]);
+  }, [selector, gsapReady]);
 
   return null;
 }

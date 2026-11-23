@@ -57,8 +57,36 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
     const lenis = new Lenis();
     lenisRef.current = lenis;
 
+    ScrollTrigger.scrollerProxy(document.documentElement, {
+      scrollTop(value?: number) {
+        if (typeof value === "number") {
+          lenis.scrollTo(value, { immediate: true });
+        }
+        return lenis.scroll;
+      },
+      getBoundingClientRect() {
+        return {
+          top: 0,
+          left: 0,
+          width: window.innerWidth,
+          height: window.innerHeight,
+        };
+      },
+    });
+
+    const onRefresh = () => {
+      lenis.resize();
+    };
+
+    ScrollTrigger.addEventListener("refresh", onRefresh);
+
     lenis.on("scroll", (event: { velocity: number }) => {
       velocityRef.current = event.velocity;
+      gsap.to(".row", {
+        skewX: gsap.utils.clamp(-8, 8, event.velocity * -0.5),
+        duration: 0.4,
+        overwrite: "auto",
+      });
       ScrollTrigger.update();
     });
 
@@ -70,6 +98,8 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
     gsap.ticker.lagSmoothing(0);
 
     return () => {
+      ScrollTrigger.scrollerProxy(document.documentElement, {});
+      ScrollTrigger.removeEventListener("refresh", onRefresh);
       gsap.ticker.remove(onTick);
       lenis.destroy();
       lenisRef.current = null;

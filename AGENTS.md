@@ -37,13 +37,6 @@ pnpm extract:model    # regenerate GLB from docs HTML
 
 ## Deployment (Vercel + Neon)
 
-Linked Neon project: `.neon` → `cool-sky-92102107` / branch `production`.
-
-1. `neon login` then `neon deploy` — pulls `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, etc. into `.env`.
-2. `pnpm exec prisma migrate deploy` (uses unpooled URL via `prisma.config.ts`).
-3. `pnpm db:seed` — admin user + reference content.
-4. Vercel: mirror the same env vars; `vercel.json` runs `prisma generate && next build`.
-
 Optional local Postgres: `docker compose up -d` (dev only).
 
 ## Architecture rules for agents

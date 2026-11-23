@@ -1,5 +1,7 @@
 import * as THREE from "three";
 
+import { cssVarToHex } from "@/lib/design-colors";
+
 interface EnvironmentResult {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
@@ -18,20 +20,20 @@ export function createEnvironment(
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
-  envScene.background = new THREE.Color(0x0c090b);
+  envScene.background = new THREE.Color(cssVarToHex("--color-scene-studio"));
 
-  const cards: Array<[number, number, number, [number, number, number]]> = [
-    [0xfff1dd, 8, 4, [4, 6, 6]],
-    [0xff3344, 3, 10, [-8, 0, 2]],
-    [0x9fe8ff, 3, 8, [8, -1, -3]],
-    [0xffffff, 10, 2, [0, -6, 5]],
+  const cards: Array<[string, number, number, [number, number, number]]> = [
+    ["--color-light-warm", 8, 4, [4, 6, 6]],
+    ["--color-light-rim-hot", 3, 10, [-8, 0, 2]],
+    ["--color-arc", 3, 8, [8, -1, -3]],
+    ["--color-on-difference", 10, 2, [0, -6, 5]],
   ];
 
-  cards.forEach(([color, width, height, position]) => {
+  cards.forEach(([colorVar, width, height, position]) => {
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, height),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(color).multiplyScalar(5),
+        color: new THREE.Color(cssVarToHex(colorVar)).multiplyScalar(5),
         side: THREE.DoubleSide,
       }),
     );
@@ -41,17 +43,17 @@ export function createEnvironment(
   });
 
   scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-  scene.add(new THREE.AmbientLight(0x5a3a44, 0.5));
+  scene.add(new THREE.AmbientLight(cssVarToHex("--color-light-ambient"), 0.5));
 
-  const key = new THREE.DirectionalLight(0xffe6c0, 1.3);
+  const key = new THREE.DirectionalLight(cssVarToHex("--color-light-key"), 1.3);
   key.position.set(3, 4, 6);
   scene.add(key);
 
-  const rimR = new THREE.PointLight(0xff2a3a, 2.2, 22, 0);
+  const rimR = new THREE.PointLight(cssVarToHex("--color-rim-red"), 2.2, 22, 0);
   rimR.position.set(-5, 1, -2);
   scene.add(rimR);
 
-  const rimC = new THREE.PointLight(0x9fe8ff, 1.6, 22, 0);
+  const rimC = new THREE.PointLight(cssVarToHex("--color-arc"), 1.6, 22, 0);
   rimC.position.set(5, -1, -2);
   scene.add(rimC);
 
@@ -77,7 +79,7 @@ export function createEnvironment(
   const points = new THREE.Points(
     particleGeometry,
     new THREE.PointsMaterial({
-      color: 0xe0b46a,
+      color: cssVarToHex("--color-particle"),
       size: 0.035,
       transparent: true,
       opacity: 0.7,

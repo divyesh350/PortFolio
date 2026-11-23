@@ -7,13 +7,13 @@ import type { ReactNode } from "react";
 
 import { BootPreloader } from "@/components/motion/boot-preloader";
 import { CustomCursor } from "@/components/motion/custom-cursor";
-import { HorizontalPinTrack } from "@/components/motion/horizontal-pin-track";
 import { ScrollProgressBar } from "@/components/motion/scroll-progress-bar";
 import { SplitTextReveal } from "@/components/motion/split-text-reveal";
 import { WordRevealText } from "@/components/motion/word-reveal-text";
 import { SECTION_POSES, type SectionPoseId } from "@/components/three/pose-config";
 import { getThreeBridge } from "@/components/three/three-bridge";
 import { useSmoothScroll } from "@/components/motion/smooth-scroll-provider";
+import { useGsapReady } from "@/hooks/use-gsap-ready";
 import { prefersReducedMotion } from "@/lib/reduced-motion";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -24,13 +24,19 @@ interface PortfolioMotionProps {
 
 export function PortfolioMotion({ children }: PortfolioMotionProps) {
   const { scrollTo } = useSmoothScroll();
+  const gsapReady = useGsapReady();
 
   useGSAP(() => {
+    if (!gsapReady) {
+      return;
+    }
+
     if (prefersReducedMotion()) {
       document.documentElement.classList.add("reduced-motion");
       return;
     }
 
+    const ctx = gsap.context(() => {
     document.querySelectorAll("nav a, .brand").forEach((anchor) => {
       anchor.addEventListener("click", (event) => {
         const href = anchor.getAttribute("href");
@@ -46,27 +52,34 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       });
     });
 
+    const hero = document.getElementById("hero");
+  if (hero) {
     gsap.to(".name", {
       yPercent: -22,
       ease: "none",
+      immediateRender: false,
       scrollTrigger: {
-        trigger: "#hero",
+        trigger: hero,
         start: "top top",
         end: "bottom top",
         scrub: true,
+        invalidateOnRefresh: true,
       },
     });
 
     gsap.to(".foot", {
       opacity: 0,
       ease: "none",
+      immediateRender: false,
       scrollTrigger: {
-        trigger: "#hero",
+        trigger: hero,
         start: "top top",
         end: "60% top",
         scrub: true,
+        invalidateOnRefresh: true,
       },
     });
+  }
 
     const name = document.querySelector(".name");
     if (name) {
@@ -80,8 +93,13 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
     }
 
     (Object.keys(SECTION_POSES) as SectionPoseId[]).forEach((sectionId) => {
+      const section = document.getElementById(sectionId);
+      if (!section) {
+        return;
+      }
+
       ScrollTrigger.create({
-        trigger: `#${sectionId}`,
+        trigger: section,
         start: "top 55%",
         end: "bottom 55%",
         onToggle(self) {
@@ -97,7 +115,6 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       });
     });
 
-    const hero = document.getElementById("hero");
     hero?.addEventListener("click", () => {
       const bridge = getThreeBridge();
       gsap.fromTo(
@@ -107,29 +124,43 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       );
     });
 
-    gsap.from(".groups div", {
-      opacity: 0,
-      y: 40,
-      stagger: 0.12,
-      duration: 0.9,
-      ease: "power3.out",
-      scrollTrigger: {
-        trigger: ".groups",
-        start: "top 85%",
-      },
+    const groups = document.querySelector(".groups");
+    if (groups) {
+      gsap.from(groups.querySelectorAll(":scope > div"), {
+        opacity: 0,
+        y: 40,
+        stagger: 0.12,
+        duration: 0.9,
+        ease: "power3.out",
+        immediateRender: false,
+        scrollTrigger: {
+          trigger: groups,
+          start: "top 85%",
+        },
+      });
+    }
+
+    const contact = document.getElementById("contact");
+    const contactHeading = contact?.querySelector("h2");
+    if (contact && contactHeading) {
+      gsap.from(contactHeading, {
+        yPercent: 30,
+        opacity: 0,
+        duration: 1.2,
+        ease: "expo.out",
+        immediateRender: false,
+        scrollTrigger: {
+          trigger: contact,
+          start: "top 60%",
+        },
+      });
+    }
     });
 
-    gsap.from("#contact h2", {
-      yPercent: 30,
-      opacity: 0,
-      duration: 1.2,
-      ease: "expo.out",
-      scrollTrigger: {
-        trigger: "#contact",
-        start: "top 60%",
-      },
-    });
-  }, [scrollTo]);
+    requestAnimationFrame(() => ScrollTrigger.refresh());
+
+    return () => ctx.revert();
+  }, [scrollTo, gsapReady]);
 
   return (
     <>
@@ -138,7 +169,6 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       <CustomCursor />
       <SplitTextReveal selector=".name" />
       <WordRevealText id="say" />
-      <HorizontalPinTrack />
       {children}
     </>
   );

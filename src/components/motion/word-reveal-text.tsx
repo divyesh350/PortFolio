@@ -4,6 +4,8 @@ import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 
+import { useGsapReady } from "@/hooks/use-gsap-ready";
+
 gsap.registerPlugin(ScrollTrigger);
 
 interface WordRevealTextProps {
@@ -11,30 +13,33 @@ interface WordRevealTextProps {
 }
 
 export function WordRevealText({ id }: WordRevealTextProps) {
+  const gsapReady = useGsapReady();
+
   useGSAP(() => {
-    const element = document.getElementById(id);
-    if (!element) {
+    if (!gsapReady) {
       return;
     }
 
-    element.innerHTML =
-      element.textContent
-        ?.split(" ")
-        .map((word) => `<span class="opacity-[0.14]">${word}</span>`)
-        .join(" ") ?? "";
+    const root = document.getElementById(id);
+    const spans = root?.querySelectorAll(".say-word");
+    if (!root || !spans?.length) {
+      return;
+    }
 
-    gsap.to(`#${id} span`, {
+    gsap.to(spans, {
       opacity: 1,
       stagger: 0.12,
       ease: "none",
+      immediateRender: false,
       scrollTrigger: {
-        trigger: `#${id}`,
+        trigger: root,
         start: "top 80%",
         end: "bottom 45%",
         scrub: true,
+        invalidateOnRefresh: true,
       },
     });
-  }, [id]);
+  }, [id, gsapReady]);
 
   return null;
 }
