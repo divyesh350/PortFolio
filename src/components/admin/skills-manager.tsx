@@ -1,0 +1,214 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+import { MarqueePreview } from "@/components/admin/marquee-preview";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { SkillMarqueeToken } from "@/types/portfolio";
+
+interface SkillGroupRow {
+  id: string;
+  title: string;
+  items: string[];
+  isPublished: boolean;
+  sortOrder: number;
+}
+
+interface MarqueeRow {
+  id: string;
+  direction: string;
+  shiftPercent: number;
+  items: SkillMarqueeToken[];
+  isPublished: boolean;
+  sortOrder: number;
+}
+
+export function SkillsManager() {
+  const [groups, setGroups] = useState<SkillGroupRow[]>([]);
+  const [rows, setRows] = useState<MarqueeRow[]>([]);
+  const [groupTitle, setGroupTitle] = useState("");
+  const [groupItems, setGroupItems] = useState("");
+  const [rowDirection, setRowDirection] = useState<"left" | "right">("left");
+  const [rowShift, setRowShift] = useState(16);
+  const [rowTokens, setRowTokens] = useState("Next.js|0, NestJS|1");
+
+  const load = useCallback(async () => {
+    const [groupResponse, rowResponse] = await Promise.all([
+      fetch("/api/admin/skills/groups"),
+      fetch("/api/admin/skills/marquee"),
+    ]);
+
+    if (groupResponse.ok) {
+      setGroups(await groupResponse.json());
+    }
+
+    if (rowResponse.ok) {
+      setRows(await rowResponse.json());
+    }
+  }, []);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
+    void load();
+  }, [load]);
+
+  function parseTokens(value: string): SkillMarqueeToken[] {
+    return value
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const [label, outlined] = part.split("|");
+        return {
+          label: label?.trim() ?? "",
+          outlined: outlined?.trim() === "1",
+        };
+      })
+      .filter((token) => token.label.length > 0);
+  }
+
+  async function createGroup() {
+    await fetch("/api/admin/skills/groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: groupTitle,
+        items: groupItems.split(",").map((item) => item.trim()).filter(Boolean),
+        isPublished: true,
+      }),
+    });
+    setGroupTitle("");
+    setGroupItems("");
+    await load();
+  }
+
+  async function createRow() {
+    const items = parseTokens(rowTokens);
+    await fetch("/api/admin/skills/marquee", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        direction: rowDirection,
+        shiftPercent: rowShift,
+        items,
+        isPublished: true,
+      }),
+    });
+    await load();
+  }
+
+  async function deleteGroup(id: string) {
+    await fetch(`/api/admin/skills/groups/${id}`, { method: "DELETE" });
+    await load();
+  }
+
+  async function deleteRow(id: string) {
+    await fetch(`/api/admin/skills/marquee/${id}`, { method: "DELETE" });
+    await load();
+  }
+
+  return (
+    <Tabs defaultValue="groups">
+      <TabsList>
+        <TabsTrigger value="groups">Skill groups</TabsTrigger>
+        <TabsTrigger value="marquee">Marquee rows</TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="groups">
+        <div className="mb-6 grid gap-3 rounded-lg border border-line bg-surface/60 p-4">
+          <Input
+            placeholder="Group title"
+            value={groupTitle}
+            onChange={(event) => setGroupTitle(event.target.value)}
+          />
+          <Input
+            placeholder="Items (comma-separated)"
+            value={groupItems}
+            onChange={(event) => setGroupItems(event.target.value)}
+          />
+          <Button type="button" variant="primary" onClick={() => void createGroup()}>
+            Add group
+          </Button>
+        </div>
+        <div className="space-y-3">
+          {groups.map((group) => (
+            <article key={group.id} className="rounded-lg border border-line p-4">
+              <h3 className="font-display text-lg font-bold text-gold">{group.title}</h3>
+              <p className="mt-1 text-sm text-ink-body">{group.items.join(", ")}</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                className="mt-3"
+                onClick={() => void deleteGroup(group.id)}
+              >
+                Delete
+              </Button>
+            </article>
+          ))}
+        </div>
+      </TabsContent>
+
+      <TabsContent value="marquee">
+        <div className="mb-6 grid gap-3 rounded-lg border border-line bg-surface/60 p-4">
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={rowDirection === "left" ? "primary" : "default"}
+              onClick={() => setRowDirection("left")}
+            >
+              Left
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={rowDirection === "right" ? "primary" : "default"}
+              onClick={() => setRowDirection("right")}
+            >
+              Right
+            </Button>
+          </div>
+          <Input
+            type="number"
+            min={1}
+            max={100}
+            value={rowShift}
+            onChange={(event) => setRowShift(Number(event.target.value))}
+            placeholder="Shift percent"
+          />
+          <Input
+            value={rowTokens}
+            onChange={(event) => setRowTokens(event.target.value)}
+            placeholder="Tokens: Label|0, Label|1 (1 = outlined)"
+          />
+          <MarqueePreview items={parseTokens(rowTokens)} />
+          <Button type="button" variant="primary" onClick={() => void createRow()}>
+            Add marquee row
+          </Button>
+        </div>
+        <div className="space-y-3">
+          {rows.map((row) => (
+            <article key={row.id} className="rounded-lg border border-line p-4">
+              <MarqueePreview items={row.items} />
+              <p className="mt-2 text-xs text-mute">
+                Direction: {row.direction} · Shift: {row.shiftPercent}%
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                className="mt-3"
+                onClick={() => void deleteRow(row.id)}
+              >
+                Delete
+              </Button>
+            </article>
+          ))}
+        </div>
+      </TabsContent>
+    </Tabs>
+  );
+}

@@ -1,0 +1,33 @@
+---
+description: Portfolio monorepo conventions for Next.js 16 3D portfolio + admin panel
+alwaysApply: true
+---
+
+# Portfolio Project Rules
+
+## Product split
+
+- Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there.
+- Admin panel lives in `src/app/admin` — no 3D canvas, no Lenis, no portfolio motion shell.
+- Personal identity copy is static in `src/config/personal-info.ts` + `PersonalInfoProvider`. Do not store name/tagline in the database.
+- Projects, skill groups, and marquee rows are database-backed (Neon Postgres via Prisma 7).
+
+## Design system
+
+- All colors, typography scales, z-index, and utilities must come from `src/app/globals.css` tokens (`--color-*`, `--text-*`, `--font-*`). No hardcoded hex in components unless mapping to a token is impossible.
+- UI should match the reference HTML in `docs/` for the public site.
+
+## Stack
+
+- Next.js 16 App Router, React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`).
+- Three.js for Iron Man GLB at `public/models/iron-man-mark-85.glb`.
+- GSAP + ScrollTrigger + Lenis on portfolio only; use `@gsap/react` and clean up on unmount.
+- Auth: HttpOnly JWT cookie via `jose`, scrypt password hashing, route guard in `src/proxy.ts`.
+- Database: **Neon PostgreSQL** in production; optional local Docker Postgres for dev. Runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set.
+
+## Code quality
+
+- Prefer server components for data fetching; small client islands for motion/3D/admin forms.
+- Validate all admin mutations with Zod in `src/server/validators`.
+- After admin writes, call `revalidateTag('projects' | 'skills')` and `revalidatePath('/')`.
+- Use `getPrisma()` from `src/server/db/prisma.ts`; do not instantiate Prisma clients ad hoc.

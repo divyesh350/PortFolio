@@ -1,26 +1,183 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --color-bg: #0a0a0c;
+  --color-surface: #111114;
+  --color-surface-card: rgba(17, 17, 20, 0.86);
+  --color-surface-card-hover: rgba(24, 14, 16, 0.92);
+  --color-ink: #ebe7df;
+  --color-ink-soft: #d6d1c8;
+  --color-ink-body: #cfc9bf;
+  --color-mute: #8f8b86;
+  --color-red: #c8102e;
+  --color-red-glow: rgba(200, 16, 46, 0.24);
+  --color-gold: #b99a5b;
+  --color-arc: #9fe8ff;
+  --color-line: rgba(235, 231, 223, 0.14);
+  --color-stroke-subtle: rgba(235, 231, 223, 0.45);
+
+  --font-display: var(--font-big-shoulders), "Arial Narrow", Impact, sans-serif;
+  --font-body: var(--font-manrope), system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --text-hero: clamp(4.4rem, 17.5vw, 16rem);
+  --text-section: clamp(2.4rem, 6vw, 5rem);
+  --text-panel-title: clamp(2.2rem, 4vw, 3.2rem);
+  --text-marquee: clamp(3.4rem, 11vw, 9.5rem);
+  --text-say: clamp(2.2rem, 5.6vw, 5rem);
+  --text-contact: clamp(4.4rem, 17vw, 15rem);
+  --text-mail: clamp(1.5rem, 3.4vw, 2.6rem);
+
+  --gutter-x: 4vw;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  --z-canvas: 1;
+  --z-content: 2;
+  --z-hero-foot: 3;
+  --z-header: 20;
+  --z-safe-bar: 30;
+  --z-grain: 40;
+  --z-progress: 45;
+  --z-cursor: 50;
+  --z-boot: 60;
+
+  color-scheme: dark;
+  box-sizing: border-box;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-bg: var(--color-bg);
+  --color-surface: var(--color-surface);
+  --color-surface-card: var(--color-surface-card);
+  --color-ink: var(--color-ink);
+  --color-ink-soft: var(--color-ink-soft);
+  --color-ink-body: var(--color-ink-body);
+  --color-mute: var(--color-mute);
+  --color-red: var(--color-red);
+  --color-gold: var(--color-gold);
+  --color-arc: var(--color-arc);
+  --color-line: var(--color-line);
+  --font-display: var(--font-display);
+  --font-body: var(--font-body);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+*,
+*::before,
+*::after {
+  box-sizing: inherit;
+}
+
+html {
+  scroll-padding-top: var(--safe-top);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font: 400 17px/1.65 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--safe-top);
+  background: var(--color-bg);
+  z-index: var(--z-safe-bar);
+}
+
+.portfolio-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-grain);
+  pointer-events: none;
+  opacity: 0.08;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 4px;
+}
+
+.text-stroke-ink {
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--color-ink);
+}
+
+.text-stroke-muted {
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--color-stroke-subtle);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.tilt-card {
+  position: relative;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.tilt-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    380px circle at var(--mx, 50%) var(--my, 50%),
+    var(--color-red-glow),
+    transparent 62%
+  );
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+
+.tilt-card:hover::before {
+  opacity: 1;
+}
+
+.ch {
+  display: inline-block;
+}
+
+.reduced-motion .pin {
+  height: auto;
+  padding: 12vh var(--gutter-x);
+}
+
+.reduced-motion .track {
+  flex-wrap: wrap;
+}
+
+.reduced-motion .panel {
+  height: auto;
+  min-height: 300px;
+}
+
+@media (pointer: coarse) {
+  .custom-cursor {
+    display: none !important;
+  }
+}
+
+@media (max-width: 860px) {
+  .nav-stack-link {
+    display: none;
+  }
 }

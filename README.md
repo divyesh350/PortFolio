@@ -1,36 +1,65 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Divyesh Bakaraniya — 3D Portfolio + Admin
 
-## Getting Started
+Next.js 16 portfolio with Three.js (Iron Man Mark 85), GSAP/Lenis motion, and an admin panel for projects & skills. Production database: **Neon PostgreSQL**. Hosting: **Vercel**.
 
-First, run the development server:
+## Quick start
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+cp .env.example .env
+# Set Neon DATABASE_URL (+ DIRECT_DATABASE_URL for migrations)
+pnpm install
+pnpm db:generate
+pnpm db:migrate   # against Neon or docker compose
+pnpm db:seed
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- Portfolio: [http://localhost:3000](http://localhost:3000)
+- Admin: [http://localhost:3000/admin/login](http://localhost:3000/admin/login)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Neon setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a project at [neon.tech](https://neon.tech).
+2. Use the **pooled** connection string for `DATABASE_URL` (serverless / Vercel).
+3. Use the **direct** connection string for `DIRECT_DATABASE_URL` (Prisma migrate & seed).
+4. Both should include `?sslmode=require`.
 
-## Learn More
+## Vercel deployment
 
-To learn more about Next.js, take a look at the following resources:
+`vercel.json` configures:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `buildCommand`: `prisma generate && next build`
+- Region: `bom1`
+- Long cache for `/models/*`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Set in Vercel **Environment Variables**: `DATABASE_URL`, `DIRECT_DATABASE_URL` (for build/migrate jobs if needed), `AUTH_SECRET`, `NEXT_PUBLIC_APP_URL`.
 
-## Deploy on Vercel
+After first deploy, run migrations against Neon:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+DIRECT_DATABASE_URL="..." pnpm exec prisma migrate deploy
+pnpm db:seed
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Optional local Postgres
+
+```bash
+docker compose up -d
+```
+
+See comments in `docker-compose.yml` — production uses Neon, not Docker.
+
+## Docs for AI agents
+
+- [AGENTS.md](./AGENTS.md) — project map and conventions
+- [.cursor/rules/](./.cursor/rules/) — Cursor rules (architecture, Neon/Vercel)
+
+## 3D model
+
+GLB extracted from `docs/Divyesh Bakaraniya – Full-Stack & AI Engineer.html`:
+
+```bash
+pnpm extract:model
+```
+
+Sketchfab credit remains in the site footer (CC BY 4.0).

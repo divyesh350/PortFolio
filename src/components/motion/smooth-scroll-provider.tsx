@@ -1,0 +1,96 @@
+"use client";
+
+import { useGSAP } from "@gsap/react";
+import gsap from "gsap";
+import Lenis from "lenis";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+
+gsap.registerPlugin(ScrollTrigger);
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
+
+interface SmoothScrollContextValue {
+  scrollTo: (target: string | HTMLElement | number) => void;
+  velocity: number;
+}
+
+const SmoothScrollContext = createContext<SmoothScrollContextValue | null>(
+  null,
+);
+
+export function useSmoothScroll() {
+  const context = useContext(SmoothScrollContext);
+
+  if (!context) {
+    throw new Error("useSmoothScroll must be used within SmoothScrollProvider");
+  }
+
+  return context;
+}
+
+interface SmoothScrollProviderProps {
+  children: ReactNode;
+}
+
+export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
+  const lenisRef = useRef<Lenis | null>(null);
+  const velocityRef = useRef(0);
+
+  useGSAP(() => {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  const reducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+
+    if (reducedMotion) {
+      return;
+    }
+
+    const lenis = new Lenis();
+    lenisRef.current = lenis;
+
+    lenis.on("scroll", (event: { velocity: number }) => {
+      velocityRef.current = event.velocity;
+      ScrollTrigger.update();
+    });
+
+    const onTick = (time: number) => {
+      lenis.raf(time * 1000);
+    };
+
+    gsap.ticker.add(onTick);
+    gsap.ticker.lagSmoothing(0);
+
+    return () => {
+      gsap.ticker.remove(onTick);
+      lenis.destroy();
+      lenisRef.current = null;
+    };
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      scrollTo(target: string | HTMLElement | number) {
+        lenisRef.current?.scrollTo(target);
+      },
+      get velocity() {
+        return velocityRef.current;
+      },
+    }),
+    [],
+  );
+
+  return (
+    <SmoothScrollContext.Provider value={value}>
+      {children}
+    </SmoothScrollContext.Provider>
+  );
+}

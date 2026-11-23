@@ -1,0 +1,46 @@
+"use client";
+
+import { VelocityMarqueeRow } from "@/components/motion/velocity-marquee-row";
+import { SectionHeading } from "@/components/ui/section-heading";
+import { usePersonalInfo } from "@/context/personal-info-context";
+import type { SkillGroupRecord, SkillMarqueeRowRecord } from "@/types/portfolio";
+
+interface SkillsSectionProps {
+  skillGroups: SkillGroupRecord[];
+  marqueeRows: SkillMarqueeRowRecord[];
+}
+
+export function SkillsSection({
+  skillGroups,
+  marqueeRows,
+}: SkillsSectionProps) {
+  const { sections } = usePersonalInfo();
+
+  return (
+    <section id="skills" className="overflow-hidden pt-[18vh] pb-[10vh]">
+      <SectionHeading className="px-[var(--gutter-x)] pb-[6vh]">
+        {sections.skillsHeading}
+      </SectionHeading>
+      <div className="space-y-2">
+        {marqueeRows.map((row) => (
+          <VelocityMarqueeRow
+            key={row.id}
+            items={row.items}
+            direction={row.direction}
+            shiftPercent={row.direction === "left" ? -row.shiftPercent : row.shiftPercent}
+          />
+        ))}
+      </div>
+      <div className="groups mt-[9vh] grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-8 px-[var(--gutter-x)]">
+        {skillGroups.map((group) => (
+          <div key={group.id} className="border-t border-line pt-[18px]">
+            <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-[0.03em] text-gold uppercase">
+              {group.title}
+            </h3>
+            <p className="m-0 text-[0.98rem] text-ink-body">{group.items.join(", ")}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,29 @@
+---
+description: Neon database and Vercel deployment conventions
+globs: vercel.json,prisma/**,src/server/db/**,.env.example
+alwaysApply: false
+---
+
+# Neon + Vercel
+
+## Environment variables (Vercel project settings)
+
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | Neon **pooled** connection (`-pooler` host) for runtime — set via `neon deploy` |
+| `DATABASE_URL_UNPOOLED` | Neon **direct** connection for Prisma migrate/seed (Neon CLI) |
+| `DIRECT_DATABASE_URL` | Optional alias of unpooled URL for docs/tooling |
+| `AUTH_SECRET` | Min 32 chars; JWT signing |
+| `NEXT_PUBLIC_APP_URL` | Production site URL |
+| `ADMIN_*` | Only for local `pnpm db:seed` — never commit real passwords |
+
+## Build
+
+- `vercel.json` runs `prisma generate && next build`.
+- Run migrations against Neon before or after first deploy: `pnpm exec prisma migrate deploy` with `DIRECT_DATABASE_URL` or direct URL in `prisma.config.ts`.
+- Seed data: `pnpm db:seed` locally pointed at Neon (one-time).
+
+## Connection pooling
+
+- `src/server/db/pg-pool.ts` enables SSL for `neon.tech` URLs and lowers pool size on Vercel.
+- Do not use the direct URL for serverless traffic when a pooler URL is available.
