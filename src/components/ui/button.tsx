@@ -14,7 +14,7 @@ const buttonVariants = cva(
         ghost: "border-transparent bg-transparent text-mute hover:text-ink",
       },
       size: {
-        default: "h-10 px-4 py-2",
+        default: "min-h-11 px-4 py-2 md:min-h-10",
         sm: "h-8 px-3 text-xs",
         lg: "h-11 px-6",
       },

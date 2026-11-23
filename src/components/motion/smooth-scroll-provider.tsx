@@ -46,11 +46,12 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
     return;
   }
 
-  const reducedMotion = window.matchMedia(
+    const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
-    if (reducedMotion) {
+    if (reducedMotion || coarsePointer) {
       return;
     }
 
@@ -109,7 +110,24 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
   const value = useMemo(
     () => ({
       scrollTo(target: string | HTMLElement | number) {
-        lenisRef.current?.scrollTo(target);
+        if (lenisRef.current) {
+          lenisRef.current.scrollTo(target);
+          return;
+        }
+
+        if (typeof target === "number") {
+          window.scrollTo({ top: target, behavior: "smooth" });
+          return;
+        }
+
+        const element =
+          typeof target === "string"
+            ? document.querySelector(target)
+            : target;
+
+        if (element instanceof HTMLElement) {
+          element.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
       },
       get velocity() {
         return velocityRef.current;

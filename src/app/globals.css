@@ -74,6 +74,8 @@
   --gutter-x: 4vw;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 
   --z-canvas: 1;
   --z-content: 2;
@@ -116,7 +118,7 @@
 }
 
 html {
-  scroll-padding-top: var(--safe-top);
+  scroll-padding-top: calc(var(--safe-top) + 72px);
 }
 
 body {
@@ -125,7 +127,7 @@ body {
   color: var(--color-ink);
   font: 400 17px/1.65 var(--font-body);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body::before {
@@ -389,6 +391,28 @@ a {
   box-shadow: var(--shadow-arc);
 }
 
+.experience-node {
+  background: var(--color-gold);
+}
+
+.experience-card[data-current="true"] .experience-node {
+  background: var(--color-arc);
+  box-shadow: var(--shadow-arc);
+  animation: experience-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes experience-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.15);
+  }
+}
+
 .boot-ring-track {
   stroke: var(--color-line);
 }
@@ -402,8 +426,34 @@ a {
   flex-wrap: wrap;
 }
 
-@media (max-width: 860px) {
-  .nav-stack-link {
-    display: none;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  :root {
+    --gutter-x: clamp(16px, 5vw, 24px);
+    --text-hero: clamp(3.1rem, 15.5vw, 5.2rem);
+    --text-section: clamp(2rem, 8vw, 3.5rem);
+    --text-panel-title: clamp(1.6rem, 5vw, 2.4rem);
+    --text-marquee: clamp(2.4rem, 10vw, 4.5rem);
+    --text-say: clamp(1.6rem, 6vw, 2.8rem);
+    --text-contact: clamp(2.8rem, 14vw, 5rem);
+    --text-mail: clamp(1.15rem, 4.8vw, 1.8rem);
+    --spacing-skills-y-top: 12vh;
+    --spacing-skills-y-bottom: 8vh;
+    --spacing-groups-top: 6vh;
+    --spacing-say-bottom: 5vh;
+    --spacing-section-heading-pad: 4vh;
+  }
+
+  .text-stroke-ink,
+  .text-stroke-muted {
+    -webkit-text-stroke-width: 1px;
   }
 }

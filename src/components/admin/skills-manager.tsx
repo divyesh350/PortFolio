@@ -117,7 +117,7 @@ export function SkillsManager() {
       </TabsList>
 
       <TabsContent value="groups">
-        <div className="mb-6 grid gap-3 rounded-lg border border-line bg-surface/60 p-4">
+        <div className="mb-6 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface/60 p-4 sm:grid-cols-2">
           <Input
             placeholder="Group title"
             value={groupTitle}
@@ -128,7 +128,12 @@ export function SkillsManager() {
             value={groupItems}
             onChange={(event) => setGroupItems(event.target.value)}
           />
-          <Button type="button" variant="primary" onClick={() => void createGroup()}>
+          <Button
+            type="button"
+            variant="primary"
+            className="w-full sm:col-span-2 sm:w-auto"
+            onClick={() => void createGroup()}
+          >
             Add group
           </Button>
         </div>
@@ -152,8 +157,8 @@ export function SkillsManager() {
       </TabsContent>
 
       <TabsContent value="marquee">
-        <div className="mb-6 grid gap-3 rounded-lg border border-line bg-surface/60 p-4">
-          <div className="flex gap-2">
+        <div className="mb-6 grid grid-cols-1 gap-3 rounded-lg border border-line bg-surface/60 p-4 sm:grid-cols-2">
+          <div className="flex gap-2 sm:col-span-2">
             <Button
               type="button"
               size="sm"
@@ -184,8 +189,15 @@ export function SkillsManager() {
             onChange={(event) => setRowTokens(event.target.value)}
             placeholder="Tokens: Label|0, Label|1 (1 = outlined)"
           />
-          <MarqueePreview items={parseTokens(rowTokens)} />
-          <Button type="button" variant="primary" onClick={() => void createRow()}>
+          <div className="sm:col-span-2">
+            <MarqueePreview items={parseTokens(rowTokens)} />
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            className="w-full sm:col-span-2 sm:w-auto"
+            onClick={() => void createRow()}
+          >
             Add marquee row
           </Button>
         </div>

@@ -4,6 +4,7 @@ import { revalidatePath, revalidateTag, updateTag } from "next/cache";
 export function refreshPortfolioFromAction() {
   updateTag("projects");
   updateTag("skills");
+  updateTag("experience");
   revalidatePath("/");
 }
 
@@ -11,5 +12,6 @@ export function refreshPortfolioFromAction() {
 export function refreshPortfolioFromRoute() {
   revalidateTag("projects", "max");
   revalidateTag("skills", "max");
+  revalidateTag("experience", "max");
   revalidatePath("/");
 }

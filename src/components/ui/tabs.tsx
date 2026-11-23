@@ -15,7 +15,7 @@ export function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        "mb-6 inline-flex gap-2 rounded-md border border-line bg-bg p-1",
+        "mb-6 flex w-full gap-2 rounded-md border border-line bg-bg p-1 sm:inline-flex sm:w-auto",
         className,
       )}
     >
@@ -34,7 +34,7 @@ export function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       value={value}
-      className="rounded px-3 py-1.5 text-sm text-mute data-[state=active]:bg-surface data-[state=active]:text-ink"
+      className="min-h-10 flex-1 rounded px-3 py-1.5 text-sm text-mute data-[state=active]:bg-surface data-[state=active]:text-ink sm:flex-none"
     >
       {children}
     </TabsPrimitive.Trigger>

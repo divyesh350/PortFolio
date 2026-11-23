@@ -129,7 +129,7 @@ export function ProjectsManager() {
         <h2 className="mb-4 font-display text-lg font-bold uppercase">
           {editingId ? "Edit project" : "New project"}
         </h2>
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             placeholder="Title"
             value={form.title}
@@ -147,6 +147,7 @@ export function ProjectsManager() {
             onChange={(event) => setForm((prev) => ({ ...prev, slug: event.target.value }))}
           />
           <Textarea
+            className="sm:col-span-2"
             placeholder="Summary"
             value={form.summary}
             onChange={(event) => setForm((prev) => ({ ...prev, summary: event.target.value }))}
@@ -184,7 +185,12 @@ export function ProjectsManager() {
           </div>
           {error ? <p className="text-sm text-red">{error}</p> : null}
           <div className="flex gap-2">
-            <Button type="button" variant="primary" onClick={() => void saveProject()}>
+            <Button
+              type="button"
+              variant="primary"
+              className="w-full sm:w-auto"
+              onClick={() => void saveProject()}
+            >
               {editingId ? "Update" : "Create"}
             </Button>
             {editingId ? (
@@ -223,10 +229,20 @@ export function ProjectsManager() {
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
-              <Button type="button" size="sm" onClick={() => void moveProject(project.id, "up")}>
+              <Button
+                type="button"
+                size="sm"
+                className="min-h-9"
+                onClick={() => void moveProject(project.id, "up")}
+              >
                 Up
               </Button>
-              <Button type="button" size="sm" onClick={() => void moveProject(project.id, "down")}>
+              <Button
+                type="button"
+                size="sm"
+                className="min-h-9"
+                onClick={() => void moveProject(project.id, "down")}
+              >
                 Down
               </Button>
               <Button

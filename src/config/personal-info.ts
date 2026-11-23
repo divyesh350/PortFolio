@@ -12,7 +12,8 @@ export const PERSONAL_INFO: PersonalInfo = {
   },
   navigation: [
     { label: "Work", href: "#work" },
-    { label: "Stack", href: "#skills", hideOnMobile: true },
+    { label: "Experience", href: "#experience" },
+    { label: "Stack", href: "#skills" },
     { label: "About", href: "#about" },
     { label: "Contact", href: "#contact" },
   ],
@@ -56,6 +57,7 @@ export const PERSONAL_INFO: PersonalInfo = {
   },
   sections: {
     workHeading: "Selected work",
+    experienceHeading: "Experience",
     skillsHeading: "What I build with",
   },
   footerYear: 2026,

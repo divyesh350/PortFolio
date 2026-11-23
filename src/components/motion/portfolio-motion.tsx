@@ -10,7 +10,11 @@ import { CustomCursor } from "@/components/motion/custom-cursor";
 import { ScrollProgressBar } from "@/components/motion/scroll-progress-bar";
 import { SplitTextReveal } from "@/components/motion/split-text-reveal";
 import { WordRevealText } from "@/components/motion/word-reveal-text";
-import { SECTION_POSES, type SectionPoseId } from "@/components/three/pose-config";
+import {
+  MOBILE_SECTION_POSES,
+  SECTION_POSES,
+  type SectionPoseId,
+} from "@/components/three/pose-config";
 import { getThreeBridge } from "@/components/three/three-bridge";
 import { useSmoothScroll } from "@/components/motion/smooth-scroll-provider";
 import { useGsapReady } from "@/hooks/use-gsap-ready";
@@ -36,7 +40,15 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       return;
     }
 
-    const anchors = document.querySelectorAll<HTMLAnchorElement>("nav a, .brand");
+    ScrollTrigger.config({ ignoreMobileResize: true });
+
+    const finePointer = window.matchMedia("(pointer: fine)").matches;
+    const sectionPoses =
+      window.innerWidth < 768 ? MOBILE_SECTION_POSES : SECTION_POSES;
+
+    const anchors = document.querySelectorAll<HTMLAnchorElement>(
+      "header nav a, .brand, [aria-label='Mobile'] a",
+    );
     const onNavClick = (event: Event) => {
       const anchor = event.currentTarget as HTMLAnchorElement;
       const href = anchor.getAttribute("href");
@@ -77,7 +89,7 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
 
     const hero = document.getElementById("hero");
     hero?.addEventListener("click", onHeroClick);
-    if (nx && ny) {
+    if (nx && ny && finePointer) {
       window.addEventListener("pointermove", onPointerMove);
     }
 
@@ -110,7 +122,7 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
         });
       }
 
-      (Object.keys(SECTION_POSES) as SectionPoseId[]).forEach((sectionId) => {
+      (Object.keys(sectionPoses) as SectionPoseId[]).forEach((sectionId) => {
         const section = document.getElementById(sectionId);
         if (!section) {
           return;
@@ -123,7 +135,7 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
           onToggle(self) {
             if (self.isActive) {
               gsap.to(getThreeBridge().state, {
-                ...SECTION_POSES[sectionId],
+                ...sectionPoses[sectionId],
                 duration: 1.4,
                 ease: "power3.out",
                 overwrite: true,
@@ -132,6 +144,36 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
           },
         });
       });
+
+      const experience = document.getElementById("experience");
+      const spineProgress = document.querySelector(".experience-spine-progress");
+      if (experience && spineProgress) {
+        gsap.to(spineProgress, {
+          scaleY: 1,
+          ease: "none",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: experience,
+            start: "top 70%",
+            end: "bottom 30%",
+            scrub: true,
+            invalidateOnRefresh: true,
+          },
+        });
+
+        gsap.from(".experience-card", {
+          opacity: 0,
+          y: 48,
+          stagger: 0.14,
+          duration: 0.9,
+          ease: "power3.out",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: experience,
+            start: "top 80%",
+          },
+        });
+      }
 
       const groups = document.querySelector(".groups");
       if (groups) {
@@ -171,7 +213,7 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
     return () => {
       anchors.forEach((anchor) => anchor.removeEventListener("click", onNavClick));
       hero?.removeEventListener("click", onHeroClick);
-      if (nx && ny) {
+      if (nx && ny && finePointer) {
         window.removeEventListener("pointermove", onPointerMove);
       }
       ctx.revert();

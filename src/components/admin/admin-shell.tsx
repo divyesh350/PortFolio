@@ -15,6 +15,7 @@ interface AdminShellProps {
 const links = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/projects", label: "Projects" },
+  { href: "/admin/experience", label: "Experience" },
   { href: "/admin/skills", label: "Skills" },
 ];
 
@@ -23,8 +24,8 @@ export function AdminShell({ children, userName }: AdminShellProps) {
 
   return (
     <div className="min-h-screen bg-bg text-ink">
-      <header className="border-b border-line px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
+      <header className="border-b border-line px-4 py-4 sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4">
           <input type="hidden" value={userName} readOnly aria-hidden />
           <div>
             <p className="font-display text-xl font-black uppercase text-gold">
@@ -44,15 +45,15 @@ export function AdminShell({ children, userName }: AdminShellProps) {
           </div>
         </div>
       </header>
-      <nav className="border-b border-line px-6 py-3">
-        <div className="mx-auto flex max-w-6xl gap-4">
+      <nav className="border-b border-line px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl gap-2 overflow-x-auto sm:gap-4">
           {links.map((link) => (
             <Link
               key={link.href}
               href={link.href}
               className={cn(
-                "text-sm text-mute hover:text-ink",
-                pathname === link.href && "text-ink",
+                "inline-flex min-h-11 shrink-0 items-center border-b-2 border-transparent px-1 text-sm text-mute hover:text-ink",
+                pathname === link.href && "border-red text-ink",
               )}
             >
               {link.label}
@@ -60,7 +61,7 @@ export function AdminShell({ children, userName }: AdminShellProps) {
           ))}
         </div>
       </nav>
-      <main className="mx-auto max-w-6xl px-6 py-8">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</main>
     </div>
   );
 }

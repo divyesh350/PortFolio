@@ -45,7 +45,7 @@ export function SkillsSection({
           />
         ))}
       </div>
-      <div className="groups mt-groups grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-8 px-gutter">
+      <div className="groups mt-groups grid grid-cols-1 gap-6 px-gutter sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] md:gap-8">
         {skillGroups.map((group) => (
           <div
             key={group.id}

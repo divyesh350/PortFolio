@@ -20,6 +20,11 @@ export function TiltCard({ children, className }: TiltCardProps) {
       return;
     }
 
+    const canTilt = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    if (!canTilt) {
+      return;
+    }
+
     const rotateX = gsap.quickTo(element, "rotationX", { duration: 0.4 });
     const rotateY = gsap.quickTo(element, "rotationY", { duration: 0.4 });
     gsap.set(element, { transformPerspective: 900 });

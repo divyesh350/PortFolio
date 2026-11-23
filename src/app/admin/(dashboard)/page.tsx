@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { listAllExperiences } from "@/server/repositories/experience.repository";
 import {
   listAllMarqueeRows,
   listAllSkillGroups,
@@ -13,17 +14,24 @@ export default async function AdminOverviewPage() {
   let publishedProjects = 0;
   let groupCount = 0;
   let rowCount = 0;
+  let experienceCount = 0;
+  let publishedExperiences = 0;
   let dbAvailable = true;
 
   try {
-    const [projects, groups, rows] = await Promise.all([
+    const [projects, experiences, groups, rows] = await Promise.all([
       listAllProjects(),
+      listAllExperiences(),
       listAllSkillGroups(),
       listAllMarqueeRows(),
     ]);
 
     projectCount = projects.length;
     publishedProjects = projects.filter((project) => project.isPublished).length;
+    experienceCount = experiences.length;
+    publishedExperiences = experiences.filter(
+      (entry) => entry.isPublished,
+    ).length;
     groupCount = groups.length;
     rowCount = rows.length;
   } catch {
@@ -41,11 +49,16 @@ export default async function AdminOverviewPage() {
         ) : null}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         <Card>
           <p className="text-sm text-mute">Projects</p>
           <p className="mt-1 font-display text-3xl font-black">{projectCount}</p>
           <p className="text-xs text-mute">{publishedProjects} published</p>
+        </Card>
+        <Card>
+          <p className="text-sm text-mute">Experience</p>
+          <p className="mt-1 font-display text-3xl font-black">{experienceCount}</p>
+          <p className="text-xs text-mute">{publishedExperiences} published</p>
         </Card>
         <Card>
           <p className="text-sm text-mute">Skill groups</p>
@@ -64,6 +77,9 @@ export default async function AdminOverviewPage() {
       <div className="flex flex-wrap gap-3">
         <Button asChild variant="primary">
           <Link href="/admin/projects">Manage projects</Link>
+        </Button>
+        <Button asChild>
+          <Link href="/admin/experience">Manage experience</Link>
         </Button>
         <Button asChild>
           <Link href="/admin/skills">Manage skills</Link>

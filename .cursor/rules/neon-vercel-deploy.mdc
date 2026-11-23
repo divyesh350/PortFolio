@@ -19,9 +19,10 @@ alwaysApply: false
 
 ## Build
 
-- `vercel.json` runs `prisma generate && next build`.
-- Run migrations against Neon before or after first deploy: `pnpm exec prisma migrate deploy` with `DIRECT_DATABASE_URL` or direct URL in `prisma.config.ts`.
-- Seed data: `pnpm db:seed` locally pointed at Neon (one-time).
+- `vercel.json` runs `node scripts/vercel-build.mjs`: `prisma generate` → `prisma migrate deploy` → idempotent `prisma/seed-deploy.ts` → `next build`.
+- Set **`DIRECT_DATABASE_URL`** or **`DATABASE_URL_UNPOOLED`** on Vercel (Production + Preview) so migrate/seed can reach Neon during the build. Runtime still uses pooled **`DATABASE_URL`**.
+- Set **`SKIP_DB_DEPLOY=1`** on a Vercel env to skip migrate/seed (e.g. UI-only preview without DB).
+- Local full reset: `pnpm db:seed`. Local/production-safe sync: `pnpm db:deploy` or `pnpm db:seed:deploy`.
 
 ## Connection pooling
 

@@ -50,6 +50,7 @@ export interface ModelCreditInfo {
 
 export interface SectionCopy {
   workHeading: string;
+  experienceHeading: string;
   skillsHeading: string;
 }
 

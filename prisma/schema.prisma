@@ -56,3 +56,23 @@ model SkillMarqueeRow {
 
   @@index([isPublished, sortOrder])
 }
+
+model Experience {
+  id              String   @id @default(cuid())
+  role            String
+  company         String
+  companyUrl      String?
+  location        String
+  employmentType  String?
+  period          String
+  isCurrent       Boolean  @default(false)
+  summary         String?
+  highlights      String[]
+  techStack       String[]
+  isPublished     Boolean  @default(true)
+  sortOrder       Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isPublished, sortOrder])
+}

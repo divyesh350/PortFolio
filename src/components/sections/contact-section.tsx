@@ -8,23 +8,23 @@ export function ContactSection() {
   return (
     <section
       id="contact"
-      className="flex min-h-[92svh] flex-col justify-center px-(--gutter-x)"
+      className="flex min-h-[75svh] flex-col justify-center px-(--gutter-x) py-16 md:min-h-[92svh] md:py-0"
     >
       <h2 className="m-0 font-display text-(length:--text-contact) leading-contact font-black uppercase">
         {contact.heading}
       </h2>
       <a
         href={`mailto:${contact.email}`}
-        className="mail my-[5vh] inline-block border-b border-red pb-1 font-display text-(length:--text-mail) font-bold no-underline transition-colors hover:text-red"
+        className="mail my-6 inline-block max-w-full border-b border-red pb-1 font-display text-(length:--text-mail) font-bold break-all no-underline transition-colors hover:text-red sm:break-normal md:my-[5vh]"
       >
         {contact.email}
       </a>
-      <div className="links flex gap-7">
+      <div className="links flex flex-wrap gap-x-6 gap-y-2">
         {contact.socialLinks.map((link) => (
           <a
             key={link.href}
             href={link.href}
-            className="text-mute no-underline transition-colors hover:text-ink"
+            className="inline-flex min-h-11 items-center text-mute no-underline transition-colors hover:text-ink"
             target="_blank"
             rel="noreferrer"
           >

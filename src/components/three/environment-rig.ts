@@ -11,9 +11,15 @@ interface EnvironmentResult {
   pmrem: THREE.PMREMGenerator;
 }
 
+interface EnvironmentOptions {
+  particleCount?: number;
+}
+
 export function createEnvironment(
   renderer: THREE.WebGLRenderer,
+  options: EnvironmentOptions = {},
 ): EnvironmentResult {
+  const particleCount = options.particleCount ?? 240;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
   camera.position.set(0, 0, 9.5);
@@ -57,10 +63,9 @@ export function createEnvironment(
   rimC.position.set(5, -1, -2);
   scene.add(rimC);
 
-  const pointCount = 240;
-  const positions = new Float32Array(pointCount * 3);
+  const positions = new Float32Array(particleCount * 3);
 
-  for (let index = 0; index < pointCount; index += 1) {
+  for (let index = 0; index < particleCount; index += 1) {
     const angle = Math.random() * Math.PI * 2;
     const theta = Math.acos(2 * Math.random() - 1);
     const distance = 3.2 + Math.random() * 3.4;

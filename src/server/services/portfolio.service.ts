@@ -9,6 +9,7 @@ import {
   isDatabaseReachable,
 } from "@/server/db/check-database";
 import { listPublishedProjects } from "@/server/repositories/project.repository";
+import { listPublishedExperiences } from "@/server/repositories/experience.repository";
 import {
   listPublishedMarqueeRows,
   listPublishedSkillGroups,
@@ -39,6 +40,7 @@ function parseMarqueeItems(value: unknown): SkillMarqueeToken[] {
 async function fetchPortfolioContent(): Promise<PortfolioContent> {
   const empty: PortfolioContent = {
     projects: [],
+    experiences: [],
     skillGroups: [],
     marqueeRows: [],
   };
@@ -53,8 +55,9 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
       return empty;
     }
 
-    const [projects, skillGroups, marqueeRows] = await Promise.all([
+    const [projects, experiences, skillGroups, marqueeRows] = await Promise.all([
       listPublishedProjects(),
+      listPublishedExperiences(),
       listPublishedSkillGroups(),
       listPublishedMarqueeRows(),
     ]);
@@ -71,6 +74,21 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
         isFeatured: project.isFeatured,
         isPublished: project.isPublished,
         sortOrder: project.sortOrder,
+      })),
+      experiences: experiences.map((entry) => ({
+        id: entry.id,
+        role: entry.role,
+        company: entry.company,
+        companyUrl: entry.companyUrl,
+        location: entry.location,
+        employmentType: entry.employmentType,
+        period: entry.period,
+        isCurrent: entry.isCurrent,
+        summary: entry.summary,
+        highlights: entry.highlights,
+        techStack: entry.techStack,
+        isPublished: entry.isPublished,
+        sortOrder: entry.sortOrder,
       })),
       skillGroups: skillGroups.map((group) => ({
         id: group.id,
@@ -100,5 +118,5 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
 export const getPortfolioContent = unstable_cache(
   fetchPortfolioContent,
   ["portfolio-content"],
-  { tags: ["projects", "skills"], revalidate: 300 },
+  { tags: ["projects", "skills", "experience"], revalidate: 300 },
 );

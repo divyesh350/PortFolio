@@ -12,6 +12,9 @@
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
+    "db:seed:deploy": "tsx prisma/seed-deploy.ts",
+    "db:deploy": "prisma migrate deploy && tsx prisma/seed-deploy.ts",
+    "vercel:build": "node scripts/vercel-build.mjs",
     "db:studio": "prisma studio",
     "extract:model": "node scripts/extract-model.mjs",
     "postinstall": "prisma generate"

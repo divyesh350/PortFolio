@@ -26,19 +26,23 @@ pnpm dev
 
 ## Vercel deployment
 
-`vercel.json` configures:
+`vercel.json` build runs **migrate deploy + idempotent seed** via `scripts/vercel-build.mjs`, then `next build`.
 
-- `buildCommand`: `prisma generate && next build`
-- Region: `bom1`
-- Long cache for `/models/*`
+Set in Vercel **Environment Variables**:
 
-Set in Vercel **Environment Variables**: `DATABASE_URL`, `DIRECT_DATABASE_URL` (for build/migrate jobs if needed), `AUTH_SECRET`, `NEXT_PUBLIC_APP_URL`.
+| Variable | Purpose |
+|----------|---------|
+| `DATABASE_URL` | Pooled Neon URL (runtime) |
+| `DIRECT_DATABASE_URL` or `DATABASE_URL_UNPOOLED` | Direct URL for build-time migrate/seed |
+| `AUTH_SECRET` | JWT signing (min 32 chars) |
+| `NEXT_PUBLIC_APP_URL` | Canonical site URL |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Used only when creating the first admin user on deploy |
+| `SKIP_DB_DEPLOY` | Optional `1` to skip migrate/seed on that environment |
 
-After first deploy, run migrations against Neon:
+Manual DB sync (same as deploy seed):
 
 ```bash
-DIRECT_DATABASE_URL="..." pnpm exec prisma migrate deploy
-pnpm db:seed
+pnpm db:deploy
 ```
 
 ## Optional local Postgres

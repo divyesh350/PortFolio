@@ -22,7 +22,7 @@ export function HeroSection() {
   return (
     <section
       id="hero"
-      className="relative flex min-h-155 h-svh flex-col justify-center px-(--gutter-x)"
+      className="relative flex min-h-svh flex-col justify-between px-(--gutter-x) pt-[calc(var(--safe-top)+88px)] pb-[calc(var(--safe-bottom)+24px)] md:h-svh md:min-h-155 md:justify-center md:py-0"
     >
       <h1 className="name relative z-0 m-0 font-display text-(length:--text-hero) leading-hero font-black uppercase tracking-hero">
         <span className="block overflow-hidden pt-[0.04em] whitespace-nowrap">
@@ -32,11 +32,11 @@ export function HeroSection() {
           <SplitNameLine text={identity.lastName} stroke />
         </span>
       </h1>
-      <div className="foot absolute right-(--gutter-x) bottom-[calc(var(--safe-bottom)+32px)] left-(--gutter-x) z-(--z-hero-foot) flex items-end justify-between gap-6">
+      <div className="foot static z-(--z-hero-foot) mt-8 flex flex-col items-start gap-4 md:absolute md:right-(--gutter-x) md:bottom-[calc(var(--safe-bottom)+32px)] md:left-(--gutter-x) md:mt-0 md:flex-row md:items-end md:justify-between">
         <p className="m-0 max-w-tagline text-ui-tagline text-ink-soft">
           {hero.tagline}
         </p>
-        <div className="meta text-right text-ui-nav leading-meta text-mute">
+        <div className="meta text-left text-ui-nav leading-meta text-mute md:text-right">
           {hero.isAvailable ? (
             <>
               <span className="status-dot mr-2 inline-block h-1.75 w-1.75 rounded-full" />

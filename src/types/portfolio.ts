@@ -33,8 +33,25 @@ export interface SkillMarqueeRowRecord {
   sortOrder: number;
 }
 
+export interface ExperienceRecord {
+  id: string;
+  role: string;
+  company: string;
+  companyUrl: string | null;
+  location: string;
+  employmentType: string | null;
+  period: string;
+  isCurrent: boolean;
+  summary: string | null;
+  highlights: string[];
+  techStack: string[];
+  isPublished: boolean;
+  sortOrder: number;
+}
+
 export interface PortfolioContent {
   projects: ProjectRecord[];
+  experiences: ExperienceRecord[];
   skillGroups: SkillGroupRecord[];
   marqueeRows: SkillMarqueeRowRecord[];
 }

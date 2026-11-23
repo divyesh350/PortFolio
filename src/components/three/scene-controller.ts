@@ -27,7 +27,16 @@ export function createSceneController({
     return null;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const coarsePointer =
+    typeof window !== "undefined" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const mobileViewport =
+    typeof window !== "undefined" && window.innerWidth < 768;
+  const isMobile = coarsePointer || mobileViewport;
+
+  renderer.setPixelRatio(
+    Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2),
+  );
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -39,7 +48,7 @@ export function createSceneController({
     rimR,
     points,
     pmrem,
-  } = createEnvironment(renderer);
+  } = createEnvironment(renderer, { particleCount: isMobile ? 120 : 240 });
 
   const procedural = createProceduralBust();
   const { rig, bust, eyeM, arcM, eyeL, arcL, r1, r2 } = procedural;
@@ -59,7 +68,14 @@ export function createSceneController({
 
   const reducedMotion = prefersReducedMotion();
 
+  const trackPointer =
+    typeof window !== "undefined" &&
+    !window.matchMedia("(pointer: coarse)").matches;
+
   function onPointerMove(event: PointerEvent) {
+    if (!trackPointer) {
+      return;
+    }
     mx = (event.clientX / window.innerWidth) * 2 - 1;
     my = (event.clientY / window.innerHeight) * 2 - 1;
   }
@@ -68,9 +84,25 @@ export function createSceneController({
     visible = !document.hidden;
   }
 
+  let lastWidth = window.innerWidth;
+  let lastHeight = window.innerHeight;
+
   function resize() {
     const width = window.innerWidth;
     const height = window.innerHeight;
+    const heightDelta = Math.abs(height - lastHeight);
+    const widthUnchanged = width === lastWidth;
+
+    if (isMobile && widthUnchanged && heightDelta > 0 && heightDelta <= 120) {
+      return;
+    }
+
+    lastWidth = width;
+    lastHeight = height;
+
+    renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio, width < 768 ? 1.5 : 2),
+    );
     renderer.setSize(width, height);
     camera.aspect = width / height;
     camera.position.z = width / height < 0.9 ? 13 : 9.5;
@@ -133,7 +165,7 @@ export function createSceneController({
     }
 
     const motion = reducedMotion ? 0 : 1;
-    const desktop = window.innerWidth >= 860 ? 1 : 0;
+    const desktop = window.innerWidth >= 768 ? 1 : 0;
     const elapsed = (performance.now() - bridge.t0) / 1000;
     const scrollY = window.scrollY;
     const scrollFactor = scrollY / window.innerHeight;
@@ -146,12 +178,12 @@ export function createSceneController({
       state.flash = Math.max(0, state.flash - 0.04);
     }
 
-    rig.position.set(state.x * desktop, state.y, 0);
-    rig.scale.setScalar(state.s * (desktop ? 1 : 0.9));
-    rig.rotation.y = state.ry * desktop + scrollFactor * 0.25 * motion;
+    rig.position.set(state.x, state.y, 0);
+    rig.scale.setScalar(state.s * (desktop ? 1 : 0.92));
+    rig.rotation.y = state.ry + scrollFactor * 0.25 * motion * desktop;
 
-    look.rotation.y = tx * 0.55 * lookFactor;
-    look.rotation.x = ty * 0.28 * lookFactor;
+    look.rotation.y = tx * 0.55 * lookFactor * (trackPointer ? 1 : 0);
+    look.rotation.x = ty * 0.28 * lookFactor * (trackPointer ? 1 : 0);
 
     const bob = Math.sin(elapsed * 1.2) * 0.05 * motion;
     bust.position.y = 0.8 + bob;
@@ -185,7 +217,9 @@ export function createSceneController({
   loadModel();
   loop();
 
-  window.addEventListener("pointermove", onPointerMove);
+  if (trackPointer) {
+    window.addEventListener("pointermove", onPointerMove);
+  }
   document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("resize", resize);
 
@@ -193,7 +227,9 @@ export function createSceneController({
     dispose() {
       disposed = true;
       window.cancelAnimationFrame(animationId);
-      window.removeEventListener("pointermove", onPointerMove);
+      if (trackPointer) {
+        window.removeEventListener("pointermove", onPointerMove);
+      }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("resize", resize);
 

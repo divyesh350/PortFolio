@@ -35,21 +35,34 @@ export function HorizontalPinTrack({
       return;
     }
 
-    const getDistance = () =>
-      Math.max(0, track.scrollWidth - window.innerWidth + window.innerWidth * 0.08);
+    const mm = gsap.matchMedia();
 
-    const tween = gsap.to(track, {
-      x: () => -getDistance(),
-      ease: "none",
-      scrollTrigger: {
-        trigger: "#work",
-        start: "top top",
-        end: () => `+=${getDistance()}`,
-        pin,
-        scrub: 1,
-        invalidateOnRefresh: true,
-        anticipatePin: 1,
-      },
+    mm.add("(min-width: 768px)", () => {
+      const getDistance = () =>
+        Math.max(
+          0,
+          track.scrollWidth - window.innerWidth + window.innerWidth * 0.08,
+        );
+
+      const tween = gsap.to(track, {
+        x: () => -getDistance(),
+        ease: "none",
+        scrollTrigger: {
+          trigger: "#work",
+          start: "top top",
+          end: () => `+=${getDistance()}`,
+          pin,
+          scrub: 1,
+          invalidateOnRefresh: true,
+          anticipatePin: 1,
+        },
+      });
+
+      return () => {
+        tween.scrollTrigger?.kill();
+        tween.kill();
+        gsap.set(track, { clearProps: "transform" });
+      };
     });
 
     const refresh = () => {
@@ -64,9 +77,7 @@ export function HorizontalPinTrack({
       cancelAnimationFrame(frame);
       window.clearTimeout(delayed);
       window.removeEventListener("resize", refresh);
-      tween.scrollTrigger?.kill();
-      tween.kill();
-      gsap.set(track, { clearProps: "transform" });
+      mm.revert();
     };
   }, [ready, projectCount, trackRef, pinRef]);
 

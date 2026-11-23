@@ -13,6 +13,10 @@ export function CustomCursor() {
       return;
     }
 
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      return;
+    }
+
     const moveX = gsap.quickTo(cursor, "x", { duration: 0.25, ease: "power3" });
     const moveY = gsap.quickTo(cursor, "y", { duration: 0.25, ease: "power3" });
 

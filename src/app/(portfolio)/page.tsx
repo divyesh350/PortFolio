@@ -1,5 +1,6 @@
 import { AboutSection } from "@/components/sections/about-section";
 import { ContactSection } from "@/components/sections/contact-section";
+import { ExperienceSection } from "@/components/sections/experience-section";
 import { HeroSection } from "@/components/sections/hero-section";
 import { SiteFooter } from "@/components/sections/site-footer";
 import { SiteHeader } from "@/components/sections/site-header";
@@ -23,6 +24,10 @@ export default async function PortfolioPage() {
     content.marqueeRows.length > 0
       ? content.marqueeRows
       : FALLBACK_PORTFOLIO.marqueeRows;
+  const experiences =
+    content.experiences.length > 0
+      ? content.experiences
+      : FALLBACK_PORTFOLIO.experiences;
 
   return (
   <>
@@ -30,6 +35,7 @@ export default async function PortfolioPage() {
       <main className="relative z-content">
         <HeroSection />
         <WorkSection projects={projects} />
+        <ExperienceSection experiences={experiences} />
         <SkillsSection skillGroups={skillGroups} marqueeRows={marqueeRows} />
         <AboutSection />
         <ContactSection />

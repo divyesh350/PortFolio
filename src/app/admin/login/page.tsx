@@ -13,7 +13,7 @@ export default async function AdminLoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-6 text-ink">
+    <div className="flex min-h-svh items-center justify-center bg-bg px-4 text-ink sm:px-6">
       <div className="w-full max-w-lg">
         <h1 className="mb-2 font-display text-3xl font-black uppercase text-gold">
           Admin sign in

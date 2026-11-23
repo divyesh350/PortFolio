@@ -58,7 +58,7 @@ export function BootPreloader({ onComplete }: BootPreloaderProps) {
       aria-hidden="true"
       className="fixed inset-0 z-(--z-boot) grid place-items-center bg-bg pointer-events-none"
     >
-      <svg viewBox="0 0 120 120" className="h-32.5 w-32.5 -rotate-90">
+      <svg viewBox="0 0 120 120" className="h-24 w-24 -rotate-90 md:h-32.5 md:w-32.5">
         <circle
           className="boot-ring-track"
           cx="60"
