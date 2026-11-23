@@ -426,6 +426,11 @@ a {
   flex-wrap: wrap;
 }
 
+.reduced-motion .pin {
+  min-height: auto;
+  height: auto;
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;

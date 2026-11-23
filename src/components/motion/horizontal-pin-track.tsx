@@ -14,12 +14,14 @@ interface HorizontalPinTrackProps {
   trackRef: RefObject<HTMLElement | null>;
   pinRef: RefObject<HTMLElement | null>;
   projectCount: number;
+  onActiveIndexChange?: (index: number) => void;
 }
 
 export function HorizontalPinTrack({
   trackRef,
   pinRef,
   projectCount,
+  onActiveIndexChange,
 }: HorizontalPinTrackProps) {
   const ready = useClientReady();
 
@@ -35,34 +37,32 @@ export function HorizontalPinTrack({
       return;
     }
 
-    const mm = gsap.matchMedia();
+    const getDistance = () =>
+      Math.max(
+        0,
+        track.scrollWidth - window.innerWidth + window.innerWidth * 0.08,
+      );
 
-    mm.add("(min-width: 768px)", () => {
-      const getDistance = () =>
-        Math.max(
-          0,
-          track.scrollWidth - window.innerWidth + window.innerWidth * 0.08,
-        );
-
-      const tween = gsap.to(track, {
-        x: () => -getDistance(),
-        ease: "none",
-        scrollTrigger: {
-          trigger: "#work",
-          start: "top top",
-          end: () => `+=${getDistance()}`,
-          pin,
-          scrub: 1,
-          invalidateOnRefresh: true,
-          anticipatePin: 1,
+    const tween = gsap.to(track, {
+      x: () => -getDistance(),
+      ease: "none",
+      scrollTrigger: {
+        id: "work-horizontal",
+        trigger: "#work",
+        start: "top top",
+        end: () => `+=${getDistance()}`,
+        pin,
+        scrub: 0.85,
+        invalidateOnRefresh: true,
+        anticipatePin: 1,
+        onUpdate(self) {
+          if (!onActiveIndexChange || projectCount <= 1) {
+            return;
+          }
+          const index = Math.round(self.progress * (projectCount - 1));
+          onActiveIndexChange(index);
         },
-      });
-
-      return () => {
-        tween.scrollTrigger?.kill();
-        tween.kill();
-        gsap.set(track, { clearProps: "transform" });
-      };
+      },
     });
 
     const refresh = () => {
@@ -77,9 +77,27 @@ export function HorizontalPinTrack({
       cancelAnimationFrame(frame);
       window.clearTimeout(delayed);
       window.removeEventListener("resize", refresh);
-      mm.revert();
+      tween.scrollTrigger?.kill();
+      tween.kill();
+      gsap.set(track, { clearProps: "transform" });
     };
-  }, [ready, projectCount, trackRef, pinRef]);
+  }, [ready, projectCount, trackRef, pinRef, onActiveIndexChange]);
 
   return null;
+}
+
+export function scrollWorkToIndex(index: number, projectCount: number) {
+  const trigger = ScrollTrigger.getById("work-horizontal");
+  if (!trigger || projectCount <= 1) {
+    return;
+  }
+
+  const ratio = index / (projectCount - 1);
+  const targetScroll =
+    trigger.start + ratio * (trigger.end - trigger.start);
+
+  window.scrollTo({
+    top: targetScroll,
+    behavior: "smooth",
+  });
 }
