@@ -10,7 +10,7 @@ export function ContactSection() {
       id="contact"
       className="flex min-h-[92svh] flex-col justify-center px-(--gutter-x)"
     >
-      <h2 className="m-0 font-display text-(length:--text-contact) leading-[0.86] font-black uppercase">
+      <h2 className="m-0 font-display text-(length:--text-contact) leading-contact font-black uppercase">
         {contact.heading}
       </h2>
       <a

@@ -6,7 +6,7 @@ export function SiteFooter() {
   const { identity, modelCredit, footerYear } = usePersonalInfo();
 
   return (
-    <footer className="px-[var(--gutter-x)] pb-10 text-[0.88rem] text-mute">
+    <footer className="px-gutter pb-10 text-ui-foot text-mute">
       © {footerYear} {identity.fullName}
       <br />
       3D model “Iron Man Mark 85” by{" "}

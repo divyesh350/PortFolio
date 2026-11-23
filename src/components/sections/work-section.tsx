@@ -39,12 +39,12 @@ export function WorkSection({ projects }: WorkSectionProps) {
               className="panel flex h-[min(56vh,470px)] shrink-0 basis-[min(540px,82vw)] flex-col justify-between border border-line bg-(--color-surface-card) p-[34px] transition-[border-color,background] duration-300 hover:border-red hover:bg-(--color-surface-card-hover)"
             >
               <div>
-                <h3 className="m-0 mb-3.5 font-display text-(length:--text-panel-title) leading-[0.95] font-black uppercase">
+                <h3 className="m-0 mb-3.5 font-display text-(length:--text-panel-title) leading-display-tight font-black uppercase">
                   {project.title}
                 </h3>
-                <p className="m-0 text-[0.98rem] text-ink-body">{project.summary}</p>
+                <p className="m-0 text-ui-body text-ink-body">{project.summary}</p>
               </div>
-              <small className="text-[0.88rem] tracking-[0.02em] text-gold">
+              <small className="text-ui-foot tracking-tech text-gold">
                 {project.techStack.join(", ")}
               </small>
             </TiltCard>

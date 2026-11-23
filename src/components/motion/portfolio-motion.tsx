@@ -36,130 +36,146 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
       return;
     }
 
-    const ctx = gsap.context(() => {
-    document.querySelectorAll("nav a, .brand").forEach((anchor) => {
-      anchor.addEventListener("click", (event) => {
-        const href = anchor.getAttribute("href");
-        if (!href?.startsWith("#")) {
-          return;
-        }
-
-        const target = document.querySelector(href);
-        if (target) {
-          event.preventDefault();
-          scrollTo(target as HTMLElement);
-        }
-      });
-    });
-
-    const hero = document.getElementById("hero");
-  if (hero) {
-    gsap.to(".name", {
-      yPercent: -22,
-      ease: "none",
-      immediateRender: false,
-      scrollTrigger: {
-        trigger: hero,
-        start: "top top",
-        end: "bottom top",
-        scrub: true,
-        invalidateOnRefresh: true,
-      },
-    });
-
-    gsap.to(".foot", {
-      opacity: 0,
-      ease: "none",
-      immediateRender: false,
-      scrollTrigger: {
-        trigger: hero,
-        start: "top top",
-        end: "60% top",
-        scrub: true,
-        invalidateOnRefresh: true,
-      },
-    });
-  }
-
-    const name = document.querySelector(".name");
-    if (name) {
-      const nx = gsap.quickTo(name, "x", { duration: 1, ease: "power3" });
-      const ny = gsap.quickTo(name, "y", { duration: 1, ease: "power3" });
-
-      window.addEventListener("pointermove", (event) => {
-        nx((event.clientX / window.innerWidth - 0.5) * -34);
-        ny((event.clientY / window.innerHeight - 0.5) * -18);
-      });
-    }
-
-    (Object.keys(SECTION_POSES) as SectionPoseId[]).forEach((sectionId) => {
-      const section = document.getElementById(sectionId);
-      if (!section) {
+    const anchors = document.querySelectorAll<HTMLAnchorElement>("nav a, .brand");
+    const onNavClick = (event: Event) => {
+      const anchor = event.currentTarget as HTMLAnchorElement;
+      const href = anchor.getAttribute("href");
+      if (!href?.startsWith("#")) {
         return;
       }
 
-      ScrollTrigger.create({
-        trigger: section,
-        start: "top 55%",
-        end: "bottom 55%",
-        onToggle(self) {
-          if (self.isActive) {
-            gsap.to(getThreeBridge().state, {
-              ...SECTION_POSES[sectionId],
-              duration: 1.4,
-              ease: "power3.out",
-              overwrite: true,
-            });
-          }
-        },
-      });
-    });
+      const target = document.querySelector(href);
+      if (target) {
+        event.preventDefault();
+        scrollTo(target as HTMLElement);
+      }
+    };
 
-    hero?.addEventListener("click", () => {
+    anchors.forEach((anchor) => anchor.addEventListener("click", onNavClick));
+
+    const onHeroClick = () => {
       const bridge = getThreeBridge();
       gsap.fromTo(
         bridge.state,
         { flash: 3 },
         { flash: 0, duration: 1.3, ease: "power3.out" },
       );
-    });
+    };
 
-    const groups = document.querySelector(".groups");
-    if (groups) {
-      gsap.from(groups.querySelectorAll(":scope > div"), {
-        opacity: 0,
-        y: 40,
-        stagger: 0.12,
-        duration: 0.9,
-        ease: "power3.out",
-        immediateRender: false,
-        scrollTrigger: {
-          trigger: groups,
-          start: "top 85%",
-        },
-      });
+    const name = document.querySelector(".name");
+    const nx = name
+      ? gsap.quickTo(name, "x", { duration: 1, ease: "power3" })
+      : null;
+    const ny = name
+      ? gsap.quickTo(name, "y", { duration: 1, ease: "power3" })
+      : null;
+
+    const onPointerMove = (event: PointerEvent) => {
+      nx?.((event.clientX / window.innerWidth - 0.5) * -34);
+      ny?.((event.clientY / window.innerHeight - 0.5) * -18);
+    };
+
+    const hero = document.getElementById("hero");
+    hero?.addEventListener("click", onHeroClick);
+    if (nx && ny) {
+      window.addEventListener("pointermove", onPointerMove);
     }
 
-    const contact = document.getElementById("contact");
-    const contactHeading = contact?.querySelector("h2");
-    if (contact && contactHeading) {
-      gsap.from(contactHeading, {
-        yPercent: 30,
-        opacity: 0,
-        duration: 1.2,
-        ease: "expo.out",
-        immediateRender: false,
-        scrollTrigger: {
-          trigger: contact,
-          start: "top 60%",
-        },
+    const ctx = gsap.context(() => {
+      if (hero) {
+        gsap.to(".name", {
+          yPercent: -22,
+          ease: "none",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: hero,
+            start: "top top",
+            end: "bottom top",
+            scrub: true,
+            invalidateOnRefresh: true,
+          },
+        });
+
+        gsap.to(".foot", {
+          opacity: 0,
+          ease: "none",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: hero,
+            start: "top top",
+            end: "60% top",
+            scrub: true,
+            invalidateOnRefresh: true,
+          },
+        });
+      }
+
+      (Object.keys(SECTION_POSES) as SectionPoseId[]).forEach((sectionId) => {
+        const section = document.getElementById(sectionId);
+        if (!section) {
+          return;
+        }
+
+        ScrollTrigger.create({
+          trigger: section,
+          start: "top 55%",
+          end: "bottom 55%",
+          onToggle(self) {
+            if (self.isActive) {
+              gsap.to(getThreeBridge().state, {
+                ...SECTION_POSES[sectionId],
+                duration: 1.4,
+                ease: "power3.out",
+                overwrite: true,
+              });
+            }
+          },
+        });
       });
-    }
+
+      const groups = document.querySelector(".groups");
+      if (groups) {
+        gsap.from(groups.querySelectorAll(":scope > div"), {
+          opacity: 0,
+          y: 40,
+          stagger: 0.12,
+          duration: 0.9,
+          ease: "power3.out",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: groups,
+            start: "top 85%",
+          },
+        });
+      }
+
+      const contact = document.getElementById("contact");
+      const contactHeading = contact?.querySelector("h2");
+      if (contact && contactHeading) {
+        gsap.from(contactHeading, {
+          yPercent: 30,
+          opacity: 0,
+          duration: 1.2,
+          ease: "expo.out",
+          immediateRender: false,
+          scrollTrigger: {
+            trigger: contact,
+            start: "top 60%",
+          },
+        });
+      }
     });
 
     requestAnimationFrame(() => ScrollTrigger.refresh());
 
-    return () => ctx.revert();
+    return () => {
+      anchors.forEach((anchor) => anchor.removeEventListener("click", onNavClick));
+      hero?.removeEventListener("click", onHeroClick);
+      if (nx && ny) {
+        window.removeEventListener("pointermove", onPointerMove);
+      }
+      ctx.revert();
+    };
   }, [scrollTo, gsapReady]);
 
   return (

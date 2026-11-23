@@ -79,7 +79,7 @@ export function BootPreloader({ onComplete }: BootPreloaderProps) {
           strokeDashoffset="327"
         />
       </svg>
-      <b ref={pctRef} className="absolute font-display text-2xl tracking-[0.08em]">
+      <b ref={pctRef} className="absolute font-display text-2xl tracking-boot">
         0
       </b>
     </div>

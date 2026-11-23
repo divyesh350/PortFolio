@@ -44,6 +44,33 @@
   --text-contact: clamp(4.4rem, 17vw, 15rem);
   --text-mail: clamp(1.5rem, 3.4vw, 2.6rem);
 
+  --text-ui-nav: 0.92rem;
+  --text-ui-body: 0.98rem;
+  --text-ui-foot: 0.88rem;
+  --text-ui-tagline: 1.05rem;
+  --text-brand: 1.3rem;
+
+  --leading-hero: 0.84;
+  --leading-display-tight: 0.95;
+  --leading-marquee: 1.02;
+  --leading-say: 1.04;
+  --leading-contact: 0.86;
+  --leading-meta: 1.9;
+
+  --tracking-hero: -0.01em;
+  --tracking-brand: 0.06em;
+  --tracking-group: 0.03em;
+  --tracking-tech: 0.02em;
+  --tracking-boot: 0.08em;
+
+  --spacing-skills-y-top: 18vh;
+  --spacing-skills-y-bottom: 10vh;
+  --spacing-section-heading-pad: 6vh;
+  --spacing-groups-top: 9vh;
+  --spacing-say-bottom: 8vh;
+  --max-say: 17em;
+  --max-tagline: 26em;
+
   --gutter-x: 4vw;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -145,6 +172,110 @@ a {
 
 .font-body {
   font-family: var(--font-body);
+}
+
+.px-gutter {
+  padding-inline: var(--gutter-x);
+}
+
+.z-content {
+  z-index: var(--z-content);
+}
+
+.z-canvas {
+  z-index: var(--z-canvas);
+}
+
+.text-ui-nav {
+  font-size: var(--text-ui-nav);
+}
+
+.text-ui-body {
+  font-size: var(--text-ui-body);
+}
+
+.text-ui-foot {
+  font-size: var(--text-ui-foot);
+}
+
+.text-ui-tagline {
+  font-size: var(--text-ui-tagline);
+}
+
+.text-brand-size {
+  font-size: var(--text-brand);
+}
+
+.leading-hero {
+  line-height: var(--leading-hero);
+}
+
+.leading-display-tight {
+  line-height: var(--leading-display-tight);
+}
+
+.leading-marquee {
+  line-height: var(--leading-marquee);
+}
+
+.leading-say {
+  line-height: var(--leading-say);
+}
+
+.leading-contact {
+  line-height: var(--leading-contact);
+}
+
+.leading-meta {
+  line-height: var(--leading-meta);
+}
+
+.tracking-hero {
+  letter-spacing: var(--tracking-hero);
+}
+
+.tracking-brand {
+  letter-spacing: var(--tracking-brand);
+}
+
+.tracking-group {
+  letter-spacing: var(--tracking-group);
+}
+
+.tracking-tech {
+  letter-spacing: var(--tracking-tech);
+}
+
+.tracking-boot {
+  letter-spacing: var(--tracking-boot);
+}
+
+.section-skills {
+  padding-block: var(--spacing-skills-y-top) var(--spacing-skills-y-bottom);
+}
+
+.section-heading-pad {
+  padding-bottom: var(--spacing-section-heading-pad);
+}
+
+.mt-groups {
+  margin-top: var(--spacing-groups-top);
+}
+
+.mb-say {
+  margin-bottom: var(--spacing-say-bottom);
+}
+
+.max-w-say {
+  max-width: var(--max-say);
+}
+
+.max-w-tagline {
+  max-width: var(--max-tagline);
+}
+
+.marquee-sep {
+  padding-inline: 0.3em;
 }
 
 .tilt-card {

@@ -24,7 +24,7 @@ export function HeroSection() {
       id="hero"
       className="relative flex min-h-155 h-svh flex-col justify-center px-(--gutter-x)"
     >
-      <h1 className="name relative z-0 m-0 font-display text-(length:--text-hero) leading-[0.84] font-black uppercase tracking-[-0.01em]">
+      <h1 className="name relative z-0 m-0 font-display text-(length:--text-hero) leading-hero font-black uppercase tracking-hero">
         <span className="block overflow-hidden pt-[0.04em] whitespace-nowrap">
           <SplitNameLine text={identity.firstName} />
         </span>
@@ -33,8 +33,10 @@ export function HeroSection() {
         </span>
       </h1>
       <div className="foot absolute right-(--gutter-x) bottom-[calc(var(--safe-bottom)+32px)] left-(--gutter-x) z-(--z-hero-foot) flex items-end justify-between gap-6">
-        <p className="m-0 max-w-[26em] text-[1.05rem] text-ink-soft">{hero.tagline}</p>
-        <div className="meta text-right text-[0.92rem] leading-[1.9] text-mute">
+        <p className="m-0 max-w-tagline text-ui-tagline text-ink-soft">
+          {hero.tagline}
+        </p>
+        <div className="meta text-right text-ui-nav leading-meta text-mute">
           {hero.isAvailable ? (
             <>
               <span className="status-dot mr-2 inline-block h-1.75 w-1.75 rounded-full" />

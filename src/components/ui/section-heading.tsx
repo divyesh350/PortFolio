@@ -14,7 +14,7 @@ export function SectionHeading({
   return (
     <Tag
       className={cn(
-        "font-display text-[length:var(--text-section)] leading-[0.95] font-black uppercase",
+        "font-display text-(length:--text-section) leading-display-tight font-black uppercase",
         className,
       )}
     >

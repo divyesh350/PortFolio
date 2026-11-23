@@ -10,7 +10,7 @@ export function AboutSection() {
     <section id="about" className="px-(--gutter-x) py-[16vh]">
       <p
         id="say"
-        className="say m-0 mb-[8vh] max-w-[17em] font-display text-(length:--text-say) leading-[1.04] font-bold uppercase"
+        className="say m-0 mb-say max-w-say font-display text-(length:--text-say) leading-say font-bold uppercase"
       >
         {words.map((word, index) => (
           <span key={`${word}-${index}`}>

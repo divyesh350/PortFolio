@@ -27,7 +27,7 @@ export default async function PortfolioPage() {
   return (
   <>
       <SiteHeader />
-      <main className="relative z-[var(--z-content)]">
+      <main className="relative z-content">
         <HeroSection />
         <WorkSection projects={projects} />
         <SkillsSection skillGroups={skillGroups} marqueeRows={marqueeRows} />

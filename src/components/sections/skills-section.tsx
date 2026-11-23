@@ -24,13 +24,13 @@ export function SkillsSection({
     <section
       id="skills"
       ref={sectionRef}
-      className="overflow-hidden pt-[18vh] pb-[10vh]"
+      className="section-skills overflow-hidden"
     >
       <SkillsMarqueeScroll
         sectionRef={sectionRef}
         rowCount={marqueeRows.length}
       />
-      <SectionHeading className="px-[var(--gutter-x)] pb-[6vh]">
+      <SectionHeading className="px-gutter section-heading-pad">
         {sections.skillsHeading}
       </SectionHeading>
       <div className="skills-marquee space-y-2">
@@ -45,16 +45,18 @@ export function SkillsSection({
           />
         ))}
       </div>
-      <div className="groups mt-[9vh] grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-8 px-[var(--gutter-x)]">
+      <div className="groups mt-groups grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-8 px-gutter">
         {skillGroups.map((group) => (
           <div
             key={group.id}
             className="skill-group-card border-t border-line pt-[18px]"
           >
-            <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-[0.03em] text-gold uppercase">
+            <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-group text-gold uppercase">
               {group.title}
             </h3>
-            <p className="m-0 text-[0.98rem] text-ink-body">{group.items.join(", ")}</p>
+            <p className="m-0 text-ui-body text-ink-body">
+              {group.items.join(", ")}
+            </p>
           </div>
         ))}
       </div>
