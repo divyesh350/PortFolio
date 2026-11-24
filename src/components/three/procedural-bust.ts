@@ -84,7 +84,12 @@ export function createProceduralBust(): ProceduralBustResult {
   head.add(mesh(sphere, red, [0, 0, 0], [0.92, 1.08, 1]));
   head.add(mesh(sphere, gold, [0, -0.08, 0.38], [0.8, 1, 0.8]));
   head.add(
-    mesh(new THREE.CylinderGeometry(0.5, 0.3, 0.6, 24), gold, [0, -0.85, 0.32], [1, 1, 0.9]),
+    mesh(
+      new THREE.CylinderGeometry(0.5, 0.3, 0.6, 24),
+      gold,
+      [0, -0.85, 0.32],
+      [1, 1, 0.9],
+    ),
   );
 
   [-1, 1].forEach((side) => {
@@ -109,7 +114,9 @@ export function createProceduralBust(): ProceduralBustResult {
   });
 
   [-0.5, -0.6].forEach((y) => {
-    head.add(mesh(new THREE.BoxGeometry(0.34, 0.018, 0.03), dark, [0, y, 1.085]));
+    head.add(
+      mesh(new THREE.BoxGeometry(0.34, 0.018, 0.03), dark, [0, y, 1.085]),
+    );
   });
 
   const eyeL = new THREE.PointLight(cssVarToHex("--color-arc"), 0, 6, 0);
@@ -117,10 +124,14 @@ export function createProceduralBust(): ProceduralBustResult {
   head.add(eyeL);
 
   bust.add(head);
-  bust.add(mesh(new THREE.CylinderGeometry(0.5, 0.62, 0.6, 24), dark, [0, -1.35, 0]));
+  bust.add(
+    mesh(new THREE.CylinderGeometry(0.5, 0.62, 0.6, 24), dark, [0, -1.35, 0]),
+  );
   bust.add(mesh(sphere, red, [0, -2.3, -0.05], [1.9, 0.75, 0.95]));
   bust.add(mesh(sphere, gold, [0, -2.15, 0.02], [0.9, 0.55, 0.97]));
-  bust.add(mesh(new THREE.TorusGeometry(0.27, 0.045, 16, 48), arcM, [0, -2.05, 0.985]));
+  bust.add(
+    mesh(new THREE.TorusGeometry(0.27, 0.045, 16, 48), arcM, [0, -2.05, 0.985]),
+  );
   bust.add(mesh(new THREE.CircleGeometry(0.2, 32), arcM, [0, -2.05, 0.98]));
 
   const arcL = new THREE.PointLight(cssVarToHex("--color-arc"), 0, 5, 0);

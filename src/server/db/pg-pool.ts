@@ -23,10 +23,7 @@ export function createPgPool(
   };
 
   // Prefer sslmode=verify-full on the URL (Neon); avoid legacy require + manual ssl.
-  if (
-    shouldUseSsl(normalized) &&
-    !normalized.includes("sslmode=verify-full")
-  ) {
+  if (shouldUseSsl(normalized) && !normalized.includes("sslmode=verify-full")) {
     config.ssl = { rejectUnauthorized: false };
   }
 

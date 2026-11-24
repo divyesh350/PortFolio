@@ -5,8 +5,8 @@ export default function AdminExperiencePage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="PORTFOLIO CMS"
-        title="Experience Ledger"
+        eyebrow="SITE"
+        title="Experience"
         description="Chronicle professional positions, companies, achievements, and technology stacks."
       />
       <ExperienceManager />

@@ -30,10 +30,7 @@ import { getPrisma } from "@/server/db/prisma";
 import { extractAndSaveFactsInline } from "./fact-extraction";
 import { searchSimilarMemory } from "./memory-repository";
 import { getActivePersona } from "./persona-repository";
-import {
-  executeToolLoop,
-  type ExecutedToolRecord,
-} from "./tool-orchestrator";
+import { executeToolLoop, type ExecutedToolRecord } from "./tool-orchestrator";
 import type { LlmMessage, MemoryChunk } from "./types";
 
 export interface ChatMessageRecord {

@@ -43,7 +43,7 @@ export function CustomCursor() {
 
     window.addEventListener("pointermove", onMove);
 
-  const interactiveElements = document.querySelectorAll("a, .panel");
+    const interactiveElements = document.querySelectorAll("a, .panel");
     interactiveElements.forEach((element) => {
       element.addEventListener("mouseenter", onEnter);
       element.addEventListener("mouseleave", onLeave);

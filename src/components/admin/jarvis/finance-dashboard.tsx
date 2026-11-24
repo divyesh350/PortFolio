@@ -30,9 +30,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import Link from "next/link";
 import {
-  ArrowLeft,
   Briefcase,
   Building,
   CreditCard,
@@ -44,6 +42,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/admin/page-header";
 import {
   logExpenseFromUiAction,
   logJobApplicationFromUiAction,
@@ -116,12 +115,17 @@ export function FinanceDashboard({
 
     setLoanMessage(null);
     startPayingLoan(async () => {
-      const res = await logLoanPaymentFromUiAction(amount, loanNotes.trim() || undefined);
+      const res = await logLoanPaymentFromUiAction(
+        amount,
+        loanNotes.trim() || undefined,
+      );
       if (res.success && res.finance) {
         setFinance(res.finance);
         setLoanAmount("");
         setLoanNotes("");
-        setLoanMessage(`Recorded ₹${amount.toLocaleString("en-IN")} loan payment.`);
+        setLoanMessage(
+          `Recorded ₹${amount.toLocaleString("en-IN")} loan payment.`,
+        );
         setTimeout(() => setLoanMessage(null), 4000);
       } else {
         setLoanMessage(res.error || "Failed to log loan payment.");
@@ -145,7 +149,9 @@ export function FinanceDashboard({
         setFinance(res.finance);
         setExpenseAmount("");
         setExpenseDesc("");
-        setExpenseMessage(`Recorded ₹${amount.toLocaleString("en-IN")} expense.`);
+        setExpenseMessage(
+          `Recorded ₹${amount.toLocaleString("en-IN")} expense.`,
+        );
         setTimeout(() => setExpenseMessage(null), 4000);
       } else {
         setExpenseMessage(res.error || "Failed to log expense.");
@@ -195,38 +201,21 @@ export function FinanceDashboard({
 
   return (
     <div className="space-y-8">
-      {/* Top Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-4">
-        <div>
-          <div className="flex items-center gap-3">
-            <Link
-              href="/admin/jarvis"
-              className="text-mute hover:text-ink transition-colors flex items-center gap-1 text-xs font-mono"
-            >
-              <ArrowLeft className="size-3.5" /> Command Center
-            </Link>
-            <span className="text-mute text-xs">/</span>
-            <span className="text-xs font-mono text-gold uppercase tracking-wider font-bold">
-              Finance & Pipeline
-            </span>
+      <PageHeader
+        eyebrow="SYSTEMS"
+        title="Finance"
+        description="₹66,000 debt liquidation, monthly allocation discipline, and AI Engineer application pipeline."
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs px-2.5 py-1">
+              Bengaluru PG: {LIFE_TARGETS.relocation.targetTimeline}
+            </Badge>
+            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs px-2.5 py-1">
+              Target: {formatINR(LIFE_TARGETS.income.targetRupees)}+
+            </Badge>
           </div>
-          <h1 className="font-display text-2xl font-bold uppercase tracking-wider text-ink mt-1">
-            Finance & Career Pipeline
-          </h1>
-          <p className="text-xs text-mute mt-0.5">
-            ₹66,000 debt liquidation, monthly allocation discipline, and AI Engineer application pipeline.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs px-2.5 py-1">
-            Bengaluru PG: {LIFE_TARGETS.relocation.targetTimeline}
-          </Badge>
-          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs px-2.5 py-1">
-            Income Target: {formatINR(LIFE_TARGETS.income.targetRupees)}+
-          </Badge>
-        </div>
-      </div>
+        }
+      />
 
       {/* Row 1: Debt Liquidation & Monthly Budget Allocation */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -349,7 +338,9 @@ export function FinanceDashboard({
             <div className="flex items-center justify-between p-2 rounded-md border border-line bg-line/10 text-xs font-mono">
               <span className="text-mute">Current Income Baseline:</span>
               <span className="font-bold text-ink">
-                {formatINR(monthly.incomeRupees || LIFE_TARGETS.income.currentRupees)}
+                {formatINR(
+                  monthly.incomeRupees || LIFE_TARGETS.income.currentRupees,
+                )}
               </span>
             </div>
             <div className="flex items-center justify-between p-2 rounded-md border border-line bg-line/10 text-xs font-mono">
@@ -361,7 +352,9 @@ export function FinanceDashboard({
             <div className="flex items-center justify-between p-2 rounded-md border border-line bg-line/10 text-xs font-mono">
               <span className="text-mute">Family Contribution:</span>
               <span className="font-bold text-arc">
-                - {formatINR(monthly.familyRupees)} / {formatINR(LIFE_TARGETS.family.monthlyContributionRupees)} target
+                - {formatINR(monthly.familyRupees)} /{" "}
+                {formatINR(LIFE_TARGETS.family.monthlyContributionRupees)}{" "}
+                target
               </span>
             </div>
             <div className="flex items-center justify-between p-2 rounded-md border border-line bg-line/10 text-xs font-mono">
@@ -371,7 +364,9 @@ export function FinanceDashboard({
               </span>
             </div>
             <div className="flex items-center justify-between p-2 rounded-md border border-arc/30 bg-arc/5 text-xs font-mono">
-              <span className="font-bold text-arc uppercase">Net Month Savings:</span>
+              <span className="font-bold text-arc uppercase">
+                Net Month Savings:
+              </span>
               <span
                 className={`font-bold ${
                   monthly.savingsRupees >= 0 ? "text-arc" : "text-red"
@@ -426,7 +421,9 @@ export function FinanceDashboard({
                 type="submit"
                 size="sm"
                 className="h-8 bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 sm:col-span-2"
-                disabled={isLoggingExpense || !expenseAmount || !expenseDesc.trim()}
+                disabled={
+                  isLoggingExpense || !expenseAmount || !expenseDesc.trim()
+                }
               >
                 {isLoggingExpense ? "..." : "Add"}
               </Button>
@@ -449,7 +446,8 @@ export function FinanceDashboard({
               </h2>
             </div>
             <p className="text-[11px] font-mono text-mute mt-0.5">
-              Goal: ₹50,000+ Full-Stack / AI role in Bengaluru. High volume pipeline tracking.
+              Goal: ₹50,000+ Full-Stack / AI role in Bengaluru. High volume
+              pipeline tracking.
             </p>
           </div>
 
@@ -466,13 +464,17 @@ export function FinanceDashboard({
         {/* Funnel Metrics Row */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
           <div className="rounded-md border border-line bg-line/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-mute uppercase">Total</span>
+            <span className="block text-[10px] font-mono text-mute uppercase">
+              Total
+            </span>
             <span className="font-mono text-lg font-bold text-ink">
               {funnelData.metrics.total}
             </span>
           </div>
           <div className="rounded-md border border-line bg-line/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-mute uppercase">Saved</span>
+            <span className="block text-[10px] font-mono text-mute uppercase">
+              Saved
+            </span>
             <span className="font-mono text-lg font-bold text-ink">
               {funnelData.metrics.saved}
             </span>
@@ -577,7 +579,9 @@ export function FinanceDashboard({
 
           {funnelData.recentApplications.length === 0 ? (
             <div className="rounded-md border border-line/40 p-6 text-center text-xs text-mute font-mono">
-              No applications logged yet. Click &quot;Add Job Application&quot; or ask JARVIS in chat: &quot;Log job application at Google for Senior AI Engineer&quot;.
+              No applications logged yet. Click &quot;Add Job Application&quot;
+              or ask JARVIS in chat: &quot;Log job application at Google for
+              Senior AI Engineer&quot;.
             </div>
           ) : (
             <div className="overflow-x-auto rounded-md border border-line">
@@ -593,7 +597,10 @@ export function FinanceDashboard({
                 </thead>
                 <tbody className="divide-y divide-line/40">
                   {funnelData.recentApplications.map((app) => (
-                    <tr key={app.id} className="hover:bg-line/10 transition-colors">
+                    <tr
+                      key={app.id}
+                      className="hover:bg-line/10 transition-colors"
+                    >
                       <td className="p-3 font-bold text-ink flex items-center gap-1.5">
                         <Building className="size-3 text-mute" />
                         {app.company}
@@ -651,7 +658,8 @@ export function FinanceDashboard({
 
         {finance.recentEntries.length === 0 ? (
           <div className="rounded-md border border-line/40 p-6 text-center text-xs text-mute font-mono">
-            No financial entries logged yet. Record a loan repayment or expense above.
+            No financial entries logged yet. Record a loan repayment or expense
+            above.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-md border border-line">
@@ -667,7 +675,10 @@ export function FinanceDashboard({
               </thead>
               <tbody className="divide-y divide-line/40">
                 {finance.recentEntries.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-line/10 transition-colors">
+                  <tr
+                    key={entry.id}
+                    className="hover:bg-line/10 transition-colors"
+                  >
                     <td className="p-3 text-mute text-[11px]">
                       {new Date(entry.date).toLocaleDateString("en-IN")}
                     </td>
@@ -677,8 +688,8 @@ export function FinanceDashboard({
                           entry.type === "loan_payment"
                             ? "border-gold/40 bg-gold/10 text-gold font-bold"
                             : entry.type === "income"
-                            ? "border-arc/40 bg-arc/10 text-arc font-bold"
-                            : "border-line text-mute"
+                              ? "border-arc/40 bg-arc/10 text-arc font-bold"
+                              : "border-line text-mute"
                         }`}
                       >
                         {entry.type.replace("_", " ")}
@@ -693,8 +704,8 @@ export function FinanceDashboard({
                         entry.type === "loan_payment"
                           ? "text-gold"
                           : entry.type === "income"
-                          ? "text-arc"
-                          : "text-red"
+                            ? "text-arc"
+                            : "text-red"
                       }`}
                     >
                       {entry.type === "income" ? "+" : "-"}

@@ -14,6 +14,9 @@ export async function GET() {
 
     return NextResponse.json({ skillGroups: groups, marqueeRows: rows });
   } catch {
-    return NextResponse.json({ error: "Failed to load skills" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to load skills" },
+      { status: 500 },
+    );
   }
 }

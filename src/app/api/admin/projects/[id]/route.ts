@@ -23,7 +23,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    const project = await updateProject(id, parsed.data);    refreshPortfolioFromRoute();
+    const project = await updateProject(id, parsed.data);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json(project);
   } catch {
@@ -36,7 +37,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
     await requireAdminSession();
     const { id } = await context.params;
 
-    await deleteProject(id);    refreshPortfolioFromRoute();
+    await deleteProject(id);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json({ success: true });
   } catch {

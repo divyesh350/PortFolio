@@ -53,7 +53,10 @@ function computeDiff(oldText: string, newText: string): DiffLine[] {
         const nextMatchInNew = newLines.indexOf(oldLines[i], j);
         const nextMatchInOld = oldLines.indexOf(newLines[j], i);
 
-        if (nextMatchInNew !== -1 && (nextMatchInOld === -1 || nextMatchInNew - j <= nextMatchInOld - i)) {
+        if (
+          nextMatchInNew !== -1 &&
+          (nextMatchInOld === -1 || nextMatchInNew - j <= nextMatchInOld - i)
+        ) {
           // Lines were added in new
           while (j < nextMatchInNew) {
             diff.push({ type: "added", text: newLines[j] });
@@ -107,7 +110,9 @@ export function PromptDiff({ currentPrompt, proposedPrompt }: PromptDiffProps) {
         <span className="font-semibold text-ink">Prompt Change Diff</span>
         <div className="flex items-center gap-3">
           <span className="text-arc font-medium">+{stats.added} additions</span>
-          <span className="text-red font-medium">-{stats.removed} deletions</span>
+          <span className="text-red font-medium">
+            -{stats.removed} deletions
+          </span>
         </div>
       </div>
       <div className="max-h-[420px] overflow-y-auto p-2 space-y-0.5">
@@ -117,14 +122,21 @@ export function PromptDiff({ currentPrompt, proposedPrompt }: PromptDiffProps) {
             className={cn(
               "flex items-start gap-2 px-2 py-0.5 rounded leading-relaxed",
               line.type === "added" && "bg-arc/10 text-arc",
-              line.type === "removed" && "bg-red/10 text-red line-through opacity-80",
+              line.type === "removed" &&
+                "bg-red/10 text-red line-through opacity-80",
               line.type === "unchanged" && "text-mute/80",
             )}
           >
             <span className="select-none font-bold w-4 shrink-0 text-center">
-              {line.type === "added" ? "+" : line.type === "removed" ? "-" : " "}
+              {line.type === "added"
+                ? "+"
+                : line.type === "removed"
+                  ? "-"
+                  : " "}
             </span>
-            <span className="whitespace-pre-wrap break-all flex-1">{line.text || " "}</span>
+            <span className="whitespace-pre-wrap break-all flex-1">
+              {line.text || " "}
+            </span>
           </div>
         ))}
       </div>

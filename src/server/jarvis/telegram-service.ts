@@ -52,7 +52,10 @@ export async function sendTelegramMessage(
       }),
     });
 
-    const data = (await res.json()) as { ok: boolean; result?: { message_id: number } };
+    const data = (await res.json()) as {
+      ok: boolean;
+      result?: { message_id: number };
+    };
     if (data.ok) {
       return { ok: true, messageId: data.result?.message_id };
     }
@@ -105,7 +108,9 @@ export async function sendTelegramVoice(
   const formData = new FormData();
   formData.append("chat_id", String(chatId));
 
-  const audioBlob = new Blob([new Uint8Array(audioBuffer)], { type: "audio/mpeg" });
+  const audioBlob = new Blob([new Uint8Array(audioBuffer)], {
+    type: "audio/mpeg",
+  });
   formData.append("voice", audioBlob, "jarvis_voice.mp3");
 
   if (caption) {

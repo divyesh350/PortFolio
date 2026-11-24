@@ -16,7 +16,8 @@ async function main() {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
   const customUrl = process.argv[2];
-  const baseUrl = customUrl || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const baseUrl =
+    customUrl || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 
   if (!token) {
     console.error("❌ Error: TELEGRAM_BOT_TOKEN is not defined in .env");
@@ -33,18 +34,23 @@ async function main() {
 
   console.log(`Setting Telegram webhook for bot...`);
   console.log(`Target URL: ${webhookUrl}`);
-  console.log(`Secret Token: ${secret ? "configured (" + secret.length + " chars)" : "none"}`);
+  console.log(
+    `Secret Token: ${secret ? "configured (" + secret.length + " chars)" : "none"}`,
+  );
 
-  const setRes = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: webhookUrl,
-      secret_token: secret,
-      allowed_updates: ["message"],
-      drop_pending_updates: false,
-    }),
-  });
+  const setRes = await fetch(
+    `https://api.telegram.org/bot${token}/setWebhook`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: webhookUrl,
+        secret_token: secret,
+        allowed_updates: ["message"],
+        drop_pending_updates: false,
+      }),
+    },
+  );
 
   const setResult = (await setRes.json()) as {
     ok: boolean;
@@ -62,7 +68,10 @@ async function main() {
     `https://api.telegram.org/bot${token}/getWebhookInfo`,
   );
   const infoData = (await infoRes.json()) as { ok: boolean; result?: unknown };
-  console.log("Current Webhook Info:", JSON.stringify(infoData.result, null, 2));
+  console.log(
+    "Current Webhook Info:",
+    JSON.stringify(infoData.result, null, 2),
+  );
 }
 
 main().catch((err) => {

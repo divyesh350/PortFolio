@@ -45,7 +45,12 @@ export async function GET(req: NextRequest) {
 
   // 2. Optional forced kind for manual triggers or diagnostics (?kind=morning)
   const forcedKindParam = url.searchParams.get("kind") as BriefingKind | null;
-  const validKinds: BriefingKind[] = ["morning", "gym", "study", "weekly_review"];
+  const validKinds: BriefingKind[] = [
+    "morning",
+    "gym",
+    "study",
+    "weekly_review",
+  ];
   const forcedKind =
     forcedKindParam && validKinds.includes(forcedKindParam)
       ? forcedKindParam

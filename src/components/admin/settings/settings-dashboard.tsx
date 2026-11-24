@@ -167,18 +167,19 @@ export function SettingsDashboard({
         </div>
         <p className="text-xs text-mute font-mono leading-relaxed">
           Keys are encrypted at rest with AES-256-GCM using an encryption key
-          derived from your server <code className="text-ink">AUTH_SECRET</code>.
-          Ciphertext and plaintext are never transmitted back to the browser;
-          only sanitized source status and the last four characters are displayed.
-          The runtime resolves database keys first, falling back to environment
-          variables.
+          derived from your server <code className="text-ink">AUTH_SECRET</code>
+          . Ciphertext and plaintext are never transmitted back to the browser;
+          only sanitized source status and the last four characters are
+          displayed. The runtime resolves database keys first, falling back to
+          environment variables.
         </p>
       </Card>
 
       {/* Provider Rows */}
       <div className="space-y-4">
         {providers.map((item) => {
-          const isLoading = activeProviderLoading === item.provider && isPending;
+          const isLoading =
+            activeProviderLoading === item.provider && isPending;
           const isConfigured = item.source !== "missing";
           const currentInput = inputKeys[item.provider] || "";
 
@@ -206,7 +207,8 @@ export function SettingsDashboard({
                   {getSourceBadge(item.source)}
                   {item.updatedAt && (
                     <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                      Saved {new Date(item.updatedAt).toLocaleDateString("en-IN")}
+                      Saved{" "}
+                      {new Date(item.updatedAt).toLocaleDateString("en-IN")}
                     </span>
                   )}
                 </div>

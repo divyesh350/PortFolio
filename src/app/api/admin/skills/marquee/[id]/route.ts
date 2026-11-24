@@ -26,7 +26,8 @@ export async function PATCH(request: Request, context: RouteContext) {
     const row = await updateMarqueeRow(id, {
       ...parsed.data,
       ...(parsed.data.items ? { items: parsed.data.items } : {}),
-    });    refreshPortfolioFromRoute();
+    });
+    refreshPortfolioFromRoute();
 
     return NextResponse.json(row);
   } catch {
@@ -39,7 +40,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
     await requireAdminSession();
     const { id } = await context.params;
 
-    await deleteMarqueeRow(id);    refreshPortfolioFromRoute();
+    await deleteMarqueeRow(id);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json({ success: true });
   } catch {

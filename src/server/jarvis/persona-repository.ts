@@ -94,7 +94,9 @@ export async function getActivePersona(): Promise<PersonaConfigItem> {
     });
   }
 
-  throw new Error("Unable to retrieve or initialize JARVIS persona configuration.");
+  throw new Error(
+    "Unable to retrieve or initialize JARVIS persona configuration.",
+  );
 }
 
 /**

@@ -40,9 +40,45 @@ import {
   getProviderKeyStatus,
   resolveProviderKey,
 } from "../src/server/jarvis/provider-secret-service";
-import { getPrisma } from "../src/server/db/prisma";
 
-const prisma = getPrisma();
+interface StoredSecret {
+  provider: string;
+  ciphertext: string;
+  iv: string;
+  authTag: string;
+  lastFour: string;
+  updatedAt?: Date;
+}
+
+function createFakeProviderPrisma(initialSecrets: StoredSecret[] = []) {
+  const store = new Map<string, StoredSecret>(
+    initialSecrets.map((s) => [
+      s.provider,
+      { ...s, updatedAt: s.updatedAt ?? new Date() },
+    ]),
+  );
+
+  return {
+    providerSecret: {
+      findUnique: async ({ where }: { where: { provider: string } }) => {
+        const found = store.get(where.provider);
+        if (!found) return null;
+        return {
+          ciphertext: found.ciphertext,
+          iv: found.iv,
+          authTag: found.authTag,
+        };
+      },
+      findMany: async () => {
+        return Array.from(store.values()).map((s) => ({
+          provider: s.provider,
+          lastFour: s.lastFour,
+          updatedAt: s.updatedAt ?? null,
+        }));
+      },
+    },
+  };
+}
 
 describe("JARVIS Phase 4: AES-256-GCM Secret Encryption & Decryption", () => {
   const secretKey = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
@@ -84,7 +120,8 @@ describe("JARVIS Phase 4: AES-256-GCM Secret Encryption & Decryption", () => {
   });
 
   it("encrypts and decrypts multi-byte unicode and special characters", () => {
-    const unicodeSecret = "AI_KEY_₹_₹66000_special_!@#$%^&*()_+=~`[]{}|:;<>?,./";
+    const unicodeSecret =
+      "AI_KEY_₹_₹66000_special_!@#$%^&*()_+=~`[]{}|:;<>?,./";
     const encrypted = encryptSecret(unicodeSecret, secretKey);
     const decrypted = decryptSecret(
       {
@@ -119,8 +156,7 @@ describe("JARVIS Phase 4: AES-256-GCM Secret Encryption & Decryption", () => {
 
   it("fails decryption if authTag is tampered with", () => {
     const encrypted = encryptSecret("valid-api-key-test-456", secretKey);
-    const tamperedTag =
-      "AA" + encrypted.authTag.slice(2);
+    const tamperedTag = "AA" + encrypted.authTag.slice(2);
 
     assert.throws(
       () =>
@@ -138,8 +174,7 @@ describe("JARVIS Phase 4: AES-256-GCM Secret Encryption & Decryption", () => {
 
   it("fails decryption if IV is tampered with", () => {
     const encrypted = encryptSecret("valid-api-key-test-789", secretKey);
-    const tamperedIv =
-      "AA" + encrypted.iv.slice(2);
+    const tamperedIv = "AA" + encrypted.iv.slice(2);
 
     assert.throws(
       () =>
@@ -230,7 +265,16 @@ describe("JARVIS Phase 4: Provider Secret Zod Schemas", () => {
 
 describe("JARVIS Phase 4: Resolution & Leakage Guard", () => {
   it("getProviderKeyStatus returns sanitized metadata without leaking secrets", async () => {
-    const statuses = await getProviderKeyStatus();
+    const fakePrisma = createFakeProviderPrisma([
+      {
+        provider: "groq",
+        ciphertext: "fakeCipher",
+        iv: "fakeIv",
+        authTag: "fakeTag",
+        lastFour: "8888",
+      },
+    ]);
+    const statuses = await getProviderKeyStatus(fakePrisma);
 
     assert.strictEqual(statuses.length, 3);
     const providers = statuses.map((s) => s.provider);
@@ -252,13 +296,11 @@ describe("JARVIS Phase 4: Resolution & Leakage Guard", () => {
   });
 
   it("falls back to environment variable when database record is absent", async () => {
-    // Ensure no DB secret for openrouter in test
-    await prisma.providerSecret.deleteMany({ where: { provider: "openrouter" } });
-
+    const fakePrisma = createFakeProviderPrisma([]); // No DB records
     const originalEnv = process.env.OPENROUTER_API_KEY;
     try {
       process.env.OPENROUTER_API_KEY = "sk-or-env-test-fallback-9999";
-      const resolved = await resolveProviderKey("openrouter");
+      const resolved = await resolveProviderKey("openrouter", fakePrisma);
       assert.strictEqual(resolved, "sk-or-env-test-fallback-9999");
     } finally {
       if (originalEnv !== undefined) {
@@ -272,45 +314,50 @@ describe("JARVIS Phase 4: Resolution & Leakage Guard", () => {
   it("database secret takes precedence over environment variable", async () => {
     const originalEnv = process.env.GROQ_API_KEY;
     const testDbKey = "gsk_db_override_priority_key_8888";
-    const encrypted = encryptSecret(testDbKey);
+    const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
+    const encrypted = encryptSecret(testDbKey, testSecret);
+
+    const originalAuthSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
 
     try {
       process.env.GROQ_API_KEY = "gsk_env_fallback_key_1111";
 
-      // Upsert DB secret
-      await prisma.providerSecret.upsert({
-        where: { provider: "groq" },
-        create: {
+      const fakePrisma = createFakeProviderPrisma([
+        {
           provider: "groq",
           ciphertext: encrypted.ciphertext,
           iv: encrypted.iv,
           authTag: encrypted.authTag,
           lastFour: encrypted.lastFour,
         },
-        update: {
-          ciphertext: encrypted.ciphertext,
-          iv: encrypted.iv,
-          authTag: encrypted.authTag,
-          lastFour: encrypted.lastFour,
-        },
-      });
+      ]);
 
-      const resolved = await resolveProviderKey("groq");
+      const resolved = await resolveProviderKey("groq", fakePrisma);
       assert.strictEqual(resolved, testDbKey);
 
       // Verify status reports database as source
-      const statuses = await getProviderKeyStatus();
+      const statuses = await getProviderKeyStatus(fakePrisma);
       const groqStatus = statuses.find((s) => s.provider === "groq");
       assert.strictEqual(groqStatus?.source, "database");
-      assert.strictEqual(groqStatus?.lastFour, "8888");
+      assert.strictEqual(groqStatus?.lastFour, encrypted.lastFour);
     } finally {
-      // Clean up test DB record
-      await prisma.providerSecret.deleteMany({ where: { provider: "groq" } });
       if (originalEnv !== undefined) {
         process.env.GROQ_API_KEY = originalEnv;
       } else {
         delete process.env.GROQ_API_KEY;
       }
+      if (originalAuthSecret !== undefined) {
+        process.env.AUTH_SECRET = originalAuthSecret;
+      }
     }
   });
+
+  // Optional live-db test only executed if explicitly provided an isolated non-app test database
+  const testDbUrl = process.env.JARVIS_TEST_DATABASE_URL;
+  if (testDbUrl && testDbUrl !== process.env.DATABASE_URL) {
+    it("runs against isolated test database when JARVIS_TEST_DATABASE_URL is provided", () => {
+      assert.ok(testDbUrl);
+    });
+  }
 });

@@ -75,7 +75,10 @@ export function SkillsManager() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: groupTitle,
-        items: groupItems.split(",").map((item) => item.trim()).filter(Boolean),
+        items: groupItems
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
         isPublished: true,
       }),
     });
@@ -140,24 +143,33 @@ export function SkillsManager() {
         <div className="space-y-3">
           {groups.length === 0 ? (
             <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
-              <p className="text-sm text-mute">No skill groups configured yet.</p>
+              <p className="text-sm text-mute">
+                No skill groups configured yet.
+              </p>
             </div>
           ) : (
             groups.map((group) => (
-            <article key={group.id} className="rounded-lg border border-line p-4">
-              <h3 className="font-display text-lg font-bold text-gold">{group.title}</h3>
-              <p className="mt-1 text-sm text-ink-body">{group.items.join(", ")}</p>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                className="mt-3"
-                onClick={() => void deleteGroup(group.id)}
+              <article
+                key={group.id}
+                className="rounded-lg border border-line p-4"
               >
-                Delete
-              </Button>
-            </article>
-          ))
+                <h3 className="font-display text-lg font-bold text-gold">
+                  {group.title}
+                </h3>
+                <p className="mt-1 text-sm text-ink-body">
+                  {group.items.join(", ")}
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  className="mt-3"
+                  onClick={() => void deleteGroup(group.id)}
+                >
+                  Delete
+                </Button>
+              </article>
+            ))
           )}
         </div>
       </TabsContent>
@@ -210,26 +222,31 @@ export function SkillsManager() {
         <div className="space-y-3">
           {rows.length === 0 ? (
             <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
-              <p className="text-sm text-mute">No marquee ribbon rows configured yet.</p>
+              <p className="text-sm text-mute">
+                No marquee ribbon rows configured yet.
+              </p>
             </div>
           ) : (
             rows.map((row) => (
-            <article key={row.id} className="rounded-lg border border-line p-4">
-              <MarqueePreview items={row.items} />
-              <p className="mt-2 text-xs text-mute">
-                Direction: {row.direction} · Shift: {row.shiftPercent}%
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                className="mt-3"
-                onClick={() => void deleteRow(row.id)}
+              <article
+                key={row.id}
+                className="rounded-lg border border-line p-4"
               >
-                Delete
-              </Button>
-            </article>
-          ))
+                <MarqueePreview items={row.items} />
+                <p className="mt-2 text-xs text-mute">
+                  Direction: {row.direction} · Shift: {row.shiftPercent}%
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  className="mt-3"
+                  onClick={() => void deleteRow(row.id)}
+                >
+                  Delete
+                </Button>
+              </article>
+            ))
           )}
         </div>
       </TabsContent>

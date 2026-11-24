@@ -38,10 +38,7 @@ import {
 } from "./circuit-breaker";
 import { redactMessages } from "./redaction";
 import { TIER_ROUTES } from "./router-config";
-import {
-  type AiProvider,
-  resolveProviderKey,
-} from "./provider-secret-service";
+import { type AiProvider, resolveProviderKey } from "./provider-secret-service";
 import {
   LlmRouterError,
   type LlmCompletionOptions,
@@ -107,8 +104,7 @@ function getSafeErrorCode(statusCode: number, err: unknown): string {
     code?: string | number;
     error?: { code?: string; type?: string };
   };
-  const customCode =
-    errObj?.code || errObj?.error?.code || errObj?.error?.type;
+  const customCode = errObj?.code || errObj?.error?.code || errObj?.error?.type;
   if (customCode && typeof customCode === "string" && customCode.length < 50) {
     return `HTTP ${statusCode}: ${customCode.toUpperCase()}`;
   }
@@ -169,7 +165,10 @@ export async function executeLlmCompletion(
     configuredCount++;
 
     // Skip if candidate is currently cooling down
-    const coolingDown = await isCoolingDown(candidate.provider, candidate.model);
+    const coolingDown = await isCoolingDown(
+      candidate.provider,
+      candidate.model,
+    );
     if (coolingDown) {
       coolingDownCount++;
       continue;
@@ -208,8 +207,14 @@ export async function executeLlmCompletion(
           : {}),
         ...(options.tools && options.tools.length > 0
           ? {
-              tools: options.tools as OpenAI.Chat.Completions.ChatCompletionTool[],
-              ...(options.toolChoice ? { tool_choice: options.toolChoice as OpenAI.Chat.Completions.ChatCompletionToolChoiceOption } : {}),
+              tools:
+                options.tools as OpenAI.Chat.Completions.ChatCompletionTool[],
+              ...(options.toolChoice
+                ? {
+                    tool_choice:
+                      options.toolChoice as OpenAI.Chat.Completions.ChatCompletionToolChoiceOption,
+                  }
+                : {}),
             }
           : {}),
       });
@@ -220,7 +225,14 @@ export async function executeLlmCompletion(
       const rawToolCalls = choice?.message?.tool_calls;
       const toolCalls = rawToolCalls
         ? rawToolCalls
-            .filter((tc): tc is typeof tc & { type: "function"; function: { name: string; arguments: string } } => tc.type === "function" && "function" in tc)
+            .filter(
+              (
+                tc,
+              ): tc is typeof tc & {
+                type: "function";
+                function: { name: string; arguments: string };
+              } => tc.type === "function" && "function" in tc,
+            )
             .map((tc) => ({
               id: tc.id,
               type: "function" as const,
@@ -261,7 +273,11 @@ export async function executeLlmCompletion(
       };
     } catch (err: unknown) {
       const latencyMs = Math.round(performance.now() - startTime);
-      const errObj = err as { status?: number; statusCode?: number; message?: string };
+      const errObj = err as {
+        status?: number;
+        statusCode?: number;
+        message?: string;
+      };
       const statusCode = errObj?.status || errObj?.statusCode || 500;
       const rawMessage = err instanceof Error ? err.message : String(err);
 

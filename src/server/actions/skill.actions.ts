@@ -21,7 +21,6 @@ import {
   skillMarqueeUpdateSchema,
 } from "@/server/validators/skill.schema";
 
-
 export async function createSkillGroupAction(input: unknown) {
   await requireAdminSession();
   const parsed = skillGroupCreateSchema.safeParse(input);

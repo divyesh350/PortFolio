@@ -44,7 +44,10 @@ export const JARVIS_TOOLS: Array<{
         type: "object",
         properties: {
           title: { type: "string", description: "Clear actionable task title" },
-          description: { type: "string", description: "Optional extra task details" },
+          description: {
+            type: "string",
+            description: "Optional extra task details",
+          },
           priority: {
             type: "string",
             enum: ["low", "medium", "high", "urgent"],
@@ -53,7 +56,8 @@ export const JARVIS_TOOLS: Array<{
           projectTag: {
             type: "string",
             enum: PROJECT_TAGS,
-            description: "Project domain tag (career, mezudion, fresh-pallet, personal)",
+            description:
+              "Project domain tag (career, mezudion, fresh-pallet, personal)",
           },
         },
         required: ["title"],
@@ -81,7 +85,8 @@ export const JARVIS_TOOLS: Array<{
     type: "function",
     function: {
       name: "listTasks",
-      description: "Lists active or completed tasks filtered by status or projectTag.",
+      description:
+        "Lists active or completed tasks filtered by status or projectTag.",
       parameters: {
         type: "object",
         properties: {
@@ -117,7 +122,10 @@ export const JARVIS_TOOLS: Array<{
             type: "boolean",
             description: "True if completed, false if missed (default true)",
           },
-          notes: { type: "string", description: "Optional notes about the habit session" },
+          notes: {
+            type: "string",
+            description: "Optional notes about the habit session",
+          },
         },
         required: ["habitName"],
       },
@@ -127,7 +135,8 @@ export const JARVIS_TOOLS: Array<{
     type: "function",
     function: {
       name: "getHabitStreak",
-      description: "Returns the current consecutive daily completion streak for a habit.",
+      description:
+        "Returns the current consecutive daily completion streak for a habit.",
       parameters: {
         type: "object",
         properties: {
@@ -145,7 +154,8 @@ export const JARVIS_TOOLS: Array<{
     type: "function",
     function: {
       name: "logExpense",
-      description: "Logs a personal expense in Rupees. Stored accurately as integer paise.",
+      description:
+        "Logs a personal expense in Rupees. Stored accurately as integer paise.",
       parameters: {
         type: "object",
         properties: {
@@ -210,13 +220,21 @@ export const JARVIS_TOOLS: Array<{
         type: "object",
         properties: {
           company: { type: "string", description: "Company or startup name" },
-          role: { type: "string", description: "Role title (e.g. AI Engineer, Full-Stack AI Developer)" },
+          role: {
+            type: "string",
+            description:
+              "Role title (e.g. AI Engineer, Full-Stack AI Developer)",
+          },
           status: {
             type: "string",
             enum: JOB_APPLICATION_STATUSES,
-            description: "Pipeline status (saved, applied, interview, offer, rejected)",
+            description:
+              "Pipeline status (saved, applied, interview, offer, rejected)",
           },
-          notes: { type: "string", description: "Interview notes, contact, or job link" },
+          notes: {
+            type: "string",
+            description: "Interview notes, contact, or job link",
+          },
         },
         required: ["company", "role"],
       },

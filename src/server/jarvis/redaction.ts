@@ -61,13 +61,15 @@ const REDACTION_PATTERNS: Array<{
 
   // 3. Key-Value Secret Assignments
   {
-    regex: /(api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|password)[\s:=]+(['"]?)([a-zA-Z0-9_\-\.]{16,})\2/gi,
+    regex:
+      /(api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|password)[\s:=]+(['"]?)([a-zA-Z0-9_\-\.]{16,})\2/gi,
     replacement: "$1: [REDACTED_SECRET]",
   },
 
   // 4. OTP / Verification codes
   {
-    regex: /(otp|one[ -]?time[ -]?password|verification[ -]?code|auth[ -]?code)[\s:=]+(['"]?)([0-9]{4,8})\2/gi,
+    regex:
+      /(otp|one[ -]?time[ -]?password|verification[ -]?code|auth[ -]?code)[\s:=]+(['"]?)([0-9]{4,8})\2/gi,
     replacement: "$1: [REDACTED_OTP]",
   },
   {

@@ -46,15 +46,13 @@ export function BrainDashboard({
   initialMemories,
   initialMessages,
 }: BrainDashboardProps) {
-  const [activePersona, setActivePersona] = useState<PersonaConfigItem>(
-    initialActivePersona,
-  );
+  const [activePersona, setActivePersona] =
+    useState<PersonaConfigItem>(initialActivePersona);
   const [personaHistory, setPersonaHistory] = useState<PersonaConfigItem[]>(
     initialPersonaHistory,
   );
-  const [memories, setMemories] = useState<KnowledgeMemoryItem[]>(
-    initialMemories,
-  );
+  const [memories, setMemories] =
+    useState<KnowledgeMemoryItem[]>(initialMemories);
 
   const handlePersonaUpdated = (
     updatedActive: PersonaConfigItem,
@@ -71,20 +69,29 @@ export function BrainDashboard({
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="JARVIS SUBSYSTEM"
-        title="JARVIS Brain & LLM Router"
-        description="Phase 1: Multi-provider free tier router, Upstash circuit breaker, pgvector memory, and prompt versioning."
+        eyebrow="SYSTEMS"
+        title="Brain"
+        description="Persona version history, 768-dim semantic knowledge memory, and cognitive reflection."
       />
 
       <Tabs defaultValue="persona" className="space-y-6">
         <TabsList className="bg-surface/80 border border-line">
-          <TabsTrigger value="persona" className="text-xs uppercase font-mono font-semibold">
+          <TabsTrigger
+            value="persona"
+            className="text-xs uppercase font-mono font-semibold"
+          >
             Persona & System Prompt
           </TabsTrigger>
-          <TabsTrigger value="memory" className="text-xs uppercase font-mono font-semibold">
+          <TabsTrigger
+            value="memory"
+            className="text-xs uppercase font-mono font-semibold"
+          >
             Knowledge Memory ({memories.length})
           </TabsTrigger>
-          <TabsTrigger value="chat" className="text-xs uppercase font-mono font-semibold">
+          <TabsTrigger
+            value="chat"
+            className="text-xs uppercase font-mono font-semibold"
+          >
             Live Test Chat
           </TabsTrigger>
         </TabsList>

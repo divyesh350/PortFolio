@@ -15,7 +15,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    await reorderProjects(parsed.data.orderedIds);    refreshPortfolioFromRoute();
+    await reorderProjects(parsed.data.orderedIds);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json({ success: true });
   } catch {

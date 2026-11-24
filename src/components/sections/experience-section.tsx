@@ -166,7 +166,10 @@ export function ExperienceSection({ experiences }: ExperienceSectionProps) {
         cards.forEach((card, index) => {
           const threshold =
             cards.length <= 1 ? 0 : index / Math.max(cards.length - 1, 1);
-          card.classList.toggle("is-reached", self.progress + 0.02 >= threshold);
+          card.classList.toggle(
+            "is-reached",
+            self.progress + 0.02 >= threshold,
+          );
         });
       },
     });

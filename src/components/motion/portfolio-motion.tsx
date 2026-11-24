@@ -197,7 +197,9 @@ export function PortfolioMotion({ children }: PortfolioMotionProps) {
     requestAnimationFrame(() => ScrollTrigger.refresh());
 
     return () => {
-      anchors.forEach((anchor) => anchor.removeEventListener("click", onNavClick));
+      anchors.forEach((anchor) =>
+        anchor.removeEventListener("click", onNavClick),
+      );
       hero?.removeEventListener("click", onHeroClick);
       if (nx && ny && finePointer) {
         window.removeEventListener("pointermove", onPointerMove);

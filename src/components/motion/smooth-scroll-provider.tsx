@@ -42,9 +42,9 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
   const velocityRef = useRef(0);
 
   useGSAP(() => {
-  if (typeof window === "undefined") {
-    return;
-  }
+    if (typeof window === "undefined") {
+      return;
+    }
 
     const reducedMotion = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
@@ -121,9 +121,7 @@ export function SmoothScrollProvider({ children }: SmoothScrollProviderProps) {
         }
 
         const element =
-          typeof target === "string"
-            ? document.querySelector(target)
-            : target;
+          typeof target === "string" ? document.querySelector(target) : target;
 
         if (element instanceof HTMLElement) {
           element.scrollIntoView({ behavior: "smooth", block: "start" });

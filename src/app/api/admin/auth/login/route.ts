@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 
 import { checkRateLimit } from "@/server/auth/rate-limit";
 import { verifyPassword } from "@/server/auth/password";
-import {
-  createSessionToken,
-  setSessionCookie,
-} from "@/server/auth/session";
+import { createSessionToken, setSessionCookie } from "@/server/auth/session";
 import { findAdminByEmail } from "@/server/repositories/admin-user.repository";
 import { loginSchema } from "@/server/validators/auth.schema";
 
@@ -21,8 +18,7 @@ export async function POST(request: Request) {
   }
 
   const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    "unknown";
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   const rate = checkRateLimit(`${ip}:${parsed.data.email}`);
 
   if (!rate.allowed) {

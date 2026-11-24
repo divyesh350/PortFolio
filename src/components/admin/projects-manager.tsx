@@ -118,7 +118,9 @@ export function ProjectsManager() {
     await fetch("/api/admin/projects/reorder", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ orderedIds: ordered.map((project) => project.id) }),
+      body: JSON.stringify({
+        orderedIds: ordered.map((project) => project.id),
+      }),
     });
     await load();
   }
@@ -144,28 +146,38 @@ export function ProjectsManager() {
           <Input
             placeholder="Slug"
             value={form.slug}
-            onChange={(event) => setForm((prev) => ({ ...prev, slug: event.target.value }))}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, slug: event.target.value }))
+            }
           />
           <Textarea
             className="sm:col-span-2"
             placeholder="Summary"
             value={form.summary}
-            onChange={(event) => setForm((prev) => ({ ...prev, summary: event.target.value }))}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, summary: event.target.value }))
+            }
           />
           <Input
             placeholder="Tech stack (comma-separated)"
             value={form.techStack}
-            onChange={(event) => setForm((prev) => ({ ...prev, techStack: event.target.value }))}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, techStack: event.target.value }))
+            }
           />
           <Input
             placeholder="Live URL (optional)"
             value={form.liveUrl}
-            onChange={(event) => setForm((prev) => ({ ...prev, liveUrl: event.target.value }))}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, liveUrl: event.target.value }))
+            }
           />
           <Input
             placeholder="Repo URL (optional)"
             value={form.repoUrl}
-            onChange={(event) => setForm((prev) => ({ ...prev, repoUrl: event.target.value }))}
+            onChange={(event) =>
+              setForm((prev) => ({ ...prev, repoUrl: event.target.value }))
+            }
           />
           <div className="flex flex-wrap gap-4">
             <Switch
@@ -218,70 +230,72 @@ export function ProjectsManager() {
           </div>
         ) : (
           projects.map((project) => (
-          <article
-            key={project.id}
-            className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
-          >
-            <div className="min-w-0 flex-1">
-              <h3 className="font-display text-xl font-bold">{project.title}</h3>
-              <p className="mt-1 text-sm text-ink-body">{project.summary}</p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {project.techStack.map((tech) => (
-                  <Badge key={tech}>{tech}</Badge>
-                ))}
+            <article
+              key={project.id}
+              className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
+            >
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display text-xl font-bold">
+                  {project.title}
+                </h3>
+                <p className="mt-1 text-sm text-ink-body">{project.summary}</p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {project.techStack.map((tech) => (
+                    <Badge key={tech}>{tech}</Badge>
+                  ))}
+                </div>
+                <div className="mt-2 flex gap-2 text-xs text-mute">
+                  <span>{project.isPublished ? "Published" : "Draft"}</span>
+                  <span>{project.isFeatured ? "Featured" : "Standard"}</span>
+                </div>
               </div>
-              <div className="mt-2 flex gap-2 text-xs text-mute">
-                <span>{project.isPublished ? "Published" : "Draft"}</span>
-                <span>{project.isFeatured ? "Featured" : "Standard"}</span>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => void moveProject(project.id, "up")}
+                >
+                  Up
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => void moveProject(project.id, "down")}
+                >
+                  Down
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEditingId(project.id);
+                    setForm({
+                      title: project.title,
+                      slug: project.slug,
+                      summary: project.summary,
+                      techStack: project.techStack.join(", "),
+                      liveUrl: project.liveUrl ?? "",
+                      repoUrl: project.repoUrl ?? "",
+                      isFeatured: project.isFeatured,
+                      isPublished: project.isPublished,
+                    });
+                  }}
+                >
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => void deleteProject(project.id)}
+                >
+                  Delete
+                </Button>
               </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                className="min-h-9"
-                onClick={() => void moveProject(project.id, "up")}
-              >
-                Up
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="min-h-9"
-                onClick={() => void moveProject(project.id, "down")}
-              >
-                Down
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setEditingId(project.id);
-                  setForm({
-                    title: project.title,
-                    slug: project.slug,
-                    summary: project.summary,
-                    techStack: project.techStack.join(", "),
-                    liveUrl: project.liveUrl ?? "",
-                    repoUrl: project.repoUrl ?? "",
-                    isFeatured: project.isFeatured,
-                    isPublished: project.isPublished,
-                  });
-                }}
-              >
-                Edit
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => void deleteProject(project.id)}
-              >
-                Delete
-              </Button>
-            </div>
-          </article>
-        ))
+            </article>
+          ))
         )}
       </section>
     </div>

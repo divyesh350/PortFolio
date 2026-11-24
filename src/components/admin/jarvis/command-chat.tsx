@@ -60,9 +60,12 @@ export function CommandChat({
   onTasksUpdated,
   onFinanceUpdated,
 }: CommandChatProps) {
-  const [messages, setMessages] = useState<ChatMessageRecord[]>(initialMessages);
+  const [messages, setMessages] =
+    useState<ChatMessageRecord[]>(initialMessages);
   const [inputText, setInputText] = useState("");
-  const [lastExecutedTools, setLastExecutedTools] = useState<ExecutedToolRecord[]>([]);
+  const [lastExecutedTools, setLastExecutedTools] = useState<
+    ExecutedToolRecord[]
+  >([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [isSending, startSending] = useTransition();
@@ -148,7 +151,7 @@ export function CommandChat({
   };
 
   return (
-    <Card className="border-line p-0 flex flex-col h-full min-h-[520px]">
+    <Card className="border-line p-0 flex flex-col h-full min-h-[640px]">
       {/* Chat Header */}
       <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-3 shrink-0">
         <div className="flex items-center gap-2">
@@ -174,9 +177,14 @@ export function CommandChat({
       {/* Tool Execution Notification Pill */}
       {lastExecutedTools.length > 0 && (
         <div className="bg-arc/10 border-b border-arc/30 px-4 py-2 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-arc font-bold font-mono">⚡ EXECUTED TOOLS:</span>
+          <span className="text-arc font-bold font-mono">
+            ⚡ EXECUTED TOOLS:
+          </span>
           {lastExecutedTools.map((t, idx) => (
-            <Badge key={idx} className="border-arc/50 bg-arc/20 text-ink text-[11px] font-mono">
+            <Badge
+              key={idx}
+              className="border-arc/50 bg-arc/20 text-ink text-[11px] font-mono"
+            >
               {t.name}()
             </Badge>
           ))}
@@ -193,14 +201,15 @@ export function CommandChat({
       {/* Conversation History */}
       <div
         ref={chatContainerRef}
-        className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 max-h-[460px]"
+        className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 min-h-[460px] max-h-[580px]"
       >
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
             <span className="text-2xl">⚡</span>
             <p className="font-bold text-ink">Command Center Co-Pilot Ready</p>
             <p className="max-w-xs text-[11px] leading-relaxed">
-              Ask JARVIS to schedule tasks, complete checklist items, log daily habits, record loan payments, or summarize cash flow.
+              Ask JARVIS to schedule tasks, complete checklist items, log daily
+              habits, record loan payments, or summarize cash flow.
             </p>
           </div>
         ) : (

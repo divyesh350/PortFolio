@@ -93,8 +93,7 @@ export function scrollWorkToIndex(index: number, projectCount: number) {
   }
 
   const ratio = index / (projectCount - 1);
-  const targetScroll =
-    trigger.start + ratio * (trigger.end - trigger.start);
+  const targetScroll = trigger.start + ratio * (trigger.end - trigger.start);
 
   window.scrollTo({
     top: targetScroll,

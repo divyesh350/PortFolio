@@ -1,12 +1,7 @@
 import type { ScenePose } from "@/types/three";
 
 export type SectionPoseId =
-  | "hero"
-  | "work"
-  | "experience"
-  | "skills"
-  | "about"
-  | "contact";
+  "hero" | "work" | "experience" | "skills" | "about" | "contact";
 
 export const SECTION_POSES: Record<SectionPoseId, ScenePose> = {
   hero: { x: 0, y: 0, s: 1, ry: 0, op: 1, g: 1 },

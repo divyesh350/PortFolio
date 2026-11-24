@@ -27,7 +27,6 @@ import {
   rupeesToPaise,
   FIXED_HABIT_NAMES,
   JOB_APPLICATION_STATUSES,
-  PROJECT_TAGS,
 } from "../src/server/jarvis/life-targets";
 import {
   completeTaskArgsSchema,
@@ -117,7 +116,10 @@ describe("JARVIS Phase 2 Tool Definitions (Zod Schemas)", () => {
 
   it("validates logHabitArgsSchema", () => {
     for (const habit of FIXED_HABIT_NAMES) {
-      const valid = logHabitArgsSchema.parse({ habitName: habit, completed: true });
+      const valid = logHabitArgsSchema.parse({
+        habitName: habit,
+        completed: true,
+      });
       assert.strictEqual(valid.habitName, habit);
     }
   });
@@ -178,7 +180,11 @@ describe("JARVIS Phase 2 Tool Definitions (Zod Schemas)", () => {
     // Status bounds
     for (const st of JOB_APPLICATION_STATUSES) {
       assert.doesNotThrow(() =>
-        logJobApplicationArgsSchema.parse({ company: "Test", role: "Role", status: st }),
+        logJobApplicationArgsSchema.parse({
+          company: "Test",
+          role: "Role",
+          status: st,
+        }),
       );
     }
 
@@ -186,7 +192,7 @@ describe("JARVIS Phase 2 Tool Definitions (Zod Schemas)", () => {
       logJobApplicationArgsSchema.parse({
         company: "Test",
         role: "Role",
-        status: "invalid_status" as any,
+        status: "invalid_status" as unknown as "applied",
       }),
     );
   });

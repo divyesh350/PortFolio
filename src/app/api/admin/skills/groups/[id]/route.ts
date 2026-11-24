@@ -23,7 +23,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    const group = await updateSkillGroup(id, parsed.data);    refreshPortfolioFromRoute();
+    const group = await updateSkillGroup(id, parsed.data);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json(group);
   } catch {
@@ -36,7 +37,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
     await requireAdminSession();
     const { id } = await context.params;
 
-    await deleteSkillGroup(id);    refreshPortfolioFromRoute();
+    await deleteSkillGroup(id);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json({ success: true });
   } catch {

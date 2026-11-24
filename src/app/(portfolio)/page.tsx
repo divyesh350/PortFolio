@@ -30,7 +30,7 @@ export default async function PortfolioPage() {
       : FALLBACK_PORTFOLIO.experiences;
 
   return (
-  <>
+    <>
       <SiteHeader />
       <main className="relative z-content">
         <HeroSection />

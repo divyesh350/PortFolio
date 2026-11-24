@@ -34,7 +34,8 @@
   --color-particle: #e0b46a;
 
   --font-display: var(--font-big-shoulders), "Arial Narrow", Impact, sans-serif;
-  --font-body: var(--font-manrope), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body:
+    var(--font-manrope), system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --text-hero: clamp(4.4rem, 17.5vw, 16rem);
   --text-section: clamp(2.4rem, 6vw, 5rem);
@@ -156,6 +157,33 @@ a {
 :focus-visible {
   outline: 2px solid var(--color-gold);
   outline-offset: 4px;
+}
+
+@keyframes arc-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 6px var(--color-arc),
+      inset 0 0 3px var(--color-arc);
+    opacity: 0.85;
+  }
+  50% {
+    box-shadow:
+      var(--shadow-arc),
+      0 0 18px var(--color-arc),
+      inset 0 0 6px var(--color-arc);
+    opacity: 1;
+  }
+}
+
+.arc-pulse {
+  animation: arc-pulse 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arc-pulse {
+    animation: none !important;
+  }
 }
 
 .text-stroke-ink {

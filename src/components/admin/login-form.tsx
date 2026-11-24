@@ -2,14 +2,20 @@
 
 import { useActionState } from "react";
 
-import { loginAction, type AuthActionResult } from "@/server/actions/auth.actions";
+import {
+  loginAction,
+  type AuthActionResult,
+} from "@/server/actions/auth.actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 const initialState: AuthActionResult | null = null;
 
 export function LoginForm() {
-  const [state, formAction, isPending] = useActionState(loginAction, initialState);
+  const [state, formAction, isPending] = useActionState(
+    loginAction,
+    initialState,
+  );
 
   return (
     <form action={formAction} className="mx-auto w-full max-w-md space-y-4">
@@ -18,7 +24,13 @@ export function LoginForm() {
         <label htmlFor="email" className="mb-1 block text-sm text-mute">
           Email
         </label>
-        <Input id="email" name="email" type="email" required autoComplete="username" />
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          required
+          autoComplete="username"
+        />
       </div>
       <div>
         <label htmlFor="password" className="mb-1 block text-sm text-mute">
@@ -37,7 +49,12 @@ export function LoginForm() {
           {state.message}
         </p>
       ) : null}
-      <Button type="submit" variant="primary" className="w-full" disabled={isPending}>
+      <Button
+        type="submit"
+        variant="primary"
+        className="w-full"
+        disabled={isPending}
+      >
         {isPending ? "Signing in…" : "Sign in"}
       </Button>
     </form>

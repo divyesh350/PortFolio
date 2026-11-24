@@ -5,8 +5,8 @@ export default function AdminSkillsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="PORTFOLIO CMS"
-        title="Skills & Marquee Streams"
+        eyebrow="SITE"
+        title="Skills"
         description="Organize technical competencies by domain and configure kinetic marquee ribbon rows."
       />
       <SkillsManager />

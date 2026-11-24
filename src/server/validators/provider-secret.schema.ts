@@ -37,4 +37,6 @@ export const clearProviderSecretSchema = z.object({
   provider: aiProviderEnum,
 });
 
-export type ClearProviderSecretInput = z.infer<typeof clearProviderSecretSchema>;
+export type ClearProviderSecretInput = z.infer<
+  typeof clearProviderSecretSchema
+>;

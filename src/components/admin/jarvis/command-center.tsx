@@ -1,16 +1,17 @@
 /**
  * @file command-center.tsx
  * @description Main client-side container for the JARVIS Command Center (/admin/jarvis).
- *              Orchestrates the autonomous chat panel, live metric indicators, daily habit tracking,
- *              and domain-isolated task execution with synchronized state across all widgets.
+ *              Orchestrates the full-height autonomous chat panel alongside a narrow
+ *              instrument column containing debt progress, daily habits, and sprint tasks.
  *
  * @responsibilities
- * - Render command center responsive grid layout (chat on left, metrics/habits/tasks on right).
+ * - Render command deck layout (full-height chat in primary column, narrow instrument column on right).
  * - Maintain centralized state for habits, tasks, and finance metrics.
  * - Wire synchronization callbacks from autonomous tool executions in CommandChat.
- * - Provide direct navigation to /admin/jarvis/finance and /admin/brain.
+ * - Integrate standardized PageHeader.
  *
  * @dependencies
+ * - src/components/admin/page-header.tsx: Standard page header
  * - src/components/admin/jarvis/command-chat.tsx: Autonomous tool-calling chat
  * - src/components/admin/jarvis/metric-bars.tsx: Debt payoff and schedule trackers
  * - src/components/admin/jarvis/habit-card.tsx: Daily habit checklist & streaks
@@ -29,8 +30,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Brain, CreditCard, Sparkles } from "lucide-react";
+import { ArrowUpRight, Brain, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/admin/page-header";
 import { CommandChat } from "./command-chat";
 import { HabitCard } from "./habit-card";
 import { MetricBars } from "./metric-bars";
@@ -38,7 +40,10 @@ import { TaskCard } from "./task-card";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { FinanceSummaryData } from "@/server/jarvis/finance-repository";
 import type { HabitItemStatus } from "@/server/jarvis/habit-repository";
-import type { TaskRecord, TodayTasksSummary } from "@/server/jarvis/task-repository";
+import type {
+  TaskRecord,
+  TodayTasksSummary,
+} from "@/server/jarvis/task-repository";
 
 export interface CommandCenterInitialData {
   tasksSummary: TodayTasksSummary;
@@ -53,58 +58,51 @@ interface CommandCenterProps {
 
 export function CommandCenter({ initialData }: CommandCenterProps) {
   const [habits, setHabits] = useState<HabitItemStatus[]>(initialData.habits);
-  const [tasks, setTasks] = useState<TaskRecord[]>(initialData.tasksSummary.tasks);
-  const [finance, setFinance] = useState<FinanceSummaryData>(initialData.finance);
+  const [tasks, setTasks] = useState<TaskRecord[]>(
+    initialData.tasksSummary.tasks,
+  );
+  const [finance, setFinance] = useState<FinanceSummaryData>(
+    initialData.finance,
+  );
 
   return (
     <div className="space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-4">
-        <div>
+      <PageHeader
+        eyebrow="SYSTEMS"
+        title="Center"
+        description="Autonomous co-pilot orchestrating real-time task management, habit streaks, and financial liquidation tracking."
+        actions={
           <div className="flex items-center gap-2">
-            <h1 className="font-display text-2xl font-bold uppercase tracking-wider text-ink">
-              JARVIS Command Center
-            </h1>
-            <span className="flex items-center gap-1 rounded-full border border-arc/40 bg-arc/10 px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-widest text-arc">
-              <Sparkles className="size-3" /> Autonomous
-            </span>
+            <Link href="/admin/jarvis/finance">
+              <Button
+                variant="default"
+                size="sm"
+                className="border-line hover:border-gold/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+              >
+                <CreditCard className="size-3.5 text-gold" />
+                Finance & Pipeline
+                <ArrowUpRight className="size-3 text-mute" />
+              </Button>
+            </Link>
+            <Link href="/admin/brain">
+              <Button
+                variant="default"
+                size="sm"
+                className="border-line hover:border-arc/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+              >
+                <Brain className="size-3.5 text-arc" />
+                Brain & Memory
+                <ArrowUpRight className="size-3 text-mute" />
+              </Button>
+            </Link>
           </div>
-          <p className="text-xs text-mute mt-1">
-            4-hop autonomous tool orchestrator with real-time task management, habit streaks, and financial liquidation tracking.
-          </p>
-        </div>
+        }
+      />
 
-        {/* Quick Nav Links */}
-        <div className="flex items-center gap-2">
-          <Link href="/admin/jarvis/finance">
-            <Button
-              variant="default"
-              size="sm"
-              className="border-line hover:border-gold/50 text-xs font-mono gap-1.5"
-            >
-              <CreditCard className="size-3.5 text-gold" />
-              Finance & Career Pipeline
-              <ArrowUpRight className="size-3 text-mute" />
-            </Button>
-          </Link>
-          <Link href="/admin/brain">
-            <Button
-              variant="default"
-              size="sm"
-              className="border-line hover:border-arc/50 text-xs font-mono gap-1.5"
-            >
-              <Brain className="size-3.5 text-arc" />
-              Brain & Memory
-              <ArrowUpRight className="size-3 text-mute" />
-            </Button>
-          </Link>
-        </div>
-      </div>
-
-      {/* Main Grid: Chat on Left, Metric Cards on Right */}
+      {/* Main Grid: Full-height Chat as primary column, narrow instrument column on right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Autonomous Command Chat (7 cols on desktop) */}
-        <div className="lg:col-span-7">
+        {/* Left: Autonomous Command Chat (8 cols on desktop, full height) */}
+        <div className="lg:col-span-8 flex flex-col">
           <CommandChat
             initialMessages={initialData.messages}
             onHabitsUpdated={setHabits}
@@ -113,9 +111,9 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
           />
         </div>
 
-        {/* Right: Operational Panels (5 cols on desktop) */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* Target Progress & Schedule Badges */}
+        {/* Right: Narrow Instrument Column (4 cols on desktop) */}
+        <div className="lg:col-span-4 space-y-6">
+          {/* Target Progress & Schedule Badges (debt bar) */}
           <MetricBars finance={finance} />
 
           {/* Daily Habit Compliance Checklist */}

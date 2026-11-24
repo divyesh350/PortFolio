@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  useContext,
-  useMemo,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import { PERSONAL_INFO } from "@/config/personal-info";
 import type { PersonalInfo } from "@/types/personal-info";

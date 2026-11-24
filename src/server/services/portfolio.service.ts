@@ -1,9 +1,6 @@
 import { unstable_cache } from "next/cache";
 
-import type {
-  PortfolioContent,
-  SkillMarqueeToken,
-} from "@/types/portfolio";
+import type { PortfolioContent, SkillMarqueeToken } from "@/types/portfolio";
 import {
   formatDatabaseUnavailableReason,
   isDatabaseReachable,
@@ -55,12 +52,14 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
       return empty;
     }
 
-    const [projects, experiences, skillGroups, marqueeRows] = await Promise.all([
-      listPublishedProjects(),
-      listPublishedExperiences(),
-      listPublishedSkillGroups(),
-      listPublishedMarqueeRows(),
-    ]);
+    const [projects, experiences, skillGroups, marqueeRows] = await Promise.all(
+      [
+        listPublishedProjects(),
+        listPublishedExperiences(),
+        listPublishedSkillGroups(),
+        listPublishedMarqueeRows(),
+      ],
+    );
 
     return {
       projects: projects.map((project) => ({
@@ -107,10 +106,7 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
       })),
     };
   } catch (error) {
-    console.warn(
-      "[portfolio] %s",
-      formatDatabaseUnavailableReason(error),
-    );
+    console.warn("[portfolio] %s", formatDatabaseUnavailableReason(error));
     return empty;
   }
 }

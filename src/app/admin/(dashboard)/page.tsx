@@ -1,18 +1,18 @@
 /**
  * @file page.tsx
  * @description Executive Overview dashboard for portfolio CMS and autonomous JARVIS operations.
- *              Displays CMS entity counters alongside real-time JARVIS metrics (open tasks,
- *              habits completed today, remaining debt balance, and configured AI provider keys).
+ *              Displays a unified status plate with live arc ring and direct links into
+ *              Center, Finance, and Keys, with quieter CMS summary counts below.
  *
  * @responsibilities
  * - Render PageHeader with executive branding.
- * - Display CMS entity counters (Projects, Experience, Skills, Marquee rows, Deployment).
- * - Display JARVIS operational strip (Tasks, Habits, Loan, Keys).
- * - Provide direct quick-action buttons into Site and JARVIS administration modules.
+ * - Display single JARVIS status plate with arc ring and interactive number links.
+ * - Display quieter CMS count summary (Projects, Experience, Skills, Deployment).
+ * - Remove legacy rocket emoji and duplicate card grids.
  *
  * @dependencies
  * - src/components/admin/page-header.tsx
- * - src/components/ui/card.tsx
+ * - src/components/admin/arc-ring.tsx
  * - src/components/ui/button.tsx
  * - src/server/repositories/*
  * - src/server/jarvis/*
@@ -26,10 +26,16 @@
 
 import { connection } from "next/server";
 import Link from "next/link";
-import { ArrowRight, Bot, CheckCircle2, CreditCard, Key, ListTodo } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  CreditCard,
+  Key,
+  ListTodo,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/admin/page-header";
+import { ArcRing } from "@/components/admin/arc-ring";
 import { listAllExperiences } from "@/server/repositories/experience.repository";
 import {
   listAllMarqueeRows,
@@ -89,7 +95,9 @@ export default async function AdminOverviewPage() {
     habitsDoneCount = habits.filter((h) => h.completedToday).length;
     totalHabitsCount = habits.length || 5;
     remainingLoanRupees = finance ? finance.loan.remainingBalanceRupees : 66000;
-    configuredKeysCount = keyStatuses.filter((k) => k.source !== "missing").length;
+    configuredKeysCount = keyStatuses.filter(
+      (k) => k.source !== "missing",
+    ).length;
   } catch (err) {
     console.warn("[AdminOverview] Failed loading metric summaries:", err);
   }
@@ -97,140 +105,235 @@ export default async function AdminOverviewPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        eyebrow="SYSTEM & OPERATIONS"
-        title="Executive Overview"
-        description="Unified operations center for public portfolio CMS content and autonomous JARVIS co-pilot systems."
+        eyebrow="SITE & SYSTEMS"
+        title="Overview"
+        description="One instrument, then the work: unified autonomous status and portfolio content management."
         actions={
-          <Button asChild size="sm" variant="ghost" className="text-xs font-mono text-mute hover:text-ink">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="text-xs font-mono text-mute hover:text-ink focus-visible:outline-2 focus-visible:outline-gold"
+          >
             <Link href="/" target="_blank" rel="noreferrer">
-              View live site ↗
+              View site ↗
             </Link>
           </Button>
         }
       />
 
-      {/* JARVIS Operational Strip */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Bot className="size-4 text-gold" />
-          <h2 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
-            JARVIS Autonomous Systems
-          </h2>
+      {/* Unified JARVIS Status Plate */}
+      <section className="rounded-lg border border-line bg-surface/70 p-5 sm:p-6 space-y-6">
+        <div className="flex items-center justify-between border-b border-line/60 pb-3">
+          <div className="flex items-center gap-3">
+            <ArcRing size="md" />
+            <div>
+              <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+                Autonomous Status Plate
+              </h2>
+              <p className="text-[11px] font-mono text-mute">
+                Real-time operational indicators with direct instrument routing
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/admin/settings"
+            className="text-xs font-mono text-arc hover:text-arc/80 transition-colors hidden sm:flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-gold rounded"
+          >
+            <span>arc link · keys {configuredKeysCount}/3</span>
+          </Link>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Card className="border-line p-4 space-y-1 bg-surface/50 hover:border-gold/50 transition-colors">
-            <div className="flex items-center justify-between text-mute">
-              <span className="text-[11px] font-mono uppercase">Open Tasks</span>
-              <ListTodo className="size-3.5 text-arc" />
+        {/* 4 Interactive Metric Instruments */}
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 lg:divide-x lg:divide-line/40">
+          {/* 1. Open Tasks */}
+          <Link
+            href="/admin/jarvis"
+            className="group block space-y-1 p-3 hover:bg-surface/50 rounded transition-colors focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <div className="flex items-center justify-between text-mute text-[11px] font-mono uppercase tracking-wider">
+              <span>Open Tasks</span>
+              <ListTodo className="size-3.5 text-arc group-hover:text-arc/80" />
             </div>
-            <p className="font-display text-2xl font-black text-ink">
+            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
               {openTasksCount}
             </p>
-            <p className="text-[11px] font-mono text-mute">Pending sprint execution</p>
-          </Card>
+            <p className="text-[11px] font-mono text-mute">
+              Pending sprint execution
+            </p>
+          </Link>
 
-          <Card className="border-line p-4 space-y-1 bg-surface/50 hover:border-gold/50 transition-colors">
-            <div className="flex items-center justify-between text-mute">
-              <span className="text-[11px] font-mono uppercase">Today&apos;s Habits</span>
-              <CheckCircle2 className="size-3.5 text-gold" />
+          {/* 2. Today's Habits */}
+          <Link
+            href="/admin/jarvis"
+            className="group block space-y-1 p-3 lg:pl-5 hover:bg-surface/50 rounded transition-colors focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <div className="flex items-center justify-between text-mute text-[11px] font-mono uppercase tracking-wider">
+              <span>Today&apos;s Habits</span>
+              <CheckCircle2 className="size-3.5 text-gold group-hover:text-gold/80" />
             </div>
-            <p className="font-display text-2xl font-black text-ink">
+            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
               {habitsDoneCount} / {totalHabitsCount}
             </p>
             <p className="text-[11px] font-mono text-mute">
-              {habitsDoneCount === totalHabitsCount ? "All completed 🚀" : "In progress"}
+              {habitsDoneCount === totalHabitsCount
+                ? "All completed"
+                : "In progress"}
             </p>
-          </Card>
+          </Link>
 
-          <Card className="border-line p-4 space-y-1 bg-surface/50 hover:border-gold/50 transition-colors">
-            <div className="flex items-center justify-between text-mute">
-              <span className="text-[11px] font-mono uppercase">Loan Principal</span>
-              <CreditCard className="size-3.5 text-red" />
+          {/* 3. Loan Principal */}
+          <Link
+            href="/admin/jarvis/finance"
+            className="group block space-y-1 p-3 lg:pl-5 hover:bg-surface/50 rounded transition-colors focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <div className="flex items-center justify-between text-mute text-[11px] font-mono uppercase tracking-wider">
+              <span>Loan Remaining</span>
+              <CreditCard className="size-3.5 text-red group-hover:text-red/80" />
             </div>
-            <p className="font-display text-2xl font-black text-ink">
+            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
               {formatINR(remainingLoanRupees)}
             </p>
-            <p className="text-[11px] font-mono text-mute">Remaining debt balance</p>
-          </Card>
+            <p className="text-[11px] font-mono text-mute">
+              ₹66,000 target balance
+            </p>
+          </Link>
 
-          <Card className="border-line p-4 space-y-1 bg-surface/50 hover:border-gold/50 transition-colors">
-            <div className="flex items-center justify-between text-mute">
-              <span className="text-[11px] font-mono uppercase">AI Keys</span>
-              <Key className="size-3.5 text-gold" />
+          {/* 4. AI Keys */}
+          <Link
+            href="/admin/settings"
+            className="group block space-y-1 p-3 lg:pl-5 hover:bg-surface/50 rounded transition-colors focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <div className="flex items-center justify-between text-mute text-[11px] font-mono uppercase tracking-wider">
+              <span>AI Keys</span>
+              <Key className="size-3.5 text-arc group-hover:text-arc/80" />
             </div>
-            <p className="font-display text-2xl font-black text-ink">
+            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
               {configuredKeysCount} / 3
             </p>
-            <p className="text-[11px] font-mono text-mute">Groq, Gemini, OpenRouter</p>
-          </Card>
+            <p className="text-[11px] font-mono text-mute">
+              Groq · Gemini · OpenRouter
+            </p>
+          </Link>
         </div>
 
-        <div className="flex flex-wrap gap-2.5 pt-1">
-          <Button asChild size="sm" className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 h-8 gap-1">
+        {/* Quick System Actions */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-line/40">
+          <Button
+            asChild
+            size="sm"
+            className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 h-8 gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+          >
             <Link href="/admin/jarvis">
-              Open Command Center <ArrowRight className="size-3" />
+              Open Center <ArrowRight className="size-3" />
             </Link>
           </Button>
-          <Button asChild size="sm" variant="ghost" className="border border-line text-xs font-mono h-8">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-8 hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
             <Link href="/admin/jarvis/finance">Finance & Pipeline</Link>
           </Button>
-          <Button asChild size="sm" variant="ghost" className="border border-line text-xs font-mono h-8">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-8 hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
             <Link href="/admin/brain">Brain & Memory</Link>
           </Button>
-          <Button asChild size="sm" variant="ghost" className="border border-line text-xs font-mono h-8">
-            <Link href="/admin/settings">Configure Keys</Link>
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-8 hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <Link href="/admin/settings">Provider Keys</Link>
           </Button>
         </div>
       </section>
 
-      {/* Site CMS Overview */}
-      <section className="space-y-3 pt-2">
-        <h2 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
-          Site Content Management
-        </h2>
-
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-          <Card className="border-line p-4 space-y-1 bg-surface/50">
-            <p className="text-[11px] font-mono text-mute uppercase">Projects</p>
-            <p className="font-display text-2xl font-black text-ink">{projectCount}</p>
-            <p className="text-[11px] font-mono text-mute">{publishedProjects} published</p>
-          </Card>
-
-          <Card className="border-line p-4 space-y-1 bg-surface/50">
-            <p className="text-[11px] font-mono text-mute uppercase">Experience</p>
-            <p className="font-display text-2xl font-black text-ink">{experienceCount}</p>
-            <p className="text-[11px] font-mono text-mute">{publishedExperiences} published</p>
-          </Card>
-
-          <Card className="border-line p-4 space-y-1 bg-surface/50">
-            <p className="text-[11px] font-mono text-mute uppercase">Skill Groups</p>
-            <p className="font-display text-2xl font-black text-ink">{groupCount}</p>
-            <p className="text-[11px] font-mono text-mute">Domain categories</p>
-          </Card>
-
-          <Card className="border-line p-4 space-y-1 bg-surface/50">
-            <p className="text-[11px] font-mono text-mute uppercase">Marquee Rows</p>
-            <p className="font-display text-2xl font-black text-ink">{rowCount}</p>
-            <p className="text-[11px] font-mono text-mute">Interactive streams</p>
-          </Card>
-
-          <Card className="border-line p-4 space-y-1 bg-surface/50">
-            <p className="text-[11px] font-mono text-mute uppercase">Deployment</p>
-            <p className="text-sm font-mono font-bold text-ink mt-1">Vercel + Neon</p>
-            <p className="text-[11px] font-mono text-mute">Serverless Postgres</p>
-          </Card>
+      {/* Quieter CMS Row */}
+      <section className="rounded-lg border border-line/60 bg-surface/30 p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-line/40 pb-2.5">
+          <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-mute">
+            Portfolio Content Management
+          </span>
+          <span className="text-[10px] font-mono text-mute">
+            Neon Postgres · Prisma 7
+          </span>
         </div>
 
-        <div className="flex flex-wrap gap-2.5 pt-1">
-          <Button asChild size="sm" variant="primary" className="h-8 text-xs font-mono">
-            <Link href="/admin/projects">Manage Projects</Link>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+          <Link
+            href="/admin/projects"
+            className="p-3 bg-surface/40 hover:bg-surface/70 rounded transition-colors border border-line/30 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <span className="text-mute block text-[11px]">Projects</span>
+            <span className="text-ink font-bold text-lg">{projectCount}</span>
+            <span className="text-mute text-[10px] block">
+              ({publishedProjects} published)
+            </span>
+          </Link>
+          <Link
+            href="/admin/experience"
+            className="p-3 bg-surface/40 hover:bg-surface/70 rounded transition-colors border border-line/30 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <span className="text-mute block text-[11px]">Experience</span>
+            <span className="text-ink font-bold text-lg">
+              {experienceCount}
+            </span>
+            <span className="text-mute text-[10px] block">
+              ({publishedExperiences} published)
+            </span>
+          </Link>
+          <Link
+            href="/admin/skills"
+            className="p-3 bg-surface/40 hover:bg-surface/70 rounded transition-colors border border-line/30 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <span className="text-mute block text-[11px]">Skill Groups</span>
+            <span className="text-ink font-bold text-lg">{groupCount}</span>
+            <span className="text-mute text-[10px] block">
+              ({rowCount} marquee rows)
+            </span>
+          </Link>
+          <div className="p-3 bg-surface/20 rounded border border-line/20">
+            <span className="text-mute block text-[11px]">Deployment</span>
+            <span className="text-gold font-bold text-sm block mt-0.5">
+              Vercel + Neon
+            </span>
+            <span className="text-mute text-[10px] block">
+              SSR & Crons Active
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-7 text-mute hover:text-ink hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <Link href="/admin/projects">Edit Projects</Link>
           </Button>
-          <Button asChild size="sm" variant="ghost" className="border border-line text-xs font-mono h-8">
-            <Link href="/admin/experience">Manage Experience</Link>
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-7 text-mute hover:text-ink hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <Link href="/admin/experience">Edit Experience</Link>
           </Button>
-          <Button asChild size="sm" variant="ghost" className="border border-line text-xs font-mono h-8">
-            <Link href="/admin/skills">Manage Skills</Link>
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="border border-line text-xs font-mono h-7 text-mute hover:text-ink hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-gold"
+          >
+            <Link href="/admin/skills">Edit Skills</Link>
           </Button>
         </div>
       </section>

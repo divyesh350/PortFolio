@@ -126,7 +126,10 @@ export async function getHabitStreak(rawHabitName: string): Promise<number> {
   const mostRecent = normalizeDateToDay(logs[0].logDate);
   const mostRecentTime = mostRecent.getTime();
 
-  if (mostRecentTime !== today.getTime() && mostRecentTime !== yesterday.getTime()) {
+  if (
+    mostRecentTime !== today.getTime() &&
+    mostRecentTime !== yesterday.getTime()
+  ) {
     return 0; // Streak broken
   }
 

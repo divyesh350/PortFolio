@@ -61,7 +61,7 @@ export function SiteHeader() {
   }
 
   return (
-  <>
+    <>
       <header className="fixed top-0 right-0 left-0 z-(--z-header) flex items-center justify-between px-(--gutter-x) pt-[calc(var(--safe-top)+20px)] pb-5 mix-blend-difference">
         <a
           href="#hero"

@@ -60,7 +60,9 @@ export function WorkSection({ projects }: WorkSectionProps) {
                 <h3 className="m-0 mb-3.5 font-display text-(length:--text-panel-title) leading-display-tight font-black uppercase">
                   {project.title}
                 </h3>
-                <p className="m-0 text-ui-body text-ink-body">{project.summary}</p>
+                <p className="m-0 text-ui-body text-ink-body">
+                  {project.summary}
+                </p>
               </div>
               <small className="text-ui-foot tracking-tech text-gold">
                 {project.techStack.join(", ")}

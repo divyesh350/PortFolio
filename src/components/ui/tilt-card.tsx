@@ -20,7 +20,9 @@ export function TiltCard({ children, className }: TiltCardProps) {
       return;
     }
 
-    const canTilt = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const canTilt = window.matchMedia(
+      "(hover: hover) and (pointer: fine)",
+    ).matches;
     if (!canTilt) {
       return;
     }

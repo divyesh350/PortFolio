@@ -24,7 +24,10 @@ import { LOCKED_EMBEDDING_CONFIG } from "./router-config";
 import { resolveProviderKey } from "./provider-secret-service";
 
 export class EmbeddingError extends Error {
-  constructor(message: string, public readonly cause?: unknown) {
+  constructor(
+    message: string,
+    public readonly cause?: unknown,
+  ) {
     super(message);
     this.name = "EmbeddingError";
   }
@@ -49,7 +52,9 @@ export async function generateGeminiEmbedding(text: string): Promise<number[]> {
 
   const trimmed = text.trim();
   if (!trimmed) {
-    throw new EmbeddingError("Cannot generate embedding for empty text content.");
+    throw new EmbeddingError(
+      "Cannot generate embedding for empty text content.",
+    );
   }
 
   const url = LOCKED_EMBEDDING_CONFIG.endpoint;
@@ -79,7 +84,10 @@ export async function generateGeminiEmbedding(text: string): Promise<number[]> {
     const data = await response.json();
     const values: unknown = data?.embedding?.values;
 
-    if (!Array.isArray(values) || values.length !== LOCKED_EMBEDDING_CONFIG.dimensions) {
+    if (
+      !Array.isArray(values) ||
+      values.length !== LOCKED_EMBEDDING_CONFIG.dimensions
+    ) {
       throw new Error(
         `Unexpected embedding shape: expected ${LOCKED_EMBEDDING_CONFIG.dimensions} numbers, received ${
           Array.isArray(values) ? values.length : typeof values

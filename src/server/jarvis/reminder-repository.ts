@@ -168,9 +168,7 @@ export async function listReminders(
 
   return prisma.reminder.findMany({
     where:
-      status === "all"
-        ? undefined
-        : { isCompleted: status === "completed" },
+      status === "all" ? undefined : { isCompleted: status === "completed" },
     orderBy: { dueAt: "asc" },
   });
 }

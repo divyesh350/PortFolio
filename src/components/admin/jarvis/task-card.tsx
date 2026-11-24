@@ -47,7 +47,9 @@ interface TaskCardProps {
 export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
   const [isAdding, setIsAdding] = useState(false);
   const [title, setTitle] = useState("");
-  const [priority, setPriority] = useState<"low" | "medium" | "high" | "urgent">("medium");
+  const [priority, setPriority] = useState<
+    "low" | "medium" | "high" | "urgent"
+  >("medium");
   const [projectTag, setProjectTag] = useState<ProjectTag>("career");
   const [filterTag, setFilterTag] = useState<string>("all");
 
@@ -77,7 +79,11 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
     if (!title.trim()) return;
 
     startTransition(async () => {
-      const res = await createTaskFromUiAction(title.trim(), priority, projectTag);
+      const res = await createTaskFromUiAction(
+        title.trim(),
+        priority,
+        projectTag,
+      );
       if (res.success && res.tasksSummary) {
         onTasksUpdated(res.tasksSummary.tasks);
         setTitle("");
@@ -167,7 +173,9 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
               <select
                 value={priority}
                 onChange={(e) =>
-                  setPriority(e.target.value as "low" | "medium" | "high" | "urgent")
+                  setPriority(
+                    e.target.value as "low" | "medium" | "high" | "urgent",
+                  )
                 }
                 className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
               >
@@ -192,27 +200,30 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
 
       {/* Domain Tag Filter */}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {["all", "career", "mezudion", "fresh-pallet", "personal"].map((tag) => (
-          <button
-            key={tag}
-            type="button"
-            onClick={() => setFilterTag(tag)}
-            className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase transition-colors ${
-              filterTag === tag
-                ? "bg-surface font-bold text-gold border border-gold/40"
-                : "text-mute hover:text-ink"
-            }`}
-          >
-            {tag}
-          </button>
-        ))}
+        {["all", "career", "mezudion", "fresh-pallet", "personal"].map(
+          (tag) => (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => setFilterTag(tag)}
+              className={`rounded px-2 py-0.5 text-[10px] font-mono uppercase transition-colors ${
+                filterTag === tag
+                  ? "bg-surface font-bold text-gold border border-gold/40"
+                  : "text-mute hover:text-ink"
+              }`}
+            >
+              {tag}
+            </button>
+          ),
+        )}
       </div>
 
       {/* Tasks List */}
       <div className="space-y-1.5 max-h-72 overflow-y-auto">
         {pendingTasks.length === 0 ? (
           <div className="py-6 text-center text-xs text-mute font-mono">
-            No pending tasks in this category. Add a task or use chat to schedule work.
+            No pending tasks in this category. Add a task or use chat to
+            schedule work.
           </div>
         ) : (
           pendingTasks.map((task) => (
@@ -237,7 +248,9 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
                 <Badge className={getTagBadgeColor(task.projectTag)}>
                   {task.projectTag.toUpperCase()}
                 </Badge>
-                <span className={`text-[10px] font-mono uppercase ${getPriorityColor(task.priority)}`}>
+                <span
+                  className={`text-[10px] font-mono uppercase ${getPriorityColor(task.priority)}`}
+                >
                   {task.priority}
                 </span>
               </div>

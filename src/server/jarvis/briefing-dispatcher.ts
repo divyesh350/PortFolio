@@ -116,7 +116,10 @@ export async function buildMorningBriefingText(): Promise<string> {
     low: 1,
   };
   const topTasks = [...tasks]
-    .sort((a, b) => (priorityOrder[b.priority] || 1) - (priorityOrder[a.priority] || 1))
+    .sort(
+      (a, b) =>
+        (priorityOrder[b.priority] || 1) - (priorityOrder[a.priority] || 1),
+    )
     .slice(0, 3);
 
   const habits = await getTodayHabitsOverview();
@@ -178,7 +181,8 @@ export async function buildWeeklyReviewText(now = new Date()): Promise<string> {
   const weekHabits = await getWeekHabitCompletions(now);
 
   // Call reasoning tier for 3 next-week focus lines
-  let focusLines = "• Keep momentum in AI Engineer applications.\n• Maintain strict ₹15,000 monthly debt payoff allocation.\n• Execute all 4 workout sessions and nightly study blocks.";
+  let focusLines =
+    "• Keep momentum in AI Engineer applications.\n• Maintain strict ₹15,000 monthly debt payoff allocation.\n• Execute all 4 workout sessions and nightly study blocks.";
 
   try {
     const prompt = `You are JARVIS co-pilot analyzing Divyesh's weekly performance.
@@ -258,7 +262,9 @@ export function getDueBriefingKinds(timeInfo: KolkataTimeInfo): BriefingKind[] {
   // 3. Study Kickoff: 9:15 PM Mon-Fri (21:15 = 1275 minutes)
   // Window: 9:15 PM to 11:15 PM IST (1275 <= totalMinutes <= 1395)
   if (
-    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].includes(weekday) &&
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].includes(
+      weekday,
+    ) &&
     totalMinutes >= 1275 &&
     totalMinutes <= 1395
   ) {
@@ -280,6 +286,26 @@ export interface DispatchResult {
   remindersProcessed: number;
 }
 
+export interface BriefingPrismaClient {
+  briefingDispatch: {
+    findUnique(args: {
+      where: {
+        kind_dispatchDate: {
+          kind: BriefingKind;
+          dispatchDate: Date;
+        };
+      };
+    }): Promise<unknown>;
+    create(args: {
+      data: {
+        kind: BriefingKind;
+        dispatchDate: Date;
+        payload: string;
+      };
+    }): Promise<unknown>;
+  };
+}
+
 /**
  * Master dispatcher triggered by Vercel Cron.
  * Evaluates due briefings, records sends idempotently in BriefingDispatch,
@@ -288,10 +314,12 @@ export interface DispatchResult {
 export async function executeCronDispatcher(options?: {
   forcedKind?: BriefingKind;
   now?: Date;
+  prisma?: BriefingPrismaClient;
+  skipReminders?: boolean;
 }): Promise<DispatchResult> {
   const now = options?.now || new Date();
   const timeInfo = getKolkataTimeInfo(now);
-  const prisma = getPrisma();
+  const prisma = options?.prisma || getPrisma();
   const myChatId = process.env.MY_TELEGRAM_CHAT_ID?.trim();
 
   const kindsToCheck: BriefingKind[] = options?.forcedKind
@@ -313,7 +341,9 @@ export async function executeCronDispatcher(options?: {
     });
 
     if (existing) {
-      briefingsSkipped.push(`${kind} (already sent on ${timeInfo.kolkataDateStr})`);
+      briefingsSkipped.push(
+        `${kind} (already sent on ${timeInfo.kolkataDateStr})`,
+      );
       continue;
     }
 
@@ -330,17 +360,23 @@ export async function executeCronDispatcher(options?: {
     }
 
     // Send to Telegram if chat ID is configured; record only after Telegram accepts the send
-    let sendSuccess = true;
+    let sendSuccess = false;
     if (myChatId && text) {
       try {
         const sendRes = await sendTelegramMessage(myChatId, text);
         sendSuccess = sendRes.ok === true;
         if (!sendSuccess) {
-          console.warn(`[Cron Dispatcher] Telegram rejected ${kind}:`, sendRes.error);
+          console.warn(
+            `[Cron Dispatcher] Telegram rejected ${kind}:`,
+            sendRes.error,
+          );
         }
       } catch (err) {
         sendSuccess = false;
-        console.warn(`[Cron Dispatcher] Failed to send ${kind} to Telegram:`, err);
+        console.warn(
+          `[Cron Dispatcher] Failed to send ${kind} to Telegram:`,
+          err,
+        );
       }
     }
 
@@ -356,41 +392,47 @@ export async function executeCronDispatcher(options?: {
       briefingsDispatched.push(kind);
     } else {
       briefingsSkipped.push(
-        `${kind} (failed to send to Telegram; will retry on next cron invocation)`,
+        !myChatId
+          ? `${kind} (skipped: missing MY_TELEGRAM_CHAT_ID)`
+          : !text
+            ? `${kind} (skipped: empty briefing content)`
+            : `${kind} (failed to send to Telegram; will retry on next cron invocation)`,
       );
     }
   }
 
   // 5. Process Due Reminders (advance only after Telegram accepts the send)
   let remindersProcessed = 0;
-  const dueReminders = await getDueReminders(now);
+  if (!options?.skipReminders) {
+    const dueReminders = await getDueReminders(now);
 
-  for (const reminder of dueReminders) {
-    const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${reminder.message || reminder.title}`;
-    let reminderSent = true;
+    for (const reminder of dueReminders) {
+      const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${reminder.message || reminder.title}`;
+      let reminderSent = false;
 
-    if (myChatId) {
-      try {
-        const sendRes = await sendTelegramMessage(myChatId, reminderMsg);
-        reminderSent = sendRes.ok === true;
-        if (!reminderSent) {
+      if (myChatId && reminderMsg) {
+        try {
+          const sendRes = await sendTelegramMessage(myChatId, reminderMsg);
+          reminderSent = sendRes.ok === true;
+          if (!reminderSent) {
+            console.warn(
+              `[Cron Dispatcher] Telegram rejected reminder ${reminder.id}:`,
+              sendRes.error,
+            );
+          }
+        } catch (err) {
+          reminderSent = false;
           console.warn(
-            `[Cron Dispatcher] Telegram rejected reminder ${reminder.id}:`,
-            sendRes.error,
+            `[Cron Dispatcher] Failed to send reminder ${reminder.id}:`,
+            err,
           );
         }
-      } catch (err) {
-        reminderSent = false;
-        console.warn(
-          `[Cron Dispatcher] Failed to send reminder ${reminder.id}:`,
-          err,
-        );
       }
-    }
 
-    if (reminderSent) {
-      await advanceOrCompleteReminder(reminder.id);
-      remindersProcessed++;
+      if (reminderSent) {
+        await advanceOrCompleteReminder(reminder.id);
+        remindersProcessed++;
+      }
     }
   }
 

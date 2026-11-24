@@ -7,6 +7,9 @@ export async function GET() {
     const projects = await listPublishedProjects();
     return NextResponse.json(projects);
   } catch {
-    return NextResponse.json({ error: "Failed to load projects" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to load projects" },
+      { status: 500 },
+    );
   }
 }

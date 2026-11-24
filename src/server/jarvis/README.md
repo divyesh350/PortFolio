@@ -1,9 +1,11 @@
 # JARVIS Brain & Multi-Provider LLM Router (Phase 1)
 
 ## Overview
+
 The JARVIS Brain module provides autonomous AI co-pilot capabilities embedded within the portfolio admin system. It features a multi-provider free-tier LLM router with silent cooldown failover via Upstash Redis, locked Gemini vector embeddings with PostgreSQL `pgvector` cosine similarity retrieval, declarative persona system-prompt versioning with one-click rollback, and inline durable fact extraction.
 
 ## Responsibilities
+
 - **Multi-Provider LLM Routing**: Tiered dispatch across Groq, Google Gemini, and OpenRouter with silent failover and OpenAI SDK compatibility.
 - **Circuit Breaker & Cooldowns**: Redis-backed cooldowns (`cooldown:<provider>:<model>`) handling HTTP 429 (per-minute vs daily quota) and HTTP 503 errors. Calculates exact seconds to midnight in `America/Los_Angeles` for Gemini daily quota resets. Fallback to process-local in-memory map if Redis is unconfigured.
 - **Secret Redaction**: Regex-based redaction of API keys, bearer tokens, passwords, and OTP codes before outbound network dispatch.
@@ -12,6 +14,7 @@ The JARVIS Brain module provides autonomous AI co-pilot capabilities embedded wi
 - **Inline Fact Extraction**: Distillation of durable personal facts from test chat turns into vector knowledge memory without background workers.
 
 ## Directory Structure
+
 ```
 src/server/jarvis/
 ├── default-persona.ts      # Immutable canonical Persona v1 constant
@@ -29,17 +32,19 @@ src/server/jarvis/
 ```
 
 ## Key Files
-| File | Purpose |
-|------|---------|
-| `router-config.ts` | Single source of truth for all free model IDs, base URLs, and tiers |
-| `circuit-breaker.ts` | Upstash Redis cooldown tracking and LA midnight calculation |
-| `llm-router.ts` | Resilient cascading execution across candidates with usage logging |
-| `embedding.ts` | Direct REST client for `gemini-embedding-2` with no fallback |
-| `memory-repository.ts` | Cosine similarity query (`<=>`) and zero-drift memory mutations |
+
+| File                    | Purpose                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `router-config.ts`      | Single source of truth for all free model IDs, base URLs, and tiers           |
+| `circuit-breaker.ts`    | Upstash Redis cooldown tracking and LA midnight calculation                   |
+| `llm-router.ts`         | Resilient cascading execution across candidates with usage logging            |
+| `embedding.ts`          | Direct REST client for `gemini-embedding-2` with no fallback                  |
+| `memory-repository.ts`  | Cosine similarity query (`<=>`) and zero-drift memory mutations               |
 | `persona-repository.ts` | Persona history transactions, atomic rollback, and meta-prompt diff synthesis |
-| `chat-service.ts` | Context assembly with top-5 memory prepend and 10-message window |
+| `chat-service.ts`       | Context assembly with top-5 memory prepend and 10-message window              |
 
 ## Design Decisions
+
 1. **Model ID Corrections (Nov 2026)**:
    - Fast tier: Groq `openai/gpt-oss-20b` -> Gemini `gemini-3.5-flash-lite` -> OpenRouter `openrouter/free`.
    - Reasoning tier: Gemini `gemini-3.8-flash` -> Groq `openai/gpt-oss-120b` -> OpenRouter `openrouter/free`.
@@ -53,6 +58,7 @@ src/server/jarvis/
    - JARVIS actions and mutations never call `revalidateTag` or touch public portfolio data. Admin session authentication is verified on all operations.
 
 ## Dependencies
+
 - `@upstash/redis` - Serverless Redis client for cooldown states
 - `openai` - Official client targeting provider OpenAI-compatible endpoints
 - `pgvector` - PostgreSQL vector extension for similarity search

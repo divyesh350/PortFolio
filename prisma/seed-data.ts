@@ -3,13 +3,7 @@ export const seedProjects = [
     title: "Mezudion AI API",
     summary:
       "A self-hosted AI gateway serving an open model through a clean REST API, on an isolated VM behind a Cloudflare Tunnel and Nginx, designed to grow into a SaaS product.",
-    techStack: [
-      "FastAPI",
-      "Ollama",
-      "Gemma",
-      "PostgreSQL",
-      "Docker Compose",
-    ],
+    techStack: ["FastAPI", "Ollama", "Gemma", "PostgreSQL", "Docker Compose"],
     sortOrder: 0,
   },
   {

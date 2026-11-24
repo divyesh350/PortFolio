@@ -92,7 +92,9 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
               : "border-line text-mute font-mono text-[11px]"
           }
         >
-          {completedCount === habits.length ? "ALL COMPLETE 🚀" : `${completedCount}/${habits.length}`}
+          {completedCount === habits.length
+            ? "ALL COMPLETE 🚀"
+            : `${completedCount}/${habits.length}`}
         </Badge>
       </div>
 
@@ -117,7 +119,9 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
               <div>
                 <p
                   className={`text-sm font-semibold leading-none ${
-                    habit.completedToday ? "text-ink line-through opacity-80" : "text-ink"
+                    habit.completedToday
+                      ? "text-ink line-through opacity-80"
+                      : "text-ink"
                   }`}
                 >
                   {habit.name}

@@ -72,9 +72,7 @@ export function getSecondsUntilMidnightLA(): number {
   );
 
   const secondsPassedToday =
-    (parts.hour ?? 0) * 3600 +
-    (parts.minute ?? 0) * 60 +
-    (parts.second ?? 0);
+    (parts.hour ?? 0) * 3600 + (parts.minute ?? 0) * 60 + (parts.second ?? 0);
 
   const remaining = 86400 - secondsPassedToday;
   return Math.max(60, Math.min(86400, remaining));

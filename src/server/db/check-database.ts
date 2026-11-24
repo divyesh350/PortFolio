@@ -15,7 +15,9 @@ function isReachabilityError(error: unknown): boolean {
   }
 
   const message =
-    "message" in error && typeof error.message === "string" ? error.message : "";
+    "message" in error && typeof error.message === "string"
+      ? error.message
+      : "";
   return (
     message.includes("Can't reach database server") ||
     message.includes("DatabaseNotReachable") ||

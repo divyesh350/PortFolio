@@ -56,9 +56,12 @@ export function TestChat({
   initialMessages,
   onMemoriesUpdated,
 }: TestChatProps) {
-  const [messages, setMessages] = useState<ChatMessageRecord[]>(initialMessages);
+  const [messages, setMessages] =
+    useState<ChatMessageRecord[]>(initialMessages);
   const [inputText, setInputText] = useState("");
-  const [lastTelemetry, setLastTelemetry] = useState<LastCallTelemetry | null>(null);
+  const [lastTelemetry, setLastTelemetry] = useState<LastCallTelemetry | null>(
+    null,
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [isSending, startSending] = useTransition();
@@ -152,7 +155,10 @@ export function TestChat({
 
           {lastTelemetry.extractedFacts.length > 0 && (
             <div className="flex items-center gap-2 text-arc font-medium">
-              <span>⚡ Extracted {lastTelemetry.extractedFacts.length} durable fact(s) to memory</span>
+              <span>
+                ⚡ Extracted {lastTelemetry.extractedFacts.length} durable
+                fact(s) to memory
+              </span>
             </div>
           )}
         </div>
@@ -192,7 +198,8 @@ export function TestChat({
               <span className="text-2xl">🤖</span>
               <p className="font-semibold text-ink">Brain Test Chat Ready</p>
               <p className="text-xs max-w-sm">
-                Send a message to test reasoning tier responses, semantic memory retrieval, and automatic inline fact extraction.
+                Send a message to test reasoning tier responses, semantic memory
+                retrieval, and automatic inline fact extraction.
               </p>
             </div>
           ) : (

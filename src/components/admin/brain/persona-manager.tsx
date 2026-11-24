@@ -58,7 +58,9 @@ export function PersonaManager({
   const [instruction, setInstruction] = useState("");
   const [proposal, setProposal] = useState<MetaPromptProposal | null>(null);
   const [showFullPrompt, setShowFullPrompt] = useState(false);
-  const [viewingVersionPrompt, setViewingVersionPrompt] = useState<string | null>(null);
+  const [viewingVersionPrompt, setViewingVersionPrompt] = useState<
+    string | null
+  >(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -161,7 +163,8 @@ export function PersonaManager({
               </Badge>
             </div>
             <p className="text-xs text-mute">
-              Activated: {new Date(activePersona.createdAt).toLocaleString()} • Summary: {activePersona.changeSummary}
+              Activated: {new Date(activePersona.createdAt).toLocaleString()} •
+              Summary: {activePersona.changeSummary}
             </p>
           </div>
           <Button
@@ -239,7 +242,9 @@ export function PersonaManager({
                 disabled={isSaving}
                 className="bg-arc text-bg font-bold hover:bg-arc/90"
               >
-                {isSaving ? "Saving & Activating..." : "Confirm & Save New Version"}
+                {isSaving
+                  ? "Saving & Activating..."
+                  : "Confirm & Save New Version"}
               </Button>
             </div>
           </div>
@@ -257,7 +262,8 @@ export function PersonaManager({
           Persona Version History
         </h3>
         <p className="text-xs text-mute">
-          One-click rollback restores prior persona configurations instantly without deleting historical records.
+          One-click rollback restores prior persona configurations instantly
+          without deleting historical records.
         </p>
 
         <div className="overflow-x-auto">

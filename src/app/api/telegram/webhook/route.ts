@@ -61,7 +61,10 @@ export async function POST(req: NextRequest) {
   try {
     update = await req.json();
   } catch {
-    return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+    return NextResponse.json(
+      { ok: false, error: "Invalid JSON" },
+      { status: 400 },
+    );
   }
 
   const message = update.message;

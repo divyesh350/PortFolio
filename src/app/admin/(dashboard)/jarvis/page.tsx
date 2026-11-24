@@ -37,7 +37,8 @@ export default async function AdminJarvisPage() {
           Failed to load JARVIS Command Center
         </h2>
         <p className="text-sm">
-          {result.error || "An error occurred while loading command center data."}
+          {result.error ||
+            "An error occurred while loading command center data."}
         </p>
       </div>
     );

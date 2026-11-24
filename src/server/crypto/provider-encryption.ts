@@ -34,9 +34,7 @@ export interface EncryptedPayload {
 export function getDerivedMasterKey(secretOverride?: string): Buffer {
   const authSecret = (secretOverride ?? process.env.AUTH_SECRET)?.trim();
   if (!authSecret || authSecret.length < 32) {
-    throw new Error(
-      "AUTH_SECRET must be at least 32 characters.",
-    );
+    throw new Error("AUTH_SECRET must be at least 32 characters.");
   }
 
   return crypto.createHash("sha256").update(authSecret).digest();

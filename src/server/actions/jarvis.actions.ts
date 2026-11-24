@@ -270,7 +270,8 @@ export async function updateMemoryAction(input: unknown) {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid memory update payload.",
+      error:
+        parsed.error.issues[0]?.message ?? "Invalid memory update payload.",
     };
   }
 
@@ -306,7 +307,8 @@ export async function deleteMemoryAction(input: unknown) {
   if (!parsed.success) {
     return {
       success: false,
-      error: parsed.error.issues[0]?.message ?? "Invalid memory deletion payload.",
+      error:
+        parsed.error.issues[0]?.message ?? "Invalid memory deletion payload.",
     };
   }
 

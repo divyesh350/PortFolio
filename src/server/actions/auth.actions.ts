@@ -30,14 +30,15 @@ export async function loginAction(
     return { success: false, message: "Invalid email or password" };
   }
 
-  const ip =
-    (formData.get("ip") as string | null) ??
-  "unknown";
+  const ip = (formData.get("ip") as string | null) ?? "unknown";
   const rateKey = `${ip}:${parsed.data.email}`;
   const rate = checkRateLimit(rateKey);
 
   if (!rate.allowed) {
-    return { success: false, message: "Too many login attempts. Try again later." };
+    return {
+      success: false,
+      message: "Too many login attempts. Try again later.",
+    };
   }
 
   const admin = await findAdminByEmail(parsed.data.email);

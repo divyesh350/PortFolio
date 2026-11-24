@@ -28,6 +28,7 @@ import { createReminderArgsSchema } from "../src/server/jarvis/tool-definitions"
 import { parseTriggerDate } from "../src/server/jarvis/reminder-repository";
 import { sanitizeForSpeech } from "../src/server/jarvis/voice-service";
 import {
+  executeCronDispatcher,
   getDueBriefingKinds,
   getKolkataTimeInfo,
 } from "../src/server/jarvis/briefing-dispatcher";
@@ -116,7 +117,9 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
   });
 
   it("triggers Morning Briefing at 7:30 AM IST", () => {
-    const morningTime = getKolkataTimeInfo(new Date("2026-11-25T02:00:00.000Z"));
+    const morningTime = getKolkataTimeInfo(
+      new Date("2026-11-25T02:00:00.000Z"),
+    );
     const kinds = getDueBriefingKinds(morningTime);
     assert.strictEqual(kinds.includes("morning"), true);
   });
@@ -124,20 +127,26 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
   it("triggers Gym Nudge at 7:15 PM IST on Monday, Wednesday, Friday, Saturday", () => {
     // 7:15 PM IST is 13:45 UTC.
     // 2026-11-25 is Wednesday -> should trigger gym
-    const wednesdayGym = getKolkataTimeInfo(new Date("2026-11-25T13:45:00.000Z"));
+    const wednesdayGym = getKolkataTimeInfo(
+      new Date("2026-11-25T13:45:00.000Z"),
+    );
     assert.strictEqual(wednesdayGym.weekday, "Wednesday");
     assert.strictEqual(wednesdayGym.totalMinutes, 19 * 60 + 15);
     const wedKinds = getDueBriefingKinds(wednesdayGym);
     assert.strictEqual(wedKinds.includes("gym"), true);
 
     // 2026-11-28 is Saturday -> should trigger gym
-    const saturdayGym = getKolkataTimeInfo(new Date("2026-11-28T13:45:00.000Z"));
+    const saturdayGym = getKolkataTimeInfo(
+      new Date("2026-11-28T13:45:00.000Z"),
+    );
     assert.strictEqual(saturdayGym.weekday, "Saturday");
     const satKinds = getDueBriefingKinds(saturdayGym);
     assert.strictEqual(satKinds.includes("gym"), true);
 
     // 2026-11-24 was Tuesday -> should NOT trigger gym
-    const tuesdayRest = getKolkataTimeInfo(new Date("2026-11-24T13:45:00.000Z"));
+    const tuesdayRest = getKolkataTimeInfo(
+      new Date("2026-11-24T13:45:00.000Z"),
+    );
     assert.strictEqual(tuesdayRest.weekday, "Tuesday");
     const tueKinds = getDueBriefingKinds(tuesdayRest);
     assert.strictEqual(tueKinds.includes("gym"), false);
@@ -179,5 +188,44 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
     assert.strictEqual(satReview.weekday, "Saturday");
     const satKinds = getDueBriefingKinds(satReview);
     assert.strictEqual(satKinds.includes("weekly_review"), false);
+  });
+
+  it("does not write BriefingDispatch or advance reminders when MY_TELEGRAM_CHAT_ID is missing", async () => {
+    const originalChatId = process.env.MY_TELEGRAM_CHAT_ID;
+    delete process.env.MY_TELEGRAM_CHAT_ID;
+
+    let createCalls = 0;
+    const fakePrisma = {
+      briefingDispatch: {
+        findUnique: async () => null,
+        create: async () => {
+          createCalls++;
+          return {};
+        },
+      },
+    };
+
+    try {
+      const result = await executeCronDispatcher({
+        forcedKind: "gym",
+        prisma: fakePrisma,
+        skipReminders: true,
+      });
+
+      assert.strictEqual(
+        createCalls,
+        0,
+        "BriefingDispatch.create must NOT be called when MY_TELEGRAM_CHAT_ID is missing",
+      );
+      assert.strictEqual(result.briefingsDispatched.length, 0);
+      assert.strictEqual(result.briefingsSkipped.length, 1);
+      assert.ok(
+        result.briefingsSkipped[0].includes("missing MY_TELEGRAM_CHAT_ID"),
+      );
+    } finally {
+      if (originalChatId !== undefined) {
+        process.env.MY_TELEGRAM_CHAT_ID = originalChatId;
+      }
+    }
   });
 });

@@ -37,8 +37,8 @@ export default async function AdminSettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="SECURITY & INTEGRATIONS"
-        title="AI Provider Keys"
+        eyebrow="SYSTEMS"
+        title="Keys"
         description="Configure AES-256-GCM encrypted API keys for Groq, Gemini, and OpenRouter. Database secrets take precedence over environment variables."
       />
       <SettingsDashboard initialProviders={providers} />

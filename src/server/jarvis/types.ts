@@ -62,7 +62,11 @@ export interface LlmCompletionOptions {
       parameters?: Record<string, unknown>;
     };
   }>;
-  toolChoice?: "none" | "auto" | "required" | { type: "function"; function: { name: string } };
+  toolChoice?:
+    | "none"
+    | "auto"
+    | "required"
+    | { type: "function"; function: { name: string } };
 }
 
 export interface LlmCompletionResult {
@@ -94,7 +98,8 @@ export interface MetaPromptProposal {
 export class LlmRouterError extends Error {
   constructor(
     message: string,
-    public readonly code: "NO_PROVIDERS_AVAILABLE" | "ALL_CANDIDATES_FAILED" | "INVALID_RESPONSE",
+    public readonly code:
+      "NO_PROVIDERS_AVAILABLE" | "ALL_CANDIDATES_FAILED" | "INVALID_RESPONSE",
     public readonly details?: unknown,
   ) {
     super(message);

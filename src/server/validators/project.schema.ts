@@ -2,9 +2,12 @@ import { z } from "zod";
 
 const urlSchema = z
   .url()
-  .refine((value) => value.startsWith("http://") || value.startsWith("https://"), {
-    message: "URL must use http or https",
-  });
+  .refine(
+    (value) => value.startsWith("http://") || value.startsWith("https://"),
+    {
+      message: "URL must use http or https",
+    },
+  );
 
 export const projectCreateSchema = z.object({
   title: z.string().trim().min(2).max(120),

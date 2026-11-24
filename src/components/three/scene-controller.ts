@@ -34,21 +34,15 @@ export function createSceneController({
     typeof window !== "undefined" && window.innerWidth < 768;
   const isMobile = coarsePointer || mobileViewport;
 
-  renderer.setPixelRatio(
-    Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2),
-  );
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
   container.appendChild(renderer.domElement);
 
-  const {
-    scene,
-    camera,
-    rimR,
-    points,
-    pmrem,
-  } = createEnvironment(renderer, { particleCount: isMobile ? 120 : 240 });
+  const { scene, camera, rimR, points, pmrem } = createEnvironment(renderer, {
+    particleCount: isMobile ? 120 : 240,
+  });
 
   const procedural = createProceduralBust();
   const { rig, bust, eyeM, arcM, eyeL, arcL, r1, r2 } = procedural;

@@ -9,10 +9,7 @@ export const neonPostgresEnv = parseEnv(neonConfig, [
 ]);
 
 export function getRuntimeDatabaseUrl(): string {
-  return (
-    process.env.DATABASE_URL ??
-    neonPostgresEnv.postgres.databaseUrl
-  );
+  return process.env.DATABASE_URL ?? neonPostgresEnv.postgres.databaseUrl;
 }
 
 export function getMigrationDatabaseUrl(): string {

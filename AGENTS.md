@@ -14,15 +14,15 @@ Interactive portfolio + admin CMS rebuilt from `docs/Divyesh Bakaraniya – Full
 
 ## What this repo is
 
-| Area | Path | Notes |
-|------|------|--------|
-| Public portfolio | `src/app/(portfolio)` | Hero, work, skills, about, contact; Iron Man Three.js scene; GSAP + Lenis |
-| Admin CMS | `src/app/admin` | JWT auth, CRUD for projects & skills |
-| Personal copy | `src/config/personal-info.ts` | Name, tagline, contact, nav — **not** in DB |
-| Dynamic content | Neon Postgres + Prisma 7 | `Project`, `SkillGroup`, `SkillMarqueeRow`, `AdminUser` |
-| Design tokens | `src/app/globals.css` | Single source of truth; Tailwind v4 `@theme inline` |
-| 3D asset | `public/models/iron-man-mark-85.glb` | Extract via `pnpm extract:model` from reference HTML |
-| Route protection | `src/proxy.ts` | Next.js 16 proxy guard for `/admin` and `/api/admin` |
+| Area             | Path                                 | Notes                                                                     |
+| ---------------- | ------------------------------------ | ------------------------------------------------------------------------- |
+| Public portfolio | `src/app/(portfolio)`                | Hero, work, skills, about, contact; Iron Man Three.js scene; GSAP + Lenis |
+| Admin CMS        | `src/app/admin`                      | JWT auth, CRUD for projects & skills                                      |
+| Personal copy    | `src/config/personal-info.ts`        | Name, tagline, contact, nav — **not** in DB                               |
+| Dynamic content  | Neon Postgres + Prisma 7             | `Project`, `SkillGroup`, `SkillMarqueeRow`, `AdminUser`                   |
+| Design tokens    | `src/app/globals.css`                | Single source of truth; Tailwind v4 `@theme inline`                       |
+| 3D asset         | `public/models/iron-man-mark-85.glb` | Extract via `pnpm extract:model` from reference HTML                      |
+| Route protection | `src/proxy.ts`                       | Next.js 16 proxy guard for `/admin` and `/api/admin`                      |
 
 ## Commands
 

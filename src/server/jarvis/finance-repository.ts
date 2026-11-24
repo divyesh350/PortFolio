@@ -22,11 +22,7 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
-import {
-  LIFE_TARGETS,
-  paiseToRupees,
-  rupeesToPaise,
-} from "./life-targets";
+import { LIFE_TARGETS, paiseToRupees, rupeesToPaise } from "./life-targets";
 
 export interface FinanceSummaryData {
   loan: {
@@ -93,7 +89,8 @@ export async function logLoanPaymentEntry(input: {
       amount: 0,
       amountPaise,
       category: "loan",
-      description: input.notes?.trim() || "₹15,000/mo loan repayment allocation",
+      description:
+        input.notes?.trim() || "₹15,000/mo loan repayment allocation",
       date: input.date || new Date(),
     },
   });
@@ -135,7 +132,10 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
   );
 
   const totalPrincipalPaise = LIFE_TARGETS.debt.totalLoanPrincipalPaise;
-  const remainingBalancePaise = Math.max(0, totalPrincipalPaise - totalPaidPaise);
+  const remainingBalancePaise = Math.max(
+    0,
+    totalPrincipalPaise - totalPaidPaise,
+  );
   const percentPaid = Math.min(
     100,
     Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
@@ -149,7 +149,10 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
     month: "2-digit",
   }).formatToParts(now);
   const year = parseInt(kolkataParts.find((p) => p.type === "year")!.value, 10);
-  const month = parseInt(kolkataParts.find((p) => p.type === "month")!.value, 10);
+  const month = parseInt(
+    kolkataParts.find((p) => p.type === "month")!.value,
+    10,
+  );
 
   const startOfMonth = new Date(
     `${year}-${String(month).padStart(2, "0")}-01T00:00:00+05:30`,

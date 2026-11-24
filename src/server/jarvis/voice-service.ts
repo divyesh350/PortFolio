@@ -30,7 +30,7 @@ export function sanitizeForSpeech(fullText: string, maxChars = 350): string {
   if (!fullText) return "";
 
   // Strip code blocks, markdown symbols, links, and bold markers
-  let text = fullText
+  const text = fullText
     .replace(/```[\s\S]*?```/g, "Code block omitted.")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/[*#_~>]/g, "")

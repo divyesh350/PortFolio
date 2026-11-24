@@ -6,7 +6,10 @@ import { SkillsMarqueeScroll } from "@/components/motion/skills-marquee-scroll";
 import { VelocityMarqueeRow } from "@/components/motion/velocity-marquee-row";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { usePersonalInfo } from "@/context/personal-info-context";
-import type { SkillGroupRecord, SkillMarqueeRowRecord } from "@/types/portfolio";
+import type {
+  SkillGroupRecord,
+  SkillMarqueeRowRecord,
+} from "@/types/portfolio";
 
 interface SkillsSectionProps {
   skillGroups: SkillGroupRecord[];

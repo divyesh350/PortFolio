@@ -30,14 +30,14 @@ pnpm dev
 
 Set in Vercel **Environment Variables**:
 
-| Variable | Purpose |
-|----------|---------|
-| `DATABASE_URL` | Pooled Neon URL (runtime) |
-| `DIRECT_DATABASE_URL` or `DATABASE_URL_UNPOOLED` | Direct URL for build-time migrate/seed |
-| `AUTH_SECRET` | JWT signing (min 32 chars) |
-| `NEXT_PUBLIC_APP_URL` | Canonical site URL |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Used only when creating the first admin user on deploy |
-| `SKIP_DB_DEPLOY` | Optional `1` to skip migrate/seed on that environment |
+| Variable                                         | Purpose                                                |
+| ------------------------------------------------ | ------------------------------------------------------ |
+| `DATABASE_URL`                                   | Pooled Neon URL (runtime)                              |
+| `DIRECT_DATABASE_URL` or `DATABASE_URL_UNPOOLED` | Direct URL for build-time migrate/seed                 |
+| `AUTH_SECRET`                                    | JWT signing (min 32 chars)                             |
+| `NEXT_PUBLIC_APP_URL`                            | Canonical site URL                                     |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`    | Used only when creating the first admin user on deploy |
+| `SKIP_DB_DEPLOY`                                 | Optional `1` to skip migrate/seed on that environment  |
 
 Manual DB sync (same as deploy seed):
 

@@ -15,7 +15,6 @@ import {
   projectUpdateSchema,
 } from "@/server/validators/project.schema";
 
-
 export async function createProjectAction(input: unknown) {
   await requireAdminSession();
   const parsed = projectCreateSchema.safeParse(input);

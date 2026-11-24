@@ -54,7 +54,8 @@ export async function getProviderStatusAction(): Promise<SettingsActionResult> {
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : "Failed to load provider status.",
+      error:
+        err instanceof Error ? err.message : "Failed to load provider status.",
     };
   }
 }
@@ -85,7 +86,9 @@ export async function saveProviderSecretAction(
     return {
       success: false,
       error:
-        err instanceof Error ? err.message : "Failed to save encrypted provider key.",
+        err instanceof Error
+          ? err.message
+          : "Failed to save encrypted provider key.",
     };
   }
 }

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { AdminShell } from "@/components/admin/admin-shell";
 import { getSessionFromCookies } from "@/server/auth/session";
+import { getProviderKeyStatus } from "@/server/jarvis/provider-secret-service";
 
 export default async function AdminDashboardLayout({
   children,
@@ -16,5 +17,17 @@ export default async function AdminDashboardLayout({
     redirect("/admin/login");
   }
 
-  return <AdminShell userName={session.name}>{children}</AdminShell>;
+  const keyStatuses = await getProviderKeyStatus().catch(() => []);
+  const configuredKeysCount = keyStatuses.filter(
+    (k) => k.source !== "missing",
+  ).length;
+
+  return (
+    <AdminShell
+      userName={session.name}
+      configuredKeysCount={configuredKeysCount}
+    >
+      {children}
+    </AdminShell>
+  );
 }

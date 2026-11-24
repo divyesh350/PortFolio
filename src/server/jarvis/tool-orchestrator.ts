@@ -106,7 +106,10 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
       if (args.query) {
         return completeTaskByTitle(args.query);
       }
-      return { success: false, error: "Either taskId or query must be provided." };
+      return {
+        success: false,
+        error: "Either taskId or query must be provided.",
+      };
     }
 
     case "listTasks": {

@@ -28,7 +28,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid payload" }, { status: 400 });
     }
 
-    const group = await createSkillGroup(parsed.data);    refreshPortfolioFromRoute();
+    const group = await createSkillGroup(parsed.data);
+    refreshPortfolioFromRoute();
 
     return NextResponse.json(group, { status: 201 });
   } catch {

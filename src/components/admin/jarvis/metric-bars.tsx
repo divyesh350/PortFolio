@@ -62,7 +62,8 @@ export function MetricBars({ finance }: MetricBarsProps) {
             {isTodayGym ? "🏋️ TODAY IS A GYM DAY" : "REST DAY (NO GYM)"}
           </Badge>
           <span className="text-[11px] font-mono text-mute">
-            {LIFE_TARGETS.study.startTime}–{LIFE_TARGETS.study.endTime} Study Block
+            {LIFE_TARGETS.study.startTime}–{LIFE_TARGETS.study.endTime} Study
+            Block
           </span>
         </div>
         <span className="text-[11px] font-mono text-gold font-medium">

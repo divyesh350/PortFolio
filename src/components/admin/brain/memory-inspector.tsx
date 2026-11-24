@@ -46,20 +46,14 @@ interface MemoryInspectorProps {
   onMemoriesUpdated?: (memories: KnowledgeMemoryItem[]) => void;
 }
 
-const CATEGORIES = [
-  "all",
-  "career",
-  "finance",
-  "habit",
-  "venture",
-  "personal",
-];
+const CATEGORIES = ["all", "career", "finance", "habit", "venture", "personal"];
 
 export function MemoryInspector({
   initialMemories,
   onMemoriesUpdated,
 }: MemoryInspectorProps) {
-  const [memories, setMemories] = useState<KnowledgeMemoryItem[]>(initialMemories);
+  const [memories, setMemories] =
+    useState<KnowledgeMemoryItem[]>(initialMemories);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
 
@@ -224,7 +218,8 @@ export function MemoryInspector({
               Knowledge Memory Inspector
             </h3>
             <p className="text-xs text-mute mt-1">
-              Semantic vectors locked to <strong>gemini-embedding-2</strong> (768 dims). Top 5 retrieved via cosine distance during chat.
+              Semantic vectors locked to <strong>gemini-embedding-2</strong>{" "}
+              (768 dims). Top 5 retrieved via cosine distance during chat.
             </p>
           </div>
           <Button
@@ -333,11 +328,7 @@ export function MemoryInspector({
               placeholder="Search content..."
               className="text-xs"
             />
-            <Button
-              type="submit"
-              size="sm"
-              disabled={isPending}
-            >
+            <Button type="submit" size="sm" disabled={isPending}>
               Filter
             </Button>
           </form>
@@ -348,7 +339,8 @@ export function MemoryInspector({
       <div className="space-y-3">
         {memories.length === 0 ? (
           <Card className="py-8 text-center text-mute text-sm border-line">
-            No active knowledge memory entries found. Add your first memory above or run test chat to trigger inline extraction.
+            No active knowledge memory entries found. Add your first memory
+            above or run test chat to trigger inline extraction.
           </Card>
         ) : (
           memories.map((mem) => (

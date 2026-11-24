@@ -31,7 +31,8 @@ export async function POST(request: Request) {
     const row = await createMarqueeRow({
       ...parsed.data,
       items: parsed.data.items,
-    });    refreshPortfolioFromRoute();
+    });
+    refreshPortfolioFromRoute();
 
     return NextResponse.json(row, { status: 201 });
   } catch {

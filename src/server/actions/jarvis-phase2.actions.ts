@@ -137,8 +137,7 @@ export async function toggleHabitAction(
   } catch (error) {
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Failed to toggle habit.",
+      error: error instanceof Error ? error.message : "Failed to toggle habit.",
     };
   }
 }
@@ -168,8 +167,7 @@ export async function toggleTaskCompleteAction(
   } catch (error) {
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Failed to update task.",
+      error: error instanceof Error ? error.message : "Failed to update task.",
     };
   }
 }
@@ -197,8 +195,7 @@ export async function createTaskFromUiAction(
   } catch (error) {
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : "Failed to create task.",
+      error: error instanceof Error ? error.message : "Failed to create task.",
     };
   }
 }

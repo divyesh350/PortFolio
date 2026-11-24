@@ -287,70 +287,70 @@ export function ExperienceManager() {
           </div>
         ) : (
           experiences.map((entry) => (
-          <article
-            key={entry.id}
-            className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
-          >
-            <div className="min-w-0 flex-1">
-              <h3 className="font-display text-xl font-bold">{entry.role}</h3>
-              <p className="mt-1 text-sm text-gold">{entry.company}</p>
-              <p className="mt-1 text-xs text-mute">
-                {entry.period} · {entry.location}
-              </p>
-              {entry.highlights.length > 0 ? (
-                <ul className="mt-2 list-disc pl-4 text-sm text-ink-body">
-                  {entry.highlights.slice(0, 2).map((highlight) => (
-                    <li key={highlight}>{highlight}</li>
+            <article
+              key={entry.id}
+              className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
+            >
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display text-xl font-bold">{entry.role}</h3>
+                <p className="mt-1 text-sm text-gold">{entry.company}</p>
+                <p className="mt-1 text-xs text-mute">
+                  {entry.period} · {entry.location}
+                </p>
+                {entry.highlights.length > 0 ? (
+                  <ul className="mt-2 list-disc pl-4 text-sm text-ink-body">
+                    {entry.highlights.slice(0, 2).map((highlight) => (
+                      <li key={highlight}>{highlight}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {entry.techStack.map((tech) => (
+                    <Badge key={tech}>{tech}</Badge>
                   ))}
-                </ul>
-              ) : null}
-              <div className="mt-2 flex flex-wrap gap-1">
-                {entry.techStack.map((tech) => (
-                  <Badge key={tech}>{tech}</Badge>
-                ))}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2 text-xs text-mute">
+                  <span>{entry.isPublished ? "Published" : "Draft"}</span>
+                  <span>{entry.isCurrent ? "Current" : "Past"}</span>
+                </div>
               </div>
-              <div className="mt-2 flex flex-wrap gap-2 text-xs text-mute">
-                <span>{entry.isPublished ? "Published" : "Draft"}</span>
-                <span>{entry.isCurrent ? "Current" : "Past"}</span>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => void moveExperience(entry.id, "up")}
+                >
+                  Up
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => void moveExperience(entry.id, "down")}
+                >
+                  Down
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="min-h-9"
+                  onClick={() => startEdit(entry)}
+                >
+                  Edit
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  className="min-h-9"
+                  onClick={() => void deleteExperience(entry.id)}
+                >
+                  Delete
+                </Button>
               </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                className="min-h-9"
-                onClick={() => void moveExperience(entry.id, "up")}
-              >
-                Up
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="min-h-9"
-                onClick={() => void moveExperience(entry.id, "down")}
-              >
-                Down
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                className="min-h-9"
-                onClick={() => startEdit(entry)}
-              >
-                Edit
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                className="min-h-9"
-                onClick={() => void deleteExperience(entry.id)}
-              >
-                Delete
-              </Button>
-            </div>
-          </article>
-        ))
+            </article>
+          ))
         )}
       </section>
     </div>

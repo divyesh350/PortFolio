@@ -38,14 +38,19 @@ export const PROVIDER_ENV_MAP: Record<AiProvider, string> = {
   openrouter: "OPENROUTER_API_KEY",
 };
 
-export const PROVIDER_LABELS: Record<AiProvider, { name: string; description: string }> = {
+export const PROVIDER_LABELS: Record<
+  AiProvider,
+  { name: string; description: string }
+> = {
   groq: {
     name: "Groq",
-    description: "Fast-tier completions (Llama 3.3 70B) & Whisper Large v3 Turbo voice notes",
+    description:
+      "Fast-tier completions (Llama 3.3 70B) & Whisper Large v3 Turbo voice notes",
   },
   gemini: {
     name: "Google Gemini",
-    description: "Reasoning-tier co-pilot & 768-dim semantic memory embeddings (gemini-embedding-2)",
+    description:
+      "Reasoning-tier co-pilot & 768-dim semantic memory embeddings (gemini-embedding-2)",
   },
   openrouter: {
     name: "OpenRouter",
@@ -54,6 +59,23 @@ export const PROVIDER_LABELS: Record<AiProvider, { name: string; description: st
 };
 
 export type KeySource = "database" | "environment" | "missing";
+
+export interface ProviderSecretStore {
+  findUnique(args: {
+    where: { provider: string };
+  }): Promise<{ ciphertext: string; iv: string; authTag: string } | null>;
+  findMany(args: {
+    select: { provider: boolean; lastFour: boolean; updatedAt: boolean };
+  }): Promise<
+    Array<{ provider: string; lastFour: string | null; updatedAt: Date | null }>
+  >;
+  upsert?(args: unknown): Promise<unknown>;
+  deleteMany?(args: unknown): Promise<unknown>;
+}
+
+export interface ProviderPrismaClient {
+  providerSecret: ProviderSecretStore;
+}
 
 export interface ProviderKeyStatus {
   provider: AiProvider;
@@ -70,8 +92,9 @@ export interface ProviderKeyStatus {
  */
 export async function resolveProviderKey(
   provider: AiProvider,
+  client?: ProviderPrismaClient,
 ): Promise<string | null> {
-  const prisma = getPrisma();
+  const prisma = client ?? getPrisma();
 
   // 1. Check Database Secret
   try {
@@ -109,8 +132,10 @@ export async function resolveProviderKey(
 /**
  * Returns sanitized status for all 3 AI providers without returning ciphertext or full keys.
  */
-export async function getProviderKeyStatus(): Promise<ProviderKeyStatus[]> {
-  const prisma = getPrisma();
+export async function getProviderKeyStatus(
+  client?: ProviderPrismaClient,
+): Promise<ProviderKeyStatus[]> {
+  const prisma = client ?? getPrisma();
 
   const rows = await prisma.providerSecret.findMany({
     select: {

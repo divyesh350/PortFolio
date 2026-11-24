@@ -44,8 +44,8 @@ export function HeroSection() {
               <br />
             </>
           ) : null}
-          {hero.locationCity},{" "}
-          <LiveClock timeZone={hero.timeZone} /> {hero.timeZoneAbbr}
+          {hero.locationCity}, <LiveClock timeZone={hero.timeZone} />{" "}
+          {hero.timeZoneAbbr}
           <br />
           {hero.interactiveHint}
         </div>
