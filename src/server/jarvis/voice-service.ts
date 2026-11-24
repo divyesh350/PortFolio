@@ -20,6 +20,7 @@
  */
 
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { resolveProviderKey } from "./provider-secret-service";
 
 /**
  * Truncates and cleans response text for natural, rapid spoken voice note replies.
@@ -62,10 +63,10 @@ export async function transcribeAudio(
   audioBuffer: Buffer,
   filename = "voice_note.oga",
 ): Promise<string> {
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = await resolveProviderKey("groq");
   if (!apiKey) {
     throw new Error(
-      "GROQ_API_KEY is not configured. Cannot transcribe voice note.",
+      "GROQ_API_KEY is not configured in database or environment. Cannot transcribe voice note.",
     );
   }
 

@@ -39,6 +39,10 @@ import {
 import { redactMessages } from "./redaction";
 import { TIER_ROUTES } from "./router-config";
 import {
+  type AiProvider,
+  resolveProviderKey,
+} from "./provider-secret-service";
+import {
   LlmRouterError,
   type LlmCompletionOptions,
   type LlmCompletionResult,
@@ -156,9 +160,9 @@ export async function executeLlmCompletion(
   const failureReasons: string[] = [];
 
   for (const candidate of candidates) {
-    const apiKey = process.env[candidate.apiKeyEnv];
+    const apiKey = await resolveProviderKey(candidate.provider as AiProvider);
 
-    // Skip if API key is not configured in environment
+    // Skip if API key is not configured in database or environment
     if (!apiKey) {
       continue;
     }

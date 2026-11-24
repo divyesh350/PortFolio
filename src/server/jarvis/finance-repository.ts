@@ -141,16 +141,25 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
     Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
   );
 
-  // 2. Fetch current calendar month entries in Asia/Kolkata
+  // 2. Fetch current calendar month entries in Asia/Kolkata: [startOfMonth, startOfNextMonth)
   const now = new Date();
   const kolkataParts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
   }).formatToParts(now);
-  const year = kolkataParts.find((p) => p.type === "year")?.value;
-  const month = kolkataParts.find((p) => p.type === "month")?.value;
-  const startOfMonth = new Date(`${year}-${month}-01T00:00:00+05:30`);
+  const year = parseInt(kolkataParts.find((p) => p.type === "year")!.value, 10);
+  const month = parseInt(kolkataParts.find((p) => p.type === "month")!.value, 10);
+
+  const startOfMonth = new Date(
+    `${year}-${String(month).padStart(2, "0")}-01T00:00:00+05:30`,
+  );
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const startOfNextMonth = new Date(
+    `${nextYear}-${String(nextMonth).padStart(2, "0")}-01T00:00:00+05:30`,
+  );
+
   const monthName = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
     month: "long",
@@ -159,7 +168,10 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
 
   const monthEntries = await prisma.financeEntry.findMany({
     where: {
-      date: { gte: startOfMonth },
+      date: {
+        gte: startOfMonth,
+        lt: startOfNextMonth,
+      },
     },
     orderBy: { date: "desc" },
   });

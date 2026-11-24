@@ -138,7 +138,12 @@ export function SkillsManager() {
           </Button>
         </div>
         <div className="space-y-3">
-          {groups.map((group) => (
+          {groups.length === 0 ? (
+            <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
+              <p className="text-sm text-mute">No skill groups configured yet.</p>
+            </div>
+          ) : (
+            groups.map((group) => (
             <article key={group.id} className="rounded-lg border border-line p-4">
               <h3 className="font-display text-lg font-bold text-gold">{group.title}</h3>
               <p className="mt-1 text-sm text-ink-body">{group.items.join(", ")}</p>
@@ -152,7 +157,8 @@ export function SkillsManager() {
                 Delete
               </Button>
             </article>
-          ))}
+          ))
+          )}
         </div>
       </TabsContent>
 
@@ -202,7 +208,12 @@ export function SkillsManager() {
           </Button>
         </div>
         <div className="space-y-3">
-          {rows.map((row) => (
+          {rows.length === 0 ? (
+            <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
+              <p className="text-sm text-mute">No marquee ribbon rows configured yet.</p>
+            </div>
+          ) : (
+            rows.map((row) => (
             <article key={row.id} className="rounded-lg border border-line p-4">
               <MarqueePreview items={row.items} />
               <p className="mt-2 text-xs text-mute">
@@ -218,7 +229,8 @@ export function SkillsManager() {
                 Delete
               </Button>
             </article>
-          ))}
+          ))
+          )}
         </div>
       </TabsContent>
     </Tabs>

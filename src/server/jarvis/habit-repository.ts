@@ -179,3 +179,70 @@ export async function getTodayHabitsOverview(): Promise<HabitItemStatus[]> {
 
   return results;
 }
+
+/**
+ * Retrieves completion count for each of the 5 canonical habits for the current Indian week (Monday through Sunday).
+ */
+export async function getWeekHabitCompletions(
+  date = new Date(),
+): Promise<Record<FixedHabitName, number>> {
+  const prisma = getPrisma();
+
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "long",
+  });
+  const parts = formatter.formatToParts(date);
+  const year = parts.find((p) => p.type === "year")!.value;
+  const month = parts.find((p) => p.type === "month")!.value;
+  const day = parts.find((p) => p.type === "day")!.value;
+  const weekday = parts.find((p) => p.type === "weekday")!.value;
+
+  const weekdayMap: Record<string, number> = {
+    Monday: 0,
+    Tuesday: 1,
+    Wednesday: 2,
+    Thursday: 3,
+    Friday: 4,
+    Saturday: 5,
+    Sunday: 6,
+  };
+  const offsetFromMonday = weekdayMap[weekday] ?? 0;
+
+  const todayDay = new Date(`${year}-${month}-${day}T00:00:00.000Z`);
+  const mondayDay = new Date(todayDay);
+  mondayDay.setUTCDate(mondayDay.getUTCDate() - offsetFromMonday);
+
+  const sundayDay = new Date(mondayDay);
+  sundayDay.setUTCDate(sundayDay.getUTCDate() + 6);
+
+  const logs = await prisma.habitLog.findMany({
+    where: {
+      completed: true,
+      logDate: {
+        gte: mondayDay,
+        lte: sundayDay,
+      },
+    },
+    select: { habitName: true },
+  });
+
+  const counts: Record<FixedHabitName, number> = {
+    Gym: 0,
+    Study: 0,
+    Protein: 0,
+    "Spoken English": 0,
+    "Micro-confidence": 0,
+  };
+
+  for (const log of logs) {
+    if (log.habitName in counts) {
+      counts[log.habitName as FixedHabitName]++;
+    }
+  }
+
+  return counts;
+}

@@ -14,13 +14,18 @@ export default async function AdminLoginPage() {
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-bg px-4 text-ink sm:px-6">
-      <div className="w-full max-w-lg">
-        <h1 className="mb-2 font-display text-3xl font-black uppercase text-gold">
-          Admin sign in
-        </h1>
-        <p className="mb-8 text-sm text-mute">
-          Manage projects and skills for the public portfolio.
-        </p>
+      <div className="w-full max-w-lg space-y-6">
+        <div className="border-b border-line pb-4">
+          <p className="text-xs font-mono font-bold uppercase tracking-wider text-arc">
+            Security Gateway
+          </p>
+          <h1 className="mt-1 font-display text-3xl font-black uppercase text-gold">
+            Admin Sign In
+          </h1>
+          <p className="mt-1.5 text-sm text-mute">
+            Authenticate to manage portfolio CMS content and JARVIS autonomous operations.
+          </p>
+        </div>
         <LoginForm />
       </div>
     </div>

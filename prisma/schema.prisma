@@ -194,6 +194,19 @@ model BriefingDispatch {
   @@index([dispatchDate])
 }
 
+model ProviderSecret {
+  id         String   @id @default(cuid())
+  provider   String   @unique
+  ciphertext String
+  iv         String
+  authTag    String
+  lastFour   String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([provider])
+}
+
 model LlmUsageLog {
   id               String   @id @default(cuid())
   provider         String

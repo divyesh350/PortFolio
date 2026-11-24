@@ -121,7 +121,7 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
     assert.strictEqual(kinds.includes("morning"), true);
   });
 
-  it("triggers Gym Nudge at 7:15 PM IST on Monday, Wednesday, Friday only", () => {
+  it("triggers Gym Nudge at 7:15 PM IST on Monday, Wednesday, Friday, Saturday", () => {
     // 7:15 PM IST is 13:45 UTC.
     // 2026-11-25 is Wednesday -> should trigger gym
     const wednesdayGym = getKolkataTimeInfo(new Date("2026-11-25T13:45:00.000Z"));
@@ -130,11 +130,23 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
     const wedKinds = getDueBriefingKinds(wednesdayGym);
     assert.strictEqual(wedKinds.includes("gym"), true);
 
+    // 2026-11-28 is Saturday -> should trigger gym
+    const saturdayGym = getKolkataTimeInfo(new Date("2026-11-28T13:45:00.000Z"));
+    assert.strictEqual(saturdayGym.weekday, "Saturday");
+    const satKinds = getDueBriefingKinds(saturdayGym);
+    assert.strictEqual(satKinds.includes("gym"), true);
+
     // 2026-11-24 was Tuesday -> should NOT trigger gym
     const tuesdayRest = getKolkataTimeInfo(new Date("2026-11-24T13:45:00.000Z"));
     assert.strictEqual(tuesdayRest.weekday, "Tuesday");
     const tueKinds = getDueBriefingKinds(tuesdayRest);
     assert.strictEqual(tueKinds.includes("gym"), false);
+
+    // 2026-11-29 is Sunday -> should NOT trigger gym
+    const sundayRest = getKolkataTimeInfo(new Date("2026-11-29T13:45:00.000Z"));
+    assert.strictEqual(sundayRest.weekday, "Sunday");
+    const sunKinds = getDueBriefingKinds(sundayRest);
+    assert.strictEqual(sunKinds.includes("gym"), false);
   });
 
   it("triggers Study Kickoff at 9:15 PM IST on Monday through Friday only", () => {

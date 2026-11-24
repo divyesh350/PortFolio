@@ -21,6 +21,7 @@
  */
 
 import { LOCKED_EMBEDDING_CONFIG } from "./router-config";
+import { resolveProviderKey } from "./provider-secret-service";
 
 export class EmbeddingError extends Error {
   constructor(message: string, public readonly cause?: unknown) {
@@ -38,11 +39,11 @@ export class EmbeddingError extends Error {
  * @throws {EmbeddingError} If GEMINI_API_KEY is missing or the API returns an error
  */
 export async function generateGeminiEmbedding(text: string): Promise<number[]> {
-  const apiKey = process.env[LOCKED_EMBEDDING_CONFIG.apiKeyEnv];
+  const apiKey = await resolveProviderKey("gemini");
 
   if (!apiKey) {
     throw new EmbeddingError(
-      `Cannot generate embeddings: ${LOCKED_EMBEDDING_CONFIG.apiKeyEnv} is not configured in the environment.`,
+      `Cannot generate embeddings: ${LOCKED_EMBEDDING_CONFIG.apiKeyEnv} is not configured in database or environment.`,
     );
   }
 

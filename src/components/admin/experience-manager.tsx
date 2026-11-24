@@ -279,7 +279,14 @@ export function ExperienceManager() {
       </div>
 
       <section className="space-y-3">
-        {experiences.map((entry) => (
+        {experiences.length === 0 ? (
+          <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
+            <p className="text-sm text-mute">
+              No experience records found. Add your first position above.
+            </p>
+          </div>
+        ) : (
+          experiences.map((entry) => (
           <article
             key={entry.id}
             className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
@@ -343,7 +350,8 @@ export function ExperienceManager() {
               </Button>
             </div>
           </article>
-        ))}
+        ))
+        )}
       </section>
     </div>
   );

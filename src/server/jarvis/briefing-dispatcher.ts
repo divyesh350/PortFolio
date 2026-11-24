@@ -30,9 +30,17 @@
 
 import { getPrisma } from "@/server/db/prisma";
 import { getFinanceSummary } from "./finance-repository";
-import { getTodayHabitsOverview } from "./habit-repository";
+import {
+  getTodayHabitsOverview,
+  getWeekHabitCompletions,
+} from "./habit-repository";
 import { getJobFunnelMetrics } from "./job-repository";
-import { formatINR, isGymDay, LIFE_TARGETS } from "./life-targets";
+import {
+  FIXED_HABIT_NAMES,
+  formatINR,
+  isGymDay,
+  LIFE_TARGETS,
+} from "./life-targets";
 import { executeLlmCompletion } from "./llm-router";
 import {
   advanceOrCompleteReminder,
@@ -161,13 +169,13 @@ export function buildStudyKickoffText(): string {
 
 /**
  * Generates Weekly Review (Sunday 6:00 PM):
- * Habit completion for week, job applications by status, loan balance,
+ * Habit completion for current India week (Mon–Sun), job applications by status, loan balance,
  * and 3 next-week focus lines from the reasoning tier.
  */
-export async function buildWeeklyReviewText(): Promise<string> {
+export async function buildWeeklyReviewText(now = new Date()): Promise<string> {
   const finance = await getFinanceSummary();
   const funnel = await getJobFunnelMetrics();
-  const habits = await getTodayHabitsOverview();
+  const weekHabits = await getWeekHabitCompletions(now);
 
   // Call reasoning tier for 3 next-week focus lines
   let focusLines = "• Keep momentum in AI Engineer applications.\n• Maintain strict ₹15,000 monthly debt payoff allocation.\n• Execute all 4 workout sessions and nightly study blocks.";
@@ -185,8 +193,8 @@ Job Search Funnel:
 - Interviews: ${funnel.metrics.interview}
 - Offers: ${funnel.metrics.offer}
 
-Habit Streaks:
-${habits.map((h) => `- ${h.name}: ${h.streak} day streak`).join("\n")}
+Weekly Habit Performance (Mon–Sun):
+${FIXED_HABIT_NAMES.map((h) => `- ${h}: ${weekHabits[h]} days completed`).join("\n")}
 
 Respond with EXACTLY 3 numbered or bulleted lines representing high-impact, realistic next-week focus recommendations for Divyesh. Keep each line under 15 words. Be direct and tactical.`;
 
@@ -210,9 +218,10 @@ Respond with EXACTLY 3 numbered or bulleted lines representing high-impact, real
   text += `• Total Applications: ${funnel.metrics.total}\n`;
   text += `• Applied: ${funnel.metrics.applied} | Interview: ${funnel.metrics.interview} | Offer: ${funnel.metrics.offer}\n`;
 
-  text += `\n⚡ *Habit Consistency:*\n`;
-  for (const h of habits) {
-    text += `• ${h.name}: ${h.streak}d streak\n`;
+  text += `\n⚡ *Weekly Habit Performance (Mon–Sun):*\n`;
+  for (const h of FIXED_HABIT_NAMES) {
+    const target = h === "Gym" ? "4" : h === "Study" ? "5" : "7";
+    text += `• ${h}: ${weekHabits[h]}/${target} days completed\n`;
   }
 
   text += `\n🚀 *Next Week Strategic Focus:*\n${focusLines}\n`;
@@ -233,10 +242,13 @@ export function getDueBriefingKinds(timeInfo: KolkataTimeInfo): BriefingKind[] {
     kinds.push("morning");
   }
 
-  // 2. Gym Nudge: 7:15 PM on Mon, Wed, Fri (19:15 = 1155 minutes)
+  // 2. Gym Nudge: 7:15 PM on Mon, Wed, Fri, Sat (19:15 = 1155 minutes)
   // Window: 7:15 PM to 9:00 PM IST (1155 <= totalMinutes <= 1260)
   if (
-    (weekday === "Monday" || weekday === "Wednesday" || weekday === "Friday") &&
+    (weekday === "Monday" ||
+      weekday === "Wednesday" ||
+      weekday === "Friday" ||
+      weekday === "Saturday") &&
     totalMinutes >= 1155 &&
     totalMinutes <= 1260
   ) {
@@ -314,47 +326,72 @@ export async function executeCronDispatcher(options?: {
     } else if (kind === "study") {
       text = buildStudyKickoffText();
     } else if (kind === "weekly_review") {
-      text = await buildWeeklyReviewText();
+      text = await buildWeeklyReviewText(now);
     }
 
-    // Send to Telegram if chat ID is configured
+    // Send to Telegram if chat ID is configured; record only after Telegram accepts the send
+    let sendSuccess = true;
     if (myChatId && text) {
       try {
-        await sendTelegramMessage(myChatId, text);
+        const sendRes = await sendTelegramMessage(myChatId, text);
+        sendSuccess = sendRes.ok === true;
+        if (!sendSuccess) {
+          console.warn(`[Cron Dispatcher] Telegram rejected ${kind}:`, sendRes.error);
+        }
       } catch (err) {
+        sendSuccess = false;
         console.warn(`[Cron Dispatcher] Failed to send ${kind} to Telegram:`, err);
       }
     }
 
-    // Record in BriefingDispatch unique constraint
-    await prisma.briefingDispatch.create({
-      data: {
-        kind,
-        dispatchDate: timeInfo.dispatchDate,
-        payload: text,
-      },
-    });
-
-    briefingsDispatched.push(kind);
+    if (sendSuccess) {
+      // Record in BriefingDispatch unique constraint
+      await prisma.briefingDispatch.create({
+        data: {
+          kind,
+          dispatchDate: timeInfo.dispatchDate,
+          payload: text,
+        },
+      });
+      briefingsDispatched.push(kind);
+    } else {
+      briefingsSkipped.push(
+        `${kind} (failed to send to Telegram; will retry on next cron invocation)`,
+      );
+    }
   }
 
-  // 5. Process Due Reminders
+  // 5. Process Due Reminders (advance only after Telegram accepts the send)
   let remindersProcessed = 0;
   const dueReminders = await getDueReminders(now);
 
   for (const reminder of dueReminders) {
     const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${reminder.message || reminder.title}`;
+    let reminderSent = true;
 
     if (myChatId) {
       try {
-        await sendTelegramMessage(myChatId, reminderMsg);
+        const sendRes = await sendTelegramMessage(myChatId, reminderMsg);
+        reminderSent = sendRes.ok === true;
+        if (!reminderSent) {
+          console.warn(
+            `[Cron Dispatcher] Telegram rejected reminder ${reminder.id}:`,
+            sendRes.error,
+          );
+        }
       } catch (err) {
-        console.warn(`[Cron Dispatcher] Failed to send reminder ${reminder.id}:`, err);
+        reminderSent = false;
+        console.warn(
+          `[Cron Dispatcher] Failed to send reminder ${reminder.id}:`,
+          err,
+        );
       }
     }
 
-    await advanceOrCompleteReminder(reminder.id);
-    remindersProcessed++;
+    if (reminderSent) {
+      await advanceOrCompleteReminder(reminder.id);
+      remindersProcessed++;
+    }
   }
 
   return {

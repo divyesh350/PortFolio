@@ -210,7 +210,14 @@ export function ProjectsManager() {
       </section>
 
       <section className="space-y-3">
-        {projects.map((project) => (
+        {projects.length === 0 ? (
+          <div className="rounded-lg border border-line bg-surface/30 p-8 text-center">
+            <p className="text-sm text-mute">
+              No projects found. Create your first project using the form above.
+            </p>
+          </div>
+        ) : (
+          projects.map((project) => (
           <article
             key={project.id}
             className="flex flex-col gap-3 rounded-lg border border-line bg-surface/40 p-4 md:flex-row md:items-start md:justify-between"
@@ -274,7 +281,8 @@ export function ProjectsManager() {
               </Button>
             </div>
           </article>
-        ))}
+        ))
+        )}
       </section>
     </div>
   );

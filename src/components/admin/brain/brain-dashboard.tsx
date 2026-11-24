@@ -24,6 +24,7 @@
 "use client";
 
 import { useState } from "react";
+import { PageHeader } from "@/components/admin/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
@@ -69,14 +70,11 @@ export function BrainDashboard({
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-line pb-4">
-        <h1 className="font-display text-3xl font-black uppercase tracking-tight text-ink">
-          JARVIS Brain & LLM Router
-        </h1>
-        <p className="text-sm text-mute mt-1">
-          Phase 1: Multi-provider free tier router, Upstash circuit breaker, pgvector memory, and prompt versioning.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="JARVIS SUBSYSTEM"
+        title="JARVIS Brain & LLM Router"
+        description="Phase 1: Multi-provider free tier router, Upstash circuit breaker, pgvector memory, and prompt versioning."
+      />
 
       <Tabs defaultValue="persona" className="space-y-6">
         <TabsList className="bg-surface/80 border border-line">
