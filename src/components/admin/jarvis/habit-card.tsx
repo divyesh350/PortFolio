@@ -88,7 +88,7 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
         <Badge
           className={
             completedCount === habits.length
-              ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-400 font-bold"
+              ? "border-arc/60 bg-arc/10 text-arc font-bold"
               : "border-line text-mute font-mono text-[11px]"
           }
         >
@@ -103,7 +103,7 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
             onClick={() => !isPending && handleToggle(habit)}
             className={`flex items-center justify-between rounded-md border p-2.5 cursor-pointer transition-colors ${
               habit.completedToday
-                ? "border-emerald-500/40 bg-emerald-500/5 hover:bg-emerald-500/10"
+                ? "border-arc/40 bg-arc/5 hover:bg-arc/10"
                 : "border-line bg-surface/40 hover:bg-surface/80"
             }`}
           >
@@ -112,7 +112,7 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
                 type="checkbox"
                 checked={habit.completedToday}
                 onChange={() => {}} // handled by parent div
-                className="h-4 w-4 rounded border-line accent-emerald-500 cursor-pointer"
+                className="h-4 w-4 rounded border-line accent-gold cursor-pointer"
               />
               <div>
                 <p

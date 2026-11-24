@@ -91,9 +91,9 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
       case "career":
         return "border-arc/60 bg-arc/10 text-arc";
       case "mezudion":
-        return "border-purple-400/60 bg-purple-400/10 text-purple-300";
+        return "border-gold/60 bg-gold/10 text-gold";
       case "fresh-pallet":
-        return "border-emerald-500/60 bg-emerald-500/10 text-emerald-400";
+        return "border-ink/60 bg-ink/10 text-ink";
       default:
         return "border-line text-mute";
     }

@@ -239,6 +239,35 @@ export const JARVIS_TOOLS: Array<{
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "createReminder",
+      description:
+        "Creates a reminder alert for Divyesh with a message, triggerAt timestamp (ISO 8601 or date-time string), and recurrence (once, daily, weekly).",
+      parameters: {
+        type: "object",
+        properties: {
+          message: {
+            type: "string",
+            description: "What to remind Divyesh about",
+          },
+          triggerAt: {
+            type: "string",
+            description:
+              "ISO date-time or timestamp string when the reminder is due (e.g. 2026-11-25T09:00:00+05:30)",
+          },
+          recurrence: {
+            type: "string",
+            enum: ["once", "daily", "weekly"],
+            description:
+              "Recurrence pattern: 'once', 'daily', or 'weekly' (default once)",
+          },
+        },
+        required: ["message", "triggerAt"],
+      },
+    },
+  },
 ];
 
 // Zod schemas for tool argument validation
@@ -289,4 +318,10 @@ export const logJobApplicationArgsSchema = z.object({
 
 export const listJobApplicationsArgsSchema = z.object({
   status: z.string().optional(),
+});
+
+export const createReminderArgsSchema = z.object({
+  message: z.string().min(1),
+  triggerAt: z.string().min(1),
+  recurrence: z.enum(["once", "daily", "weekly"]).optional(),
 });

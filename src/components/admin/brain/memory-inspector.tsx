@@ -192,11 +192,11 @@ export function MemoryInspector({
       case "finance":
         return "border-gold/60 bg-gold/10 text-gold";
       case "habit":
-        return "border-emerald-500/60 bg-emerald-500/10 text-emerald-400";
+        return "border-arc/60 bg-arc/10 text-arc";
       case "venture":
-        return "border-purple-400/60 bg-purple-400/10 text-purple-300";
+        return "border-gold/60 bg-gold/10 text-gold";
       case "personal":
-        return "border-sky-400/60 bg-sky-400/10 text-sky-300";
+        return "border-ink/40 bg-ink/10 text-ink";
       default:
         return "border-line text-mute";
     }

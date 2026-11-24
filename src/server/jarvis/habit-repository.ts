@@ -32,11 +32,16 @@ export interface HabitItemStatus {
 }
 
 /**
- * Normalizes a Date object to midnight UTC representing the calendar day.
+ * Normalizes a Date object to midnight UTC representing the calendar day in Asia/Kolkata.
  */
 export function normalizeDateToDay(date = new Date()): Date {
-  const iso = date.toISOString().split("T")[0];
-  return new Date(`${iso}T00:00:00.000Z`);
+  const kolkataDateStr = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+  return new Date(`${kolkataDateStr}T00:00:00.000Z`);
 }
 
 /**

@@ -49,8 +49,10 @@ import {
   createTask,
   listTasks,
 } from "./task-repository";
+import { createReminder } from "./reminder-repository";
 import {
   completeTaskArgsSchema,
+  createReminderArgsSchema,
   createTaskArgsSchema,
   getHabitStreakArgsSchema,
   JARVIS_TOOLS,
@@ -180,6 +182,20 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
       const args = listJobApplicationsArgsSchema.parse(parsedJson);
       const apps = await listJobApplications(args);
       return { success: true, count: apps.length, applications: apps };
+    }
+
+    case "createReminder": {
+      const args = createReminderArgsSchema.parse(parsedJson);
+      const reminder = await createReminder(args);
+      return {
+        success: true,
+        reminder: {
+          id: reminder.id,
+          message: reminder.message || reminder.title,
+          dueAt: reminder.dueAt.toISOString(),
+          recurrence: reminder.recurrence,
+        },
+      };
     }
 
     default:

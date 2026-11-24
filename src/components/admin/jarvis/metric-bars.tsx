@@ -55,7 +55,7 @@ export function MetricBars({ finance }: MetricBarsProps) {
           <Badge
             className={
               isTodayGym
-                ? "border-emerald-500/60 bg-emerald-500/10 text-emerald-400 font-bold"
+                ? "border-arc/60 bg-arc/10 text-arc font-bold"
                 : "border-line text-mute"
             }
           >

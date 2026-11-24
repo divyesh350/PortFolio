@@ -171,13 +171,27 @@ model JobApplication {
 model Reminder {
   id          String   @id @default(cuid())
   title       String
+  message     String?
   dueAt       DateTime
+  recurrence  String   @default("once")
   isCompleted Boolean  @default(false)
   bullmqJobId String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([dueAt, isCompleted])
+}
+
+model BriefingDispatch {
+  id           String   @id @default(cuid())
+  kind         String
+  dispatchDate DateTime @db.Date
+  sentAt       DateTime @default(now())
+  payload      String?
+  createdAt    DateTime @default(now())
+
+  @@unique([kind, dispatchDate])
+  @@index([dispatchDate])
 }
 
 model LlmUsageLog {

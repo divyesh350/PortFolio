@@ -70,7 +70,7 @@ export async function logExpenseEntry(input: {
   return prisma.financeEntry.create({
     data: {
       type: "expense",
-      amount: input.amountRupees,
+      amount: 0,
       amountPaise,
       category: input.category.trim().toLowerCase() || "general",
       description: input.description.trim() || "Expense",
@@ -90,7 +90,7 @@ export async function logLoanPaymentEntry(input: {
   return prisma.financeEntry.create({
     data: {
       type: "loan_payment",
-      amount: input.amountRupees,
+      amount: 0,
       amountPaise,
       category: "loan",
       description: input.notes?.trim() || "₹15,000/mo loan repayment allocation",
@@ -111,7 +111,7 @@ export async function logIncomeEntry(input: {
   return prisma.financeEntry.create({
     data: {
       type: "income",
-      amount: input.amountRupees,
+      amount: 0,
       amountPaise,
       category: input.category?.trim().toLowerCase() || "salary",
       description: input.description?.trim() || "Monthly earnings",
@@ -141,10 +141,21 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
     Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
   );
 
-  // 2. Fetch current calendar month entries
+  // 2. Fetch current calendar month entries in Asia/Kolkata
   const now = new Date();
-  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const monthName = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric" }).format(now);
+  const kolkataParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(now);
+  const year = kolkataParts.find((p) => p.type === "year")?.value;
+  const month = kolkataParts.find((p) => p.type === "month")?.value;
+  const startOfMonth = new Date(`${year}-${month}-01T00:00:00+05:30`);
+  const monthName = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    month: "long",
+    year: "numeric",
+  }).format(now);
 
   const monthEntries = await prisma.financeEntry.findMany({
     where: {

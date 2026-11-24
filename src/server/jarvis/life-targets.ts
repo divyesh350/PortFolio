@@ -123,11 +123,12 @@ export function formatINR(amount: number, isPaise = false): string {
 }
 
 /**
- * Checks whether the given date is one of Divyesh's scheduled gym days (Mon, Wed, Fri, Sat).
+ * Checks whether the given date is one of Divyesh's scheduled gym days (Mon, Wed, Fri, Sat) in Asia/Kolkata time.
  */
 export function isGymDay(date: Date = new Date()): boolean {
-  const dayName = new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(
-    date,
-  );
+  const dayName = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    weekday: "long",
+  }).format(date);
   return (LIFE_TARGETS.gym.daysOfWeek as readonly string[]).includes(dayName);
 }

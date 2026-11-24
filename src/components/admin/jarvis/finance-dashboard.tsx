@@ -374,7 +374,7 @@ export function FinanceDashboard({
               <span className="font-bold text-arc uppercase">Net Month Savings:</span>
               <span
                 className={`font-bold ${
-                  monthly.savingsRupees >= 0 ? "text-emerald-400" : "text-red"
+                  monthly.savingsRupees >= 0 ? "text-arc" : "text-red"
                 }`}
               >
                 {formatINR(monthly.savingsRupees)}
@@ -477,11 +477,11 @@ export function FinanceDashboard({
               {funnelData.metrics.saved}
             </span>
           </div>
-          <div className="rounded-md border border-blue-500/40 bg-blue-500/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-blue-400 uppercase">
+          <div className="rounded-md border border-arc/40 bg-arc/10 p-3 text-center">
+            <span className="block text-[10px] font-mono text-arc uppercase">
               Applied
             </span>
-            <span className="font-mono text-lg font-bold text-blue-400">
+            <span className="font-mono text-lg font-bold text-arc">
               {funnelData.metrics.applied}
             </span>
           </div>
@@ -493,11 +493,11 @@ export function FinanceDashboard({
               {funnelData.metrics.interview}
             </span>
           </div>
-          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-emerald-400 uppercase">
+          <div className="rounded-md border border-gold/40 bg-gold/10 p-3 text-center">
+            <span className="block text-[10px] font-mono text-gold uppercase">
               Offer
             </span>
-            <span className="font-mono text-lg font-bold text-emerald-400">
+            <span className="font-mono text-lg font-bold text-gold">
               {funnelData.metrics.offer}
             </span>
           </div>
@@ -677,7 +677,7 @@ export function FinanceDashboard({
                           entry.type === "loan_payment"
                             ? "border-gold/40 bg-gold/10 text-gold font-bold"
                             : entry.type === "income"
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 font-bold"
+                            ? "border-arc/40 bg-arc/10 text-arc font-bold"
                             : "border-line text-mute"
                         }`}
                       >
@@ -693,7 +693,7 @@ export function FinanceDashboard({
                         entry.type === "loan_payment"
                           ? "text-gold"
                           : entry.type === "income"
-                          ? "text-emerald-400"
+                          ? "text-arc"
                           : "text-red"
                       }`}
                     >
