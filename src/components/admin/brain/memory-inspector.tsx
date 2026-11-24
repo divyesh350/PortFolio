@@ -1,0 +1,453 @@
+/**
+ * @file memory-inspector.tsx
+ * @description Admin UI for semantic knowledge memory management, pgvector inspection,
+ *              category filtering, real-time search, and safe embedding writes.
+ *
+ * @responsibilities
+ * - Display existing knowledge embeddings with category badges and vector metadata.
+ * - Provide instant text search and category filtering.
+ * - Add new memory records with server-side vector generation.
+ * - Edit memory records with re-embedding safeguards against content/vector drift.
+ * - Soft-delete memory items safely.
+ *
+ * @dependencies
+ * - src/components/ui/button.tsx: Button UI
+ * - src/components/ui/card.tsx: Container card
+ * - src/components/ui/input.tsx: Search & category inputs
+ * - src/components/ui/textarea.tsx: Content input
+ * - src/components/ui/badge.tsx: Category badges
+ * - src/server/actions/jarvis.actions.ts: Memory CRUD server actions
+ *
+ * @usedBy
+ * - src/components/admin/brain/brain-dashboard.tsx
+ *
+ * @author Divyesh
+ * @created 2026-11-24
+ */
+
+"use client";
+
+import { useState, useTransition } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  addMemoryAction,
+  deleteMemoryAction,
+  fetchMemoriesAction,
+  updateMemoryAction,
+} from "@/server/actions/jarvis.actions";
+import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
+
+interface MemoryInspectorProps {
+  initialMemories: KnowledgeMemoryItem[];
+  onMemoriesUpdated?: (memories: KnowledgeMemoryItem[]) => void;
+}
+
+const CATEGORIES = [
+  "all",
+  "career",
+  "finance",
+  "habit",
+  "venture",
+  "personal",
+];
+
+export function MemoryInspector({
+  initialMemories,
+  onMemoriesUpdated,
+}: MemoryInspectorProps) {
+  const [memories, setMemories] = useState<KnowledgeMemoryItem[]>(initialMemories);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+
+  const [isAdding, setIsAdding] = useState(false);
+  const [newContent, setNewContent] = useState("");
+  const [newCategory, setNewCategory] = useState("career");
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState("");
+  const [editCategory, setEditCategory] = useState("");
+
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [isPending, startTransition] = useTransition();
+
+  const reloadMemories = (cat = selectedCategory, search = searchQuery) => {
+    startTransition(async () => {
+      const res = await fetchMemoriesAction(
+        cat === "all" ? undefined : cat,
+        search.trim() ? search.trim() : undefined,
+      );
+      if (res.success && res.memories) {
+        setMemories(res.memories);
+        onMemoriesUpdated?.(res.memories);
+      }
+    });
+  };
+
+  const handleCategoryChange = (cat: string) => {
+    setSelectedCategory(cat);
+    reloadMemories(cat, searchQuery);
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    reloadMemories(selectedCategory, searchQuery);
+  };
+
+  const handleAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newContent.trim()) {
+      setErrorMessage("Content cannot be empty.");
+      return;
+    }
+
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    startTransition(async () => {
+      const res = await addMemoryAction({
+        content: newContent.trim(),
+        category: newCategory.trim().toLowerCase(),
+      });
+
+      if (!res.success || !res.memories) {
+        setErrorMessage(
+          res.error ||
+            "Failed to embed and save memory. Please verify GEMINI_API_KEY.",
+        );
+        return;
+      }
+
+      setMemories(res.memories);
+      onMemoriesUpdated?.(res.memories);
+      setNewContent("");
+      setIsAdding(false);
+      setStatusMessage("Memory created with locked gemini-embedding-2 vector!");
+    });
+  };
+
+  const handleStartEdit = (mem: KnowledgeMemoryItem) => {
+    setEditingId(mem.id);
+    setEditContent(mem.content);
+    setEditCategory(mem.category);
+  };
+
+  const handleSaveEdit = (id: string) => {
+    if (!editContent.trim()) {
+      setErrorMessage("Content cannot be empty.");
+      return;
+    }
+
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    startTransition(async () => {
+      const res = await updateMemoryAction({
+        id,
+        content: editContent.trim(),
+        category: editCategory.trim().toLowerCase(),
+      });
+
+      if (!res.success || !res.memories) {
+        setErrorMessage(
+          res.error ||
+            "Failed to re-embed and update memory. Existing record was left unchanged.",
+        );
+        return;
+      }
+
+      setMemories(res.memories);
+      onMemoriesUpdated?.(res.memories);
+      setEditingId(null);
+      setStatusMessage("Memory updated and vector refreshed successfully!");
+    });
+  };
+
+  const handleDelete = (id: string) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    startTransition(async () => {
+      const res = await deleteMemoryAction({ id });
+      if (!res.success || !res.memories) {
+        setErrorMessage(res.error || "Failed to soft-delete memory.");
+        return;
+      }
+
+      setMemories(res.memories);
+      onMemoriesUpdated?.(res.memories);
+      setStatusMessage("Memory soft-deleted.");
+    });
+  };
+
+  const getCategoryColor = (cat: string) => {
+    switch (cat.toLowerCase()) {
+      case "career":
+        return "border-arc/60 bg-arc/10 text-arc";
+      case "finance":
+        return "border-gold/60 bg-gold/10 text-gold";
+      case "habit":
+        return "border-emerald-500/60 bg-emerald-500/10 text-emerald-400";
+      case "venture":
+        return "border-purple-400/60 bg-purple-400/10 text-purple-300";
+      case "personal":
+        return "border-sky-400/60 bg-sky-400/10 text-sky-300";
+      default:
+        return "border-line text-mute";
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Alert Messages */}
+      {errorMessage && (
+        <div className="rounded-lg border border-red/40 bg-red/10 px-4 py-3 text-sm text-red">
+          {errorMessage}
+        </div>
+      )}
+      {statusMessage && (
+        <div className="rounded-lg border border-arc/40 bg-arc/10 px-4 py-3 text-sm text-arc">
+          {statusMessage}
+        </div>
+      )}
+
+      {/* Header & Filter Controls */}
+      <Card className="space-y-4 border-line">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-2xl font-black uppercase text-ink">
+              Knowledge Memory Inspector
+            </h3>
+            <p className="text-xs text-mute mt-1">
+              Semantic vectors locked to <strong>gemini-embedding-2</strong> (768 dims). Top 5 retrieved via cosine distance during chat.
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setIsAdding(!isAdding)}
+            className="bg-gold text-bg font-bold hover:bg-gold/90"
+          >
+            {isAdding ? "Close Form" : "+ Add Knowledge Memory"}
+          </Button>
+        </div>
+
+        {/* Add Memory Form */}
+        {isAdding && (
+          <form
+            onSubmit={handleAddSubmit}
+            className="rounded-lg border border-gold/40 bg-gold/5 p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-display font-bold uppercase text-gold text-sm">
+                Add New Durable Knowledge Fact
+              </span>
+              <span className="text-xs text-mute font-mono">
+                Model: gemini-embedding-2 (768d)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="sm:col-span-1 space-y-1">
+                <label className="text-xs text-mute uppercase font-mono">
+                  Category
+                </label>
+                <select
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  className="min-h-10 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                >
+                  <option value="career">Career</option>
+                  <option value="finance">Finance</option>
+                  <option value="habit">Habit</option>
+                  <option value="venture">Venture</option>
+                  <option value="personal">Personal</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-3 space-y-1">
+                <label className="text-xs text-mute uppercase font-mono">
+                  Content Statement
+                </label>
+                <Input
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  placeholder="e.g. Divyesh maintains an active debt repayment allocation targeting zero-interest accounts first."
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setIsAdding(false)}
+                disabled={isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={isPending || !newContent.trim()}
+                className="bg-gold text-bg font-bold hover:bg-gold/90"
+              >
+                {isPending ? "Generating Vector..." : "Embed & Save"}
+              </Button>
+            </div>
+          </form>
+        )}
+
+        {/* Search & Category Filter Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+          {/* Category Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => handleCategoryChange(cat)}
+                className={`rounded px-2.5 py-1 text-xs font-mono uppercase transition-colors ${
+                  selectedCategory === cat
+                    ? "bg-surface font-bold text-gold border border-gold/40"
+                    : "text-mute hover:text-ink hover:bg-surface/50"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {/* Search Input */}
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex items-center gap-2 max-w-sm"
+          >
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search content..."
+              className="text-xs"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={isPending}
+            >
+              Filter
+            </Button>
+          </form>
+        </div>
+      </Card>
+
+      {/* Memory Rows List */}
+      <div className="space-y-3">
+        {memories.length === 0 ? (
+          <Card className="py-8 text-center text-mute text-sm border-line">
+            No active knowledge memory entries found. Add your first memory above or run test chat to trigger inline extraction.
+          </Card>
+        ) : (
+          memories.map((mem) => (
+            <Card
+              key={mem.id}
+              className="border-line hover:border-line/90 transition-colors p-4 space-y-3"
+            >
+              {editingId === mem.id ? (
+                /* Edit Mode */
+                <div className="space-y-3">
+                  <div className="flex items-center gap-3">
+                    <select
+                      value={editCategory}
+                      onChange={(e) => setEditCategory(e.target.value)}
+                      className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                    >
+                      <option value="career">Career</option>
+                      <option value="finance">Finance</option>
+                      <option value="habit">Habit</option>
+                      <option value="venture">Venture</option>
+                      <option value="personal">Personal</option>
+                    </select>
+                    <span className="text-xs text-mute font-mono">
+                      Re-embedding will occur automatically before write.
+                    </span>
+                  </div>
+                  <Textarea
+                    value={editContent}
+                    onChange={(e) => setEditContent(e.target.value)}
+                    rows={2}
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setEditingId(null)}
+                      disabled={isPending}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleSaveEdit(mem.id)}
+                      disabled={isPending}
+                      className="bg-arc text-bg font-bold hover:bg-arc/90"
+                    >
+                      {isPending ? "Re-embedding..." : "Save Changes"}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                /* View Mode */
+                <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
+                  <div className="space-y-1.5 flex-1">
+                    <div className="flex items-center gap-2">
+                      <Badge className={getCategoryColor(mem.category)}>
+                        {mem.category.toUpperCase()}
+                      </Badge>
+                      <span className="text-[11px] font-mono text-mute">
+                        {mem.embeddingModel} • {mem.dimensions}d
+                      </span>
+                      <span className="text-[11px] text-mute font-mono">
+                        {new Date(mem.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <p className="text-sm text-ink/90 leading-relaxed">
+                      {mem.content}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleStartEdit(mem)}
+                      className="text-xs text-mute hover:text-ink"
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDelete(mem.id)}
+                      disabled={isPending}
+                      className="text-xs text-mute hover:text-red"
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

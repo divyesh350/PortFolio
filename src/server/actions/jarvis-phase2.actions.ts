@@ -1,0 +1,344 @@
+/**
+ * @file jarvis-phase2.actions.ts
+ * @description Next.js Server Actions for JARVIS Phase 2 command center, habit tracking,
+ *              task completion, loan tracking, and job application pipeline.
+ *
+ * @responsibilities
+ * - Guard all operations with requireAdminSession().
+ * - Provide data loaders for /admin/jarvis and /admin/jarvis/finance.
+ * - Handle habit checkboxes, task status toggling, and fast creation from UI.
+ * - Handle expense, loan payment, and job application creation.
+ * - Zero portfolio cache invalidations (JARVIS state is admin-only).
+ *
+ * @dependencies
+ * - src/server/auth/session.ts: Admin JWT guard
+ * - src/server/jarvis/finance-repository.ts: Finance CRUD & metrics
+ * - src/server/jarvis/habit-repository.ts: Habit logging & streaks
+ * - src/server/jarvis/job-repository.ts: Job application tracking
+ * - src/server/jarvis/task-repository.ts: Task mutations
+ * - src/server/jarvis/chat-service.ts: Recent messages
+ *
+ * @usedBy
+ * - src/components/admin/jarvis/*
+ * - src/app/admin/(dashboard)/jarvis/*
+ *
+ * @author Divyesh
+ * @created 2026-11-24
+ */
+
+"use server";
+
+import { requireAdminSession } from "@/server/auth/session";
+import { getRecentChatMessages } from "@/server/jarvis/chat-service";
+import {
+  getFinanceSummary,
+  logExpenseEntry,
+  logLoanPaymentEntry,
+} from "@/server/jarvis/finance-repository";
+import {
+  getTodayHabitsOverview,
+  logHabitEntry,
+} from "@/server/jarvis/habit-repository";
+import {
+  getJobFunnelMetrics,
+  logJobApplicationEntry,
+  updateJobApplicationStatus,
+} from "@/server/jarvis/job-repository";
+import {
+  completeTask,
+  createTask,
+  getTodayTasksSummary,
+} from "@/server/jarvis/task-repository";
+import type {
+  JobApplicationStatus,
+  ProjectTag,
+} from "@/server/jarvis/life-targets";
+
+/**
+ * Loads data for /admin/jarvis Command Center.
+ */
+export async function getJarvisCommandCenterDataAction() {
+  await requireAdminSession();
+
+  try {
+    const [tasksSummary, habits, finance, messages] = await Promise.all([
+      getTodayTasksSummary(),
+      getTodayHabitsOverview(),
+      getFinanceSummary(),
+      getRecentChatMessages(10),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        tasksSummary,
+        habits,
+        finance,
+        messages,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to load command center data.",
+    };
+  }
+}
+
+/**
+ * Loads today's habits overview.
+ */
+export async function getTodayHabitsAction() {
+  await requireAdminSession();
+  try {
+    const habits = await getTodayHabitsOverview();
+    return { success: true, habits };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to load habits.",
+    };
+  }
+}
+
+/**
+ * Loads today's tasks summary.
+ */
+export async function getTodayTasksSummaryAction() {
+  await requireAdminSession();
+  try {
+    const tasksSummary = await getTodayTasksSummary();
+    return { success: true, tasksSummary };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to load tasks.",
+    };
+  }
+}
+
+/**
+ * Toggles or logs completion for a daily habit.
+ */
+export async function toggleHabitAction(
+  habitName: string,
+  completed: boolean,
+  notes?: string,
+) {
+  await requireAdminSession();
+
+  try {
+    await logHabitEntry({ habitName, completed, notes });
+    const habits = await getTodayHabitsOverview();
+    return { success: true, habits };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to toggle habit.",
+    };
+  }
+}
+
+/**
+ * Toggles task status between pending and completed.
+ */
+export async function toggleTaskCompleteAction(
+  taskId: string,
+  isCompleted: boolean,
+) {
+  await requireAdminSession();
+
+  try {
+    if (isCompleted) {
+      await completeTask(taskId);
+    } else {
+      const { getPrisma } = await import("@/server/db/prisma");
+      await getPrisma().jarvisTask.update({
+        where: { id: taskId },
+        data: { status: "pending" },
+      });
+    }
+
+    const tasksSummary = await getTodayTasksSummary();
+    return { success: true, tasksSummary };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to update task.",
+    };
+  }
+}
+
+/**
+ * Creates a new task directly from the command center UI.
+ */
+export async function createTaskFromUiAction(
+  title: string,
+  priority?: "low" | "medium" | "high" | "urgent",
+  projectTag?: ProjectTag,
+  description?: string,
+) {
+  await requireAdminSession();
+
+  try {
+    await createTask({
+      title,
+      priority,
+      projectTag,
+      description,
+    });
+    const tasksSummary = await getTodayTasksSummary();
+    return { success: true, tasksSummary };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to create task.",
+    };
+  }
+}
+
+/**
+ * Loads data for /admin/jarvis/finance dashboard.
+ */
+export async function getFinanceAndPipelineDataAction() {
+  await requireAdminSession();
+
+  try {
+    const [finance, funnelData] = await Promise.all([
+      getFinanceSummary(),
+      getJobFunnelMetrics(),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        finance,
+        funnelData,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to load finance and career data.",
+    };
+  }
+}
+
+/**
+ * Records a loan payment from the finance UI.
+ */
+export async function logLoanPaymentFromUiAction(
+  amountRupees: number,
+  notes?: string,
+) {
+  await requireAdminSession();
+
+  try {
+    if (amountRupees <= 0) {
+      throw new Error("Amount must be greater than zero.");
+    }
+
+    await logLoanPaymentEntry({ amountRupees, notes });
+    const finance = await getFinanceSummary();
+    return { success: true, finance };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to record loan payment.",
+    };
+  }
+}
+
+/**
+ * Records an expense from the finance UI.
+ */
+export async function logExpenseFromUiAction(
+  amountRupees: number,
+  category: string,
+  description: string,
+) {
+  await requireAdminSession();
+
+  try {
+    if (amountRupees <= 0) {
+      throw new Error("Amount must be greater than zero.");
+    }
+
+    await logExpenseEntry({ amountRupees, category, description });
+    const finance = await getFinanceSummary();
+    return { success: true, finance };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to record expense.",
+    };
+  }
+}
+
+/**
+ * Records a job application in the career pipeline.
+ */
+export async function logJobApplicationFromUiAction(
+  company: string,
+  role: string,
+  status?: JobApplicationStatus,
+  notes?: string,
+) {
+  await requireAdminSession();
+
+  try {
+    await logJobApplicationEntry({
+      company,
+      role,
+      status,
+      notes,
+    });
+    const funnelData = await getJobFunnelMetrics();
+    return { success: true, funnelData };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to log job application.",
+    };
+  }
+}
+
+/**
+ * Updates an existing job application status.
+ */
+export async function updateJobApplicationStatusAction(
+  id: string,
+  status: JobApplicationStatus,
+) {
+  await requireAdminSession();
+
+  try {
+    await updateJobApplicationStatus(id, status);
+    const funnelData = await getJobFunnelMetrics();
+    return { success: true, funnelData };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to update job application status.",
+    };
+  }
+}

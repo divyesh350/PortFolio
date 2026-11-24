@@ -27,14 +27,19 @@ export function TabsList({
 export function TabsTrigger({
   children,
   value,
+  className,
 }: {
   children: React.ReactNode;
   value: string;
+  className?: string;
 }) {
   return (
     <TabsPrimitive.Trigger
       value={value}
-      className="min-h-10 flex-1 rounded px-3 py-1.5 text-sm text-mute data-[state=active]:bg-surface data-[state=active]:text-ink sm:flex-none"
+      className={cn(
+        "min-h-10 flex-1 rounded px-3 py-1.5 text-sm text-mute data-[state=active]:bg-surface data-[state=active]:text-ink sm:flex-none",
+        className,
+      )}
     >
       {children}
     </TabsPrimitive.Trigger>

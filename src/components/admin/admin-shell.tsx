@@ -17,6 +17,9 @@ const links = [
   { href: "/admin/projects", label: "Projects" },
   { href: "/admin/experience", label: "Experience" },
   { href: "/admin/skills", label: "Skills" },
+  { href: "/admin/jarvis", label: "JARVIS Center" },
+  { href: "/admin/jarvis/finance", label: "Finance & Pipeline" },
+  { href: "/admin/brain", label: "Brain & LLM" },
 ];
 
 export function AdminShell({ children, userName }: AdminShellProps) {

@@ -5,6 +5,11 @@ import { promisify } from "node:util";
 import { Pool } from "pg";
 
 import { slugify } from "../src/lib/slugify";
+import {
+  DEFAULT_JARVIS_PERSONA_PROMPT,
+  DEFAULT_JARVIS_PERSONA_SUMMARY,
+  DEFAULT_JARVIS_PERSONA_VERSION,
+} from "../src/server/jarvis/default-persona";
 
 import {
   seedExperiences,
@@ -181,6 +186,28 @@ export async function runSeed(options: SeedOptions = {}) {
         sortOrder: row.sortOrder,
         isPublished: true,
       },
+    });
+  }
+
+  // Seed JARVIS Persona v1 only when empty; update untouched v1 in place without overwriting user edits
+  const existingPersonas = await prisma.personaConfig.findMany();
+  if (existingPersonas.length === 0) {
+    await prisma.personaConfig.create({
+      data: {
+        version: DEFAULT_JARVIS_PERSONA_VERSION,
+        systemPrompt: DEFAULT_JARVIS_PERSONA_PROMPT,
+        changeSummary: DEFAULT_JARVIS_PERSONA_SUMMARY,
+        isActive: true,
+      },
+    });
+  } else if (
+    existingPersonas.length === 1 &&
+    existingPersonas[0].version === DEFAULT_JARVIS_PERSONA_VERSION &&
+    existingPersonas[0].changeSummary === DEFAULT_JARVIS_PERSONA_SUMMARY
+  ) {
+    await prisma.personaConfig.update({
+      where: { id: existingPersonas[0].id },
+      data: { systemPrompt: DEFAULT_JARVIS_PERSONA_PROMPT },
     });
   }
 
