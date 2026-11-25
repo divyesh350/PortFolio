@@ -55,15 +55,15 @@ import {
   saveTelegramSecretAction,
   saveUpstashSecretAction,
 } from "@/server/actions/settings.actions";
-import {
-  UPSTASH_SECRET_KINDS,
-  type KeySource,
-  type ProviderKeyStatus,
-  type TelegramSecretKind,
-  type TelegramSettingsStatus,
-  type UpstashSecretKind,
-  type UpstashSettingsStatus,
+import type {
+  KeySource,
+  ProviderKeyStatus,
+  TelegramSecretKind,
+  TelegramSettingsStatus,
+  UpstashSecretKind,
+  UpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
+import { UPSTASH_SECRET_KINDS } from "@/server/validators/provider-secret.schema";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
 
