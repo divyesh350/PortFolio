@@ -59,6 +59,19 @@ export const TELEGRAM_SECRET_KINDS = [
 
 export const telegramSecretKindEnum = z.enum(TELEGRAM_SECRET_KINDS);
 
+/**
+ * Rewrites common secret pastes into Telegram's secret_token charset
+ * (A–Z, a–z, 0–9, underscore, hyphen). Standard base64 from
+ * `openssl rand -base64` uses `+`, `/`, and `=` padding, which setWebhook rejects.
+ */
+export function normalizeTelegramWebhookSecret(raw: string): string {
+  let value = raw.trim();
+  value = value.replace(/^TELEGRAM_WEBHOOK_SECRET\s*=\s*/i, "");
+  value = value.replace(/^["']|["']$/g, "");
+  value = value.replace(/\s+/g, "");
+  return value.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
+}
+
 export const saveTelegramSecretSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("telegram_bot"),
@@ -83,12 +96,16 @@ export const saveTelegramSecretSchema = z.discriminatedUnion("kind", [
     kind: z.literal("telegram_webhook"),
     value: z
       .string()
-      .trim()
-      .min(8, "Webhook secret must be at least 8 characters.")
-      .max(256, "Webhook secret exceeds maximum length of 256 characters.")
-      .regex(
-        /^[A-Za-z0-9_-]+$/,
-        "Webhook secret may only contain letters, numbers, underscores, and hyphens.",
+      .transform((v) => normalizeTelegramWebhookSecret(v))
+      .pipe(
+        z
+          .string()
+          .min(8, "Webhook secret must be at least 8 characters.")
+          .max(256, "Webhook secret exceeds maximum length of 256 characters.")
+          .regex(
+            /^[A-Za-z0-9_-]+$/,
+            "Webhook secret may only contain letters, numbers, underscores, and hyphens.",
+          ),
       ),
   }),
 ]);

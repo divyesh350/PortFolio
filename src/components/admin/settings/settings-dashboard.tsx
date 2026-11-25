@@ -184,6 +184,23 @@ function SettingsDashboardBody({
     setTelegramInputs((prev) => ({ ...prev, [kind]: value }));
   };
 
+  const handleGenerateWebhookSecret = () => {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join(
+      "",
+    );
+    const secret = btoa(binary)
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/g, "");
+    handleTelegramInputChange("telegram_webhook", secret);
+    setErrorMessage(null);
+    setStatusMessage(
+      "Generated a Telegram-safe webhook secret. Click Save to store it.",
+    );
+  };
+
   const handleUpstashInputChange = (kind: UpstashSecretKind, value: string) => {
     setUpstashInputs((prev) => ({ ...prev, [kind]: value }));
   };
@@ -546,10 +563,10 @@ function SettingsDashboardBody({
     {
       kind: "telegram_webhook" as const,
       meta: telegram.webhookSecret,
-      isSecret: true,
+      isSecret: false,
       placeholder: "Enter random webhook secret (A-Z, a-z, 0-9, _, -)...",
       helpText:
-        "8-256 characters using only letters, numbers, underscores, or hyphens. Saving refreshes the webhook secret.",
+        "Telegram only allows letters, numbers, underscores, and hyphens. A base64 paste from openssl (with +, /, or =) is rewritten automatically. Or use Generate.",
       inputMode: "text" as const,
     },
   ];
@@ -1268,6 +1285,18 @@ function SettingsDashboardBody({
                         className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
                         disabled={isLoading}
                       />
+                      {row.kind === "telegram_webhook" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={isLoading}
+                          onClick={handleGenerateWebhookSecret}
+                          className="border border-line text-ink text-xs font-mono h-10 shrink-0"
+                        >
+                          Generate
+                        </Button>
+                      )}
                       <Button
                         type="submit"
                         size="sm"

@@ -4,13 +4,14 @@ Interactive portfolio with scroll-linked Three.js (Iron Man Mark 85), GSAP/Lenis
 
 ## What this repository contains
 
-| Area                 | Path                                  | Purpose                                                                                                    |
-| -------------------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Public portfolio** | `src/app/(portfolio)`                 | Hero, pinned work, skills marquee, experience, contact; Iron Man scene; boot preloader; custom cursor      |
-| **Admin CMS**        | `src/app/admin`                       | JWT auth; CRUD for projects, experience, skills                                                            |
-| **JARVIS operator**  | `src/server/jarvis`, `/admin/jarvis*` | Streaming chat, Murf live call, tasks, habits, paise ledger, Firecrawl search, memory, proposals, Telegram |
-| **Personal copy**    | `src/config/personal-info.ts`         | Name, tagline, contact, nav — **not** stored in the database                                               |
-| **Design tokens**    | `src/app/globals.css`                 | Single source for colors, type scale, z-index                                                              |
+| Area                 | Path                                    | Purpose                                                                                                    |
+| -------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Public portfolio** | `src/app/(portfolio)`                   | Hero, pinned work, skills marquee, experience, contact; Iron Man scene; boot preloader; custom cursor      |
+| **Admin CMS**        | `src/app/admin`                         | JWT auth; CRUD for projects, experience, skills                                                            |
+| **JARVIS operator**  | `src/server/jarvis`, `/admin/jarvis*`   | Streaming chat, Murf live call, tasks, habits, paise ledger, Firecrawl search, memory, proposals, Telegram |
+| **Keys & Settings**  | `/admin/settings`, `/admin/preferences` | Encrypted secrets on Keys; voice and model choices on Settings                                             |
+| **Personal copy**    | `src/config/personal-info.ts`           | Name, tagline, contact, nav — **not** stored in the database                                               |
+| **Design tokens**    | `src/app/globals.css`                   | Single source for colors, type scale, z-index                                                              |
 
 Detailed JARVIS scope and credentials: [docs/jarvis-prd.md](./docs/jarvis-prd.md). Agent conventions: [AGENTS.md](./AGENTS.md).
 
@@ -52,8 +53,9 @@ Detailed JARVIS scope and credentials: [docs/jarvis-prd.md](./docs/jarvis-prd.md
 - **Finance** (`/admin/jarvis/finance`) — paise ledger. Corrections set `voidedAt` and `voidReason`. Approving a loan reset voids prior `loan_payment` rows in one transaction and refreshes Debt Liquidation from `mutated_domains`.
 - **Search** — `webSearch` and `scrapeUrl` call Firecrawl's hosted MCP. Results cache for 15 minutes. Scraped markdown is cut at 6,000 characters. An empty Firecrawl key uses the keyless tier.
 - **Goals, habits, schedules** — stored only from your answers (`LifeGoal`, `HabitDefinition`, `ScheduleWindow`); no seeded personal rupee amounts or habit names.
-- **Brain** (`/admin/brain`) — persona versions, pgvector memory, a radial knowledge graph, and the particle globe at `public/models/particles-globe.gltf`.
+- **Brain** (`/admin/brain`) — persona versions, pgvector memory, a radial knowledge graph, a docked particle voice orb, and the knowledge globe. The globe loads `public/models/particles-globe.gltf` (hover-hint mesh) and draws the particle sphere in code.
 - **Keys** (`/admin/settings`) — AES-256-GCM secrets for Groq, Gemini, Mistral, OpenRouter, Murf, Firecrawl, Upstash Redis, QStash, and Telegram. Saved rows override `.env`. Persona, profile, and decrypted keys are cached in Redis for 10 minutes and dropped on write.
+- **Settings** (`/admin/preferences`) — Murf voice for live call and Telegram, with preview, plus fast and reasoning model picks for each connected provider. Secrets stay on Keys.
 - **Telegram** — text and voice in both directions, inline proposal and choice buttons, webhook secret check, chat-id allowlist. Voice replies use the saved Murf voice, then Edge-TTS.
 - **Cron** — every 15 minutes, active schedule windows whose start time fell in the last tick (Asia/Kolkata), once per window per calendar day. Briefings stay text unless that window's voice flag is on.
 - **Tasks and habits** — direct writes from the admin forms. Chat can create tasks and log habits when you ask.
@@ -73,16 +75,17 @@ The legacy US Neon project (`Portfolio`, `us-east-2`) is kept only as a rollback
 
 ## Routes
 
-| URL                                                     | Description               |
-| ------------------------------------------------------- | ------------------------- |
-| `/`                                                     | Public portfolio          |
-| `/admin/login`                                          | Admin sign-in             |
-| `/admin`                                                | Executive overview        |
-| `/admin/projects`, `/admin/experience`, `/admin/skills` | CMS                       |
-| `/admin/jarvis`                                         | JARVIS Center (chat)      |
-| `/admin/jarvis/finance`                                 | Finance & career pipeline |
-| `/admin/brain`                                          | Persona & knowledge       |
-| `/admin/settings`                                       | API & Telegram keys       |
+| URL                                                     | Description                                 |
+| ------------------------------------------------------- | ------------------------------------------- |
+| `/`                                                     | Public portfolio                            |
+| `/admin/login`                                          | Admin sign-in                               |
+| `/admin`                                                | Executive overview                          |
+| `/admin/projects`, `/admin/experience`, `/admin/skills` | CMS                                         |
+| `/admin/jarvis`                                         | JARVIS Center (chat)                        |
+| `/admin/jarvis/finance`                                 | Finance & career pipeline                   |
+| `/admin/brain`                                          | Persona, memory, voice orb, knowledge globe |
+| `/admin/settings`                                       | API, Upstash, and Telegram keys             |
+| `/admin/preferences`                                    | Voice and model settings                    |
 
 ## Quick start
 
@@ -101,7 +104,7 @@ pnpm dev
 
 ### Using JARVIS locally
 
-1. Sign in to admin and open **Keys**. Save Groq and/or Gemini (minimum for chat). Optional: Mistral and OpenRouter for failover, Murf for live voice, Firecrawl for web search.
+1. Sign in to admin and open **Keys**. Save Groq and/or Gemini (minimum for chat). Optional: Mistral and OpenRouter for failover, Murf for live voice, Firecrawl for web search. Then open **Settings** to pick the Murf voice and the fast/reasoning models for providers that have a key.
 2. Optional: save Telegram bot token, allowed chat id, and webhook secret on Keys (`NEXT_PUBLIC_APP_URL` must be public HTTPS for webhook registration; skipped on `localhost`).
 3. Open **Center**. Answer onboarding questions with the buttons. Describe schedules in chat so `ScheduleWindow` rows exist for cron. Approve or skip proposal cards in the transcript.
 4. **Live call** uses the browser microphone. Without a Murf key, or while Murf is cooling down, speech falls back to Edge-TTS.
@@ -125,7 +128,7 @@ pnpm dev
 
 ### AI & Telegram (Keys UI preferred)
 
-Groq, Gemini, Mistral, OpenRouter, Murf (`MURF_API_KEY`), and Firecrawl (`FIRECRAWL_API_KEY`) may live in `.env` until saved on **Keys**. Database rows win after the first save. Upstash Redis and QStash credentials are managed on **Keys → Upstash**. Telegram credentials are configured on **Keys** (legacy env names apply only when no database row exists). See [docs/jarvis-prd.md](./docs/jarvis-prd.md) for provider links and routing order. The voice and live-call behavior in this README is the current one.
+Groq, Gemini, Mistral, OpenRouter, Murf (`MURF_API_KEY`), and Firecrawl (`FIRECRAWL_API_KEY`) may live in `.env` until saved on **Keys**. Database rows win after the first save. Upstash Redis and QStash credentials are managed on **Keys → Upstash**. Telegram credentials are configured on **Keys** (legacy env names apply only when no database row exists). Voice and model choices are saved on **Settings** (`/admin/preferences`) and are not environment variables. See [docs/jarvis-prd.md](./docs/jarvis-prd.md) for provider links and routing order.
 
 ## Commands
 

@@ -26,6 +26,10 @@ import type {
   VoiceProvider,
 } from "@/server/jarvis/voice-settings-repository";
 import type { LlmTier } from "@/server/jarvis/types";
+import {
+  AdminListboxSelect,
+  type AdminListboxOption,
+} from "@/components/admin/admin-listbox-select";
 
 interface PreferencesDashboardProps {
   initialProviders: ProviderKeyStatus[];
@@ -101,6 +105,21 @@ export function PreferencesDashboard({
   const connectedProviders = useMemo(
     () => providers.filter((p) => p.source !== "missing"),
     [providers],
+  );
+
+  const voiceOptions = useMemo<AdminListboxOption[]>(
+    () =>
+      voices.map((v) => ({
+        value: `${v.provider}:${v.id}`,
+        label: v.name,
+        hint:
+          v.description ??
+          (v.provider === "murf"
+            ? "Falcon 2.1 neural voice"
+            : "Keyless fallback"),
+        group: v.provider === "murf" ? "Murf Falcon 2.1" : "Edge-TTS",
+      })),
+    [voices],
   );
 
   const handleVoiceSave = () => {
@@ -265,65 +284,51 @@ export function PreferencesDashboard({
           </Badge>
         </div>
 
-        <Card className="border-line p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="prefs-voice-select"
-                className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-              >
-                Active Voice
-              </label>
-              <select
-                id="prefs-voice-select"
-                value={voiceSelectValue(voiceSettings)}
-                onChange={(e) => {
-                  const { provider, voiceId } = parseVoiceSelect(
-                    e.target.value,
-                  );
-                  setVoiceSettings((prev) => ({
-                    ...prev,
-                    activeVoiceProvider: provider,
-                    activeVoiceId: voiceId,
-                  }));
-                }}
-                className="jarvis-select h-10 w-full rounded-md border border-line bg-bg px-3 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
-              >
-                {voices.map((v) => (
-                  <option
-                    key={`${v.provider}:${v.id}`}
-                    value={`${v.provider}:${v.id}`}
-                  >
-                    {v.name} (
-                    {v.provider === "murf" ? "Murf Falcon 2.1" : "Edge-TTS"})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-col justify-end gap-2">
-              <label
-                htmlFor="prefs-voice-autosend"
-                className="flex items-center gap-2.5 text-xs font-mono text-ink cursor-pointer"
-              >
-                <input
-                  id="prefs-voice-autosend"
-                  type="checkbox"
-                  checked={voiceSettings.voiceCallAutoSend}
-                  onChange={(e) =>
-                    setVoiceSettings((prev) => ({
-                      ...prev,
-                      voiceCallAutoSend: e.target.checked,
-                    }))
-                  }
-                  className="h-4 w-4 rounded border-line accent-gold cursor-pointer"
-                />
-                Auto-send on silence (live call)
-              </label>
-            </div>
+        <Card className="border-line p-5 space-y-5">
+          <div className="space-y-2">
+            <p
+              id="prefs-voice-label"
+              className="text-[11px] font-mono uppercase tracking-wider text-mute"
+            >
+              Active voice
+            </p>
+            <AdminListboxSelect
+              id="prefs-voice-select"
+              label="Active voice"
+              value={voiceSelectValue(voiceSettings)}
+              options={voiceOptions}
+              leadingIcon={<Mic className="size-4" aria-hidden="true" />}
+              onChange={(raw) => {
+                const { provider, voiceId } = parseVoiceSelect(raw);
+                setVoiceSettings((prev) => ({
+                  ...prev,
+                  activeVoiceProvider: provider,
+                  activeVoiceId: voiceId,
+                }));
+              }}
+            />
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-line">
+          <label
+            htmlFor="prefs-voice-autosend"
+            className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 text-xs font-mono text-ink transition-colors hover:border-gold/30 hover:bg-surface/50"
+          >
+            <input
+              id="prefs-voice-autosend"
+              type="checkbox"
+              checked={voiceSettings.voiceCallAutoSend}
+              onChange={(e) =>
+                setVoiceSettings((prev) => ({
+                  ...prev,
+                  voiceCallAutoSend: e.target.checked,
+                }))
+              }
+              className="size-4 shrink-0 rounded border-line accent-gold cursor-pointer"
+            />
+            Auto-send on silence (live call)
+          </label>
+
+          <div className="flex flex-wrap gap-2 pt-1 border-t border-line">
             <Button
               type="button"
               size="sm"
@@ -414,20 +419,23 @@ export function PreferencesDashboard({
                         >
                           {tier === "fast" ? "Fast tier" : "Reasoning tier"}
                         </label>
-                        <select
+                        <AdminListboxSelect
                           id={`model-${provider}-${tier}`}
-                          value={picks[tier]}
-                          onChange={(e) =>
-                            setTierModel(provider, tier, e.target.value)
+                          label={
+                            tier === "fast"
+                              ? `${item.name} fast model`
+                              : `${item.name} reasoning model`
                           }
-                          className="jarvis-select h-10 w-full rounded-md border border-line bg-bg px-3 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
-                        >
-                          {allowed[tier].map((modelId) => (
-                            <option key={modelId} value={modelId}>
-                              {modelId}
-                            </option>
-                          ))}
-                        </select>
+                          variant="compact"
+                          value={picks[tier]}
+                          options={allowed[tier].map((modelId) => ({
+                            value: modelId,
+                            label: modelId,
+                          }))}
+                          onChange={(modelId) =>
+                            setTierModel(provider, tier, modelId)
+                          }
+                        />
                       </div>
                     ))}
                   </div>

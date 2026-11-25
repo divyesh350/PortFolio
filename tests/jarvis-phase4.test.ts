@@ -363,6 +363,12 @@ describe("JARVIS Phase 4: Provider & Telegram Zod Schemas", () => {
     });
     assert.strictEqual(webhook.value, "jarvis_secret_token_2026-01");
 
+    const fromBase64 = saveTelegramSecretSchema.parse({
+      kind: "telegram_webhook",
+      value: '  TELEGRAM_WEBHOOK_SECRET="Abcdefgh+ijkl/mnop="  ',
+    });
+    assert.strictEqual(fromBase64.value, "Abcdefgh-ijkl_mnop");
+
     assert.throws(
       () =>
         saveTelegramSecretSchema.parse({
