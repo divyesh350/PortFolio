@@ -2086,6 +2086,7 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
       // Live call MP3 stream works when Murf Falcon 2.1 succeeds
       let capturedUrl = "";
       let capturedApiKey = "";
+      let capturedAccept: string | undefined;
       let capturedBody: Record<string, unknown> = {};
       const murfRes = await synthesizeSelectedLiveAudio("System online.", {
         prisma: fake.client,
@@ -2094,6 +2095,7 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
           capturedUrl = String(url);
           const hdrs = (init?.headers ?? {}) as Record<string, string>;
           capturedApiKey = hdrs["api-key"] || "";
+          capturedAccept = hdrs.Accept ?? hdrs.accept;
           capturedBody = JSON.parse(String(init?.body || "{}")) as Record<
             string,
             unknown
@@ -2109,6 +2111,7 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
         "https://global.api.murf.ai/v1/speech/stream",
       );
       assert.strictEqual(capturedApiKey, "murf_test_key_1234");
+      assert.strictEqual(capturedAccept, undefined);
       assert.strictEqual(capturedBody.model, "falcon-2.1");
       assert.strictEqual(capturedBody.format, "MP3");
       assert.strictEqual(capturedBody.sampleRate, 24000);

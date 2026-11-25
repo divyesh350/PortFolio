@@ -429,7 +429,7 @@ async function requestMurfTtsStream(options: {
     headers: {
       "api-key": options.apiKey,
       "Content-Type": "application/json",
-      Accept: "audio/mpeg",
+      // Murf negotiates the body `format` itself. Accept: audio/mpeg returns HTTP 406.
     },
     body: JSON.stringify({
       text: options.spokenText,
