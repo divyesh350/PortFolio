@@ -6,13 +6,14 @@
  * @responsibilities
  * - Parse "HH:MM" 24-hour clock strings into minutes since midnight.
  * - Normalize weekday names into canonical English weekdays.
- * - Check whether a ScheduleWindow is active on a given weekday/time in Asia/Kolkata.
+ * - Check whether a ScheduleWindow is active or due within the last 15 minutes in Asia/Kolkata.
  *
  * @dependencies
  * - src/server/jarvis/categories.ts: WEEKDAYS
  *
  * @usedBy
  * - src/server/jarvis/profile-repository.ts
+ * - src/server/jarvis/briefing-dispatcher.ts
  * - src/components/admin/jarvis/metric-bars.tsx
  *
  * @author Divyesh
@@ -26,6 +27,11 @@ export interface ScheduleWindowLike {
   startTime: string;
   endTime: string | null;
   isActive: boolean;
+}
+
+export interface ScheduleDispatchSlot {
+  minutesSinceStart: number;
+  wrappedFromPreviousDay: boolean;
 }
 
 /**
@@ -87,6 +93,51 @@ export function isScheduleWindowActiveAt(
       : startMin + defaultWindowMinutes;
 
   return totalMinutes >= startMin && totalMinutes <= endMin;
+}
+
+/**
+ * Checks whether a ScheduleWindow's start time fell within the last `windowMinutes` (default 15)
+ * in Asia/Kolkata, including windows near 23:45-23:59 that wrap past midnight onto 00:00-00:14.
+ */
+export function getScheduleWindowDispatchSlot(
+  window: ScheduleWindowLike,
+  weekday: string,
+  previousWeekday: string,
+  totalMinutes: number,
+  windowMinutes = 15,
+): ScheduleDispatchSlot | null {
+  if (!window.isActive) return null;
+  const canonicalDays = normalizeWeekdays(window.weekdays);
+  const startMin = parseClockTimeToMinutes(window.startTime);
+  if (startMin === null) return null;
+
+  const sameDayDiff = totalMinutes - startMin;
+  if (
+    canonicalDays.includes(weekday as Weekday) &&
+    sameDayDiff >= 0 &&
+    sameDayDiff < windowMinutes
+  ) {
+    return {
+      minutesSinceStart: sameDayDiff,
+      wrappedFromPreviousDay: false,
+    };
+  }
+
+  if (totalMinutes < windowMinutes && startMin >= 1440 - windowMinutes) {
+    const wrappedDiff = 1440 - startMin + totalMinutes;
+    if (
+      canonicalDays.includes(previousWeekday as Weekday) &&
+      wrappedDiff >= 0 &&
+      wrappedDiff < windowMinutes
+    ) {
+      return {
+        minutesSinceStart: wrappedDiff,
+        wrappedFromPreviousDay: true,
+      };
+    }
+  }
+
+  return null;
 }
 
 /**

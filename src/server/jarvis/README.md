@@ -32,7 +32,7 @@ src/server/jarvis/
 ├── proposal-repository.ts  # JarvisProposal queue, 24h expiry, deduplication & atomic execution
 ├── tool-definitions.ts     # Dynamic tool schemas including askUser & proposal gates
 ├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser & proposal queueing
-├── briefing-dispatcher.ts  # IST cron briefings, gym check-in proposals, weekly task proposals
+├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, habit check-in proposals & reminders
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
 ├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
 ├── chat-service.ts         # Chat orchestration, empty-profile onboarding, & choice persistence

@@ -22,10 +22,10 @@ import "dotenv/config";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildMorningBriefing,
-  buildWeeklyReview,
+  buildScheduleWindowMessage,
   executeCronDispatcher,
 } from "../src/server/jarvis/briefing-dispatcher";
+import { resolveActiveAdminNavHref } from "../src/components/admin/admin-nav";
 import { getFinanceSummary } from "../src/server/jarvis/finance-repository";
 import type {
   HabitDefinitionRecord,
@@ -71,7 +71,7 @@ function createFakeOperatorPrisma(seed?: {
     ...(seed?.scheduleWindows ?? []),
   ];
   const dispatches: Array<{
-    kind: string;
+    windowId: string;
     dispatchDate: Date;
     payload: string;
   }> = [];
@@ -94,10 +94,12 @@ function createFakeOperatorPrisma(seed?: {
     };
     briefingDispatch: {
       findUnique(args: {
-        where: { kind_dispatchDate: { kind: string; dispatchDate: Date } };
+        where: {
+          windowId_dispatchDate: { windowId: string; dispatchDate: Date };
+        };
       }): Promise<unknown>;
       create(args: {
-        data: { kind: string; dispatchDate: Date; payload: string };
+        data: { windowId: string; dispatchDate: Date; payload: string };
       }): Promise<unknown>;
     };
   } = {
@@ -119,9 +121,9 @@ function createFakeOperatorPrisma(seed?: {
       findUnique: async ({ where }) =>
         dispatches.find(
           (d) =>
-            d.kind === where.kind_dispatchDate.kind &&
+            d.windowId === where.windowId_dispatchDate.windowId &&
             d.dispatchDate.getTime() ===
-              where.kind_dispatchDate.dispatchDate.getTime(),
+              where.windowId_dispatchDate.dispatchDate.getTime(),
         ) ?? null,
       create: async ({ data }) => {
         dispatches.push(data);
@@ -643,16 +645,15 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
     }) as typeof fetch;
 
     try {
-      // 1. Run gym cron on Wednesday 7:15 PM IST (13:45 UTC)
+      // 1. Run 15-minute cron tick on Wednesday 7:15 PM IST (13:45 UTC)
       const cronRes = await executeCronDispatcher({
-        forcedKind: "gym",
         now: new Date("2026-11-25T13:45:00.000Z"),
         prisma: fake.client,
         skipReminders: true,
         fetchImpl: fakeFetch,
       });
 
-      assert.deepStrictEqual(cronRes.briefingsDispatched, ["gym"]);
+      assert.deepStrictEqual(cronRes.briefingsDispatched, ["win_gym"]);
       assert.strictEqual(cronRes.proposalsCreated, 1);
       assert.strictEqual(
         fake.habitLogs.length,
@@ -764,13 +765,18 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
     }
   });
 
-  it("stays quiet on gym cron when no habits exist (never invents Gym)", async () => {
+  it("sends schedule window without inventing any habit or proposal when no habits exist", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+
     const fake = createFakeOperatorPrisma({
       scheduleWindows: [
         {
           id: "win_gym",
           name: "Gym",
-          kind: "gym",
+          kind: "custom",
           weekdays: ["Wednesday"],
           startTime: "19:15",
           endTime: null,
@@ -779,19 +785,46 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
           updatedAt: new Date(),
         },
       ],
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+      ],
     });
 
-    const res = await executeCronDispatcher({
-      forcedKind: "gym",
-      now: new Date("2026-11-25T13:45:00.000Z"),
-      prisma: fake.client,
-      skipReminders: true,
-    });
+    const sentTexts: string[] = [];
+    const fakeFetch = (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      sentTexts.push(String(body.text || ""));
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 55 } }),
+        {
+          status: 200,
+        },
+      );
+    }) as typeof fetch;
 
-    assert.strictEqual(res.briefingsDispatched.length, 0);
-    assert.strictEqual(res.proposalsCreated, 0);
-    assert.strictEqual(fake.habitLogs.length, 0);
-    assert.ok(res.briefingsSkipped[0].includes("no matching habit defined"));
+    try {
+      const res = await executeCronDispatcher({
+        now: new Date("2026-11-25T13:45:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+
+      assert.deepStrictEqual(res.briefingsDispatched, ["win_gym"]);
+      assert.strictEqual(res.proposalsCreated, 0);
+      assert.strictEqual(fake.habitLogs.length, 0);
+      assert.strictEqual(fake.habitDefinitions.length, 0);
+      assert.ok(sentTexts[0].includes("Gym"));
+      assert.ok(sentTexts[0].includes("19:15 IST"));
+      assert.strictEqual(sentTexts[0].includes("Did you complete"), false);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
   });
 
   it("handles Telegram 'Not yet' gym callback without writing HabitLog, and handles opt choice taps", async () => {
@@ -842,7 +875,6 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
 
     try {
       await executeCronDispatcher({
-        forcedKind: "gym",
         now: new Date("2026-11-25T13:45:00.000Z"),
         prisma: fake.client,
         skipReminders: true,
@@ -988,147 +1020,295 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
   });
 });
 
-describe("JARVIS Operator: Morning & Weekly Briefings Without Hardcoded Targets", () => {
-  it("builds morning text cleanly when model throws and contains zero hardcoded loan, habit, or clock time", async () => {
-    const fake = createFakeOperatorPrisma();
+describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolution", () => {
+  const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
 
-    const morning = await buildMorningBriefing({
-      prisma: fake.client,
-      completionFn: async () => {
-        throw new Error("Simulated LLM outage");
-      },
-    });
+  it("fires only a custom 19:15 Tuesday window and never fires morning or Sunday briefings", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
 
-    assert.strictEqual(morning.proposedItems.length, 0);
-    assert.ok(morning.text.includes("JARVIS Morning Briefing"));
-    assert.ok(morning.text.includes("Unset"));
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
 
-    const forbidden = [
-      "66,000",
-      "66000",
-      "28,000",
-      "28000",
-      "50,000",
-      "50000",
-      "15,000",
-      "15000",
-      "4,000",
-      "4000",
-      "21:15",
-      "23:15",
-      "9:15",
-      "Spoken English",
-      "Micro-confidence",
-      "Bengaluru",
-    ];
-    for (const token of forbidden) {
-      assert.strictEqual(
-        morning.text.includes(token),
-        false,
-        `Morning text must not contain hardcoded token "${token}"`,
-      );
-    }
-  });
-
-  it("filters out any monetary write proposal from morning cron and allows up to 3 valid proposals", async () => {
     const fake = createFakeOperatorPrisma({
-      goals: [
+      scheduleWindows: [
         {
-          id: "g_monthly",
-          title: "Monthly Loan Target",
-          kind: "monthly_loan_target",
-          target: 10000,
-          current: null,
-          unit: "INR/month",
-          note: null,
+          id: "win_tue_custom",
+          name: "Portfolio Polish",
+          kind: "custom",
+          weekdays: ["Tuesday"],
+          startTime: "19:15",
+          endTime: "20:30",
+          isActive: true,
           createdAt: new Date(),
           updatedAt: new Date(),
         },
       ],
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+      ],
     });
 
-    const morning = await buildMorningBriefing({
-      prisma: fake.client,
-      completionFn: async () => ({
-        content: JSON.stringify({
-          proposals: [
-            {
-              kind: "log_loan_payment",
-              summary: "Invented loan payment",
-              payload: { amountRupees: 9999 },
-            },
-            {
-              kind: "create_reminder",
-              summary: "Review monthly loan payment",
-              payload: {
-                message: "Review monthly loan payment target",
-                triggerAt: "2026-11-25T18:00:00+05:30",
-                recurrence: "once",
-              },
-            },
-            {
-              kind: "create_task",
-              summary: "Add task: Ship tests",
-              payload: {
-                title: "Ship tests",
-                priority: "high",
-                projectTag: "career",
-              },
-            },
-          ],
-        }),
-        provider: "groq",
-        model: "test",
-        tier: "fast",
-        promptTokens: 10,
-        completionTokens: 10,
-        totalTokens: 20,
-        latencyMs: 5,
-      }),
-    });
+    const sentPayloads: string[] = [];
+    const fakeFetch = (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      sentPayloads.push(String(body.text || ""));
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 77 } }),
+        {
+          status: 200,
+        },
+      );
+    }) as typeof fetch;
 
-    assert.strictEqual(morning.proposedItems.length, 2);
-    assert.strictEqual(
-      morning.proposedItems.some(
-        (p) => (p.kind as string) === "log_loan_payment",
-      ),
-      false,
-    );
-    assert.strictEqual(morning.proposedItems[0].kind, "create_reminder");
-    assert.strictEqual(morning.proposedItems[1].kind, "create_task");
+    try {
+      // 1. Tuesday 19:15 IST (13:45 UTC) -> fires ONLY custom window
+      const tueRes = await executeCronDispatcher({
+        now: new Date("2026-11-24T13:45:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+
+      assert.deepStrictEqual(tueRes.briefingsDispatched, ["win_tue_custom"]);
+      assert.strictEqual(sentPayloads.length, 1);
+      assert.ok(sentPayloads[0].includes("Portfolio Polish"));
+      assert.ok(sentPayloads[0].includes("Tuesday"));
+      assert.ok(sentPayloads[0].includes("19:15 – 20:30 IST"));
+      assert.strictEqual(sentPayloads[0].includes("Morning Briefing"), false);
+      assert.strictEqual(
+        sentPayloads[0].includes("Sunday Weekly Review"),
+        false,
+      );
+
+      // 2. Retry inside the same 15 minutes (19:20 IST) -> does not send twice
+      const retryRes = await executeCronDispatcher({
+        now: new Date("2026-11-24T13:50:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      assert.strictEqual(retryRes.briefingsDispatched.length, 0);
+      assert.strictEqual(sentPayloads.length, 1);
+
+      // 3. Morning 07:30 IST & Sunday 18:00 IST with only that Tuesday window -> send nothing
+      const morningTick = await executeCronDispatcher({
+        now: new Date("2026-11-25T02:00:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      const sundayTick = await executeCronDispatcher({
+        now: new Date("2026-11-29T12:30:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      assert.strictEqual(morningTick.briefingsDispatched.length, 0);
+      assert.strictEqual(sundayTick.briefingsDispatched.length, 0);
+      assert.strictEqual(sentPayloads.length, 1);
+
+      const formatted = buildScheduleWindowMessage(fake.scheduleWindows[0]);
+      const forbidden = [
+        "66,000",
+        "66000",
+        "28,000",
+        "28000",
+        "50,000",
+        "50000",
+        "21:15",
+        "23:15",
+        "Spoken English",
+        "Bengaluru",
+        "Morning Briefing",
+        "Sunday Weekly Review",
+      ];
+      for (const token of forbidden) {
+        assert.strictEqual(
+          formatted.includes(token),
+          false,
+          `Schedule message must not contain hardcoded token "${token}"`,
+        );
+      }
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
   });
 
-  it("reports missing loan/habit as Unset in Sunday review and converts focus lines to create_task proposals", async () => {
-    const fake = createFakeOperatorPrisma();
-    const review = await buildWeeklyReview({
-      prisma: fake.client,
-      completionFn: async () => ({
-        content: JSON.stringify({
-          focusTasks: [
-            {
-              title: "Ship portfolio CI test suite",
-              priority: "high",
-              projectTag: "career",
-            },
-          ],
-        }),
-        provider: "gemini",
-        model: "test",
-        tier: "reasoning",
-        promptTokens: 10,
-        completionTokens: 10,
-        totalTokens: 20,
-        latencyMs: 5,
-      }),
+  it("sends nothing across any time of day when ScheduleWindow table is empty", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+
+    const fake = createFakeOperatorPrisma({
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+      ],
     });
 
-    assert.ok(review.text.includes("Loan target: Unset"));
-    assert.ok(review.text.includes("Habits: Unset"));
-    assert.strictEqual(review.focusTasks.length, 1);
-    assert.strictEqual(
-      review.focusTasks[0].title,
-      "Ship portfolio CI test suite",
+    let fetchCalls = 0;
+    const fakeFetch = (async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const timestamps = [
+        "2026-11-25T02:00:00.000Z", // 07:30 IST
+        "2026-11-25T13:45:00.000Z", // 19:15 IST
+        "2026-11-25T15:45:00.000Z", // 21:15 IST
+        "2026-11-29T12:30:00.000Z", // Sunday 18:00 IST
+      ];
+
+      for (const ts of timestamps) {
+        const res = await executeCronDispatcher({
+          now: new Date(ts),
+          prisma: fake.client,
+          skipReminders: true,
+          fetchImpl: fakeFetch,
+        });
+        assert.strictEqual(res.briefingsDispatched.length, 0);
+        assert.strictEqual(res.proposalsCreated, 0);
+      }
+      assert.strictEqual(fetchCalls, 0);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
+  });
+
+  it("saves a custom schedule window via setScheduleWindow in chat and fires it on the tick", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+
+    const fake = createFakeOperatorPrisma({
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+      ],
+    });
+
+    let hop = 0;
+    await executeToolLoop(
+      [{ role: "user", content: "Set Sunday review at 18:00 on Sunday" }],
+      {
+        hasUserAnswer: true,
+        prisma: fake.client,
+        definedHabitNames: [],
+        completionFn: async () => {
+          hop++;
+          if (hop === 1) {
+            return {
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc_sched_1",
+                  type: "function",
+                  function: {
+                    name: "setScheduleWindow",
+                    arguments: JSON.stringify({
+                      name: "Sunday review",
+                      weekdays: ["Sunday"],
+                      startTime: "18:00",
+                    }),
+                  },
+                },
+              ],
+              provider: "gemini",
+              model: "test",
+              tier: "reasoning",
+              promptTokens: 10,
+              completionTokens: 10,
+              totalTokens: 20,
+              latencyMs: 5,
+            };
+          }
+          return {
+            content: "Saved Sunday review for Sunday at 18:00 IST.",
+            provider: "gemini",
+            model: "test",
+            tier: "reasoning",
+            promptTokens: 10,
+            completionTokens: 10,
+            totalTokens: 20,
+            latencyMs: 5,
+          };
+        },
+      },
     );
+
+    assert.strictEqual(fake.scheduleWindows.length, 1);
+    assert.strictEqual(fake.scheduleWindows[0].name, "Sunday review");
+    assert.strictEqual(fake.scheduleWindows[0].kind, "custom");
+
+    const sentTexts: string[] = [];
+    const fakeFetch = (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      sentTexts.push(String(body.text || ""));
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 88 } }),
+        {
+          status: 200,
+        },
+      );
+    }) as typeof fetch;
+
+    try {
+      // Sunday 18:00 IST (12:30 UTC) -> fires the chat-saved window
+      const res = await executeCronDispatcher({
+        now: new Date("2026-11-29T12:30:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      assert.deepStrictEqual(res.briefingsDispatched, [
+        fake.scheduleWindows[0].id,
+      ]);
+      assert.ok(sentTexts[0].includes("Sunday review"));
+      assert.ok(sentTexts[0].includes("Sunday"));
+      assert.ok(sentTexts[0].includes("18:00 IST"));
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
+  });
+
+  it("highlights only the longest matching rail href so Finance never leaves Center active", () => {
+    assert.strictEqual(resolveActiveAdminNavHref("/admin"), "/admin");
+    assert.strictEqual(resolveActiveAdminNavHref("/admin/"), "/admin");
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/projects"),
+      "/admin/projects",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/jarvis"),
+      "/admin/jarvis",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/jarvis/finance"),
+      "/admin/jarvis/finance",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/brain"),
+      "/admin/brain",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/settings"),
+      "/admin/settings",
+    );
+    assert.strictEqual(resolveActiveAdminNavHref("/admin/unknown"), null);
   });
 });
 

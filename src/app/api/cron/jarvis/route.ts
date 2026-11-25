@@ -1,31 +1,28 @@
 /**
  * @file route.ts
- * @description Vercel Cron endpoint for scheduled JARVIS briefings and reminder dispatches.
+ * @description Vercel Cron endpoint for scheduled JARVIS ScheduleWindow notifications
+ *              and due reminder dispatches on a single 15-minute cron tick.
  *              Guarded by CRON_SECRET authorization header or query parameter.
- *              Evaluates Asia/Kolkata schedule windows and records sent briefings idempotently.
  *
  * @responsibilities
  * - Validate CRON_SECRET bearer token or query secret.
- * - Trigger executeCronDispatcher to evaluate due briefings and reminders.
- * - Return JSON payload detailing dispatched vs skipped briefings.
+ * - Trigger executeCronDispatcher to evaluate active ScheduleWindows and due reminders.
+ * - Return JSON payload detailing dispatched vs skipped windows.
  *
  * @dependencies
  * - src/server/jarvis/briefing-dispatcher.ts: Dispatcher logic
  *
  * @usedBy
- * - Vercel Cron (schedule defined in vercel.json)
+ * - Vercel Cron (15-minute schedule defined in vercel.json)
  *
  * @author Divyesh
  * @created 2026-11-24
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import {
-  type BriefingKind,
-  executeCronDispatcher,
-} from "@/server/jarvis/briefing-dispatcher";
+import { executeCronDispatcher } from "@/server/jarvis/briefing-dispatcher";
 
-export const maxDuration = 60; // Allow sufficient serverless execution for summaries & LLM reasoning calls
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   // 1. Guard: Check CRON_SECRET
@@ -43,21 +40,11 @@ export async function GET(req: NextRequest) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
-  // 2. Optional forced kind for manual triggers or diagnostics (?kind=morning)
-  const forcedKindParam = url.searchParams.get("kind") as BriefingKind | null;
-  const validKinds: BriefingKind[] = [
-    "morning",
-    "gym",
-    "study",
-    "weekly_review",
-  ];
-  const forcedKind =
-    forcedKindParam && validKinds.includes(forcedKindParam)
-      ? forcedKindParam
-      : undefined;
+  // 2. Optional manual trigger targeting a specific ScheduleWindow ID (?windowId=...)
+  const windowId = url.searchParams.get("windowId")?.trim() || undefined;
 
   try {
-    const result = await executeCronDispatcher({ forcedKind });
+    const result = await executeCronDispatcher({ windowId });
 
     return NextResponse.json({
       success: true,

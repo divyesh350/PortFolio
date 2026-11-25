@@ -48,8 +48,8 @@ import { formatINR } from "./money";
 import {
   CANONICAL_GOAL_KINDS,
   findHabitDefinitionByName,
+  findScheduleWindowByName,
   getLifeGoalByKind,
-  getScheduleWindowByKind,
   getUserProfileSnapshot,
   listHabitDefinitions,
   upsertHabitDefinition,
@@ -253,10 +253,11 @@ async function dispatchTool(
       }
       const args = setScheduleWindowArgsSchema.parse(parsedJson);
       const cleanKind = args.kind.toLowerCase();
-      const existing =
-        cleanKind === "gym" || cleanKind === "study"
-          ? await getScheduleWindowByKind(cleanKind, ctx.prisma)
-          : null;
+      const existing = await findScheduleWindowByName(
+        args.name,
+        true,
+        ctx.prisma,
+      );
 
       if (existing) {
         const summary = `Update ${args.name} schedule (${args.weekdays.join(", ")} at ${args.startTime}${args.endTime ? `–${args.endTime}` : ""})`;

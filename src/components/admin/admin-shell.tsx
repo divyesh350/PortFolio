@@ -1,18 +1,21 @@
 /**
  * @file admin-shell.tsx
  * @description Master navigation chrome for the J.A.R.V.I.S. Command Deck.
- *              Replaces traditional top-bar navigation with a fixed Stark-aesthetic
- *              desktop left rail and collapsible mobile switcher.
+ *              Renders a fixed desktop left rail and collapsible mobile switcher
+ *              without waiting on server database queries; resolves only the single
+ *              longest matching active route link and fetches the key count after paint.
  *
  * @responsibilities
  * - Render fixed left rail navigation on desktop with SITE and SYSTEMS groups.
  * - Render collapsible top switcher on small screens without duplicate secondary bars.
- * - Display active route indicator as a gold rule on the left edge (no filled pills).
- * - Render live arc ring widget reflecting configured AI provider keys out of 4.
+ * - Highlight only the single longest matching route link (gold left rule + aria-current="page").
+ * - Render live arc ring widget and fetch configured AI key count after paint.
+ * - Listen for live key-count updates dispatched from SettingsDashboard.
  * - Enforce visible keyboard focus states and reduced-motion compliance.
  *
  * @dependencies
  * - src/lib/cn.ts
+ * - src/components/admin/admin-nav.ts
  * - src/components/admin/arc-ring.tsx
  * - src/server/actions/auth.actions.ts: logoutAction
  *
@@ -25,56 +28,77 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logoutAction } from "@/server/actions/auth.actions";
+import {
+  ADMIN_NAV_GROUPS,
+  resolveActiveAdminNavHref,
+} from "@/components/admin/admin-nav";
 import { ArcRing } from "@/components/admin/arc-ring";
 import { cn } from "@/lib/cn";
 
+export const ADMIN_KEYS_UPDATED_EVENT = "jarvis:keys-updated";
+
 interface AdminShellProps {
   children: React.ReactNode;
-  userName: string;
+  userName?: string;
+  userNameSlot?: React.ReactNode;
   configuredKeysCount?: number;
 }
-
-const navGroups = [
-  {
-    group: "SITE",
-    tagline: "one instrument, then the work",
-    links: [
-      { href: "/admin", label: "Overview" },
-      { href: "/admin/projects", label: "Projects" },
-      { href: "/admin/experience", label: "Experience" },
-      { href: "/admin/skills", label: "Skills" },
-    ],
-  },
-  {
-    group: "SYSTEMS",
-    tagline: "autonomous operations",
-    links: [
-      { href: "/admin/jarvis", label: "Center" },
-      { href: "/admin/jarvis/finance", label: "Finance" },
-      { href: "/admin/brain", label: "Brain" },
-      { href: "/admin/settings", label: "Keys" },
-    ],
-  },
-];
 
 export function AdminShell({
   children,
   userName,
-  configuredKeysCount = 0,
+  userNameSlot,
+  configuredKeysCount,
 }: AdminShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [keysCount, setKeysCount] = useState<number | null>(
+    configuredKeysCount ?? null,
+  );
 
-  const isLinkActive = (href: string) => {
-    if (href === "/admin") {
-      return pathname === "/admin";
+  const activeHref = resolveActiveAdminNavHref(pathname);
+  const identityNode = userNameSlot ?? userName ?? "Command Deck";
+  const keyCountDisplay = keysCount !== null ? String(keysCount) : "—";
+
+  useEffect(() => {
+    const handleKeysUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ configuredKeysCount?: number }>;
+      if (typeof custom.detail?.configuredKeysCount === "number") {
+        setKeysCount(custom.detail.configuredKeysCount);
+      }
+    };
+    window.addEventListener(ADMIN_KEYS_UPDATED_EVENT, handleKeysUpdated);
+
+    if (configuredKeysCount !== undefined) {
+      return () => {
+        window.removeEventListener(ADMIN_KEYS_UPDATED_EVENT, handleKeysUpdated);
+      };
     }
-    return pathname === href || pathname.startsWith(href + "/");
-  };
+
+    const controller = new AbortController();
+    fetch("/api/admin/keys/count", {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { configuredKeysCount?: number } | null) => {
+        if (typeof data?.configuredKeysCount === "number") {
+          setKeysCount(data.configuredKeysCount);
+        }
+      })
+      .catch(() => {
+        // Silent fallback on abort or transient network error
+      });
+
+    return () => {
+      controller.abort();
+      window.removeEventListener(ADMIN_KEYS_UPDATED_EVENT, handleKeysUpdated);
+    };
+  }, [configuredKeysCount]);
 
   return (
     <div className="min-h-screen bg-bg text-ink">
@@ -94,17 +118,17 @@ export function AdminShell({
                 J.A.R.V.I.S.
               </p>
             </Link>
-            <p className="text-xs font-mono text-ink-soft tracking-wider">
-              {userName}
-            </p>
+            <div className="text-xs font-mono text-ink-soft tracking-wider min-h-4">
+              {identityNode}
+            </div>
             <p className="text-[11px] font-mono text-mute pt-1">
               Autonomous Command Deck
             </p>
           </div>
 
           {/* Grouped Navigation */}
-          <nav className="space-y-6">
-            {navGroups.map((grp) => (
+          <nav className="space-y-6" aria-label="Admin sections">
+            {ADMIN_NAV_GROUPS.map((grp) => (
               <div key={grp.group} className="space-y-2">
                 <div className="px-3">
                   <p className="text-[10px] font-mono font-bold tracking-widest text-mute/80 uppercase">
@@ -113,11 +137,12 @@ export function AdminShell({
                 </div>
                 <div className="space-y-0.5">
                   {grp.links.map((link) => {
-                    const active = isLinkActive(link.href);
+                    const active = link.href === activeHref;
                     return (
                       <Link
                         key={link.href}
                         href={link.href}
+                        aria-current={active ? "page" : undefined}
                         className={cn(
                           "relative flex items-center px-3 py-1.5 text-xs font-mono transition-colors border-l-2 focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 rounded-r",
                           active
@@ -142,7 +167,7 @@ export function AdminShell({
             className="group flex items-center gap-2 text-xs font-mono text-arc hover:text-arc/80 transition-colors focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 rounded py-1"
           >
             <ArcRing size="sm" />
-            <span>arc link · keys {configuredKeysCount}/4</span>
+            <span>arc link · keys {keyCountDisplay}/4</span>
           </Link>
 
           <div className="flex items-center justify-between text-xs font-mono text-mute pt-1">
@@ -178,7 +203,7 @@ export function AdminShell({
                 J.A.R.V.I.S.
               </span>
               <span className="text-[10px] font-mono text-mute">
-                {userName}
+                {identityNode}
               </span>
             </Link>
             <Link
@@ -186,7 +211,7 @@ export function AdminShell({
               className="flex items-center gap-1.5 text-[10px] font-mono text-arc ml-1"
             >
               <ArcRing size="sm" />
-              <span>{configuredKeysCount}/4</span>
+              <span>{keyCountDisplay}/4</span>
             </Link>
           </div>
 
@@ -212,6 +237,7 @@ export function AdminShell({
               onClick={() => setMobileOpen(!mobileOpen)}
               className="ml-1 rounded border border-line px-2 py-1 text-xs font-mono text-gold hover:bg-surface/80 focus-visible:outline-2 focus-visible:outline-gold"
               aria-expanded={mobileOpen}
+              aria-controls="admin-mobile-nav"
               aria-label="Toggle navigation switcher"
             >
               {mobileOpen ? "Close" : "Menu"}
@@ -221,18 +247,23 @@ export function AdminShell({
 
         {/* Collapsible Mobile Switcher */}
         {mobileOpen && (
-          <div className="mt-3 pt-3 border-t border-line/60 grid grid-cols-2 gap-4 pb-2">
-            {navGroups.map((grp) => (
+          <nav
+            id="admin-mobile-nav"
+            aria-label="Mobile admin sections"
+            className="mt-3 pt-3 border-t border-line/60 grid grid-cols-2 gap-4 pb-2"
+          >
+            {ADMIN_NAV_GROUPS.map((grp) => (
               <div key={grp.group} className="space-y-1">
                 <p className="text-[10px] font-mono font-bold tracking-widest text-mute/80 uppercase px-2 mb-1">
                   {grp.group}
                 </p>
                 {grp.links.map((link) => {
-                  const active = isLinkActive(link.href);
+                  const active = link.href === activeHref;
                   return (
                     <Link
                       key={link.href}
                       href={link.href}
+                      aria-current={active ? "page" : undefined}
                       onClick={() => setMobileOpen(false)}
                       className={cn(
                         "block px-2.5 py-1.5 text-xs font-mono transition-colors border-l-2 focus-visible:outline-2 focus-visible:outline-gold",
@@ -247,7 +278,7 @@ export function AdminShell({
                 })}
               </div>
             ))}
-          </div>
+          </nav>
         )}
       </header>
 

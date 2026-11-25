@@ -166,17 +166,24 @@ describe("JARVIS Tool Definitions & Dynamic Habit Schemas", () => {
 
     const win = setScheduleWindowArgsSchema.parse({
       name: "Evening Run",
-      kind: "gym",
+      kind: "custom",
       weekdays: ["Tuesday", "Friday"],
       startTime: "18:00",
       endTime: "19:00",
     });
     assert.strictEqual(win.startTime, "18:00");
 
+    const customDefaultKind = setScheduleWindowArgsSchema.parse({
+      name: "Tuesday Focus",
+      weekdays: ["Tuesday"],
+      startTime: "19:15",
+    });
+    assert.strictEqual(customDefaultKind.kind, "custom");
+
     assert.throws(() =>
       setScheduleWindowArgsSchema.parse({
         name: "Bad Time",
-        kind: "study",
+        kind: "custom",
         weekdays: ["Monday"],
         startTime: "99:99",
       }),

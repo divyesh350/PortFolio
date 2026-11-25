@@ -154,7 +154,7 @@ export async function buildProfileSystemContext(
               `- [${w.kind}] ${w.name}: ${w.weekdays.join(", ")} ${w.startTime}${w.endTime ? `–${w.endTime}` : ""} IST`,
           )
           .join("\n")
-      : "- NONE STORED (no gym or study schedule blocks defined yet)";
+      : "- NONE STORED (no schedule windows defined yet)";
 
   const loanLine =
     finance &&

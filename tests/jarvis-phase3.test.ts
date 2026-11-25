@@ -1,14 +1,15 @@
 /**
  * @file jarvis-phase3.test.ts
  * @description Unit tests for JARVIS Phase 3: reminder validators, speech sanitizer,
- *              Asia/Kolkata briefing schedule windows (driven by ScheduleWindow),
- *              and calendar day normalization.
+ *              Asia/Kolkata 15-minute ScheduleWindow tick matching, empty-schedule silence,
+ *              (windowId, dispatchDate) idempotency, and calendar day normalization.
  *
  * @responsibilities
  * - Verify createReminderArgsSchema and parseTriggerDate validation.
  * - Verify sanitizeForSpeech strips markdown and caps voice text.
- * - Verify getDueBriefingKinds keeps gym/study quiet until ScheduleWindows exist,
- *   and triggers them when stored windows match.
+ * - Verify getDueScheduleWindows fires only stored active ScheduleWindows in the last 15 minutes
+ *   and sends nothing when no ScheduleWindow exists (no built-in morning/gym/study/Sunday clocks).
+ * - Verify BriefingDispatch deduplicates retries within the same 15 minutes by (windowId, dispatchDate).
  * - Verify normalizeDateToDay correctly anchors to Asia/Kolkata calendar day.
  *
  * @dependencies
@@ -30,12 +31,14 @@ import { createReminderArgsSchema } from "../src/server/jarvis/tool-definitions"
 import { parseTriggerDate } from "../src/server/jarvis/reminder-repository";
 import { sanitizeForSpeech } from "../src/server/jarvis/voice-service";
 import {
+  buildScheduleWindowMessage,
   executeCronDispatcher,
-  getDueBriefingKinds,
+  getDueScheduleWindows,
   getKolkataTimeInfo,
 } from "../src/server/jarvis/briefing-dispatcher";
 import { normalizeDateToDay } from "../src/server/jarvis/habit-repository";
 import type { ScheduleWindowRecord } from "../src/server/jarvis/profile-repository";
+import { encryptSecret } from "../src/server/crypto/provider-encryption";
 
 function makeWindow(
   overrides: Partial<ScheduleWindowRecord>,
@@ -44,7 +47,7 @@ function makeWindow(
   return {
     id: "win_1",
     name: "Window",
-    kind: "gym",
+    kind: "custom",
     weekdays: ["Monday"],
     startTime: "19:15",
     endTime: null,
@@ -115,7 +118,7 @@ describe("JARVIS Phase 3: Voice Sanitizer & TTS Capping", () => {
   });
 });
 
-describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => {
+describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () => {
   it("normalizes calendar day using Asia/Kolkata between midnight and 5:30 AM IST", () => {
     const earlyMorningIST = new Date("2026-11-24T20:00:00.000Z");
     const normalized = normalizeDateToDay(earlyMorningIST);
@@ -130,88 +133,87 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
     assert.strictEqual(info.minute, 30);
     assert.strictEqual(info.totalMinutes, 450);
     assert.strictEqual(info.weekday, "Wednesday");
+    assert.strictEqual(info.previousWeekday, "Tuesday");
     assert.strictEqual(info.kolkataDateStr, "2026-11-25");
   });
 
-  it("triggers Morning Briefing at 7:30 AM IST even with no ScheduleWindows", () => {
+  it("returns no due windows at any fixed clock time when no ScheduleWindows exist", () => {
     const morningTime = getKolkataTimeInfo(
-      new Date("2026-11-25T02:00:00.000Z"),
+      new Date("2026-11-25T02:00:00.000Z"), // 07:30 IST Wednesday
     );
-    const kinds = getDueBriefingKinds(morningTime, []);
-    assert.strictEqual(kinds.includes("morning"), true);
+    const wedEvening = getKolkataTimeInfo(new Date("2026-11-25T13:45:00.000Z")); // 19:15 IST Wednesday
+    const thursNight = getKolkataTimeInfo(new Date("2026-11-26T15:45:00.000Z")); // 21:15 IST Thursday
+    const sunReview = getKolkataTimeInfo(new Date("2026-11-29T12:30:00.000Z")); // 18:00 IST Sunday
+
+    for (const info of [morningTime, wedEvening, thursNight, sunReview]) {
+      assert.strictEqual(getDueScheduleWindows(info, []).length, 0);
+    }
   });
 
-  it("keeps gym and study quiet when no ScheduleWindows are stored", () => {
-    const wedEvening = getKolkataTimeInfo(new Date("2026-11-25T13:45:00.000Z"));
+  it("fires a custom window at 19:15 Tuesday within the 15-minute tick and stays quiet outside it", () => {
+    const customWindow = makeWindow({
+      id: "win_tue_custom",
+      name: "Deep Architecture Sprint",
+      kind: "custom",
+      weekdays: ["Tuesday"],
+      startTime: "19:15",
+      endTime: "20:45",
+    });
+
+    // 19:14 IST Tuesday -> not due yet
+    const before = getKolkataTimeInfo(new Date("2026-11-24T13:44:00.000Z"));
+    assert.strictEqual(getDueScheduleWindows(before, [customWindow]).length, 0);
+
+    // 19:15 IST Tuesday -> due
+    const exact = getKolkataTimeInfo(new Date("2026-11-24T13:45:00.000Z"));
+    const dueExact = getDueScheduleWindows(exact, [customWindow]);
+    assert.strictEqual(dueExact.length, 1);
+    assert.strictEqual(dueExact[0].window.id, "win_tue_custom");
+    assert.strictEqual(dueExact[0].minutesSinceStart, 0);
+
+    // 19:29 IST Tuesday -> still inside [19:15, 19:30)
+    const lateTick = getKolkataTimeInfo(new Date("2026-11-24T13:59:00.000Z"));
     assert.strictEqual(
-      getDueBriefingKinds(wedEvening, []).includes("gym"),
-      false,
+      getDueScheduleWindows(lateTick, [customWindow]).length,
+      1,
     );
 
-    const thursNight = getKolkataTimeInfo(new Date("2026-11-26T15:45:00.000Z"));
+    // 19:30 IST Tuesday -> outside 15-minute window
+    const after = getKolkataTimeInfo(new Date("2026-11-24T14:00:00.000Z"));
+    assert.strictEqual(getDueScheduleWindows(after, [customWindow]).length, 0);
+
+    // 19:15 IST Wednesday -> wrong weekday
+    const wrongDay = getKolkataTimeInfo(new Date("2026-11-25T13:45:00.000Z"));
     assert.strictEqual(
-      getDueBriefingKinds(thursNight, []).includes("study"),
-      false,
+      getDueScheduleWindows(wrongDay, [customWindow]).length,
+      0,
     );
+
+    const msg = buildScheduleWindowMessage(customWindow);
+    assert.ok(msg.includes("Deep Architecture Sprint"));
+    assert.ok(msg.includes("Tuesday"));
+    assert.ok(msg.includes("19:15 – 20:45 IST"));
   });
 
-  it("triggers Gym and Study strictly according to stored ScheduleWindows", () => {
-    const windows = [
-      makeWindow({
-        id: "w_gym",
-        name: "Gym",
-        kind: "gym",
-        weekdays: ["Wednesday", "Saturday"],
-        startTime: "19:15",
-      }),
-      makeWindow({
-        id: "w_study",
-        name: "Deep Study",
-        kind: "study",
-        weekdays: ["Thursday"],
-        startTime: "20:00",
-        endTime: "22:00",
-      }),
-    ];
+  it("handles late-night windows crossing midnight onto the 00:00 IST tick using the scheduled day", () => {
+    const lateWindow = makeWindow({
+      id: "win_late",
+      name: "Night Shutdown",
+      weekdays: ["Tuesday"],
+      startTime: "23:50",
+    });
 
-    const wednesdayGym = getKolkataTimeInfo(
-      new Date("2026-11-25T13:45:00.000Z"),
+    // Wednesday 00:00 IST (Tuesday 18:30 UTC) -> 10 minutes after Tuesday 23:50 IST
+    const midnightTick = getKolkataTimeInfo(
+      new Date("2026-11-24T18:30:00.000Z"),
     );
-    assert.strictEqual(
-      getDueBriefingKinds(wednesdayGym, windows).includes("gym"),
-      true,
-    );
+    assert.strictEqual(midnightTick.weekday, "Wednesday");
+    assert.strictEqual(midnightTick.previousWeekday, "Tuesday");
 
-    const tuesdayRest = getKolkataTimeInfo(
-      new Date("2026-11-24T13:45:00.000Z"),
-    );
-    assert.strictEqual(
-      getDueBriefingKinds(tuesdayRest, windows).includes("gym"),
-      false,
-    );
-
-    const thursStudy = getKolkataTimeInfo(
-      new Date("2026-11-26T14:30:00.000Z"), // 20:00 IST
-    );
-    assert.strictEqual(
-      getDueBriefingKinds(thursStudy, windows).includes("study"),
-      true,
-    );
-  });
-
-  it("triggers Sunday Weekly Review at 6:00 PM IST on Sunday only", () => {
-    const sunReview = getKolkataTimeInfo(new Date("2026-11-29T12:30:00.000Z"));
-    assert.strictEqual(sunReview.weekday, "Sunday");
-    assert.strictEqual(
-      getDueBriefingKinds(sunReview, []).includes("weekly_review"),
-      true,
-    );
-
-    const satReview = getKolkataTimeInfo(new Date("2026-11-28T12:30:00.000Z"));
-    assert.strictEqual(
-      getDueBriefingKinds(satReview, []).includes("weekly_review"),
-      false,
-    );
+    const due = getDueScheduleWindows(midnightTick, [lateWindow]);
+    assert.strictEqual(due.length, 1);
+    assert.strictEqual(due[0].dispatchDateStr, "2026-11-24");
+    assert.strictEqual(due[0].minutesSinceStart, 10);
   });
 
   it("does not write BriefingDispatch or advance reminders when MY_TELEGRAM_CHAT_ID is missing", async () => {
@@ -231,12 +233,17 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
 
     try {
       const result = await executeCronDispatcher({
-        forcedKind: "morning",
+        now: new Date("2026-11-24T13:45:00.000Z"), // Tuesday 19:15 IST
+        scheduleWindows: [
+          makeWindow({
+            id: "win_tue",
+            name: "Custom Tuesday Block",
+            weekdays: ["Tuesday"],
+            startTime: "19:15",
+          }),
+        ],
         prisma: fakePrisma,
         skipReminders: true,
-        completionFn: async () => {
-          throw new Error("No LLM in unit test");
-        },
       });
 
       assert.strictEqual(
@@ -253,6 +260,104 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & Briefing Schedule", () => 
       if (originalChatId !== undefined) {
         process.env.MY_TELEGRAM_CHAT_ID = originalChatId;
       }
+    }
+  });
+
+  it("deduplicates retries inside the same 15 minutes using (windowId, dispatchDate)", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
+    process.env.AUTH_SECRET = testSecret;
+
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+
+    const dispatches: Array<{
+      windowId: string;
+      dispatchDate: Date;
+      payload: string;
+    }> = [];
+    const sentMessages: string[] = [];
+
+    const fakePrisma = {
+      providerSecret: {
+        findUnique: async ({ where }: { where: { provider: string } }) => {
+          if (where.provider === "telegram_bot") return botSecret;
+          if (where.provider === "telegram_chat") return chatSecret;
+          return null;
+        },
+        findMany: async () => [],
+      },
+      briefingDispatch: {
+        findUnique: async ({
+          where,
+        }: {
+          where: {
+            windowId_dispatchDate: { windowId: string; dispatchDate: Date };
+          };
+        }) =>
+          dispatches.find(
+            (d) =>
+              d.windowId === where.windowId_dispatchDate.windowId &&
+              d.dispatchDate.getTime() ===
+                where.windowId_dispatchDate.dispatchDate.getTime(),
+          ) ?? null,
+        create: async ({
+          data,
+        }: {
+          data: { windowId: string; dispatchDate: Date; payload: string };
+        }) => {
+          dispatches.push(data);
+          return data;
+        },
+      },
+    };
+
+    const fakeFetch = (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      sentMessages.push(String(body.text || ""));
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 1 } }),
+        {
+          status: 200,
+        },
+      );
+    }) as typeof fetch;
+
+    const window = makeWindow({
+      id: "win_retry_1",
+      name: "Evening Review",
+      weekdays: ["Tuesday"],
+      startTime: "19:15",
+      endTime: "19:45",
+    });
+
+    try {
+      const firstRun = await executeCronDispatcher({
+        now: new Date("2026-11-24T13:45:00.000Z"), // 19:15 IST Tuesday
+        scheduleWindows: [window],
+        prisma: fakePrisma,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      assert.deepStrictEqual(firstRun.briefingsDispatched, ["win_retry_1"]);
+      assert.strictEqual(sentMessages.length, 1);
+
+      const retryRun = await executeCronDispatcher({
+        now: new Date("2026-11-24T13:50:00.000Z"), // 19:20 IST Tuesday (same 15m)
+        scheduleWindows: [window],
+        prisma: fakePrisma,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+      assert.strictEqual(retryRun.briefingsDispatched.length, 0);
+      assert.strictEqual(retryRun.briefingsSkipped.length, 1);
+      assert.strictEqual(sentMessages.length, 1);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
     }
   });
 });

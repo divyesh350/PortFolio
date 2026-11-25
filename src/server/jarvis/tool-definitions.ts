@@ -42,8 +42,6 @@ export const GOAL_KINDS = [
   "custom",
 ] as const;
 
-export const SCHEDULE_KINDS = ["gym", "study", "custom"] as const;
-
 /**
  * Builds the OpenAI function tool list using active user-defined habits from the database.
  */
@@ -183,18 +181,19 @@ export function getJarvisTools(
       function: {
         name: "setScheduleWindow",
         description:
-          "Saves a recurring schedule block (e.g. gym or study) with weekdays and 24-hour HH:MM clock times explicitly provided by the user. If that kind already exists, queues an update_goal proposal instead.",
+          "Saves a recurring schedule window with name, weekdays, and 24-hour HH:MM IST start time (and optional end time) explicitly confirmed by the user. If a window with that name already exists, queues an update_goal proposal instead.",
         parameters: {
           type: "object",
           properties: {
             name: {
               type: "string",
-              description: "Window name (e.g. Gym, Study)",
+              description:
+                "Window name described by the user (e.g. Morning Check-In, Gym, Sunday Review)",
             },
             kind: {
               type: "string",
-              enum: SCHEDULE_KINDS,
-              description: "Schedule block type (gym, study, custom)",
+              description:
+                "Optional short category label for this window (e.g. routine, workout, focus, review; defaults to custom)",
             },
             weekdays: {
               type: "array",
@@ -211,7 +210,7 @@ export function getJarvisTools(
               description: "Optional 24-hour IST end time HH:MM",
             },
           },
-          required: ["name", "kind", "weekdays", "startTime"],
+          required: ["name", "weekdays", "startTime"],
         },
       },
     },
@@ -531,7 +530,7 @@ export const addHabitDefinitionArgsSchema = z.object({
 
 export const setScheduleWindowArgsSchema = z.object({
   name: z.string().trim().min(1),
-  kind: z.string().trim().min(1),
+  kind: z.string().trim().min(1).default("custom"),
   weekdays: z.array(z.string().trim().min(1)).min(1),
   startTime: z
     .string()

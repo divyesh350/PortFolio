@@ -18,19 +18,7 @@
   "crons": [
     {
       "path": "/api/cron/jarvis",
-      "schedule": "0 2 * * *"
-    },
-    {
-      "path": "/api/cron/jarvis",
-      "schedule": "45 13 * * 1,3,5,6"
-    },
-    {
-      "path": "/api/cron/jarvis",
-      "schedule": "45 15 * * 1-5"
-    },
-    {
-      "path": "/api/cron/jarvis",
-      "schedule": "30 12 * * 0"
+      "schedule": "*/15 * * * *"
     }
   ]
 }

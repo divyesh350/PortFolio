@@ -52,13 +52,7 @@ import {
 import { createTask, type TaskPrismaClient } from "./task-repository";
 import type { ProjectTag } from "./categories";
 
-export const PROPOSAL_SOURCES = [
-  "morning",
-  "gym",
-  "study",
-  "weekly",
-  "chat",
-] as const;
+export const PROPOSAL_SOURCES = ["schedule", "chat"] as const;
 export type ProposalSource = (typeof PROPOSAL_SOURCES)[number];
 
 export const PROPOSAL_KINDS = [

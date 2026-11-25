@@ -30,17 +30,21 @@
 
 import { getPrisma } from "@/server/db/prisma";
 import {
+  getScheduleWindowDispatchSlot,
   isScheduleWindowActiveAt,
   isTodayInScheduleWindow,
   normalizeWeekdays,
   parseClockTimeToMinutes,
+  type ScheduleDispatchSlot,
 } from "./schedule-utils";
 
 export {
+  getScheduleWindowDispatchSlot,
   isScheduleWindowActiveAt,
   isTodayInScheduleWindow,
   normalizeWeekdays,
   parseClockTimeToMinutes,
+  type ScheduleDispatchSlot,
 };
 
 export const CANONICAL_GOAL_KINDS = [
@@ -313,19 +317,21 @@ export async function listScheduleWindows(
 }
 
 /**
- * Finds the active schedule window for a given kind ("gym" | "study" | string).
+ * Finds the active schedule window matching a given name case-insensitively.
  */
-export async function getScheduleWindowByKind(
-  kind: string,
+export async function findScheduleWindowByName(
+  name: string,
+  includeInactive = false,
   client?: ProfilePrismaClient,
 ): Promise<ScheduleWindowRecord | null> {
-  const cleanKind = kind.trim().toLowerCase();
-  const windows = await listScheduleWindows(false, client);
-  return windows.find((w) => w.kind.toLowerCase() === cleanKind) ?? null;
+  const cleanName = name.trim().toLowerCase();
+  if (!cleanName) return null;
+  const windows = await listScheduleWindows(includeInactive, client);
+  return windows.find((w) => w.name.toLowerCase() === cleanName) ?? null;
 }
 
 /**
- * Creates or updates a ScheduleWindow record.
+ * Creates or updates a ScheduleWindow record matched uniformly by name.
  */
 export async function upsertScheduleWindow(
   input: {
@@ -339,11 +345,10 @@ export async function upsertScheduleWindow(
   client?: ProfilePrismaClient,
 ): Promise<ScheduleWindowRecord> {
   const cleanName = input.name.trim();
-  const cleanKind = input.kind.trim().toLowerCase();
+  const cleanKind = input.kind.trim().toLowerCase() || "custom";
   const canonicalDays = normalizeWeekdays(input.weekdays);
 
   if (!cleanName) throw new Error("Schedule window name cannot be empty.");
-  if (!cleanKind) throw new Error("Schedule window kind cannot be empty.");
   if (canonicalDays.length === 0) {
     throw new Error("At least one valid weekday is required.");
   }
@@ -360,13 +365,9 @@ export async function upsertScheduleWindow(
   }
 
   const allExisting = await prisma.scheduleWindow.findMany();
-  const existing =
-    allExisting.find(
-      (w) =>
-        w.kind.toLowerCase() === cleanKind &&
-        (cleanKind === "gym" || cleanKind === "study"),
-    ) ??
-    allExisting.find((w) => w.name.toLowerCase() === cleanName.toLowerCase());
+  const existing = allExisting.find(
+    (w) => w.name.toLowerCase() === cleanName.toLowerCase(),
+  );
 
   const data = {
     name: cleanName,
@@ -400,13 +401,12 @@ export async function getUserProfileSnapshot(
   ]);
 
   const goalKinds = new Set(goals.map((g) => g.kind));
-  const scheduleKinds = new Set(scheduleWindows.map((s) => s.kind));
   const missingSlots: string[] = [];
 
   if (!goalKinds.has("loan_principal")) missingSlots.push("loan_principal");
   if (!goalKinds.has("income")) missingSlots.push("income");
   if (habits.length === 0) missingSlots.push("habits");
-  if (!scheduleKinds.has("gym") && !scheduleKinds.has("study")) {
+  if (scheduleWindows.length === 0) {
     missingSlots.push("schedule_windows");
   }
 

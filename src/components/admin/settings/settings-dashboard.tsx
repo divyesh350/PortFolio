@@ -40,6 +40,7 @@ import {
   Shield,
   Trash2,
 } from "lucide-react";
+import { ADMIN_KEYS_UPDATED_EVENT } from "@/components/admin/admin-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -136,6 +137,18 @@ export function SettingsDashboard({
     setTelegramInputs((prev) => ({ ...prev, [kind]: value }));
   };
 
+  const notifyRailKeyCount = (nextProviders: ProviderKeyStatus[]) => {
+    if (typeof window === "undefined") return;
+    const configuredKeysCount = nextProviders.filter(
+      (p) => p.source !== "missing",
+    ).length;
+    window.dispatchEvent(
+      new CustomEvent(ADMIN_KEYS_UPDATED_EVENT, {
+        detail: { configuredKeysCount },
+      }),
+    );
+  };
+
   const handleSaveProvider = (provider: string, label: string) => {
     const key = inputKeys[provider]?.trim() || "";
     if (!key) {
@@ -155,6 +168,7 @@ export function SettingsDashboard({
 
       if (res.success && res.providers) {
         setProviders(res.providers);
+        notifyRailKeyCount(res.providers);
         if (res.telegram) setTelegram(res.telegram);
         setInputKeys((prev) => ({ ...prev, [provider]: "" }));
         setStatusMessage(
@@ -179,6 +193,7 @@ export function SettingsDashboard({
 
       if (res.success && res.providers) {
         setProviders(res.providers);
+        notifyRailKeyCount(res.providers);
         if (res.telegram) setTelegram(res.telegram);
         setStatusMessage(
           `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,

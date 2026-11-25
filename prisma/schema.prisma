@@ -243,13 +243,13 @@ model Reminder {
 
 model BriefingDispatch {
   id           String   @id @default(cuid())
-  kind         String
+  windowId     String
   dispatchDate DateTime @db.Date
   sentAt       DateTime @default(now())
   payload      String?
   createdAt    DateTime @default(now())
 
-  @@unique([kind, dispatchDate])
+  @@unique([windowId, dispatchDate])
   @@index([dispatchDate])
 }
 
