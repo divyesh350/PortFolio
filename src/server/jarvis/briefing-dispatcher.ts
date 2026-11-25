@@ -43,6 +43,10 @@ import {
 } from "./life-targets";
 import { executeLlmCompletion } from "./llm-router";
 import {
+  type ProviderSecretStore,
+  resolveTelegramSecret,
+} from "./provider-secret-service";
+import {
   advanceOrCompleteReminder,
   getDueReminders,
 } from "./reminder-repository";
@@ -287,6 +291,7 @@ export interface DispatchResult {
 }
 
 export interface BriefingPrismaClient {
+  providerSecret?: ProviderSecretStore;
   briefingDispatch: {
     findUnique(args: {
       where: {
@@ -320,7 +325,10 @@ export async function executeCronDispatcher(options?: {
   const now = options?.now || new Date();
   const timeInfo = getKolkataTimeInfo(now);
   const prisma = options?.prisma || getPrisma();
-  const myChatId = process.env.MY_TELEGRAM_CHAT_ID?.trim();
+  const myChatId = await resolveTelegramSecret(
+    "telegram_chat",
+    options?.prisma,
+  );
 
   const kindsToCheck: BriefingKind[] = options?.forcedKind
     ? [options.forcedKind]
@@ -363,7 +371,11 @@ export async function executeCronDispatcher(options?: {
     let sendSuccess = false;
     if (myChatId && text) {
       try {
-        const sendRes = await sendTelegramMessage(myChatId, text);
+        const sendRes = await sendTelegramMessage(
+          myChatId,
+          text,
+          options?.prisma,
+        );
         sendSuccess = sendRes.ok === true;
         if (!sendSuccess) {
           console.warn(
@@ -412,7 +424,11 @@ export async function executeCronDispatcher(options?: {
 
       if (myChatId && reminderMsg) {
         try {
-          const sendRes = await sendTelegramMessage(myChatId, reminderMsg);
+          const sendRes = await sendTelegramMessage(
+            myChatId,
+            reminderMsg,
+            options?.prisma,
+          );
           reminderSent = sendRes.ok === true;
           if (!reminderSent) {
             console.warn(

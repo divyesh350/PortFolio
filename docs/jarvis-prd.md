@@ -1,0 +1,74 @@
+# JARVIS Status PRD
+
+Current implementation score, credential boundaries, LLM routing order, and explicit scope limits for the JARVIS subsystem inside this portfolio repository.
+
+## Score against the brief
+
+### Done in code (10 of 12 brief baseline; 11 of 12 after Mistral & Telegram Keys)
+
+Baseline completed before this pass (10 of 12):
+
+- **Gemini**: Reasoning primary (`gemini-3.8-flash`), fast fallback 1 (`gemini-3.5-flash-lite`), and the locked 768-dimensional embedding model (`gemini-embedding-2`) in [router-config.ts](../src/server/jarvis/router-config.ts) and [embedding.ts](../src/server/jarvis/embedding.ts).
+- **Groq**: Fast primary (`openai/gpt-oss-20b`), reasoning fallback 1 (`openai/gpt-oss-120b`), and Whisper voice note transcription (`whisper-large-v3-turbo`) in [voice-service.ts](../src/server/jarvis/voice-service.ts).
+- **OpenRouter**: `openrouter/free` as the last fallback (previously fallback 2; now fallback 3 after adding Mistral).
+- **Telegram**: Outbound messages, Edge-TTS voice notes, chat-id allowlist lock, webhook secret header verification, and the four IST crons (`morning`, `gym`, `study`, `weekly_review`). `BriefingDispatch` rows and reminder advancements are written only after Telegram accepts the send (and skipped cleanly when chat id or bot token is missing).
+- **Voice TTS**: Microsoft Edge-TTS (`en-US-ChristopherNeural`) requires no API key; web push-to-talk stays out of scope.
+- **JARVIS Data & Encrypted Keys**: Tasks, habits, finance (paise-safe loan and expense ledger), job pipeline, pgvector knowledge memory, immutable persona versioning, and AES-256-GCM encrypted keys (`groq`, `gemini`, `openrouter`, extended in this pass with `mistral` and Telegram credentials). Settings never returns full secrets or ciphertext for masked keys.
+- **Command Deck Admin UI**: Left rail with `SITE` and `SYSTEMS` groups, gold active rule, glowing arc ring (`keys n/4`), executive overview plate, login ring, and wide Center chat panel built solely on `globals.css` tokens. Public `/` mounts zero admin chrome.
+- **CI & Pre-commit**: GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) runs Prettier check, ESLint, TypeScript typecheck, and database-free unit tests (`pnpm test`). Husky pre-commit runs Prettier, `eslint --fix` on staged TypeScript files, and full `pnpm typecheck`. Phase 4 resolution tests use a fake Prisma client.
+
+Added in this pass (1 of 2 remaining brief items):
+
+- **Mistral**: Mistral Small 4 (`mistral-small-2603`) via Mistral's OpenAI-compatible endpoint (`https://api.mistral.ai/openai/v1`) as fallback 2 on both fast and reasoning tiers, immediately before OpenRouter. Uses the existing `openai` SDK with no extra provider SDK, plus encrypted key storage on `/admin/settings`.
+- **Telegram on `/admin/settings`**: Bot token (`telegram_bot`), allowed chat id (`telegram_chat`), and webhook secret (`telegram_webhook`) are stored encrypted in `ProviderSecret` and added or updated exclusively on `/admin/settings` (falling back to legacy env vars only while no DB row exists).
+
+### Not done (1 of 12 remaining; intentionally deferred)
+
+- **Gmail integration**: Not built in this repository (no OAuth callback, no mail reading, no draft creation). This matches the brief's "you can do this later" decision and the standing rule that JARVIS never sends email autonomously. When implemented later, it will use `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REDIRECT_URI` with `gmail.readonly` and `gmail.compose` scopes restricted to your testing account; JARVIS may draft, and only you send.
+
+> [!NOTE]
+> Infrastructure differences from generic `.env` templates: this repository runs on **Neon Postgres** (not a local `jarvis` database unless Docker is started) and uses **Upstash Redis REST** (`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`) for distributed rate-limit cooldowns, falling back to an in-memory map when omitted. There is no `REDIS_URL` or BullMQ worker queue.
+
+## Route order after Mistral
+
+Both tiers use the `openai` SDK with generic 429/503 cooldown failover (`circuit-breaker.ts`):
+
+| Tier          | Primary (0)               | Fallback 1 (1)                 | Fallback 2 (2)               | Fallback 3 (3)               |
+| ------------- | ------------------------- | ------------------------------ | ---------------------------- | ---------------------------- |
+| **Fast**      | Groq `openai/gpt-oss-20b` | Gemini `gemini-3.5-flash-lite` | Mistral `mistral-small-2603` | OpenRouter `openrouter/free` |
+| **Reasoning** | Gemini `gemini-3.8-flash` | Groq `openai/gpt-oss-120b`     | Mistral `mistral-small-2603` | OpenRouter `openrouter/free` |
+
+- **Embeddings**: Locked strictly to `gemini-embedding-2` (768 dimensions) with no fallback to preserve cosine distance consistency.
+- **Voice STT**: Locked to Groq (`whisper-large-v3-turbo`).
+- **Voice TTS**: Microsoft Edge-TTS (`en-US-ChristopherNeural`), zero key required.
+
+## Keys and configuration boundary
+
+Infrastructure secrets stay in `.env.local` and Vercel Project Environment Variables. AI keys (including Mistral) are managed on `/admin/settings` and fall back to environment variables when the database row is empty. **Telegram credentials are added and updated only on `/admin/settings`** (existing deployments with env vars still fall back until the first admin save, after which database rows always win).
+
+| Variable / Setting                                    | Need                                                                                    | Where to obtain & configure                                                                                                                                                                                                                                           |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GEMINI_API_KEY`                                      | Required. Reasoning brain and 768d embeddings.                                          | [aistudio.google.com/api-keys](https://aistudio.google.com/api-keys). Restrict key to the Gemini API. Add on `/admin/settings` (or env fallback).                                                                                                                     |
+| `GROQ_API_KEY`                                        | Required. Fast tier primary, reasoning fallback 1, and Whisper STT. Starts with `gsk_`. | [console.groq.com/keys](https://console.groq.com/keys). Free plan, no card. Add on `/admin/settings` (or env fallback).                                                                                                                                               |
+| `MISTRAL_API_KEY`                                     | Recommended fallback 2 on both tiers (`mistral-small-2603`).                            | [console.mistral.ai](https://console.mistral.ai) (Studio -> API keys). Free mode, phone check, no card; do **not** enable pay-as-you-go. Shown once; paste on `/admin/settings` (or env fallback).                                                                    |
+| `OPENROUTER_API_KEY`                                  | Optional fallback 3 (last resort).                                                      | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys). Leave credit limit blank. Add on `/admin/settings` (or env fallback).                                                                                                                             |
+| Telegram Bot Token, Chat ID, Webhook Secret           | Required for Telegram bot & IST briefings. **Edited only on `/admin/settings`.**        | Bot token from `@BotFather` (`/newbot`). Numeric chat id from `@userinfobot`. Webhook secret is a URL-safe random string (`A-Za-z0-9_-`). Saving token or secret auto-registers Telegram `setWebhook` on public HTTPS `NEXT_PUBLIC_APP_URL` (skipped on `localhost`). |
+| `CRON_SECRET`                                         | Required by `/api/cron/jarvis`. Stays in environment.                                   | Long random secret. Vercel Cron sends this header directly, so it must live in Vercel env.                                                                                                                                                                            |
+| `AUTH_SECRET`                                         | Required (32+ characters). Stays in environment.                                        | Signs admin session JWTs and derives the AES-256-GCM encryption key for `ProviderSecret`.                                                                                                                                                                             |
+| `DATABASE_URL` & `DATABASE_URL_UNPOOLED`              | Required. Stays in environment.                                                         | Neon pooled runtime URL and direct migration URL.                                                                                                                                                                                                                     |
+| `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` | Optional. Stays in environment.                                                         | [console.upstash.com](https://console.upstash.com) free Redis REST credentials so 429 cooldowns persist across serverless isolates.                                                                                                                                   |
+
+### Telegram-only-on-Keys rule
+
+- `telegram_bot`, `telegram_chat`, and `telegram_webhook` are stored encrypted in `ProviderSecret` using AES-256-GCM (`provider-encryption.ts`).
+- They are excluded from `AI_PROVIDERS` so the LLM router never treats them as model providers and the rail/overview meter remains out of 4 AI keys.
+- **Masking rule**: Bot token and webhook secret only expose `source`, `lastFour`, and `updatedAt` to the browser; Save replaces the row, Clear deletes it. Chat ID displays the full numeric allowlist after decryption so the operator can verify it.
+- **Precedence rule**: Runtime services ([telegram-service.ts](../src/server/jarvis/telegram-service.ts), [webhook/route.ts](../src/app/api/telegram/webhook/route.ts), [briefing-dispatcher.ts](../src/server/jarvis/briefing-dispatcher.ts)) resolve database rows first, falling back to env vars only when no database row exists. Once saved on `/admin/settings`, later `.env` changes do not override the database value.
+- **Webhook registration**: Saving a bot token or webhook secret triggers Telegram `setWebhook` targeting `${NEXT_PUBLIC_APP_URL}/api/telegram/webhook` with `secret_token` whenever both values exist and `NEXT_PUBLIC_APP_URL` is a public HTTPS origin. On `localhost`, credentials are saved and registration is skipped with an explicit notice.
+
+## Not in this repo
+
+- **Gmail integration**: No OAuth callback, no `gmail.readonly` inbox scan, no `gmail.compose` draft creation.
+- **Web push-to-talk**: No browser microphone recording or STT UI; voice input/output runs through Telegram voice notes.
+- **BullMQ / `REDIS_URL` queues**: Scheduled reminders and briefings run via Vercel Cron (`/api/cron/jarvis`), and cooldowns use Upstash REST with in-memory fallback.
+- **Autonomous send**: JARVIS never sends emails or external communications on its own initiative without explicit user trigger or scheduled briefing rules.

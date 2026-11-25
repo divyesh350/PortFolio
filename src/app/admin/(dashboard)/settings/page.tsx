@@ -1,16 +1,17 @@
 /**
  * @file page.tsx
  * @description Server Component route for /admin/settings.
- *              Displays encrypted AI provider key configuration with zero-exposure status.
+ *              Displays encrypted AI provider key configuration and Telegram bot settings
+ *              with zero-exposure status for masked secrets.
  *
  * @responsibilities
  * - Authenticate via requireAdminSession().
- * - Fetch initial provider key status (source, lastFour) on server.
+ * - Fetch initial AI provider and Telegram secret statuses on server.
  * - Render PageHeader and SettingsDashboard client container.
  *
  * @dependencies
  * - src/server/auth/session.ts: Admin session guard
- * - src/server/jarvis/provider-secret-service.ts: Key status loader
+ * - src/server/jarvis/provider-secret-service.ts: Key status loaders
  * - src/components/admin/page-header.tsx: Standard page header
  * - src/components/admin/settings/settings-dashboard.tsx: Client dashboard
  *
@@ -22,26 +23,35 @@
  */
 
 import { requireAdminSession } from "@/server/auth/session";
-import { getProviderKeyStatus } from "@/server/jarvis/provider-secret-service";
+import {
+  getProviderKeyStatus,
+  getTelegramSettingsStatus,
+} from "@/server/jarvis/provider-secret-service";
 import { PageHeader } from "@/components/admin/page-header";
 import { SettingsDashboard } from "@/components/admin/settings/settings-dashboard";
 
 export const metadata = {
-  title: "AI Provider Keys & Secrets | Admin Dashboard",
+  title: "Keys & Telegram Secrets | Admin Dashboard",
 };
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const providers = await getProviderKeyStatus();
+  const [providers, telegram] = await Promise.all([
+    getProviderKeyStatus(),
+    getTelegramSettingsStatus(),
+  ]);
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="SYSTEMS"
         title="Keys"
-        description="Configure AES-256-GCM encrypted API keys for Groq, Gemini, and OpenRouter. Database secrets take precedence over environment variables."
+        description="Configure AES-256-GCM encrypted API keys for Groq, Gemini, Mistral, and OpenRouter, plus Telegram bot settings. Database secrets override environment variables."
       />
-      <SettingsDashboard initialProviders={providers} />
+      <SettingsDashboard
+        initialProviders={providers}
+        initialTelegram={telegram}
+      />
     </div>
   );
 }

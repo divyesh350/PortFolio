@@ -1,26 +1,187 @@
 /**
  * @file telegram-service.ts
  * @description Outbound and inbound Telegram Bot API client for JARVIS.
- *              Sends text messages, voice notes, and downloads voice attachments.
+ *              Resolves bot token and webhook secret from encrypted DB rows (falling back to env),
+ *              sends text messages and voice notes, downloads attachments, and registers webhooks.
  *
  * @responsibilities
+ * - Resolve bot token from encrypted database storage with environment fallback.
  * - Send markdown / plain-text messages to authenticated Telegram chats.
  * - Send synthesized MP3 voice messages via sendVoice.
  * - Download voice audio attachments via getFile and bot file download URL.
+ * - Register Telegram webhook on public HTTPS deployments (skipping localhost safely).
  *
  * @dependencies
  * - native fetch & FormData
+ * - src/server/jarvis/provider-secret-service.ts: Encrypted secret resolution
  *
  * @usedBy
- * - src/app/api/telegram/webhook/route.ts
+ * - src/server/jarvis/telegram-webhook.ts
  * - src/server/jarvis/briefing-dispatcher.ts
+ * - src/server/actions/settings.actions.ts
+ * - scripts/set-telegram-webhook.ts
  *
  * @author Divyesh
  * @created 2026-11-24
  */
 
-function getBotToken(): string | null {
-  return process.env.TELEGRAM_BOT_TOKEN?.trim() || null;
+import {
+  type OptionalProviderPrismaClient,
+  resolveTelegramConfig,
+  resolveTelegramSecret,
+} from "./provider-secret-service";
+
+async function getBotToken(
+  client?: OptionalProviderPrismaClient,
+): Promise<string | null> {
+  return resolveTelegramSecret("telegram_bot", client);
+}
+
+/**
+ * Returns true only when appUrl is a valid public HTTPS origin (not localhost / loopback).
+ */
+export function isPublicWebhookBaseUrl(appUrl?: string | null): boolean {
+  const trimmed = appUrl?.trim();
+  if (!trimmed) return false;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local")
+    ) {
+      return false;
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds the canonical Telegram webhook target URL from NEXT_PUBLIC_APP_URL.
+ */
+export function buildTelegramWebhookUrl(appUrl?: string | null): string | null {
+  const trimmed = appUrl?.trim();
+  if (!trimmed) return null;
+
+  try {
+    new URL(trimmed);
+    return `${trimmed.replace(/\/+$/, "")}/api/telegram/webhook`;
+  } catch {
+    return null;
+  }
+}
+
+export interface WebhookRegistrationResult {
+  attempted: boolean;
+  registered: boolean;
+  reason?: "localhost" | "missing_pair" | "telegram_error" | "network_error";
+  webhookUrl?: string;
+  message: string;
+}
+
+/**
+ * Registers the Telegram bot webhook at `${NEXT_PUBLIC_APP_URL}/api/telegram/webhook`.
+ * On localhost or non-HTTPS origins, skips external network calls and reports the reason clearly.
+ */
+export async function registerTelegramWebhook(options?: {
+  appUrl?: string | null;
+  botToken?: string | null;
+  webhookSecret?: string | null;
+  client?: OptionalProviderPrismaClient;
+  fetchImpl?: typeof fetch;
+}): Promise<WebhookRegistrationResult> {
+  const appUrl = options?.appUrl ?? process.env.NEXT_PUBLIC_APP_URL;
+
+  if (!isPublicWebhookBaseUrl(appUrl)) {
+    return {
+      attempted: false,
+      registered: false,
+      reason: "localhost",
+      message:
+        "Credentials saved. Webhook was not registered because NEXT_PUBLIC_APP_URL is localhost or not a public HTTPS URL.",
+    };
+  }
+
+  let botToken = options?.botToken ?? null;
+  let webhookSecret = options?.webhookSecret ?? null;
+
+  if (!botToken || !webhookSecret) {
+    const config = await resolveTelegramConfig(options?.client);
+    botToken = botToken ?? config.botToken;
+    webhookSecret = webhookSecret ?? config.webhookSecret;
+  }
+
+  if (!botToken || !webhookSecret) {
+    return {
+      attempted: false,
+      registered: false,
+      reason: "missing_pair",
+      message:
+        "Credentials saved. Add both Bot Token and Webhook Secret to register the Telegram webhook.",
+    };
+  }
+
+  const webhookUrl = buildTelegramWebhookUrl(appUrl)!;
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  try {
+    const res = await fetchFn(
+      `https://api.telegram.org/bot${botToken}/setWebhook`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: webhookUrl,
+          secret_token: webhookSecret,
+          allowed_updates: ["message"],
+          drop_pending_updates: false,
+        }),
+      },
+    );
+
+    const data = (await res.json()) as {
+      ok: boolean;
+      description?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        attempted: true,
+        registered: false,
+        reason: "telegram_error",
+        webhookUrl,
+        message: `Credentials saved, but Telegram setWebhook failed: ${data.description || `HTTP ${res.status}`}.`,
+      };
+    }
+
+    return {
+      attempted: true,
+      registered: true,
+      webhookUrl,
+      message: `Credentials saved and Telegram webhook registered at ${webhookUrl}.`,
+    };
+  } catch (err) {
+    return {
+      attempted: true,
+      registered: false,
+      reason: "network_error",
+      webhookUrl,
+      message: `Credentials saved, but Telegram setWebhook request failed: ${err instanceof Error ? err.message : "Network error"}.`,
+    };
+  }
 }
 
 /**
@@ -30,11 +191,12 @@ function getBotToken(): string | null {
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,
+  client?: OptionalProviderPrismaClient,
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
-  const token = getBotToken();
+  const token = await getBotToken(client);
   if (!token) {
     console.warn(
-      "[TelegramService] TELEGRAM_BOT_TOKEN not configured; skipping sendMessage.",
+      "[TelegramService] Telegram bot token not configured; skipping sendMessage.",
     );
     return { ok: false, error: "missing_token" };
   }
@@ -95,11 +257,12 @@ export async function sendTelegramVoice(
   chatId: string | number,
   audioBuffer: Buffer,
   caption?: string,
+  client?: OptionalProviderPrismaClient,
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
-  const token = getBotToken();
+  const token = await getBotToken(client);
   if (!token) {
     console.warn(
-      "[TelegramService] TELEGRAM_BOT_TOKEN not configured; skipping sendVoice.",
+      "[TelegramService] Telegram bot token not configured; skipping sendVoice.",
     );
     return { ok: false, error: "missing_token" };
   }
@@ -140,8 +303,16 @@ export async function sendTelegramVoice(
 /**
  * Downloads a file attachment (such as an audio voice note) from Telegram servers.
  */
-export async function downloadTelegramFile(fileId: string): Promise<Buffer> {
-  const token = getBotToken();
+export async function downloadTelegramFile(
+  fileId: string,
+  client?: OptionalProviderPrismaClient,
+): Promise<Buffer> {
+  const token = await getBotToken(client);
+  if (!token) {
+    throw new Error(
+      "Telegram bot token is not configured in database or environment.",
+    );
+  }
 
   // 1. Resolve file path from fileId
   const getFileUrl = `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`;

@@ -8,7 +8,7 @@
  * - Render fixed left rail navigation on desktop with SITE and SYSTEMS groups.
  * - Render collapsible top switcher on small screens without duplicate secondary bars.
  * - Display active route indicator as a gold rule on the left edge (no filled pills).
- * - Render live arc ring widget reflecting configured AI provider keys out of 3.
+ * - Render live arc ring widget reflecting configured AI provider keys out of 4.
  * - Enforce visible keyboard focus states and reduced-motion compliance.
  *
  * @dependencies
@@ -142,7 +142,7 @@ export function AdminShell({
             className="group flex items-center gap-2 text-xs font-mono text-arc hover:text-arc/80 transition-colors focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2 rounded py-1"
           >
             <ArcRing size="sm" />
-            <span>arc link · keys {configuredKeysCount}/3</span>
+            <span>arc link · keys {configuredKeysCount}/4</span>
           </Link>
 
           <div className="flex items-center justify-between text-xs font-mono text-mute pt-1">
@@ -186,7 +186,7 @@ export function AdminShell({
               className="flex items-center gap-1.5 text-[10px] font-mono text-arc ml-1"
             >
               <ArcRing size="sm" />
-              <span>{configuredKeysCount}/3</span>
+              <span>{configuredKeysCount}/4</span>
             </Link>
           </div>
 

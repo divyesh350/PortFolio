@@ -31,6 +31,10 @@ export const PROVIDER_ENDPOINTS = {
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
     apiKeyEnv: "GEMINI_API_KEY",
   },
+  mistral: {
+    baseURL: "https://api.mistral.ai/openai/v1",
+    apiKeyEnv: "MISTRAL_API_KEY",
+  },
   openrouter: {
     baseURL: "https://openrouter.ai/api/v1",
     apiKeyEnv: "OPENROUTER_API_KEY",
@@ -40,7 +44,7 @@ export const PROVIDER_ENDPOINTS = {
 export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
   /**
    * Fast tier: Used for latency-sensitive tasks, utility prompts, and fast responses.
-   * Priority: Groq openai/gpt-oss-20b -> Gemini gemini-3.5-flash-lite -> OpenRouter openrouter/free
+   * Priority: Groq openai/gpt-oss-20b -> Gemini gemini-3.5-flash-lite -> Mistral mistral-small-2603 -> OpenRouter openrouter/free
    */
   fast: [
     {
@@ -56,6 +60,12 @@ export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
       apiKeyEnv: PROVIDER_ENDPOINTS.gemini.apiKeyEnv,
     },
     {
+      provider: "mistral",
+      model: "mistral-small-2603",
+      baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      apiKeyEnv: PROVIDER_ENDPOINTS.mistral.apiKeyEnv,
+    },
+    {
       provider: "openrouter",
       model: "openrouter/free",
       baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
@@ -66,7 +76,7 @@ export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
   /**
    * Reasoning and meta-prompt tier: Used for strategic reasoning, prompt diff synthesis,
    * and nuanced knowledge analysis.
-   * Priority: Gemini gemini-3.8-flash -> Groq openai/gpt-oss-120b -> OpenRouter openrouter/free
+   * Priority: Gemini gemini-3.8-flash -> Groq openai/gpt-oss-120b -> Mistral mistral-small-2603 -> OpenRouter openrouter/free
    */
   reasoning: [
     {
@@ -80,6 +90,12 @@ export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
       model: "openai/gpt-oss-120b",
       baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
       apiKeyEnv: PROVIDER_ENDPOINTS.groq.apiKeyEnv,
+    },
+    {
+      provider: "mistral",
+      model: "mistral-small-2603",
+      baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      apiKeyEnv: PROVIDER_ENDPOINTS.mistral.apiKeyEnv,
     },
     {
       provider: "openrouter",

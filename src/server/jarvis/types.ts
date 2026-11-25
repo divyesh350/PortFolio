@@ -23,7 +23,7 @@
 
 export type LlmTier = "fast" | "reasoning";
 
-export type LlmProviderName = "groq" | "gemini" | "openrouter";
+export type LlmProviderName = "groq" | "gemini" | "mistral" | "openrouter";
 
 export interface LlmCandidate {
   provider: LlmProviderName;

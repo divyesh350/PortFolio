@@ -140,7 +140,7 @@ export default async function AdminOverviewPage() {
             href="/admin/settings"
             className="text-xs font-mono text-arc hover:text-arc/80 transition-colors hidden sm:flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-gold rounded"
           >
-            <span>arc link · keys {configuredKeysCount}/3</span>
+            <span>arc link · keys {configuredKeysCount}/4</span>
           </Link>
         </div>
 
@@ -209,10 +209,10 @@ export default async function AdminOverviewPage() {
               <Key className="size-3.5 text-arc group-hover:text-arc/80" />
             </div>
             <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
-              {configuredKeysCount} / 3
+              {configuredKeysCount} / 4
             </p>
             <p className="text-[11px] font-mono text-mute">
-              Groq · Gemini · OpenRouter
+              Groq · Gemini · Mistral · OpenRouter
             </p>
           </Link>
         </div>

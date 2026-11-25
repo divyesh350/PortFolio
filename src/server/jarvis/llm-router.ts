@@ -4,8 +4,8 @@
  *              cooldown failover, secret redaction, and usage telemetry.
  *
  * @responsibilities
- * - Execute chat completions against OpenAI-compatible endpoints (Groq, Gemini, OpenRouter).
- * - Enforce tier failover order (fast: Groq -> Gemini -> OpenRouter; reasoning: Gemini -> Groq -> OpenRouter).
+ * - Execute chat completions against OpenAI-compatible endpoints (Groq, Gemini, Mistral, OpenRouter).
+ * - Enforce tier failover order (fast: Groq -> Gemini -> Mistral -> OpenRouter; reasoning: Gemini -> Groq -> Mistral -> OpenRouter).
  * - Check Upstash/local cooldowns and skip unavailable providers.
  * - Set cooldowns on HTTP 429 and 503 errors and silently fail over.
  * - Sanitize outbound messages before sending to external APIs.
@@ -314,7 +314,7 @@ export async function executeLlmCompletion(
 
   if (configuredCount === 0) {
     throw new LlmRouterError(
-      "No AI providers are currently configured. Please configure GROQ_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY in your server environment.",
+      "No AI providers are currently configured. Please configure GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY, or OPENROUTER_API_KEY in /admin/settings or your server environment.",
       "NO_PROVIDERS_AVAILABLE",
       { failureReasons },
     );
