@@ -64,6 +64,10 @@ import {
   createTask,
   getTodayTasksSummary,
 } from "@/server/jarvis/task-repository";
+import {
+  logExpenseArgsSchema,
+  logLoanPaymentArgsSchema,
+} from "@/server/jarvis/tool-definitions";
 import type {
   JobApplicationStatus,
   ProjectTag,
@@ -370,11 +374,12 @@ export async function logLoanPaymentFromUiAction(
   await requireAdminSession();
 
   try {
-    if (amountRupees <= 0) {
-      throw new Error("Amount must be greater than zero.");
-    }
+    const parsed = logLoanPaymentArgsSchema.parse({ amountRupees, notes });
 
-    await logLoanPaymentEntry({ amountRupees, notes });
+    await logLoanPaymentEntry({
+      amountRupees: parsed.amountRupees,
+      notes: parsed.notes,
+    });
     const finance = await getFinanceSummary();
     return { success: true, finance };
   } catch (error) {
@@ -399,11 +404,17 @@ export async function logExpenseFromUiAction(
   await requireAdminSession();
 
   try {
-    if (amountRupees <= 0) {
-      throw new Error("Amount must be greater than zero.");
-    }
+    const parsed = logExpenseArgsSchema.parse({
+      amountRupees,
+      category,
+      description,
+    });
 
-    await logExpenseEntry({ amountRupees, category, description });
+    await logExpenseEntry({
+      amountRupees: parsed.amountRupees,
+      category: parsed.category,
+      description: parsed.description,
+    });
     const finance = await getFinanceSummary();
     return { success: true, finance };
   } catch (error) {

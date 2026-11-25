@@ -249,12 +249,12 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () =
       assert.strictEqual(
         createCalls,
         0,
-        "BriefingDispatch.create must NOT be called when MY_TELEGRAM_CHAT_ID is missing",
+        "BriefingDispatch.create must NOT be called when Telegram chat id is missing",
       );
       assert.strictEqual(result.briefingsDispatched.length, 0);
       assert.strictEqual(result.briefingsSkipped.length, 1);
       assert.ok(
-        result.briefingsSkipped[0].includes("missing MY_TELEGRAM_CHAT_ID"),
+        result.briefingsSkipped[0].includes("Telegram chat id not set on Keys"),
       );
     } finally {
       if (originalChatId !== undefined) {

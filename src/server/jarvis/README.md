@@ -1,8 +1,10 @@
-# JARVIS Brain & Multi-Provider LLM Router (Phase 1)
+# JARVIS server module
 
 ## Overview
 
-The JARVIS Brain module provides autonomous AI co-pilot capabilities embedded within the portfolio admin system. It features a multi-provider free-tier LLM router with silent cooldown failover via Upstash Redis, locked Gemini vector embeddings with PostgreSQL `pgvector` cosine similarity retrieval, declarative persona system-prompt versioning with one-click rollback, and inline durable fact extraction.
+JARVIS is the portfolio admin **operator**: multi-provider LLM routing, Command Deck chat with tools and proposals, tasks/habits/finance/job pipeline, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Vercel Cron. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md).
+
+Core brain capabilities include silent cooldown failover via Upstash Redis, locked Gemini 768d embeddings with PostgreSQL `pgvector`, persona rollbacks, and inline fact extraction.
 
 ## Responsibilities
 

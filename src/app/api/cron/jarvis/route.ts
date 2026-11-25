@@ -2,10 +2,10 @@
  * @file route.ts
  * @description Vercel Cron endpoint for scheduled JARVIS ScheduleWindow notifications
  *              and due reminder dispatches on a single 15-minute cron tick.
- *              Guarded by CRON_SECRET authorization header or query parameter.
+ *              Guarded by CRON_SECRET Authorization bearer header only.
  *
  * @responsibilities
- * - Validate CRON_SECRET bearer token or query secret.
+ * - Validate CRON_SECRET bearer token (no query-string secret).
  * - Trigger executeCronDispatcher to evaluate active ScheduleWindows and due reminders.
  * - Return JSON payload detailing dispatched vs skipped windows.
  *
@@ -32,15 +32,12 @@ export async function GET(req: NextRequest) {
     ? authHeader.slice(7).trim()
     : null;
 
-  const url = new URL(req.url);
-  const querySecret = url.searchParams.get("secret");
-  const providedSecret = bearerToken || querySecret;
-
-  if (!expectedSecret || providedSecret !== expectedSecret) {
+  if (!expectedSecret || !bearerToken || bearerToken !== expectedSecret) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
   // 2. Optional manual trigger targeting a specific ScheduleWindow ID (?windowId=...)
+  const url = new URL(req.url);
   const windowId = url.searchParams.get("windowId")?.trim() || undefined;
 
   try {

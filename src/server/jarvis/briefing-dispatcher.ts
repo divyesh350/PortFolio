@@ -317,7 +317,7 @@ export async function executeCronDispatcher(options?: {
 
     if (!myChatId) {
       briefingsSkipped.push(
-        `${window.name} (skipped: missing MY_TELEGRAM_CHAT_ID)`,
+        `${window.name} (skipped: Telegram chat id not set on Keys)`,
       );
       continue;
     }
