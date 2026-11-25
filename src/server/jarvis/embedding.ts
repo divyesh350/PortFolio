@@ -22,6 +22,7 @@
 
 import { LOCKED_EMBEDDING_CONFIG } from "./router-config";
 import { resolveProviderKey } from "./provider-secret-service";
+import { recordApiUsage } from "./usage-log";
 
 export class EmbeddingError extends Error {
   constructor(
@@ -66,6 +67,7 @@ export async function generateGeminiEmbedding(text: string): Promise<number[]> {
     outputDimensionality: LOCKED_EMBEDDING_CONFIG.dimensions,
   };
 
+  const startTime = performance.now();
   try {
     const response = await fetch(url, {
       method: "POST",
@@ -76,12 +78,39 @@ export async function generateGeminiEmbedding(text: string): Promise<number[]> {
       body: JSON.stringify(payload),
     });
 
+    const latencyMs = Math.round(performance.now() - startTime);
+
     if (!response.ok) {
+      recordApiUsage({
+        surface: "embedding",
+        operation: "embed",
+        provider: "gemini",
+        model: LOCKED_EMBEDDING_CONFIG.model,
+        latencyMs,
+        statusCode: response.status,
+        errorMessage: `HTTP ${response.status}`,
+      });
       const errorText = await response.text();
       throw new Error(`HTTP ${response.status}: ${errorText}`);
     }
 
     const data = await response.json();
+    const usageMeta = data?.usageMetadata as
+      { promptTokenCount?: number; totalTokenCount?: number } | undefined;
+    const promptTokens = usageMeta?.promptTokenCount ?? 0;
+    const totalTokens = usageMeta?.totalTokenCount ?? promptTokens;
+
+    recordApiUsage({
+      surface: "embedding",
+      operation: "embed",
+      provider: "gemini",
+      model: LOCKED_EMBEDDING_CONFIG.model,
+      promptTokens,
+      completionTokens: 0,
+      totalTokens,
+      latencyMs,
+      statusCode: 200,
+    });
     const values: unknown = data?.embedding?.values;
 
     if (
@@ -97,6 +126,18 @@ export async function generateGeminiEmbedding(text: string): Promise<number[]> {
 
     return values as number[];
   } catch (error) {
+    if (!(error instanceof Error && error.message.startsWith("HTTP "))) {
+      const latencyMs = Math.round(performance.now() - startTime);
+      recordApiUsage({
+        surface: "embedding",
+        operation: "embed",
+        provider: "gemini",
+        model: LOCKED_EMBEDDING_CONFIG.model,
+        latencyMs,
+        statusCode: 500,
+        errorMessage: "EMBED_FAILED",
+      });
+    }
     throw new EmbeddingError(
       `Failed to generate Gemini embedding with ${LOCKED_EMBEDDING_CONFIG.model}: ${
         error instanceof Error ? error.message : String(error)

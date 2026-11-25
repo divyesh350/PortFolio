@@ -30,7 +30,7 @@
 
 import OpenAI from "openai";
 
-import { getPrisma } from "@/server/db/prisma";
+import { recordApiUsage } from "./usage-log";
 import {
   calculateCooldownSeconds,
   isCoolingDown,
@@ -59,41 +59,6 @@ function getOpenAIClient(apiKey: string, baseURL: string): OpenAI {
     clientCache.set(cacheKey, client);
   }
   return client;
-}
-
-/**
- * Asynchronously logs execution telemetry to LlmUsageLog.
- * Never logs prompt text, user identity, or completion contents.
- */
-async function logUsageRecord(data: {
-  provider: string;
-  model: string;
-  tier: string;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-  latencyMs: number;
-  statusCode: number;
-  errorMessage?: string;
-}): Promise<void> {
-  try {
-    const prisma = getPrisma();
-    await prisma.llmUsageLog.create({
-      data: {
-        provider: data.provider,
-        model: data.model,
-        tier: data.tier,
-        promptTokens: data.promptTokens,
-        completionTokens: data.completionTokens,
-        totalTokens: data.totalTokens,
-        latencyMs: data.latencyMs,
-        statusCode: data.statusCode,
-        errorMessage: data.errorMessage,
-      },
-    });
-  } catch (err) {
-    console.error("[JARVIS LlmRouter] Failed to record LlmUsageLog:", err);
-  }
 }
 
 /**
@@ -249,7 +214,9 @@ export async function executeLlmCompletion(
         completion.usage?.total_tokens ?? promptTokens + completionTokens;
 
       // Asynchronously log successful usage without blocking response
-      void logUsageRecord({
+      recordApiUsage({
+        surface: "chat",
+        operation: "completion",
         provider: candidate.provider,
         model: candidate.model,
         tier: options.tier,
@@ -296,7 +263,9 @@ export async function executeLlmCompletion(
       }
 
       // Record error telemetry with safe status/code only (never write prompt or provider echo to log)
-      void logUsageRecord({
+      recordApiUsage({
+        surface: "chat",
+        operation: "completion",
         provider: candidate.provider,
         model: candidate.model,
         tier: options.tier,

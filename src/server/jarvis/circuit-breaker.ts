@@ -21,6 +21,7 @@
 
 import { Redis } from "@upstash/redis";
 import { resolveUpstashRedisRestConfig } from "./provider-secret-service";
+import { recordApiUsage } from "./usage-log";
 
 interface LocalCooldownEntry {
   expiresAt: number;
@@ -156,19 +157,51 @@ export async function isCoolingDown(
   provider: string,
   model: string,
 ): Promise<boolean> {
+  const startTime = performance.now();
   const key = getCooldownKey(provider, model);
   const redis = await getRedisClient();
 
   if (redis) {
     try {
       const active = await redis.get(key);
+      const latencyMs = Math.round(performance.now() - startTime);
+      recordApiUsage({
+        surface: "redis",
+        operation: "cooldown_check",
+        backend: "redis",
+        provider: "upstash",
+        model: key,
+        latencyMs,
+        statusCode: 200,
+      });
       return Boolean(active);
     } catch (err) {
       console.warn(
         `[JARVIS CircuitBreaker] Redis error checking key ${key}, falling back to local map:`,
         err,
       );
+      recordApiUsage({
+        surface: "redis",
+        operation: "cooldown_check",
+        backend: "memory",
+        provider: "upstash",
+        model: key,
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 503,
+        errorMessage: "REDIS_ERROR",
+      });
     }
+  } else {
+    recordApiUsage({
+      surface: "redis",
+      operation: "cooldown_check",
+      backend: "memory",
+      provider: "upstash",
+      model: key,
+      latencyMs: Math.round(performance.now() - startTime),
+      statusCode: 200,
+      errorMessage: "memory_fallback",
+    });
   }
 
   const local = localCooldownMap.get(key);
@@ -200,14 +233,46 @@ export async function setCooldown(
     expiresAt: Date.now() + durationSeconds * 1000,
   });
 
+  const startTime = performance.now();
+
   if (redis) {
     try {
       await redis.set(key, "1", { ex: durationSeconds });
+      recordApiUsage({
+        surface: "redis",
+        operation: "cooldown_set",
+        backend: "redis",
+        provider: "upstash",
+        model: key,
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 200,
+      });
     } catch (err) {
       console.warn(
         `[JARVIS CircuitBreaker] Redis error setting key ${key}:`,
         err,
       );
+      recordApiUsage({
+        surface: "redis",
+        operation: "cooldown_set",
+        backend: "memory",
+        provider: "upstash",
+        model: key,
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 503,
+        errorMessage: "REDIS_ERROR",
+      });
     }
+  } else {
+    recordApiUsage({
+      surface: "redis",
+      operation: "cooldown_set",
+      backend: "memory",
+      provider: "upstash",
+      model: key,
+      latencyMs: Math.round(performance.now() - startTime),
+      statusCode: 200,
+      errorMessage: "memory_fallback",
+    });
   }
 }

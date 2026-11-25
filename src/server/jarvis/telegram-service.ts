@@ -32,6 +32,7 @@ import {
   resolveTelegramConfig,
   resolveTelegramSecret,
 } from "./provider-secret-service";
+import { recordApiUsage } from "./usage-log";
 
 export interface TelegramInlineButton {
   text: string;
@@ -208,11 +209,21 @@ export async function sendTelegramMessage(
     fetchImpl?: typeof fetch;
   },
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const startTime = performance.now();
   const token = await getBotToken(client);
   if (!token) {
     console.warn(
       "[TelegramService] Telegram bot token not configured; skipping sendMessage.",
     );
+    recordApiUsage({
+      surface: "telegram",
+      operation: "send_message",
+      provider: "telegram",
+      model: "sendMessage",
+      latencyMs: 0,
+      statusCode: 0,
+      errorMessage: "missing_token",
+    });
     return { ok: false, error: "missing_token" };
   }
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
@@ -240,6 +251,14 @@ export async function sendTelegramMessage(
       result?: { message_id: number };
     };
     if (data.ok) {
+      recordApiUsage({
+        surface: "telegram",
+        operation: "send_message",
+        provider: "telegram",
+        model: "sendMessage",
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 200,
+      });
       return { ok: true, messageId: data.result?.message_id };
     }
   } catch {
@@ -263,11 +282,31 @@ export async function sendTelegramMessage(
     description?: string;
   };
 
+  const latencyMs = Math.round(performance.now() - startTime);
+
   if (!fallbackData.ok) {
+    recordApiUsage({
+      surface: "telegram",
+      operation: "send_message",
+      provider: "telegram",
+      model: "sendMessage",
+      latencyMs,
+      statusCode: fallbackRes.status || 500,
+      errorMessage: "SEND_FAILED",
+    });
     throw new Error(
       `Telegram sendMessage failed: ${fallbackData.description || "Unknown error"}`,
     );
   }
+
+  recordApiUsage({
+    surface: "telegram",
+    operation: "send_message",
+    provider: "telegram",
+    model: "sendMessage",
+    latencyMs,
+    statusCode: 200,
+  });
 
   return { ok: true, messageId: fallbackData.result?.message_id };
 }
@@ -358,11 +397,21 @@ export async function sendTelegramVoice(
   caption?: string,
   client?: OptionalProviderPrismaClient,
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const startTime = performance.now();
   const token = await getBotToken(client);
   if (!token) {
     console.warn(
       "[TelegramService] Telegram bot token not configured; skipping sendVoice.",
     );
+    recordApiUsage({
+      surface: "telegram",
+      operation: "send_voice",
+      provider: "telegram",
+      model: "sendVoice",
+      latencyMs: 0,
+      statusCode: 0,
+      errorMessage: "missing_token",
+    });
     return { ok: false, error: "missing_token" };
   }
   const url = `https://api.telegram.org/bot${token}/sendVoice`;
@@ -390,11 +439,31 @@ export async function sendTelegramVoice(
     description?: string;
   };
 
+  const latencyMs = Math.round(performance.now() - startTime);
+
   if (!data.ok) {
+    recordApiUsage({
+      surface: "telegram",
+      operation: "send_voice",
+      provider: "telegram",
+      model: "sendVoice",
+      latencyMs,
+      statusCode: res.status || 500,
+      errorMessage: "SEND_FAILED",
+    });
     throw new Error(
       `Telegram sendVoice failed: ${data.description || "Unknown error"}`,
     );
   }
+
+  recordApiUsage({
+    surface: "telegram",
+    operation: "send_voice",
+    provider: "telegram",
+    model: "sendVoice",
+    latencyMs,
+    statusCode: 200,
+  });
 
   return { ok: true, messageId: data.result?.message_id };
 }

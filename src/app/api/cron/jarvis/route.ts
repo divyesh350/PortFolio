@@ -24,14 +24,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { executeCronDispatcher } from "@/server/jarvis/briefing-dispatcher";
 import { verifyQStashCronRequest } from "@/server/jarvis/qstash-verify";
+import { recordApiUsage } from "@/server/jarvis/usage-log";
 
 export const maxDuration = 60;
 
 async function runDispatcher(req: NextRequest) {
+  const startTime = performance.now();
   const url = new URL(req.url);
   const windowId = url.searchParams.get("windowId")?.trim() || undefined;
 
   const result = await executeCronDispatcher({ windowId });
+  const dispatched =
+    result.briefingsDispatched.length + result.remindersProcessed;
+
+  recordApiUsage({
+    surface: "qstash",
+    operation: "tick",
+    provider: "qstash",
+    model: "jarvis-cron",
+    latencyMs: Math.round(performance.now() - startTime),
+    statusCode: 200,
+    errorMessage: `dispatched=${dispatched}`,
+  });
 
   return NextResponse.json({
     success: true,
@@ -48,6 +62,15 @@ export async function GET(req: NextRequest) {
     : null;
 
   if (!expectedSecret || !bearerToken || bearerToken !== expectedSecret) {
+    recordApiUsage({
+      surface: "qstash",
+      operation: "tick",
+      provider: "qstash",
+      model: "jarvis-cron",
+      latencyMs: 0,
+      statusCode: 401,
+      errorMessage: "unauthorized_get",
+    });
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
@@ -77,6 +100,15 @@ export async function POST(req: NextRequest) {
   });
 
   if (!isValid) {
+    recordApiUsage({
+      surface: "qstash",
+      operation: "tick",
+      provider: "qstash",
+      model: "jarvis-cron",
+      latencyMs: 0,
+      statusCode: 401,
+      errorMessage: "unauthorized_post",
+    });
     return new NextResponse("Unauthorized", { status: 401 });
   }
 

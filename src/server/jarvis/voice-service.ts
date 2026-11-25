@@ -21,6 +21,7 @@
 
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { resolveProviderKey } from "./provider-secret-service";
+import { recordApiUsage } from "./usage-log";
 
 /**
  * Truncates and cleans response text for natural, rapid spoken voice note replies.
@@ -65,11 +66,21 @@ export async function transcribeAudio(
 ): Promise<string> {
   const apiKey = await resolveProviderKey("groq");
   if (!apiKey) {
+    recordApiUsage({
+      surface: "transcription",
+      operation: "transcribe",
+      provider: "groq",
+      model: "whisper-large-v3-turbo",
+      latencyMs: 0,
+      statusCode: 0,
+      errorMessage: "missing_key",
+    });
     throw new Error(
       "GROQ_API_KEY is not configured in database or environment. Cannot transcribe voice note.",
     );
   }
 
+  const startTime = performance.now();
   const formData = new FormData();
   // Node native Blob
   const blob = new Blob([new Uint8Array(audioBuffer)], { type: "audio/ogg" });
@@ -87,7 +98,18 @@ export async function transcribeAudio(
     },
   );
 
+  const latencyMs = Math.round(performance.now() - startTime);
+
   if (!response.ok) {
+    recordApiUsage({
+      surface: "transcription",
+      operation: "transcribe",
+      provider: "groq",
+      model: "whisper-large-v3-turbo",
+      latencyMs,
+      statusCode: response.status,
+      errorMessage: `HTTP ${response.status}`,
+    });
     const errorText = await response.text();
     throw new Error(
       `Groq Whisper transcription failed (${response.status}): ${errorText}`,
@@ -95,6 +117,14 @@ export async function transcribeAudio(
   }
 
   const data = (await response.json()) as { text?: string };
+  recordApiUsage({
+    surface: "transcription",
+    operation: "transcribe",
+    provider: "groq",
+    model: "whisper-large-v3-turbo",
+    latencyMs,
+    statusCode: 200,
+  });
   return (data.text || "").trim();
 }
 
@@ -108,6 +138,7 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
     throw new Error("Cannot synthesize speech from empty text.");
   }
 
+  const startTime = performance.now();
   const tts = new MsEdgeTTS({
     connectionTimeoutMs: 6000,
     synthesisTimeoutMs: 15000,
@@ -128,10 +159,27 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
     });
 
     audioStream.on("error", (err: Error) => {
+      recordApiUsage({
+        surface: "tts",
+        operation: "synthesize",
+        provider: "edge-tts",
+        model: "en-US-ChristopherNeural",
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 500,
+        errorMessage: "TTS_FAILED",
+      });
       reject(err);
     });
 
     audioStream.on("close", () => {
+      recordApiUsage({
+        surface: "tts",
+        operation: "synthesize",
+        provider: "edge-tts",
+        model: "en-US-ChristopherNeural",
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: 200,
+      });
       resolve(Buffer.concat(chunks));
     });
   });

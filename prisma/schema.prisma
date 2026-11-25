@@ -268,6 +268,9 @@ model ProviderSecret {
 
 model LlmUsageLog {
   id               String   @id @default(cuid())
+  surface          String   @default("chat")
+  operation        String   @default("completion")
+  backend          String   @default("provider")
   provider         String
   model            String
   tier             String
@@ -280,4 +283,5 @@ model LlmUsageLog {
   createdAt        DateTime @default(now())
 
   @@index([provider, model, createdAt])
+  @@index([surface, createdAt])
 }

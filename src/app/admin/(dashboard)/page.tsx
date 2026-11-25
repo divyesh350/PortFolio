@@ -47,9 +47,27 @@ import { getTodayHabitsOverview } from "@/server/jarvis/habit-repository";
 import { getFinanceSummary } from "@/server/jarvis/finance-repository";
 import { getProviderKeyStatus } from "@/server/jarvis/provider-secret-service";
 import { formatINR } from "@/server/jarvis/money";
+import { getApiUsageOverview } from "@/server/jarvis/usage-repository";
+import { getServiceHealth } from "@/server/jarvis/service-health";
+import { ApiUsagePlate } from "@/components/admin/api-usage-plate";
+import type { UsageRange } from "@/server/jarvis/usage-aggregate";
 
-export default async function AdminOverviewPage() {
+function parseUsageRange(value: string | undefined): UsageRange {
+  if (value === "today" || value === "all") return value;
+  return "7d";
+}
+
+interface AdminOverviewPageProps {
+  searchParams: Promise<{ usage?: string }>;
+}
+
+export default async function AdminOverviewPage({
+  searchParams,
+}: AdminOverviewPageProps) {
   await connection();
+  const params = await searchParams;
+  const usageRange = parseUsageRange(params.usage);
+
   let projectCount = 0;
   let publishedProjects = 0;
   let experienceCount = 0;
@@ -63,6 +81,8 @@ export default async function AdminOverviewPage() {
   let remainingLoanRupees: number | null = null;
   let totalPrincipalRupees: number | null = null;
   let configuredKeysCount = 0;
+  let apiUsage = null;
+  let serviceHealth = null;
 
   try {
     const [
@@ -74,6 +94,8 @@ export default async function AdminOverviewPage() {
       habits,
       finance,
       keyStatuses,
+      usageOverview,
+      healthSnapshot,
     ] = await Promise.all([
       listAllProjects().catch(() => []),
       listAllExperiences().catch(() => []),
@@ -83,6 +105,8 @@ export default async function AdminOverviewPage() {
       getTodayHabitsOverview().catch(() => []),
       getFinanceSummary().catch(() => null),
       getProviderKeyStatus().catch(() => []),
+      getApiUsageOverview(usageRange).catch(() => null),
+      getServiceHealth().catch(() => null),
     ]);
 
     projectCount = projects.length;
@@ -106,6 +130,8 @@ export default async function AdminOverviewPage() {
     configuredKeysCount = keyStatuses.filter(
       (k) => k.source !== "missing",
     ).length;
+    apiUsage = usageOverview;
+    serviceHealth = healthSnapshot;
   } catch (err) {
     console.warn("[AdminOverview] Failed loading metric summaries:", err);
   }
@@ -270,6 +296,14 @@ export default async function AdminOverviewPage() {
           </Button>
         </div>
       </section>
+
+      {apiUsage && serviceHealth ? (
+        <ApiUsagePlate
+          health={serviceHealth}
+          usage={apiUsage}
+          activeRange={usageRange}
+        />
+      ) : null}
 
       {/* Quieter CMS Row */}
       <section className="rounded-lg border border-line/60 bg-surface/30 p-5 space-y-4">
