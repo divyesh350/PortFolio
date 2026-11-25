@@ -49,7 +49,17 @@ export const TELEGRAM_SECRET_KINDS = [
 ] as const;
 export type TelegramSecretKind = (typeof TELEGRAM_SECRET_KINDS)[number];
 
-export type StoredSecretKey = AiProvider | TelegramSecretKind;
+export const UPSTASH_SECRET_KINDS = [
+  "upstash_redis_url",
+  "upstash_redis_token",
+  "qstash_token",
+  "qstash_current_signing_key",
+  "qstash_next_signing_key",
+] as const;
+export type UpstashSecretKind = (typeof UPSTASH_SECRET_KINDS)[number];
+
+export type StoredSecretKey =
+  AiProvider | TelegramSecretKind | UpstashSecretKind;
 
 export const PROVIDER_ENV_MAP: Record<AiProvider, string> = {
   groq: "GROQ_API_KEY",
@@ -62,6 +72,14 @@ export const TELEGRAM_ENV_MAP: Record<TelegramSecretKind, string> = {
   telegram_bot: "TELEGRAM_BOT_TOKEN",
   telegram_chat: "MY_TELEGRAM_CHAT_ID",
   telegram_webhook: "TELEGRAM_WEBHOOK_SECRET",
+};
+
+export const UPSTASH_ENV_MAP: Record<UpstashSecretKind, string> = {
+  upstash_redis_url: "UPSTASH_REDIS_REST_URL",
+  upstash_redis_token: "UPSTASH_REDIS_REST_TOKEN",
+  qstash_token: "QSTASH_TOKEN",
+  qstash_current_signing_key: "QSTASH_CURRENT_SIGNING_KEY",
+  qstash_next_signing_key: "QSTASH_NEXT_SIGNING_KEY",
 };
 
 export const PROVIDER_LABELS: Record<
@@ -87,6 +105,37 @@ export const PROVIDER_LABELS: Record<
     name: "OpenRouter",
     description:
       "Fallback 3 proxy (openrouter/free) for high-availability continuity",
+  },
+};
+
+export const UPSTASH_LABELS: Record<
+  UpstashSecretKind,
+  { name: string; description: string }
+> = {
+  upstash_redis_url: {
+    name: "Redis REST URL",
+    description:
+      "Upstash Redis REST endpoint for distributed LLM cooldowns across Vercel isolates.",
+  },
+  upstash_redis_token: {
+    name: "Redis REST Token",
+    description:
+      "Bearer token paired with the Redis REST URL. Stored encrypted; masked to last 4 characters.",
+  },
+  qstash_token: {
+    name: "QStash Token",
+    description:
+      "Schedules the 15-minute JARVIS tick on Hobby (replaces Vercel Cron). Saving registers the production schedule on public HTTPS.",
+  },
+  qstash_current_signing_key: {
+    name: "QStash Current Signing Key",
+    description:
+      "Verifies Upstash-Signature on POST /api/cron/jarvis. Copy both keys from the QStash console.",
+  },
+  qstash_next_signing_key: {
+    name: "QStash Next Signing Key",
+    description:
+      "Rotation companion for the current signing key. Enables seamless QStash key rollover.",
   },
 };
 
@@ -167,6 +216,20 @@ export interface TelegramSettingsStatus {
   chatId: TelegramChatIdStatus;
   webhookSecret: MaskedTelegramSecretStatus;
 }
+
+export interface UpstashSecretStatus {
+  kind: UpstashSecretKind;
+  name: string;
+  description: string;
+  source: KeySource;
+  lastFour: string | null;
+  updatedAt: Date | null;
+}
+
+export type UpstashSettingsStatus = Record<
+  UpstashSecretKind,
+  UpstashSecretStatus
+>;
 
 function getLastFour(value: string): string {
   return value.length > 4 ? value.slice(-4) : value;
@@ -250,6 +313,38 @@ export async function resolveTelegramSecret(
 /**
  * Resolves all three Telegram runtime values (Database -> Environment -> null).
  */
+export async function resolveUpstashSecret(
+  kind: UpstashSecretKind,
+  client?: OptionalProviderPrismaClient,
+): Promise<string | null> {
+  const resolved = await resolveStoredSecret(
+    kind,
+    UPSTASH_ENV_MAP[kind],
+    client,
+  );
+  return resolved.value;
+}
+
+export async function resolveUpstashRedisRestConfig(
+  client?: OptionalProviderPrismaClient,
+): Promise<{ url: string | null; token: string | null }> {
+  const [url, token] = await Promise.all([
+    resolveUpstashSecret("upstash_redis_url", client),
+    resolveUpstashSecret("upstash_redis_token", client),
+  ]);
+  return { url, token };
+}
+
+export async function resolveQStashSigningKeys(
+  client?: OptionalProviderPrismaClient,
+): Promise<{ current: string | null; next: string | null }> {
+  const [current, next] = await Promise.all([
+    resolveUpstashSecret("qstash_current_signing_key", client),
+    resolveUpstashSecret("qstash_next_signing_key", client),
+  ]);
+  return { current, next };
+}
+
 export async function resolveTelegramConfig(
   client?: OptionalProviderPrismaClient,
 ): Promise<{
@@ -399,6 +494,66 @@ export async function getTelegramSettingsStatus(
   };
 }
 
+function buildUpstashSecretStatus(
+  kind: UpstashSecretKind,
+  rowMap: Map<
+    string,
+    { provider: string; lastFour: string | null; updatedAt: Date | null }
+  >,
+): UpstashSecretStatus {
+  const dbRow = rowMap.get(kind);
+  const envVarName = UPSTASH_ENV_MAP[kind];
+  const envVal = envVarName ? process.env[envVarName]?.trim() : undefined;
+
+  let source: KeySource = "missing";
+  let lastFour: string | null = null;
+  let updatedAt: Date | null = null;
+
+  if (dbRow && dbRow.lastFour) {
+    source = "database";
+    lastFour = dbRow.lastFour;
+    updatedAt = dbRow.updatedAt;
+  } else if (envVal) {
+    source = "environment";
+    lastFour = getLastFour(envVal);
+    updatedAt = null;
+  }
+
+  return {
+    kind,
+    name: UPSTASH_LABELS[kind].name,
+    description: UPSTASH_LABELS[kind].description,
+    source,
+    lastFour,
+    updatedAt,
+  };
+}
+
+/**
+ * Returns sanitized Upstash Redis and QStash credential status for /admin/settings.
+ */
+export async function getUpstashSettingsStatus(
+  client?: ProviderPrismaClient,
+): Promise<UpstashSettingsStatus> {
+  const prisma = client ?? getPrisma();
+
+  const rows = await prisma.providerSecret.findMany({
+    select: {
+      provider: true,
+      lastFour: true,
+      updatedAt: true,
+    },
+  });
+
+  const rowMap = new Map(rows.map((r) => [r.provider, r]));
+
+  const status = {} as UpstashSettingsStatus;
+  for (const kind of UPSTASH_SECRET_KINDS) {
+    status[kind] = buildUpstashSecretStatus(kind, rowMap);
+  }
+  return status;
+}
+
 async function saveEncryptedSecret<T extends StoredSecretKey>(
   key: T,
   plainValue: string,
@@ -490,5 +645,28 @@ export async function saveTelegramSecret(
 export async function clearTelegramSecret(
   kind: TelegramSecretKind,
 ): Promise<{ success: boolean; provider: TelegramSecretKind }> {
+  return clearEncryptedSecret(kind);
+}
+
+/**
+ * Encrypts and saves or replaces an Upstash Redis or QStash credential.
+ */
+export async function saveUpstashSecret(
+  kind: UpstashSecretKind,
+  value: string,
+): Promise<{
+  success: boolean;
+  provider: UpstashSecretKind;
+  lastFour: string;
+}> {
+  return saveEncryptedSecret(kind, value);
+}
+
+/**
+ * Removes a stored Upstash credential, restoring environment fallback when present.
+ */
+export async function clearUpstashSecret(
+  kind: UpstashSecretKind,
+): Promise<{ success: boolean; provider: UpstashSecretKind }> {
   return clearEncryptedSecret(kind);
 }

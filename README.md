@@ -24,7 +24,7 @@ Detailed JARVIS scope and credentials: [docs/jarvis-prd.md](./docs/jarvis-prd.md
 | **Auth**        | HttpOnly JWT (`jose`), scrypt passwords, route guard in `src/proxy.ts`                                      |
 | **JARVIS AI**   | Groq, Gemini, Mistral, OpenRouter (tiered failover), Upstash Redis REST cooldowns, OpenAI-compatible SDK    |
 | **Voice**       | Groq Whisper (Telegram voice notes in), Microsoft Edge-TTS (`en-US-ChristopherNeural`) out                  |
-| **Scheduling**  | Vercel Cron — single `*/15` tick on `/api/cron/jarvis` + user-defined `ScheduleWindow` rows (IST)           |
+| **Scheduling**  | Upstash QStash — `*/15` POST to `/api/cron/jarvis` (Hobby-safe) + user-defined `ScheduleWindow` rows (IST)  |
 | **Quality**     | ESLint, Prettier, Husky pre-commit, GitHub Actions CI, `pnpm test` (JARVIS unit tests)                      |
 
 ## Public portfolio features
@@ -50,7 +50,7 @@ Detailed JARVIS scope and credentials: [docs/jarvis-prd.md](./docs/jarvis-prd.md
 - **Goals, habits, schedules** — stored only from your answers (`LifeGoal`, `HabitDefinition`, `ScheduleWindow`); no seeded personal rupee amounts or habit names
 - **Finance** (`/admin/jarvis/finance`) — loan and expense ledger in paise, job application funnel
 - **Brain** (`/admin/brain`) — persona versions, pgvector memory, prompt rollbacks
-- **Keys** (`/admin/settings`) — AES-256-GCM encrypted API keys (Groq, Gemini, Mistral, OpenRouter) and **Telegram** bot token, chat id, webhook secret (DB values override env after first save)
+- **Keys** (`/admin/settings`) — AES-256-GCM encrypted API keys (Groq, Gemini, Mistral, OpenRouter), **Upstash** Redis + QStash credentials, and **Telegram** bot token, chat id, webhook secret (DB values override env after first save)
 - **Telegram** — outbound text and voice notes, inline proposal/choice buttons, webhook secret verification, chat-id allowlist
 - **Cron** — every 15 minutes, active schedule windows whose start time fell in the last tick (Asia/Kolkata), once per window per calendar day; due reminders dispatched to Telegram
 - **Tasks & habits** — direct writes from admin UI forms; chat can create tasks and log habits when you ask
@@ -95,7 +95,7 @@ pnpm dev
 2. Optional: save Telegram bot token, allowed chat id, and webhook secret on Keys (`NEXT_PUBLIC_APP_URL` must be public HTTPS for webhook registration; skipped on `localhost`).
 3. Open **Center** — answer onboarding questions via buttons when prompted; describe schedules in chat (e.g. gym days and time) so `ScheduleWindow` rows exist for cron.
 4. Approve or skip **proposals** for money and for overwrites of existing goals/schedules.
-5. For production briefings, set `CRON_SECRET` on Vercel and enable the cron in `vercel.json`.
+5. For production briefings on Vercel Hobby, open **Keys → Upstash** and save QStash token + signing keys (registers the 15-minute schedule). Optional: Redis REST for cooldowns. Keep `CRON_SECRET` in Vercel for manual `GET` triggers only.
 
 ## Environment variables
 
@@ -107,14 +107,15 @@ pnpm dev
 | `DATABASE_URL_UNPOOLED` or `DIRECT_DATABASE_URL`      | Neon **direct** URL (migrate / build seed)                              |
 | `AUTH_SECRET`                                         | JWT signing and AES key derivation for encrypted secrets (min 32 chars) |
 | `NEXT_PUBLIC_APP_URL`                                 | Canonical site URL (Telegram webhook registration)                      |
-| `CRON_SECRET`                                         | Authorizes `GET /api/cron/jarvis` (`Authorization: Bearer …`)           |
-| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional; LLM provider cooldowns across isolates                        |
+| `CRON_SECRET`                                         | Authorizes manual `GET /api/cron/jarvis` (`Authorization: Bearer …`)    |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional fallback; prefer **Keys → Upstash** for cooldowns              |
+| `QSTASH_*`                                            | Optional fallback; prefer **Keys → Upstash** for production cron ticks  |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`         | First admin user on local/deploy seed only                              |
 | `SKIP_DB_DEPLOY`                                      | Set `1` to skip migrate/seed on a Vercel build                          |
 
 ### AI & Telegram (Keys UI preferred)
 
-Groq, Gemini, Mistral, and OpenRouter keys may live in `.env` as fallback until saved on **Keys**. Telegram credentials are configured **only on Keys** (legacy env names in `.env.example` apply only when no DB row exists). See [docs/jarvis-prd.md](./docs/jarvis-prd.md) for provider links and routing order.
+Groq, Gemini, Mistral, and OpenRouter keys may live in `.env` as fallback until saved on **Keys**. Upstash Redis and QStash credentials are managed on **Keys → Upstash** (env fallback when no DB row). Telegram credentials are configured **only on Keys** (legacy env names in `.env.example` apply only when no DB row exists). See [docs/jarvis-prd.md](./docs/jarvis-prd.md) for provider links and routing order.
 
 ## Commands
 
@@ -148,7 +149,7 @@ pnpm telegram:set-webhook # optional CLI webhook helper
 
 ## Vercel deployment
 
-`vercel.json` runs **migrate deploy + idempotent seed** via `scripts/vercel-build.mjs`, then `next build`. Set direct and pooled Neon URLs, `AUTH_SECRET`, `NEXT_PUBLIC_APP_URL`, and `CRON_SECRET` on Production (and Preview if you use DB there).
+`vercel.json` runs **migrate deploy + idempotent seed** via `scripts/vercel-build.mjs`, then `next build` (no Vercel Cron — Hobby uses QStash). Set direct and pooled Neon URLs, `AUTH_SECRET`, and `NEXT_PUBLIC_APP_URL` on Production; configure QStash on **Keys** after deploy.
 
 Manual DB sync (same as deploy seed):
 

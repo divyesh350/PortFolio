@@ -34,14 +34,23 @@ import {
   type AiProvider,
   clearProviderSecret,
   clearTelegramSecret,
+  clearUpstashSecret,
   getProviderKeyStatus,
   getTelegramSettingsStatus,
+  getUpstashSettingsStatus,
   type ProviderKeyStatus,
   saveProviderSecret,
   saveTelegramSecret,
+  saveUpstashSecret,
   type TelegramSecretKind,
   type TelegramSettingsStatus,
+  type UpstashSecretKind,
+  type UpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
+import {
+  registerJarvisQStashSchedule,
+  type QStashScheduleRegistrationResult,
+} from "@/server/jarvis/qstash-schedule-service";
 import {
   registerTelegramWebhook,
   type WebhookRegistrationResult,
@@ -49,8 +58,10 @@ import {
 import {
   clearProviderSecretSchema,
   clearTelegramSecretSchema,
+  clearUpstashSecretSchema,
   saveProviderSecretSchema,
   saveTelegramSecretSchema,
+  saveUpstashSecretSchema,
 } from "@/server/validators/provider-secret.schema";
 
 export interface SettingsActionResult {
@@ -58,15 +69,18 @@ export interface SettingsActionResult {
   error?: string;
   providers?: ProviderKeyStatus[];
   telegram?: TelegramSettingsStatus;
+  upstash?: UpstashSettingsStatus;
   webhookStatus?: WebhookRegistrationResult;
+  qstashScheduleStatus?: QStashScheduleRegistrationResult;
 }
 
 async function loadSanitizedSettings() {
-  const [providers, telegram] = await Promise.all([
+  const [providers, telegram, upstash] = await Promise.all([
     getProviderKeyStatus(),
     getTelegramSettingsStatus(),
+    getUpstashSettingsStatus(),
   ]);
-  return { providers, telegram };
+  return { providers, telegram, upstash };
 }
 
 /**
@@ -75,8 +89,8 @@ async function loadSanitizedSettings() {
 export async function getProviderStatusAction(): Promise<SettingsActionResult> {
   try {
     await requireAdminSession();
-    const { providers, telegram } = await loadSanitizedSettings();
-    return { success: true, providers, telegram };
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
+    return { success: true, providers, telegram, upstash };
   } catch (err: unknown) {
     return {
       success: false,
@@ -109,12 +123,13 @@ export async function saveProviderSecretAction(
     }
 
     await saveProviderSecret(parsed.data.provider, parsed.data.apiKey);
-    const { providers, telegram } = await loadSanitizedSettings();
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
+      upstash,
     };
   } catch (err: unknown) {
     return {
@@ -145,12 +160,13 @@ export async function clearProviderSecretAction(
     }
 
     await clearProviderSecret(parsed.data.provider as AiProvider);
-    const { providers, telegram } = await loadSanitizedSettings();
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
+      upstash,
     };
   } catch (err: unknown) {
     return {
@@ -192,12 +208,13 @@ export async function saveTelegramSecretAction(
       webhookStatus = await registerTelegramWebhook();
     }
 
-    const { providers, telegram } = await loadSanitizedSettings();
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
+      upstash,
       webhookStatus,
     };
   } catch (err: unknown) {
@@ -229,12 +246,13 @@ export async function clearTelegramSecretAction(
     }
 
     await clearTelegramSecret(parsed.data.kind as TelegramSecretKind);
-    const { providers, telegram } = await loadSanitizedSettings();
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
+      upstash,
     };
   } catch (err: unknown) {
     return {
@@ -243,6 +261,92 @@ export async function clearTelegramSecretAction(
         err instanceof Error
           ? err.message
           : "Failed to clear Telegram credential.",
+    };
+  }
+}
+
+/**
+ * Encrypts and saves or replaces an Upstash Redis or QStash credential.
+ * Saving the QStash token registers the 15-minute schedule on public HTTPS origins.
+ */
+export async function saveUpstashSecretAction(
+  kind: string,
+  value: string,
+): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = saveUpstashSecretSchema.safeParse({ kind, value });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid Upstash credential.",
+      };
+    }
+
+    await saveUpstashSecret(parsed.data.kind, parsed.data.value);
+
+    let qstashScheduleStatus: QStashScheduleRegistrationResult | undefined;
+    if (parsed.data.kind === "qstash_token") {
+      qstashScheduleStatus = await registerJarvisQStashSchedule({
+        qstashToken: parsed.data.value,
+      });
+    }
+
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
+
+    return {
+      success: true,
+      providers,
+      telegram,
+      upstash,
+      qstashScheduleStatus,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save encrypted Upstash credential.",
+    };
+  }
+}
+
+/**
+ * Clears an encrypted Upstash credential, restoring environment fallback when present.
+ */
+export async function clearUpstashSecretAction(
+  kind: string,
+): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = clearUpstashSecretSchema.safeParse({ kind });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid Upstash credential type.",
+      };
+    }
+
+    await clearUpstashSecret(parsed.data.kind as UpstashSecretKind);
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
+
+    return {
+      success: true,
+      providers,
+      telegram,
+      upstash,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to clear Upstash credential.",
     };
   }
 }

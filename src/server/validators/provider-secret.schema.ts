@@ -98,3 +98,72 @@ export const clearTelegramSecretSchema = z.object({
 export type ClearTelegramSecretInput = z.infer<
   typeof clearTelegramSecretSchema
 >;
+
+export const UPSTASH_SECRET_KINDS = [
+  "upstash_redis_url",
+  "upstash_redis_token",
+  "qstash_token",
+  "qstash_current_signing_key",
+  "qstash_next_signing_key",
+] as const;
+
+export const upstashSecretKindEnum = z.enum(UPSTASH_SECRET_KINDS);
+
+export const saveUpstashSecretSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("upstash_redis_url"),
+    value: z
+      .string()
+      .trim()
+      .url("Redis REST URL must be a valid HTTPS URL.")
+      .max(512, "Redis REST URL exceeds maximum length of 512 characters.")
+      .refine(
+        (v) => v.startsWith("https://"),
+        "Redis REST URL must use HTTPS.",
+      ),
+  }),
+  z.object({
+    kind: z.literal("upstash_redis_token"),
+    value: z
+      .string()
+      .trim()
+      .min(8, "Redis REST token must be at least 8 characters.")
+      .max(512, "Redis REST token exceeds maximum length of 512 characters.")
+      .refine((v) => !/\s/.test(v), "Token must not contain whitespace."),
+  }),
+  z.object({
+    kind: z.literal("qstash_token"),
+    value: z
+      .string()
+      .trim()
+      .min(8, "QStash token must be at least 8 characters.")
+      .max(512, "QStash token exceeds maximum length of 512 characters.")
+      .refine((v) => !/\s/.test(v), "Token must not contain whitespace."),
+  }),
+  z.object({
+    kind: z.literal("qstash_current_signing_key"),
+    value: z
+      .string()
+      .trim()
+      .min(8, "Signing key must be at least 8 characters.")
+      .max(512, "Signing key exceeds maximum length of 512 characters.")
+      .refine((v) => !/\s/.test(v), "Signing key must not contain whitespace."),
+  }),
+  z.object({
+    kind: z.literal("qstash_next_signing_key"),
+    value: z
+      .string()
+      .trim()
+      .min(8, "Signing key must be at least 8 characters.")
+      .max(512, "Signing key exceeds maximum length of 512 characters.")
+      .refine((v) => !/\s/.test(v), "Signing key must not contain whitespace."),
+  }),
+]);
+
+export type SaveUpstashSecretInput = z.infer<typeof saveUpstashSecretSchema>;
+
+export const clearUpstashSecretSchema = z.object({
+  kind: upstashSecretKindEnum,
+});
+
+export type ClearUpstashSecretInput = z.infer<typeof clearUpstashSecretSchema>;

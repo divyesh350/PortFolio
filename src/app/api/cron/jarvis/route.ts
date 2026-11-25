@@ -1,19 +1,21 @@
 /**
  * @file route.ts
- * @description Vercel Cron endpoint for scheduled JARVIS ScheduleWindow notifications
- *              and due reminder dispatches on a single 15-minute cron tick.
- *              Guarded by CRON_SECRET Authorization bearer header only.
+ * @description QStash and manual cron endpoint for scheduled JARVIS ScheduleWindow notifications
+ *              and due reminder dispatches on a 15-minute tick.
+ *              GET is guarded by CRON_SECRET; POST verifies QStash Upstash-Signature.
  *
  * @responsibilities
- * - Validate CRON_SECRET bearer token (no query-string secret).
+ * - Validate CRON_SECRET bearer token on GET (manual / legacy triggers).
+ * - Verify QStash JWT signature on POST using signing keys from settings or env.
  * - Trigger executeCronDispatcher to evaluate active ScheduleWindows and due reminders.
  * - Return JSON payload detailing dispatched vs skipped windows.
  *
  * @dependencies
  * - src/server/jarvis/briefing-dispatcher.ts: Dispatcher logic
+ * - src/server/jarvis/qstash-verify.ts: QStash signature verification
  *
  * @usedBy
- * - Vercel Cron (15-minute schedule defined in vercel.json)
+ * - Upstash QStash schedule (every 15 minutes)
  *
  * @author Divyesh
  * @created 2026-11-24
@@ -21,11 +23,24 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { executeCronDispatcher } from "@/server/jarvis/briefing-dispatcher";
+import { verifyQStashCronRequest } from "@/server/jarvis/qstash-verify";
 
 export const maxDuration = 60;
 
+async function runDispatcher(req: NextRequest) {
+  const url = new URL(req.url);
+  const windowId = url.searchParams.get("windowId")?.trim() || undefined;
+
+  const result = await executeCronDispatcher({ windowId });
+
+  return NextResponse.json({
+    success: true,
+    timestamp: new Date().toISOString(),
+    ...result,
+  });
+}
+
 export async function GET(req: NextRequest) {
-  // 1. Guard: Check CRON_SECRET
   const expectedSecret = process.env.CRON_SECRET?.trim();
   const authHeader = req.headers.get("authorization");
   const bearerToken = authHeader?.startsWith("Bearer ")
@@ -36,18 +51,37 @@ export async function GET(req: NextRequest) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
 
-  // 2. Optional manual trigger targeting a specific ScheduleWindow ID (?windowId=...)
-  const url = new URL(req.url);
-  const windowId = url.searchParams.get("windowId")?.trim() || undefined;
+  try {
+    return await runDispatcher(req);
+  } catch (err: unknown) {
+    console.error("[Cron Route] Dispatcher execution error:", err);
+    return NextResponse.json(
+      {
+        success: false,
+        error: err instanceof Error ? err.message : "Unknown error",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const signature = req.headers.get("upstash-signature") ?? "";
+  const body = await req.text();
+  const verificationUrl = req.url;
+
+  const isValid = await verifyQStashCronRequest({
+    body,
+    signature,
+    url: verificationUrl,
+  });
+
+  if (!isValid) {
+    return new NextResponse("Unauthorized", { status: 401 });
+  }
 
   try {
-    const result = await executeCronDispatcher({ windowId });
-
-    return NextResponse.json({
-      success: true,
-      timestamp: new Date().toISOString(),
-      ...result,
-    });
+    return await runDispatcher(req);
   } catch (err: unknown) {
     console.error("[Cron Route] Dispatcher execution error:", err);
     return NextResponse.json(

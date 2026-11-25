@@ -26,6 +26,7 @@ import { requireAdminSession } from "@/server/auth/session";
 import {
   getProviderKeyStatus,
   getTelegramSettingsStatus,
+  getUpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
 import { PageHeader } from "@/components/admin/page-header";
 import { SettingsDashboard } from "@/components/admin/settings/settings-dashboard";
@@ -36,9 +37,10 @@ export const metadata = {
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const [providers, telegram] = await Promise.all([
+  const [providers, telegram, upstash] = await Promise.all([
     getProviderKeyStatus(),
     getTelegramSettingsStatus(),
+    getUpstashSettingsStatus(),
   ]);
 
   return (
@@ -46,11 +48,12 @@ export default async function AdminSettingsPage() {
       <PageHeader
         eyebrow="SYSTEMS"
         title="Keys"
-        description="Configure AES-256-GCM encrypted API keys for Groq, Gemini, Mistral, and OpenRouter, plus Telegram bot settings. Database secrets override environment variables."
+        description="Configure AES-256-GCM encrypted API keys, Upstash Redis and QStash scheduling, and Telegram bot settings. Database secrets override environment variables."
       />
       <SettingsDashboard
         initialProviders={providers}
         initialTelegram={telegram}
+        initialUpstash={upstash}
       />
     </div>
   );

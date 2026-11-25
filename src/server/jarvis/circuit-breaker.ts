@@ -20,6 +20,7 @@
  */
 
 import { Redis } from "@upstash/redis";
+import { resolveUpstashRedisRestConfig } from "./provider-secret-service";
 
 interface LocalCooldownEntry {
   expiresAt: number;
@@ -27,22 +28,28 @@ interface LocalCooldownEntry {
 
 const localCooldownMap = new Map<string, LocalCooldownEntry>();
 let redisClient: Redis | null = null;
+let redisClientCacheKey: string | null = null;
 let loggedMissingUpstash = false;
 
-function getRedisClient(): Redis | null {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+async function getRedisClient(): Promise<Redis | null> {
+  const { url, token } = await resolveUpstashRedisRestConfig();
 
   if (url && token) {
-    if (!redisClient) {
-      redisClient = new Redis({ url, token });
+    const cacheKey = `${url}::${token}`;
+    if (redisClient && redisClientCacheKey === cacheKey) {
+      return redisClient;
     }
+    redisClient = new Redis({ url, token });
+    redisClientCacheKey = cacheKey;
     return redisClient;
   }
 
+  redisClient = null;
+  redisClientCacheKey = null;
+
   if (!loggedMissingUpstash) {
     console.warn(
-      "[JARVIS CircuitBreaker] UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN is missing. Using process-local in-memory cooldown map (cooldowns will not persist across Vercel serverless isolates).",
+      "[JARVIS CircuitBreaker] Upstash Redis URL or token is missing (settings or env). Using process-local in-memory cooldown map (cooldowns will not persist across Vercel serverless isolates).",
     );
     loggedMissingUpstash = true;
   }
@@ -150,7 +157,7 @@ export async function isCoolingDown(
   model: string,
 ): Promise<boolean> {
   const key = getCooldownKey(provider, model);
-  const redis = getRedisClient();
+  const redis = await getRedisClient();
 
   if (redis) {
     try {
@@ -186,7 +193,7 @@ export async function setCooldown(
   if (durationSeconds <= 0) return;
 
   const key = getCooldownKey(provider, model);
-  const redis = getRedisClient();
+  const redis = await getRedisClient();
 
   // Always set in local map as fast local cache
   localCooldownMap.set(key, {

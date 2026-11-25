@@ -33,6 +33,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Check,
+  Clock,
   Key,
   Lock,
   MessageSquare,
@@ -49,20 +50,27 @@ import { Input } from "@/components/ui/input";
 import {
   clearProviderSecretAction,
   clearTelegramSecretAction,
+  clearUpstashSecretAction,
   saveProviderSecretAction,
   saveTelegramSecretAction,
+  saveUpstashSecretAction,
 } from "@/server/actions/settings.actions";
-import type {
-  KeySource,
-  ProviderKeyStatus,
-  TelegramSecretKind,
-  TelegramSettingsStatus,
+import {
+  UPSTASH_SECRET_KINDS,
+  type KeySource,
+  type ProviderKeyStatus,
+  type TelegramSecretKind,
+  type TelegramSettingsStatus,
+  type UpstashSecretKind,
+  type UpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
+import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
 
 interface SettingsDashboardProps {
   initialProviders: ProviderKeyStatus[];
   initialTelegram: TelegramSettingsStatus;
+  initialUpstash: UpstashSettingsStatus;
 }
 
 function getSourceBadge(source: KeySource) {
@@ -91,12 +99,14 @@ function getSourceBadge(source: KeySource) {
 export function SettingsDashboard({
   initialProviders,
   initialTelegram,
+  initialUpstash,
 }: SettingsDashboardProps) {
   const router = useRouter();
   const [providers, setProviders] =
     useState<ProviderKeyStatus[]>(initialProviders);
   const [telegram, setTelegram] =
     useState<TelegramSettingsStatus>(initialTelegram);
+  const [upstash, setUpstash] = useState<UpstashSettingsStatus>(initialUpstash);
 
   const [inputKeys, setInputKeys] = useState<Record<string, string>>(() =>
     Object.fromEntries(initialProviders.map((p) => [p.provider, ""])),
@@ -108,11 +118,22 @@ export function SettingsDashboard({
     telegram_chat: "",
     telegram_webhook: "",
   });
+  const [upstashInputs, setUpstashInputs] = useState<
+    Record<UpstashSecretKind, string>
+  >({
+    upstash_redis_url: "",
+    upstash_redis_token: "",
+    qstash_token: "",
+    qstash_current_signing_key: "",
+    qstash_next_signing_key: "",
+  });
 
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [webhookStatus, setWebhookStatus] =
     useState<WebhookRegistrationResult | null>(null);
+  const [qstashScheduleStatus, setQstashScheduleStatus] =
+    useState<QStashScheduleRegistrationResult | null>(null);
   const [activeKeyLoading, setActiveKeyLoading] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -135,6 +156,10 @@ export function SettingsDashboard({
     value: string,
   ) => {
     setTelegramInputs((prev) => ({ ...prev, [kind]: value }));
+  };
+
+  const handleUpstashInputChange = (kind: UpstashSecretKind, value: string) => {
+    setUpstashInputs((prev) => ({ ...prev, [kind]: value }));
   };
 
   const notifyRailKeyCount = (nextProviders: ProviderKeyStatus[]) => {
@@ -160,6 +185,7 @@ export function SettingsDashboard({
     setErrorMessage(null);
     setStatusMessage(null);
     setWebhookStatus(null);
+    setQstashScheduleStatus(null);
     setActiveKeyLoading(provider);
 
     startTransition(async () => {
@@ -170,6 +196,7 @@ export function SettingsDashboard({
         setProviders(res.providers);
         notifyRailKeyCount(res.providers);
         if (res.telegram) setTelegram(res.telegram);
+        if (res.upstash) setUpstash(res.upstash);
         setInputKeys((prev) => ({ ...prev, [provider]: "" }));
         setStatusMessage(
           `Successfully encrypted and saved ${label} API key in database.`,
@@ -185,6 +212,7 @@ export function SettingsDashboard({
     setErrorMessage(null);
     setStatusMessage(null);
     setWebhookStatus(null);
+    setQstashScheduleStatus(null);
     setActiveKeyLoading(provider);
 
     startTransition(async () => {
@@ -195,6 +223,7 @@ export function SettingsDashboard({
         setProviders(res.providers);
         notifyRailKeyCount(res.providers);
         if (res.telegram) setTelegram(res.telegram);
+        if (res.upstash) setUpstash(res.upstash);
         setStatusMessage(
           `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
         );
@@ -216,6 +245,7 @@ export function SettingsDashboard({
     setErrorMessage(null);
     setStatusMessage(null);
     setWebhookStatus(null);
+    setQstashScheduleStatus(null);
     setActiveKeyLoading(kind);
 
     startTransition(async () => {
@@ -225,6 +255,7 @@ export function SettingsDashboard({
       if (res.success && res.telegram) {
         setTelegram(res.telegram);
         if (res.providers) setProviders(res.providers);
+        if (res.upstash) setUpstash(res.upstash);
         setTelegramInputs((prev) => ({ ...prev, [kind]: "" }));
         setWebhookStatus(res.webhookStatus ?? null);
         setStatusMessage(
@@ -241,6 +272,7 @@ export function SettingsDashboard({
     setErrorMessage(null);
     setStatusMessage(null);
     setWebhookStatus(null);
+    setQstashScheduleStatus(null);
     setActiveKeyLoading(kind);
 
     startTransition(async () => {
@@ -250,6 +282,7 @@ export function SettingsDashboard({
       if (res.success && res.telegram) {
         setTelegram(res.telegram);
         if (res.providers) setProviders(res.providers);
+        if (res.upstash) setUpstash(res.upstash);
         setStatusMessage(
           `Removed database secret for Telegram ${label}. Legacy environment fallback applies if set.`,
         );
@@ -257,6 +290,87 @@ export function SettingsDashboard({
         setErrorMessage(res.error || `Failed to clear Telegram ${label}.`);
       }
     });
+  };
+
+  const handleSaveUpstash = (kind: UpstashSecretKind, label: string) => {
+    const val = upstashInputs[kind]?.trim() || "";
+    if (!val) {
+      setErrorMessage(`Please enter a value for ${label}.`);
+      focusField(`upstash-input-${kind}`);
+      return;
+    }
+
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setWebhookStatus(null);
+    setQstashScheduleStatus(null);
+    setActiveKeyLoading(kind);
+
+    startTransition(async () => {
+      const res = await saveUpstashSecretAction(kind, val);
+      setActiveKeyLoading(null);
+
+      if (res.success && res.upstash) {
+        setUpstash(res.upstash);
+        if (res.providers) setProviders(res.providers);
+        if (res.telegram) setTelegram(res.telegram);
+        setUpstashInputs((prev) => ({ ...prev, [kind]: "" }));
+        setQstashScheduleStatus(res.qstashScheduleStatus ?? null);
+        setStatusMessage(
+          `Successfully encrypted and saved ${label} in database.`,
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || `Failed to save ${label}.`);
+        focusField(`upstash-input-${kind}`);
+      }
+    });
+  };
+
+  const handleClearUpstash = (kind: UpstashSecretKind, label: string) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setWebhookStatus(null);
+    setQstashScheduleStatus(null);
+    setActiveKeyLoading(kind);
+
+    startTransition(async () => {
+      const res = await clearUpstashSecretAction(kind);
+      setActiveKeyLoading(null);
+
+      if (res.success && res.upstash) {
+        setUpstash(res.upstash);
+        if (res.providers) setProviders(res.providers);
+        if (res.telegram) setTelegram(res.telegram);
+        setStatusMessage(
+          `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || `Failed to clear ${label}.`);
+      }
+    });
+  };
+
+  const upstashPlaceholders: Record<UpstashSecretKind, string> = {
+    upstash_redis_url: "https://xxxx.upstash.io",
+    upstash_redis_token: "Paste Redis REST token...",
+    qstash_token: "Paste QStash token (registers 15-minute schedule)...",
+    qstash_current_signing_key: "Paste current signing key...",
+    qstash_next_signing_key: "Paste next signing key...",
+  };
+
+  const upstashHelp: Record<UpstashSecretKind, string> = {
+    upstash_redis_url:
+      "From Upstash Redis → REST API. HTTPS URL only. Database value overrides env.",
+    upstash_redis_token:
+      "Paired REST token for LLM rate-limit cooldowns across serverless isolates.",
+    qstash_token:
+      "From Upstash QStash console. Saving on a public HTTPS site creates the */15 cron for JARVIS.",
+    qstash_current_signing_key:
+      "Required to verify POST /api/cron/jarvis. Copy from QStash → Signing Keys.",
+    qstash_next_signing_key:
+      "Companion key for QStash rotation. Both signing keys must be set for production cron ticks.",
   };
 
   const telegramRows = [
@@ -300,6 +414,21 @@ export function SettingsDashboard({
           >
             <Check className="size-4 shrink-0" aria-hidden="true" />
             <span>{statusMessage}</span>
+          </div>
+        )}
+        {qstashScheduleStatus && (
+          <div
+            role="status"
+            className={`rounded-lg border p-3 text-xs font-mono ${
+              qstashScheduleStatus.registered
+                ? "border-arc/40 bg-arc/10 text-arc"
+                : qstashScheduleStatus.reason === "localhost" ||
+                    qstashScheduleStatus.reason === "missing_token"
+                  ? "border-gold/40 bg-gold/10 text-gold"
+                  : "border-red/40 bg-red/10 text-red"
+            }`}
+          >
+            {qstashScheduleStatus.message}
           </div>
         )}
         {webhookStatus && (
@@ -505,7 +634,172 @@ export function SettingsDashboard({
         </div>
       </section>
 
-      {/* Section 2: Telegram Bot Configuration (Keys-page-only) */}
+      {/* Section 2: Upstash Redis & QStash */}
+      <section aria-labelledby="upstash-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div>
+            <h2
+              id="upstash-heading"
+              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+            >
+              Upstash Redis & QStash
+            </h2>
+            <p className="text-xs font-mono text-mute">
+              Redis REST for LLM cooldowns. QStash replaces Vercel Hobby Cron
+              with a 15-minute tick on /api/cron/jarvis. Values saved here
+              override env.
+            </p>
+          </div>
+          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+            <Clock className="size-3" aria-hidden="true" /> Scheduling
+          </Badge>
+        </div>
+
+        <div className="space-y-4">
+          {UPSTASH_SECRET_KINDS.map((kind) => {
+            const meta = upstash[kind];
+            const isLoading = activeKeyLoading === kind && isPending;
+            const isConfigured = meta.source !== "missing";
+            const currentInput = upstashInputs[kind] || "";
+            const inputId = `upstash-input-${kind}`;
+            const helpId = `upstash-help-${kind}`;
+            const headingId = `upstash-heading-${kind}`;
+            const isUrlField = kind === "upstash_redis_url";
+
+            return (
+              <Card
+                key={kind}
+                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                      <Clock className="size-4 text-arc" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h3
+                        id={headingId}
+                        className="font-display text-base font-bold uppercase text-ink"
+                      >
+                        {meta.name}
+                      </h3>
+                      <p className="text-xs text-mute font-mono">
+                        {meta.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {getSourceBadge(meta.source)}
+                    {meta.updatedAt && (
+                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        Saved{" "}
+                        {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <span className="text-mute">Current Resolution:</span>
+                  <span className="font-bold text-ink">
+                    {isConfigured ? (
+                      isUrlField ? (
+                        <span className="text-gold">
+                          HTTPS URL •••• {meta.lastFour}
+                        </span>
+                      ) : (
+                        <span className="text-gold">
+                          •••• •••• •••• {meta.lastFour}
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-red">Not configured</span>
+                    )}
+                  </span>
+                </div>
+
+                <form
+                  aria-labelledby={headingId}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveUpstash(kind, meta.name);
+                  }}
+                  className="space-y-2 pt-1"
+                >
+                  <label
+                    htmlFor={inputId}
+                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                  >
+                    {meta.name}
+                  </label>
+                  <p id={helpId} className="text-[11px] font-mono text-mute/90">
+                    {upstashHelp[kind]}
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      id={inputId}
+                      name={kind}
+                      type={isUrlField ? "url" : "password"}
+                      inputMode={isUrlField ? "url" : "text"}
+                      autoComplete="off"
+                      aria-describedby={helpId}
+                      placeholder={upstashPlaceholders[kind]}
+                      value={currentInput}
+                      onChange={(e) => {
+                        handleUpstashInputChange(kind, e.target.value);
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                      disabled={isLoading}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={isLoading}
+                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                    >
+                      {isLoading ? (
+                        <RefreshCw
+                          className="size-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock className="size-3.5" aria-hidden="true" />
+                      )}
+                      {isConfigured ? "Replace" : "Save"}{" "}
+                      <span className="sr-only">{meta.name}</span>
+                    </Button>
+
+                    {meta.source === "database" && (
+                      <ConfirmDialog
+                        trigger={
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={isLoading}
+                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            Clear DB Key{" "}
+                            <span className="sr-only">{meta.name}</span>
+                          </Button>
+                        }
+                        title={`Clear ${meta.name}?`}
+                        description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
+                        onConfirm={() => handleClearUpstash(kind, meta.name)}
+                      />
+                    )}
+                  </div>
+                </form>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 3: Telegram Bot Configuration (Keys-page-only) */}
       <section aria-labelledby="telegram-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
           <div>
