@@ -1,6 +1,6 @@
 # Divyesh Bakaraniya — 3D Portfolio + Admin + JARVIS
 
-Interactive portfolio with scroll-linked Three.js (Iron Man Mark 85), GSAP/Lenis motion, a Neon-backed admin CMS, and **JARVIS** — a multi-provider AI operator in the Command Deck (streaming Center chat, live call, finance, habits, Firecrawl search, Telegram, scheduled briefings). Production database: **Neon PostgreSQL** with **pgvector**. Hosting: **Vercel**. Functions should run in `cle1` next to Neon `us-east-2`.
+Interactive portfolio with scroll-linked Three.js (Iron Man Mark 85), GSAP/Lenis motion, a Neon-backed admin CMS, and **JARVIS** — a multi-provider AI operator in the Command Deck (streaming Center chat, live call, finance, habits, Firecrawl search, Telegram, scheduled briefings). Production database: **Neon PostgreSQL** with **pgvector**. Hosting: **Vercel** (`sin1`) with **Neon Postgres** in `aws-ap-southeast-1` (Singapore). Upstash Redis stays in `ap-south-1` (Mumbai).
 
 ## What this repository contains
 
@@ -67,7 +67,9 @@ Chat and voice turns return the reply before fact extraction and usage rows fini
 
 ### Latency note
 
-Neon stays in AWS `us-east-2`. Upstash Redis stays in `ap-south-1` (Mumbai). Neither region is moving. Functions belong next to Postgres, so `vercel.json` should pin `cle1` (Cleveland, the Vercel region beside Ohio). A Singapore pin makes every database query cross the Pacific. The Redis hot cache then costs one Mumbai round trip on a miss, which is the right trade. The sub-450ms first-token figure assumes that US pin plus a cache hit. It does not assume moving the database.
+Production Postgres lives in **Singapore** (`Portfolio-Singapore`). Serverless functions use **`sin1`** in [`vercel.json`](vercel.json). Upstash Redis stays in **Mumbai** — one regional hop on cache miss, not cross-Pacific DB latency.
+
+The legacy US Neon project (`Portfolio`, `us-east-2`) is kept only as a rollback copy until you delete it. Region migration steps: [docs/neon-singapore-cutover.md](./docs/neon-singapore-cutover.md).
 
 ## Routes
 
@@ -143,6 +145,8 @@ pnpm db:seed             # full local seed
 pnpm db:seed:deploy      # idempotent deploy-style seed
 pnpm db:deploy           # migrate deploy + deploy seed
 pnpm db:studio           # Prisma Studio
+pnpm db:neon:copy        # one-time US→Singapore data copy (see docs)
+pnpm db:neon:compare     # row-count parity check after copy
 pnpm vercel:build        # migrate + seed + next build (same as Vercel)
 pnpm extract:model       # regenerate GLB from docs HTML
 pnpm telegram:set-webhook # optional CLI webhook helper
@@ -150,14 +154,13 @@ pnpm telegram:set-webhook # optional CLI webhook helper
 
 ## Neon setup
 
-1. Create a project at [neon.tech](https://neon.tech).
-2. Use the **pooled** connection string for `DATABASE_URL`.
-3. Use the **direct** connection string for `DATABASE_URL_UNPOOLED` / `DIRECT_DATABASE_URL`.
-4. Include `?sslmode=require` (or `verify-full` as in `.env.example`).
+1. Primary project: **Singapore** (`aws-ap-southeast-1`) — pooled `DATABASE_URL`, direct `DATABASE_URL_UNPOOLED`.
+2. Include `?sslmode=require` (see `.env.example`).
+3. One-time migration from US Ohio: [docs/neon-singapore-cutover.md](./docs/neon-singapore-cutover.md).
 
 ## Vercel deployment
 
-`vercel.json` runs **migrate deploy + idempotent seed** via `scripts/vercel-build.mjs`, then `next build`. Pin serverless functions to **`cle1`** so they sit next to Neon in `us-east-2`. Upstash Redis stays in `ap-south-1`. Hobby scheduling stays on QStash, not Vercel Cron. Set direct and pooled Neon URLs, `AUTH_SECRET`, and `NEXT_PUBLIC_APP_URL` on Production. Configure QStash on **Keys** after deploy.
+`vercel.json` runs **migrate deploy + idempotent seed** via `scripts/vercel-build.mjs`, then `next build`, with functions in **`sin1`**. Use Singapore **pooled** `DATABASE_URL` and **direct** `DATABASE_URL_UNPOOLED` on Vercel. Upstash Redis stays in `ap-south-1`. Hobby scheduling stays on QStash, not Vercel Cron. Configure QStash on **Keys** after deploy.
 
 Manual DB sync (same as deploy seed):
 
@@ -187,5 +190,6 @@ Sketchfab credit remains in the site footer (CC BY 4.0).
 
 - [AGENTS.md](./AGENTS.md) — project map and conventions
 - [docs/jarvis-prd.md](./docs/jarvis-prd.md) — JARVIS implementation status and keys boundary
+- [docs/neon-singapore-cutover.md](./docs/neon-singapore-cutover.md) — US → Singapore Neon cutover runbook
 - [src/server/jarvis/README.md](./src/server/jarvis/README.md) — JARVIS server module map
 - [.cursor/rules/](./.cursor/rules/) — architecture and Neon/Vercel rules

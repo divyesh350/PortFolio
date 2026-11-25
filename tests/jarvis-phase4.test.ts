@@ -54,8 +54,10 @@ import {
 } from "../src/server/jarvis/provider-secret-service";
 import {
   PROVIDER_ENDPOINTS,
+  resolveTierCandidates,
   TIER_ROUTES,
 } from "../src/server/jarvis/router-config";
+import { updateJarvisModelPreferencesSchema } from "../src/server/validators/provider-secret.schema";
 import {
   buildTelegramWebhookUrl,
   isPublicWebhookBaseUrl,
@@ -226,6 +228,43 @@ describe("JARVIS Phase 4: AES-256-GCM Secret Encryption & Decryption", () => {
         ),
       /Unsupported state or unable to authenticate data|bad decrypt|Decryption failed/i,
     );
+  });
+});
+
+describe("JARVIS Router: admin model preference overrides", () => {
+  it("overrides only the Groq fast model when preferences are set", () => {
+    const routes = resolveTierCandidates("fast", {
+      groq: { fast: "openai/gpt-oss-120b" },
+    });
+    assert.strictEqual(routes[0]!.model, "openai/gpt-oss-120b");
+    assert.strictEqual(routes[2]!.provider, "mistral");
+    assert.strictEqual(routes[2]!.model, "mistral-small-2603");
+    assert.strictEqual(routes[routes.length - 1]!.model, "openrouter/free");
+  });
+
+  it("leaves reasoning tier Groq default when only fast override is saved", () => {
+    const routes = resolveTierCandidates("reasoning", {
+      groq: { fast: "openai/gpt-oss-20b" },
+    });
+    const groq = routes.find((c) => c.provider === "groq");
+    assert.strictEqual(groq?.model, "openai/gpt-oss-120b");
+  });
+});
+
+describe("JARVIS Settings: model preference schema", () => {
+  it("rejects unknown model ids", () => {
+    assert.throws(() =>
+      updateJarvisModelPreferencesSchema.parse({
+        groq: { fast: "not-a-real-model" },
+      }),
+    );
+  });
+
+  it("accepts allowlisted Groq picks", () => {
+    const parsed = updateJarvisModelPreferencesSchema.parse({
+      groq: { fast: "openai/gpt-oss-120b", reasoning: "openai/gpt-oss-20b" },
+    });
+    assert.strictEqual(parsed.groq?.fast, "openai/gpt-oss-120b");
   });
 });
 

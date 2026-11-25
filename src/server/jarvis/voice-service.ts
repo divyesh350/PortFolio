@@ -228,7 +228,12 @@ export async function transcribeAudio(
 /**
  * Keyless Microsoft Edge neural speech synthesis returning MP3 audio Buffer.
  */
-export async function synthesizeSpeech(text: string): Promise<Buffer> {
+export const VOICE_PREVIEW_PHRASE = "Jarvis online. All systems operational.";
+
+export async function synthesizeEdgeSpeech(
+  text: string,
+  voiceId: string = EDGE_FALLBACK_VOICE_ID,
+): Promise<Buffer> {
   const spokenText = sanitizeForSpeech(text);
   if (!spokenText) {
     throw new Error("Cannot synthesize speech from empty text.");
@@ -236,10 +241,7 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
 
   const startTime = performance.now();
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(
-    EDGE_FALLBACK_VOICE_ID,
-    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
-  );
+  await tts.setMetadata(voiceId, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
   const { audioStream } = tts.toStream(spokenText);
 
@@ -255,7 +257,7 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
         surface: "tts",
         operation: "synthesize",
         provider: "edge-tts",
-        model: EDGE_FALLBACK_VOICE_ID,
+        model: voiceId,
         latencyMs: Math.round(performance.now() - startTime),
         statusCode: 500,
         errorMessage: "TTS_FAILED",
@@ -268,13 +270,18 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
         surface: "tts",
         operation: "synthesize",
         provider: "edge-tts",
-        model: EDGE_FALLBACK_VOICE_ID,
+        model: voiceId,
         latencyMs: Math.round(performance.now() - startTime),
         statusCode: 200,
       });
       resolve(Buffer.concat(chunks));
     });
   });
+}
+
+/** Keyless Edge synthesis using the default Christopher neural voice. */
+export async function synthesizeSpeech(text: string): Promise<Buffer> {
+  return synthesizeEdgeSpeech(text, EDGE_FALLBACK_VOICE_ID);
 }
 
 function mergeVoiceOptions(fetched: VoiceOption[]): VoiceOption[] {
@@ -610,4 +617,42 @@ export async function synthesizeSelectedLiveAudio(
     provider: "edge",
     voiceId: EDGE_FALLBACK_VOICE_ID,
   };
+}
+
+/**
+ * Admin voice preview: synthesizes the selected engine without failover or persisting settings.
+ */
+export async function synthesizeAdminVoicePreview(input: {
+  provider: VoiceProvider;
+  voiceId: string | null;
+}): Promise<Buffer> {
+  const spokenText = sanitizeForSpeech(VOICE_PREVIEW_PHRASE);
+  if (!spokenText) {
+    throw new Error("Cannot synthesize speech from empty text.");
+  }
+
+  if (input.provider === "murf") {
+    const cooling = await isCoolingDown("murf", "tts").catch(() => false);
+    if (cooling) {
+      throw new Error(
+        "Murf TTS is temporarily cooling down. Try again in a few minutes.",
+      );
+    }
+    const apiKey = await resolveIntegrationSecret("murf");
+    if (!apiKey) {
+      throw new Error(
+        "Murf API key is not configured. Add it on Keys → Voice & Search.",
+      );
+    }
+    const voiceId = input.voiceId?.trim() || DEFAULT_MURF_VOICE_ID;
+    const res = await requestMurfTtsStream({
+      spokenText,
+      voiceId,
+      apiKey,
+    });
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  const edgeVoice = input.voiceId?.trim() || EDGE_FALLBACK_VOICE_ID;
+  return synthesizeEdgeSpeech(spokenText, edgeVoice);
 }

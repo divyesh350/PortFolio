@@ -18,6 +18,10 @@
  */
 
 import { z } from "zod";
+import {
+  ALLOWED_PROVIDER_MODELS,
+  type RoutedProvider,
+} from "@/server/jarvis/router-config";
 
 export const SUPPORTED_PROVIDERS = [
   "groq",
@@ -255,3 +259,42 @@ export const updateJarvisVoiceSettingsSchema = z.object({
   activeVoiceId: z.string().trim().max(128).nullable().optional(),
   voiceCallAutoSend: z.boolean().optional(),
 });
+
+export const adminVoicePreviewSchema = z.object({
+  activeVoiceProvider: z.enum(["murf", "edge"]),
+  activeVoiceId: z.string().trim().max(128).nullable().optional(),
+});
+
+const modelTierPickSchema = z.object({
+  fast: z.string().trim().min(1).max(128).optional(),
+  reasoning: z.string().trim().min(1).max(128).optional(),
+});
+
+export const updateJarvisModelPreferencesSchema = z
+  .object({
+    groq: modelTierPickSchema.optional(),
+    gemini: modelTierPickSchema.optional(),
+    mistral: modelTierPickSchema.optional(),
+    openrouter: modelTierPickSchema.optional(),
+  })
+  .superRefine((prefs, ctx) => {
+    for (const [provider, tiers] of Object.entries(prefs)) {
+      if (!tiers) continue;
+      const allowed = ALLOWED_PROVIDER_MODELS[provider as RoutedProvider];
+      if (!allowed) continue;
+      if (tiers.fast && !allowed.fast.includes(tiers.fast)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Model "${tiers.fast}" is not allowed for ${provider} fast tier.`,
+          path: [provider, "fast"],
+        });
+      }
+      if (tiers.reasoning && !allowed.reasoning.includes(tiers.reasoning)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Model "${tiers.reasoning}" is not allowed for ${provider} reasoning tier.`,
+          path: [provider, "reasoning"],
+        });
+      }
+    }
+  });

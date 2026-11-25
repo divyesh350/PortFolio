@@ -65,9 +65,11 @@ import {
   listAvailableVoices,
   type VoiceOption,
 } from "@/server/jarvis/voice-service";
+import type { ModelPreferences } from "@/server/jarvis/router-config";
 import {
   getJarvisSettings,
   type JarvisSettingsRecord,
+  updateJarvisModelPreferences,
   updateJarvisSettings,
 } from "@/server/jarvis/voice-settings-repository";
 import {
@@ -79,6 +81,7 @@ import {
   saveProviderSecretSchema,
   saveTelegramSecretSchema,
   saveUpstashSecretSchema,
+  updateJarvisModelPreferencesSchema,
   updateJarvisVoiceSettingsSchema,
 } from "@/server/validators/provider-secret.schema";
 
@@ -515,6 +518,39 @@ export async function clearIntegrationSecretAction(
 /**
  * Updates active voice provider (murf | edge), selected Murf voiceId, and live-call auto-send.
  */
+export async function updateJarvisModelPreferencesAction(
+  input: ModelPreferences,
+): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = updateJarvisModelPreferencesSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          "Invalid model preference settings.",
+      };
+    }
+
+    await updateJarvisModelPreferences(parsed.data);
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save model preferences.",
+    };
+  }
+}
+
 export async function updateJarvisVoiceSettingsAction(input: {
   activeVoiceProvider: string;
   activeVoiceId?: string | null;

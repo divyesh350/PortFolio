@@ -37,8 +37,9 @@ import {
   setCooldown,
 } from "./circuit-breaker";
 import { redactMessages } from "./redaction";
-import { TIER_ROUTES } from "./router-config";
+import { resolveTierCandidates } from "./router-config";
 import { type AiProvider, resolveProviderKey } from "./provider-secret-service";
+import { getJarvisSettings } from "./voice-settings-repository";
 import {
   LlmRouterError,
   type LlmCompletionOptions,
@@ -199,7 +200,11 @@ function throwExhaustedRouterError(
 export async function executeLlmCompletion(
   options: LlmCompletionOptions,
 ): Promise<LlmCompletionResult> {
-  const candidates = TIER_ROUTES[options.tier];
+  const jarvisSettings = await getJarvisSettings();
+  const candidates = resolveTierCandidates(
+    options.tier,
+    jarvisSettings.modelPreferences,
+  );
   if (!candidates || candidates.length === 0) {
     throw new LlmRouterError(
       `No route configuration defined for tier "${options.tier}".`,
@@ -359,7 +364,11 @@ export async function executeLlmStream(
   options: LlmCompletionOptions,
   streamCallbacks?: LlmStreamCallbacks,
 ): Promise<LlmCompletionResult> {
-  const candidates = TIER_ROUTES[options.tier];
+  const jarvisSettings = await getJarvisSettings();
+  const candidates = resolveTierCandidates(
+    options.tier,
+    jarvisSettings.modelPreferences,
+  );
   if (!candidates || candidates.length === 0) {
     throw new LlmRouterError(
       `No route configuration defined for tier "${options.tier}".`,

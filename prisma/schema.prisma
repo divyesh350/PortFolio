@@ -295,6 +295,7 @@ model JarvisSettings {
   activeVoiceProvider String   @default("edge")
   activeVoiceId       String?
   voiceCallAutoSend   Boolean  @default(true)
+  modelPreferences    Json?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 }

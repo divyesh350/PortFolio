@@ -29,8 +29,8 @@
 
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   Check,
   Clock,
@@ -57,7 +57,6 @@ import {
   saveIntegrationSecretAction,
   saveProviderSecretAction,
   saveTelegramSecretAction,
-  updateJarvisVoiceSettingsAction,
 } from "@/server/actions/settings.actions";
 import type {
   IntegrationSecretKind,
@@ -75,19 +74,17 @@ import {
 } from "@/server/validators/provider-secret.schema";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
-import type { VoiceOption } from "@/server/jarvis/voice-service";
-import type {
-  JarvisSettingsRecord,
-  VoiceProvider,
-} from "@/server/jarvis/voice-settings-repository";
+import {
+  KeysSectionTabs,
+  KeysTabPanel,
+  parseKeysTab,
+} from "@/components/admin/settings/keys-section-tabs";
 
 interface SettingsDashboardProps {
   initialProviders: ProviderKeyStatus[];
   initialTelegram: TelegramSettingsStatus;
   initialUpstash: UpstashSettingsStatus;
   initialIntegrations: IntegrationSettingsStatus;
-  initialVoiceSettings: JarvisSettingsRecord;
-  initialVoices: VoiceOption[];
 }
 
 function getSourceBadge(source: KeySource) {
@@ -113,15 +110,15 @@ function getSourceBadge(source: KeySource) {
   }
 }
 
-export function SettingsDashboard({
+function SettingsDashboardBody({
   initialProviders,
   initialTelegram,
   initialUpstash,
   initialIntegrations,
-  initialVoiceSettings,
-  initialVoices,
 }: SettingsDashboardProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const activeTab = parseKeysTab(searchParams.get("tab"));
   const [providers, setProviders] =
     useState<ProviderKeyStatus[]>(initialProviders);
   const [telegram, setTelegram] =
@@ -129,9 +126,6 @@ export function SettingsDashboard({
   const [upstash, setUpstash] = useState<UpstashSettingsStatus>(initialUpstash);
   const [integrations, setIntegrations] =
     useState<IntegrationSettingsStatus>(initialIntegrations);
-  const [voiceSettings, setVoiceSettings] =
-    useState<JarvisSettingsRecord>(initialVoiceSettings);
-  const [voices, setVoices] = useState<VoiceOption[]>(initialVoices);
 
   const [inputKeys, setInputKeys] = useState<Record<string, string>>(() =>
     Object.fromEntries(initialProviders.map((p) => [p.provider, ""])),
@@ -224,8 +218,6 @@ export function SettingsDashboard({
 
       if (res.success) {
         if (res.integrations) setIntegrations(res.integrations);
-        if (res.voices) setVoices(res.voices);
-        if (res.voiceSettings) setVoiceSettings(res.voiceSettings);
         setIntegrationInputs((prev) => ({ ...prev, [kind]: "" }));
         setStatusMessage(
           `Successfully encrypted and saved ${label} API key in database.`,
@@ -253,44 +245,12 @@ export function SettingsDashboard({
 
       if (res.success) {
         if (res.integrations) setIntegrations(res.integrations);
-        if (res.voices) setVoices(res.voices);
-        if (res.voiceSettings) setVoiceSettings(res.voiceSettings);
         setStatusMessage(
           `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
         );
         router.refresh();
       } else {
         setErrorMessage(res.error || `Failed to clear ${label} API key.`);
-      }
-    });
-  };
-
-  const handleVoicePreferenceSave = (
-    nextProvider: VoiceProvider,
-    nextVoiceId: string | null,
-    nextAutoSend: boolean,
-  ) => {
-    setErrorMessage(null);
-    setStatusMessage(null);
-    setActiveKeyLoading("voice_preferences");
-
-    startTransition(async () => {
-      const res = await updateJarvisVoiceSettingsAction({
-        activeVoiceProvider: nextProvider,
-        activeVoiceId: nextVoiceId,
-        voiceCallAutoSend: nextAutoSend,
-      });
-      setActiveKeyLoading(null);
-
-      if (res.success && res.voiceSettings) {
-        setVoiceSettings(res.voiceSettings);
-        if (res.voices) setVoices(res.voices);
-        setStatusMessage(
-          `Saved active voice provider (${res.voiceSettings.activeVoiceProvider === "murf" ? "Murf Falcon 2.1" : "Edge-TTS Christopher"}).`,
-        );
-        router.refresh();
-      } else {
-        setErrorMessage(res.error || "Failed to save voice settings.");
       }
     });
   };
@@ -669,825 +629,761 @@ export function SettingsDashboard({
         </p>
       </Card>
 
+      <KeysSectionTabs />
+
       {/* Section 1: AI Provider Keys (4 providers) */}
-      <section aria-labelledby="ai-providers-heading" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <div>
-            <h2
-              id="ai-providers-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
-            >
-              AI Provider Keys
-            </h2>
-            <p className="text-xs font-mono text-mute">
-              Fast &amp; reasoning failover order: Groq · Gemini · Mistral ·
-              OpenRouter
-            </p>
-          </div>
-          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs">
-            {configuredAiCount} / 4 configured
-          </Badge>
-        </div>
-
-        <div className="space-y-4">
-          {providers.map((item) => {
-            const isLoading = activeKeyLoading === item.provider && isPending;
-            const isConfigured = item.source !== "missing";
-            const currentInput = inputKeys[item.provider] || "";
-            const inputId = `ai-key-${item.provider}`;
-            const formHeadingId = `ai-heading-${item.provider}`;
-
-            return (
-              <Card
-                key={item.provider}
-                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+      <KeysTabPanel tabId="ai" activeTab={activeTab}>
+        <section aria-labelledby="ai-providers-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="ai-providers-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                      <Key className="size-4 text-gold" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <h3
-                        id={formHeadingId}
-                        className="font-display text-base font-bold uppercase text-ink"
-                      >
-                        {item.name}
-                      </h3>
-                      <p className="text-xs text-mute font-mono">
-                        {item.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {getSourceBadge(item.source)}
-                    {item.updatedAt && (
-                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                        Saved{" "}
-                        {new Date(item.updatedAt).toLocaleDateString("en-IN")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Status and Masked Preview */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
-                  <span className="text-mute">Current Resolution:</span>
-                  <span className="font-bold text-ink">
-                    {isConfigured ? (
-                      <span className="text-gold">
-                        •••• •••• •••• {item.lastFour}
-                      </span>
-                    ) : (
-                      <span className="text-red">Not configured</span>
-                    )}
-                  </span>
-                </div>
-
-                {/* Save / Replace Action Form */}
-                <form
-                  aria-labelledby={formHeadingId}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveProvider(item.provider, item.name);
-                  }}
-                  className="space-y-2 pt-1"
-                >
-                  <label
-                    htmlFor={inputId}
-                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-                  >
-                    {item.name} API Key
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      id={inputId}
-                      name={`provider_${item.provider}`}
-                      type="password"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={`Paste new ${item.name} API key...`}
-                      value={currentInput}
-                      onChange={(e) => {
-                        handleInputChange(item.provider, e.target.value);
-                        if (errorMessage) setErrorMessage(null);
-                      }}
-                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
-                      disabled={isLoading}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={isLoading}
-                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
-                    >
-                      {isLoading ? (
-                        <RefreshCw
-                          className="size-3.5 animate-spin"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
-                      )}
-                      {isConfigured ? "Replace Key" : "Save Key"}{" "}
-                      <span className="sr-only">{item.name}</span>
-                    </Button>
-
-                    {item.source === "database" && (
-                      <ConfirmDialog
-                        trigger={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={isLoading}
-                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                            Clear DB Key{" "}
-                            <span className="sr-only">{item.name}</span>
-                          </Button>
-                        }
-                        title={`Clear ${item.name} DB Key?`}
-                        description={`Remove the stored database secret for ${item.name}? Runtime will fall back to environment variables if configured.`}
-                        onConfirm={() =>
-                          handleClearProvider(item.provider, item.name)
-                        }
-                      />
-                    )}
-                  </div>
-                </form>
-              </Card>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Section 2: Voice Synthesis & Web Search Keys */}
-      <section aria-labelledby="voice-search-heading" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <div>
-            <h2
-              id="voice-search-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
-            >
-              Voice &amp; Web Search
-            </h2>
-            <p className="text-xs font-mono text-mute">
-              Murf Falcon 2.1 TTS (Edge fallback) and Firecrawl MCP search.
-              Database secrets override env.
-            </p>
+                AI Provider Keys
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Fast &amp; reasoning failover order: Groq · Gemini · Mistral ·
+                OpenRouter
+              </p>
+            </div>
+            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs">
+              {configuredAiCount} / 4 configured
+            </Badge>
           </div>
-          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
-            <Mic className="size-3" aria-hidden="true" />{" "}
-            {voiceSettings.activeVoiceProvider === "murf"
-              ? "Murf Falcon 2.1"
-              : "Edge-TTS"}
-          </Badge>
-        </div>
 
-        <div className="space-y-4">
-          {INTEGRATION_SECRET_KINDS.map((kind) => {
-            const meta = integrations[kind];
-            const isLoading = activeKeyLoading === kind && isPending;
-            const isConfigured = meta.source !== "missing";
-            const currentInput = integrationInputs[kind] || "";
-            const inputId = `integration-input-${kind}`;
-            const headingId = `integration-heading-${kind}`;
-            const isMurf = kind === "murf";
+          <div className="space-y-4">
+            {providers.map((item) => {
+              const isLoading = activeKeyLoading === item.provider && isPending;
+              const isConfigured = item.source !== "missing";
+              const currentInput = inputKeys[item.provider] || "";
+              const inputId = `ai-key-${item.provider}`;
+              const formHeadingId = `ai-heading-${item.provider}`;
 
-            return (
-              <Card
-                key={kind}
-                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                      {isMurf ? (
-                        <Mic className="size-4 text-gold" aria-hidden="true" />
-                      ) : (
-                        <Globe className="size-4 text-arc" aria-hidden="true" />
-                      )}
-                    </div>
-                    <div>
-                      <h3
-                        id={headingId}
-                        className="font-display text-base font-bold uppercase text-ink"
-                      >
-                        {meta.name}
-                      </h3>
-                      <p className="text-xs text-mute font-mono">
-                        {meta.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {getSourceBadge(meta.source)}
-                    {meta.updatedAt && (
-                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                        Saved{" "}
-                        {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
-                  <span className="text-mute">Current Resolution:</span>
-                  <span className="font-bold text-ink">
-                    {isConfigured ? (
-                      <span className="text-gold">
-                        •••• •••• •••• {meta.lastFour}
-                      </span>
-                    ) : (
-                      <span className="text-mute">
-                        {isMurf
-                          ? "Not configured (Edge-TTS active fallback)"
-                          : "Not configured (keyless MCP mode)"}
-                      </span>
-                    )}
-                  </span>
-                </div>
-
-                <form
-                  aria-labelledby={headingId}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveIntegration(kind, meta.name);
-                  }}
-                  className="space-y-2 pt-1"
+              return (
+                <Card
+                  key={item.provider}
+                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
                 >
-                  <label
-                    htmlFor={inputId}
-                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-                  >
-                    {meta.name} API Key
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      id={inputId}
-                      name={`integration_${kind}`}
-                      type="password"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      placeholder={`Paste new ${meta.name} API key...`}
-                      value={currentInput}
-                      onChange={(e) => {
-                        handleIntegrationInputChange(kind, e.target.value);
-                        if (errorMessage) setErrorMessage(null);
-                      }}
-                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
-                      disabled={isLoading}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={isLoading}
-                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
-                    >
-                      {isLoading ? (
-                        <RefreshCw
-                          className="size-3.5 animate-spin"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
-                      )}
-                      {isConfigured ? "Replace Key" : "Save Key"}{" "}
-                      <span className="sr-only">{meta.name}</span>
-                    </Button>
-
-                    {meta.source === "database" && (
-                      <ConfirmDialog
-                        trigger={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={isLoading}
-                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                            Clear DB Key{" "}
-                            <span className="sr-only">{meta.name}</span>
-                          </Button>
-                        }
-                        title={`Clear ${meta.name} DB Key?`}
-                        description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
-                        onConfirm={() =>
-                          handleClearIntegration(kind, meta.name)
-                        }
-                      />
-                    )}
-                  </div>
-                </form>
-
-                {isMurf && (
-                  <div className="border-t border-line pt-4 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="jarvis-voice-select"
-                          className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-                        >
-                          Active Voice (Live Call &amp; Telegram)
-                        </label>
-                        <select
-                          id="jarvis-voice-select"
-                          name="activeVoice"
-                          value={
-                            voiceSettings.activeVoiceProvider === "edge"
-                              ? "edge:en-US-ChristopherNeural"
-                              : `murf:${voiceSettings.activeVoiceId || voices.find((v) => v.provider === "murf")?.id || "Gordon"}`
-                          }
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            if (raw.startsWith("edge:")) {
-                              setVoiceSettings((prev) => ({
-                                ...prev,
-                                activeVoiceProvider: "edge",
-                              }));
-                            } else {
-                              const id = raw.replace("murf:", "");
-                              setVoiceSettings((prev) => ({
-                                ...prev,
-                                activeVoiceProvider: "murf",
-                                activeVoiceId: id,
-                              }));
-                            }
-                          }}
-                          className="jarvis-select h-10 w-full rounded-md border border-line bg-bg px-3 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
-                        >
-                          {voices.map((v) => (
-                            <option
-                              key={`${v.provider}:${v.id}`}
-                              value={`${v.provider}:${v.id}`}
-                            >
-                              {v.name} (
-                              {v.provider === "murf"
-                                ? "Murf Falcon 2.1"
-                                : "Edge-TTS"}
-                              )
-                            </option>
-                          ))}
-                        </select>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                        <Key className="size-4 text-gold" aria-hidden="true" />
                       </div>
-
-                      <div className="flex items-end justify-between gap-3">
-                        <label
-                          htmlFor="voice-call-autosend"
-                          className="flex items-center gap-2.5 text-xs font-mono text-ink cursor-pointer py-2"
+                      <div>
+                        <h3
+                          id={formHeadingId}
+                          className="font-display text-base font-bold uppercase text-ink"
                         >
-                          <input
-                            id="voice-call-autosend"
-                            type="checkbox"
-                            checked={voiceSettings.voiceCallAutoSend}
-                            onChange={(e) =>
-                              setVoiceSettings((prev) => ({
-                                ...prev,
-                                voiceCallAutoSend: e.target.checked,
-                              }))
-                            }
-                            className="h-4 w-4 rounded border-line accent-gold cursor-pointer"
-                          />
-                          <span>Auto-send on silence (live call)</span>
-                        </label>
-
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={
-                            activeKeyLoading === "voice_preferences" &&
-                            isPending
-                          }
-                          onClick={() =>
-                            handleVoicePreferenceSave(
-                              voiceSettings.activeVoiceProvider,
-                              voiceSettings.activeVoiceId,
-                              voiceSettings.voiceCallAutoSend,
-                            )
-                          }
-                          className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 h-10 px-4 shrink-0"
-                        >
-                          Save Voice
-                        </Button>
+                          {item.name}
+                        </h3>
+                        <p className="text-xs text-mute font-mono">
+                          {item.description}
+                        </p>
                       </div>
                     </div>
-                  </div>
-                )}
-              </Card>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* Section 3: Upstash Redis & QStash */}
-      <section aria-labelledby="upstash-heading" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <div>
-            <h2
-              id="upstash-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
-            >
-              Upstash Redis & QStash
-            </h2>
-            <p className="text-xs font-mono text-mute">
-              Redis REST for LLM cooldowns. QStash replaces Vercel Hobby Cron
-              with a 15-minute tick on /api/cron/jarvis. Values saved here
-              override env.
-            </p>
-          </div>
-          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
-            <Clock className="size-3" aria-hidden="true" /> Scheduling
-          </Badge>
-        </div>
-
-        <div className="space-y-4">
-          {UPSTASH_SECRET_KINDS.map((kind) => {
-            const meta = upstash[kind];
-            const isLoading = activeKeyLoading === kind && isPending;
-            const isConfigured = meta.source !== "missing";
-            const currentInput = upstashInputs[kind] || "";
-            const inputId = `upstash-input-${kind}`;
-            const helpId = `upstash-help-${kind}`;
-            const headingId = `upstash-heading-${kind}`;
-            const isUrlField =
-              kind === "upstash_redis_url" || kind === "qstash_url";
-
-            return (
-              <Card
-                key={kind}
-                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                      <Clock className="size-4 text-arc" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <h3
-                        id={headingId}
-                        className="font-display text-base font-bold uppercase text-ink"
-                      >
-                        {meta.name}
-                      </h3>
-                      <p className="text-xs text-mute font-mono">
-                        {meta.description}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      {getSourceBadge(item.source)}
+                      {item.updatedAt && (
+                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                          Saved{" "}
+                          {new Date(item.updatedAt).toLocaleDateString("en-IN")}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    {getSourceBadge(meta.source)}
-                    {meta.updatedAt && (
-                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                        Saved{" "}
-                        {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
-                  <span className="text-mute">Current Resolution:</span>
-                  <span className="font-bold text-ink">
-                    {isConfigured ? (
-                      isUrlField ? (
+                  {/* Status and Masked Preview */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                    <span className="text-mute">Current Resolution:</span>
+                    <span className="font-bold text-ink">
+                      {isConfigured ? (
                         <span className="text-gold">
-                          HTTPS URL •••• {meta.lastFour}
+                          •••• •••• •••• {item.lastFour}
                         </span>
                       ) : (
+                        <span className="text-red">Not configured</span>
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Save / Replace Action Form */}
+                  <form
+                    aria-labelledby={formHeadingId}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSaveProvider(item.provider, item.name);
+                    }}
+                    className="space-y-2 pt-1"
+                  >
+                    <label
+                      htmlFor={inputId}
+                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                    >
+                      {item.name} API Key
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        id={inputId}
+                        name={`provider_${item.provider}`}
+                        type="password"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder={`Paste new ${item.name} API key...`}
+                        value={currentInput}
+                        onChange={(e) => {
+                          handleInputChange(item.provider, e.target.value);
+                          if (errorMessage) setErrorMessage(null);
+                        }}
+                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        disabled={isLoading}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={isLoading}
+                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                      >
+                        {isLoading ? (
+                          <RefreshCw
+                            className="size-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Lock className="size-3.5" aria-hidden="true" />
+                        )}
+                        {isConfigured ? "Replace Key" : "Save Key"}{" "}
+                        <span className="sr-only">{item.name}</span>
+                      </Button>
+
+                      {item.source === "database" && (
+                        <ConfirmDialog
+                          trigger={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={isLoading}
+                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Clear DB Key{" "}
+                              <span className="sr-only">{item.name}</span>
+                            </Button>
+                          }
+                          title={`Clear ${item.name} DB Key?`}
+                          description={`Remove the stored database secret for ${item.name}? Runtime will fall back to environment variables if configured.`}
+                          onConfirm={() =>
+                            handleClearProvider(item.provider, item.name)
+                          }
+                        />
+                      )}
+                    </div>
+                  </form>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      </KeysTabPanel>
+
+      {/* Section 2: Voice Synthesis & Web Search Keys */}
+      <KeysTabPanel tabId="voice" activeTab={activeTab}>
+        <section aria-labelledby="voice-search-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="voice-search-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              >
+                Voice &amp; Web Search
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Murf Falcon 2.1 TTS (Edge fallback) and Firecrawl MCP search.
+                Database secrets override env.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {INTEGRATION_SECRET_KINDS.map((kind) => {
+              const meta = integrations[kind];
+              const isLoading = activeKeyLoading === kind && isPending;
+              const isConfigured = meta.source !== "missing";
+              const currentInput = integrationInputs[kind] || "";
+              const inputId = `integration-input-${kind}`;
+              const headingId = `integration-heading-${kind}`;
+              const isMurf = kind === "murf";
+
+              return (
+                <Card
+                  key={kind}
+                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                        {isMurf ? (
+                          <Mic
+                            className="size-4 text-gold"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Globe
+                            className="size-4 text-arc"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <h3
+                          id={headingId}
+                          className="font-display text-base font-bold uppercase text-ink"
+                        >
+                          {meta.name}
+                        </h3>
+                        <p className="text-xs text-mute font-mono">
+                          {meta.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {getSourceBadge(meta.source)}
+                      {meta.updatedAt && (
+                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                          Saved{" "}
+                          {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                    <span className="text-mute">Current Resolution:</span>
+                    <span className="font-bold text-ink">
+                      {isConfigured ? (
                         <span className="text-gold">
                           •••• •••• •••• {meta.lastFour}
                         </span>
-                      )
-                    ) : (
-                      <span className="text-red">Not configured</span>
-                    )}
-                  </span>
-                </div>
-
-                <form
-                  aria-labelledby={headingId}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveUpstash(kind, meta.name);
-                  }}
-                  className="space-y-2 pt-1"
-                >
-                  <label
-                    htmlFor={inputId}
-                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-                  >
-                    {meta.name}
-                  </label>
-                  <p id={helpId} className="text-[11px] font-mono text-mute/90">
-                    {upstashHelp[kind]}
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      id={inputId}
-                      name={kind}
-                      type={isUrlField ? "url" : "password"}
-                      inputMode={isUrlField ? "url" : "text"}
-                      autoComplete="off"
-                      aria-describedby={helpId}
-                      placeholder={upstashPlaceholders[kind]}
-                      value={currentInput}
-                      onChange={(e) => {
-                        handleUpstashInputChange(kind, e.target.value);
-                        if (errorMessage) setErrorMessage(null);
-                      }}
-                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
-                      disabled={isLoading}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={isLoading}
-                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
-                    >
-                      {isLoading ? (
-                        <RefreshCw
-                          className="size-3.5 animate-spin"
-                          aria-hidden="true"
-                        />
                       ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
+                        <span className="text-mute">
+                          {isMurf
+                            ? "Not configured (Edge-TTS active fallback)"
+                            : "Not configured (keyless MCP mode)"}
+                        </span>
                       )}
-                      {isConfigured ? "Replace" : "Save"}{" "}
-                      <span className="sr-only">{meta.name}</span>
-                    </Button>
-
-                    {meta.source === "database" && (
-                      <ConfirmDialog
-                        trigger={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={isLoading}
-                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                            Clear DB Key{" "}
-                            <span className="sr-only">{meta.name}</span>
-                          </Button>
-                        }
-                        title={`Clear ${meta.name}?`}
-                        description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
-                        onConfirm={() => handleClearUpstash(kind, meta.name)}
-                      />
-                    )}
+                    </span>
                   </div>
-                </form>
-              </Card>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* Section 3: Telegram Bot Configuration (Keys-page-only) */}
-      <section aria-labelledby="telegram-heading" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
-          <div>
-            <h2
-              id="telegram-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
-            >
-              Telegram Bot Setup
-            </h2>
-            <p className="text-xs font-mono text-mute">
-              Managed exclusively on this page. Saving Bot Token or Webhook
-              Secret calls Telegram setWebhook on public HTTPS deployments.
-            </p>
-          </div>
-          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
-            <MessageSquare className="size-3" aria-hidden="true" /> Admin-Only
-            Config
-          </Badge>
-        </div>
-
-        <div className="space-y-4">
-          {telegramRows.map((row) => {
-            const isLoading = activeKeyLoading === row.kind && isPending;
-            const isConfigured = row.meta.source !== "missing";
-            const currentInput = telegramInputs[row.kind] || "";
-            const inputId = `telegram-input-${row.kind}`;
-            const helpId = `telegram-help-${row.kind}`;
-            const headingId = `telegram-heading-${row.kind}`;
-
-            return (
-              <Card
-                key={row.kind}
-                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                      <MessageSquare
-                        className="size-4 text-arc"
-                        aria-hidden="true"
+                  <form
+                    aria-labelledby={headingId}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSaveIntegration(kind, meta.name);
+                    }}
+                    className="space-y-2 pt-1"
+                  >
+                    <label
+                      htmlFor={inputId}
+                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                    >
+                      {meta.name} API Key
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        id={inputId}
+                        name={`integration_${kind}`}
+                        type="password"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder={`Paste new ${meta.name} API key...`}
+                        value={currentInput}
+                        onChange={(e) => {
+                          handleIntegrationInputChange(kind, e.target.value);
+                          if (errorMessage) setErrorMessage(null);
+                        }}
+                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        disabled={isLoading}
                       />
-                    </div>
-                    <div>
-                      <h3
-                        id={headingId}
-                        className="font-display text-base font-bold uppercase text-ink"
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={isLoading}
+                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
                       >
-                        {row.meta.name}
-                      </h3>
-                      <p className="text-xs text-mute font-mono">
-                        {row.meta.description}
-                      </p>
+                        {isLoading ? (
+                          <RefreshCw
+                            className="size-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Lock className="size-3.5" aria-hidden="true" />
+                        )}
+                        {isConfigured ? "Replace Key" : "Save Key"}{" "}
+                        <span className="sr-only">{meta.name}</span>
+                      </Button>
+
+                      {meta.source === "database" && (
+                        <ConfirmDialog
+                          trigger={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={isLoading}
+                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Clear DB Key{" "}
+                              <span className="sr-only">{meta.name}</span>
+                            </Button>
+                          }
+                          title={`Clear ${meta.name} DB Key?`}
+                          description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
+                          onConfirm={() =>
+                            handleClearIntegration(kind, meta.name)
+                          }
+                        />
+                      )}
+                    </div>
+                  </form>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      </KeysTabPanel>
+
+      {/* Section 3: Upstash Redis & QStash */}
+      <KeysTabPanel tabId="upstash" activeTab={activeTab}>
+        <section aria-labelledby="upstash-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="upstash-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              >
+                Upstash Redis & QStash
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Redis REST for LLM cooldowns. QStash replaces Vercel Hobby Cron
+                with a 15-minute tick on /api/cron/jarvis. Values saved here
+                override env.
+              </p>
+            </div>
+            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+              <Clock className="size-3" aria-hidden="true" /> Scheduling
+            </Badge>
+          </div>
+
+          <div className="space-y-4">
+            {UPSTASH_SECRET_KINDS.map((kind) => {
+              const meta = upstash[kind];
+              const isLoading = activeKeyLoading === kind && isPending;
+              const isConfigured = meta.source !== "missing";
+              const currentInput = upstashInputs[kind] || "";
+              const inputId = `upstash-input-${kind}`;
+              const helpId = `upstash-help-${kind}`;
+              const headingId = `upstash-heading-${kind}`;
+              const isUrlField =
+                kind === "upstash_redis_url" || kind === "qstash_url";
+
+              return (
+                <Card
+                  key={kind}
+                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                        <Clock className="size-4 text-arc" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <h3
+                          id={headingId}
+                          className="font-display text-base font-bold uppercase text-ink"
+                        >
+                          {meta.name}
+                        </h3>
+                        <p className="text-xs text-mute font-mono">
+                          {meta.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {getSourceBadge(meta.source)}
+                      {meta.updatedAt && (
+                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                          Saved{" "}
+                          {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    {getSourceBadge(row.meta.source)}
-                    {row.meta.updatedAt && (
-                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                        Saved{" "}
-                        {new Date(row.meta.updatedAt).toLocaleDateString(
-                          "en-IN",
-                        )}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Current Resolution Preview */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
-                  <span className="text-mute">Current Resolution:</span>
-                  <span className="font-bold text-ink">
-                    {isConfigured ? (
-                      row.kind === "telegram_chat" ? (
-                        <span
-                          className="text-gold"
-                          data-testid="telegram-chat-id-value"
-                        >
-                          {telegram.chatId.chatId}
-                        </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                    <span className="text-mute">Current Resolution:</span>
+                    <span className="font-bold text-ink">
+                      {isConfigured ? (
+                        isUrlField ? (
+                          <span className="text-gold">
+                            HTTPS URL •••• {meta.lastFour}
+                          </span>
+                        ) : (
+                          <span className="text-gold">
+                            •••• •••• •••• {meta.lastFour}
+                          </span>
+                        )
                       ) : (
-                        <span
-                          className="text-gold"
-                          data-testid={`telegram-masked-${row.kind}`}
-                        >
-                          •••• •••• •••• {row.meta.lastFour}
-                        </span>
-                      )
-                    ) : (
-                      <span className="text-red">Not configured</span>
-                    )}
-                  </span>
-                </div>
+                        <span className="text-red">Not configured</span>
+                      )}
+                    </span>
+                  </div>
 
-                {/* Save / Replace Form */}
-                <form
-                  aria-labelledby={headingId}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleSaveTelegram(row.kind, row.meta.name);
-                  }}
-                  className="space-y-2 pt-1"
-                >
-                  <label
-                    htmlFor={inputId}
-                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                  <form
+                    aria-labelledby={headingId}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSaveUpstash(kind, meta.name);
+                    }}
+                    className="space-y-2 pt-1"
                   >
-                    Telegram {row.meta.name}
-                  </label>
-                  <p id={helpId} className="text-[11px] font-mono text-mute/90">
-                    {row.helpText}
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <Input
-                      id={inputId}
-                      name={row.kind}
-                      type={row.isSecret ? "password" : "text"}
-                      inputMode={row.inputMode}
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      aria-describedby={helpId}
-                      placeholder={row.placeholder}
-                      value={currentInput}
-                      onChange={(e) => {
-                        handleTelegramInputChange(row.kind, e.target.value);
-                        if (errorMessage) setErrorMessage(null);
-                      }}
-                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
-                      disabled={isLoading}
-                    />
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={isLoading}
-                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                    <label
+                      htmlFor={inputId}
+                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
                     >
-                      {isLoading ? (
-                        <RefreshCw
-                          className="size-3.5 animate-spin"
+                      {meta.name}
+                    </label>
+                    <p
+                      id={helpId}
+                      className="text-[11px] font-mono text-mute/90"
+                    >
+                      {upstashHelp[kind]}
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        id={inputId}
+                        name={kind}
+                        type={isUrlField ? "url" : "password"}
+                        inputMode={isUrlField ? "url" : "text"}
+                        autoComplete="off"
+                        aria-describedby={helpId}
+                        placeholder={upstashPlaceholders[kind]}
+                        value={currentInput}
+                        onChange={(e) => {
+                          handleUpstashInputChange(kind, e.target.value);
+                          if (errorMessage) setErrorMessage(null);
+                        }}
+                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        disabled={isLoading}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={isLoading}
+                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                      >
+                        {isLoading ? (
+                          <RefreshCw
+                            className="size-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Lock className="size-3.5" aria-hidden="true" />
+                        )}
+                        {isConfigured ? "Replace" : "Save"}{" "}
+                        <span className="sr-only">{meta.name}</span>
+                      </Button>
+
+                      {meta.source === "database" && (
+                        <ConfirmDialog
+                          trigger={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={isLoading}
+                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Clear DB Key{" "}
+                              <span className="sr-only">{meta.name}</span>
+                            </Button>
+                          }
+                          title={`Clear ${meta.name}?`}
+                          description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
+                          onConfirm={() => handleClearUpstash(kind, meta.name)}
+                        />
+                      )}
+                    </div>
+                  </form>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      </KeysTabPanel>
+
+      {/* Section 4: Telegram Bot Configuration (Keys-page-only) */}
+      <KeysTabPanel tabId="telegram" activeTab={activeTab}>
+        <section aria-labelledby="telegram-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="telegram-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              >
+                Telegram Bot Setup
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Managed exclusively on this page. Saving Bot Token or Webhook
+                Secret calls Telegram setWebhook on public HTTPS deployments.
+              </p>
+            </div>
+            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+              <MessageSquare className="size-3" aria-hidden="true" /> Admin-Only
+              Config
+            </Badge>
+          </div>
+
+          <div className="space-y-4">
+            {telegramRows.map((row) => {
+              const isLoading = activeKeyLoading === row.kind && isPending;
+              const isConfigured = row.meta.source !== "missing";
+              const currentInput = telegramInputs[row.kind] || "";
+              const inputId = `telegram-input-${row.kind}`;
+              const helpId = `telegram-help-${row.kind}`;
+              const headingId = `telegram-heading-${row.kind}`;
+
+              return (
+                <Card
+                  key={row.kind}
+                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                        <MessageSquare
+                          className="size-4 text-arc"
                           aria-hidden="true"
                         />
-                      ) : (
-                        <Lock className="size-3.5" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <h3
+                          id={headingId}
+                          className="font-display text-base font-bold uppercase text-ink"
+                        >
+                          {row.meta.name}
+                        </h3>
+                        <p className="text-xs text-mute font-mono">
+                          {row.meta.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      {getSourceBadge(row.meta.source)}
+                      {row.meta.updatedAt && (
+                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                          Saved{" "}
+                          {new Date(row.meta.updatedAt).toLocaleDateString(
+                            "en-IN",
+                          )}
+                        </span>
                       )}
-                      {isConfigured ? "Replace" : "Save"}{" "}
-                      <span className="sr-only">Telegram {row.meta.name}</span>
-                    </Button>
-
-                    {row.meta.source === "database" && (
-                      <ConfirmDialog
-                        trigger={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={isLoading}
-                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                            Clear DB Key{" "}
-                            <span className="sr-only">
-                              Telegram {row.meta.name}
-                            </span>
-                          </Button>
-                        }
-                        title={`Clear Telegram ${row.meta.name}?`}
-                        description={`Remove the encrypted database secret for Telegram ${row.meta.name}? Runtime will fall back to environment variables only if set.`}
-                        onConfirm={() =>
-                          handleClearTelegram(row.kind, row.meta.name)
-                        }
-                      />
-                    )}
+                    </div>
                   </div>
-                </form>
-              </Card>
-            );
-          })}
 
-          <Card className="border-line p-5 space-y-4">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h3 className="font-display text-base font-bold uppercase text-ink">
-                  Register webhook
-                </h3>
-                <p className="text-xs font-mono text-mute">
-                  Calls Telegram setWebhook with stored Bot Token and Webhook
-                  Secret. Does not require re-pasting credentials.
-                </p>
-                {(() => {
-                  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-                  const target = appUrl
-                    ? `${appUrl.replace(/\/+$/, "")}/api/telegram/webhook`
-                    : null;
-                  return target ? (
-                    <p className="text-[10px] font-mono text-gold mt-2 break-all">
-                      Target: {target}
+                  {/* Current Resolution Preview */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                    <span className="text-mute">Current Resolution:</span>
+                    <span className="font-bold text-ink">
+                      {isConfigured ? (
+                        row.kind === "telegram_chat" ? (
+                          <span
+                            className="text-gold"
+                            data-testid="telegram-chat-id-value"
+                          >
+                            {telegram.chatId.chatId}
+                          </span>
+                        ) : (
+                          <span
+                            className="text-gold"
+                            data-testid={`telegram-masked-${row.kind}`}
+                          >
+                            •••• •••• •••• {row.meta.lastFour}
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-red">Not configured</span>
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Save / Replace Form */}
+                  <form
+                    aria-labelledby={headingId}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSaveTelegram(row.kind, row.meta.name);
+                    }}
+                    className="space-y-2 pt-1"
+                  >
+                    <label
+                      htmlFor={inputId}
+                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                    >
+                      Telegram {row.meta.name}
+                    </label>
+                    <p
+                      id={helpId}
+                      className="text-[11px] font-mono text-mute/90"
+                    >
+                      {row.helpText}
                     </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <Input
+                        id={inputId}
+                        name={row.kind}
+                        type={row.isSecret ? "password" : "text"}
+                        inputMode={row.inputMode}
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        aria-describedby={helpId}
+                        placeholder={row.placeholder}
+                        value={currentInput}
+                        onChange={(e) => {
+                          handleTelegramInputChange(row.kind, e.target.value);
+                          if (errorMessage) setErrorMessage(null);
+                        }}
+                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        disabled={isLoading}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={isLoading}
+                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                      >
+                        {isLoading ? (
+                          <RefreshCw
+                            className="size-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Lock className="size-3.5" aria-hidden="true" />
+                        )}
+                        {isConfigured ? "Replace" : "Save"}{" "}
+                        <span className="sr-only">
+                          Telegram {row.meta.name}
+                        </span>
+                      </Button>
+
+                      {row.meta.source === "database" && (
+                        <ConfirmDialog
+                          trigger={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={isLoading}
+                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              Clear DB Key{" "}
+                              <span className="sr-only">
+                                Telegram {row.meta.name}
+                              </span>
+                            </Button>
+                          }
+                          title={`Clear Telegram ${row.meta.name}?`}
+                          description={`Remove the encrypted database secret for Telegram ${row.meta.name}? Runtime will fall back to environment variables only if set.`}
+                          onConfirm={() =>
+                            handleClearTelegram(row.kind, row.meta.name)
+                          }
+                        />
+                      )}
+                    </div>
+                  </form>
+                </Card>
+              );
+            })}
+
+            <Card className="border-line p-5 space-y-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                    Register webhook
+                  </h3>
+                  <p className="text-xs font-mono text-mute">
+                    Calls Telegram setWebhook with stored Bot Token and Webhook
+                    Secret. Does not require re-pasting credentials.
+                  </p>
+                  {(() => {
+                    const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+                    const target = appUrl
+                      ? `${appUrl.replace(/\/+$/, "")}/api/telegram/webhook`
+                      : null;
+                    return target ? (
+                      <p className="text-[10px] font-mono text-gold mt-2 break-all">
+                        Target: {target}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] font-mono text-red mt-2">
+                        Set NEXT_PUBLIC_APP_URL to your public HTTPS site URL.
+                      </p>
+                    );
+                  })()}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={
+                    (activeKeyLoading === "telegram_register_webhook" &&
+                      isPending) ||
+                    telegram.botToken.source === "missing" ||
+                    telegram.webhookSecret.source === "missing"
+                  }
+                  onClick={handleRegisterTelegramWebhook}
+                  className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 shrink-0 h-10 gap-1"
+                >
+                  {activeKeyLoading === "telegram_register_webhook" &&
+                  isPending ? (
+                    <RefreshCw
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <p className="text-[10px] font-mono text-red mt-2">
-                      Set NEXT_PUBLIC_APP_URL to your public HTTPS site URL.
-                    </p>
-                  );
-                })()}
+                    <MessageSquare className="size-3.5" aria-hidden="true" />
+                  )}
+                  Register webhook
+                </Button>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                disabled={
-                  (activeKeyLoading === "telegram_register_webhook" &&
-                    isPending) ||
-                  telegram.botToken.source === "missing" ||
-                  telegram.webhookSecret.source === "missing"
-                }
-                onClick={handleRegisterTelegramWebhook}
-                className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 shrink-0 h-10 gap-1"
-              >
-                {activeKeyLoading === "telegram_register_webhook" &&
-                isPending ? (
-                  <RefreshCw
-                    className="size-3.5 animate-spin"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <MessageSquare className="size-3.5" aria-hidden="true" />
-                )}
-                Register webhook
-              </Button>
-            </div>
-          </Card>
-        </div>
-      </section>
+            </Card>
+          </div>
+        </section>
+      </KeysTabPanel>
     </div>
+  );
+}
+
+export function SettingsDashboard(props: SettingsDashboardProps) {
+  return (
+    <Suspense
+      fallback={
+        <div className="text-xs font-mono text-mute py-4">Loading keys…</div>
+      }
+    >
+      <SettingsDashboardBody {...props} />
+    </Suspense>
   );
 }

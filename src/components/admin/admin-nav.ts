@@ -1,8 +1,8 @@
 /**
  * @file admin-nav.ts
  * @description Navigation structure and active-link resolution for the Admin Command Deck.
- *              Keeps the fixed 8-route rail (Overview, Projects, Experience, Skills, Center,
- *              Finance, Brain, Keys) and highlights only the longest matching href.
+ *              Keeps the fixed admin rail (Overview, Projects, Experience, Skills, Center,
+ *              Finance, Brain, Keys, Settings) and highlights only the longest matching href.
  *
  * @responsibilities
  * - Define SITE and SYSTEMS admin navigation groups.
@@ -49,6 +49,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { href: "/admin/jarvis/finance", label: "Finance" },
       { href: "/admin/brain", label: "Brain" },
       { href: "/admin/settings", label: "Keys" },
+      { href: "/admin/preferences", label: "Settings" },
     ],
   },
 ] as const;

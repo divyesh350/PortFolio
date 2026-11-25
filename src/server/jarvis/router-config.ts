@@ -20,7 +20,11 @@
  * @created 2026-11-24
  */
 
-import type { LlmCandidate, LlmTier } from "./types";
+import type { LlmCandidate, LlmProviderName, LlmTier } from "./types";
+
+export type ModelPreferences = Partial<
+  Record<LlmProviderName, { fast?: string; reasoning?: string }>
+>;
 
 export const PROVIDER_ENDPOINTS = {
   groq: {
@@ -42,6 +46,29 @@ export const PROVIDER_ENDPOINTS = {
 } as const;
 
 export type RoutedProvider = keyof typeof PROVIDER_ENDPOINTS;
+
+/** Admin-selectable model ids per provider and tier (embeddings / Whisper / Murf unchanged). */
+export const ALLOWED_PROVIDER_MODELS: Record<
+  RoutedProvider,
+  { fast: readonly string[]; reasoning: readonly string[] }
+> = {
+  groq: {
+    fast: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"],
+    reasoning: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"],
+  },
+  gemini: {
+    fast: ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
+    reasoning: ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
+  },
+  mistral: {
+    fast: ["mistral-small-2603"],
+    reasoning: ["mistral-small-2603"],
+  },
+  openrouter: {
+    fast: ["openrouter/free"],
+    reasoning: ["openrouter/free"],
+  },
+};
 
 /**
  * HTTP URL used for admin Overview live probes (GET /models where supported).
@@ -124,6 +151,36 @@ export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
  * Locked embedding configuration: Gemini gemini-embedding-2 at 768 dimensions.
  * No fallback permitted to guarantee a uniform vector space for cosine distance.
  */
+export function getRouterDefaultModel(
+  provider: LlmProviderName,
+  tier: LlmTier,
+): string {
+  return TIER_ROUTES[tier].find((c) => c.provider === provider)?.model ?? "";
+}
+
+/**
+ * Applies saved admin model preferences onto the static tier route table without
+ * changing provider order, endpoints, or failover semantics.
+ */
+export function resolveTierCandidates(
+  tier: LlmTier,
+  preferences?: ModelPreferences | null,
+): LlmCandidate[] {
+  const base = TIER_ROUTES[tier];
+  if (!preferences) return [...base];
+
+  return base.map((candidate) => {
+    const override = preferences[candidate.provider]?.[tier];
+    if (!override) return candidate;
+
+    const allowed =
+      ALLOWED_PROVIDER_MODELS[candidate.provider as RoutedProvider]?.[tier];
+    if (!allowed?.includes(override)) return candidate;
+
+    return { ...candidate, model: override };
+  });
+}
+
 export const LOCKED_EMBEDDING_CONFIG = {
   provider: "gemini" as const,
   model: "gemini-embedding-2",

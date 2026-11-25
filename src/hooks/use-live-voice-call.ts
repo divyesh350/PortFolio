@@ -70,6 +70,7 @@ export function useLiveVoiceCall({
     activeVoiceProvider: "murf",
     activeVoiceId: DEFAULT_VOICE_ID,
     voiceCallAutoSend: true,
+    modelPreferences: null,
   });
   const [hasCachedReplay, setHasCachedReplay] = useState(false);
   const [lastTranscript, setLastTranscript] = useState<string>("");

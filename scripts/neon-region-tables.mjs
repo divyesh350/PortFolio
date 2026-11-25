@@ -1,0 +1,25 @@
+/** Table list for region copy/compare (public schema, Prisma models). */
+
+export const TABLES = [
+  "AdminUser",
+  "Project",
+  "Experience",
+  "SkillGroup",
+  "SkillMarqueeRow",
+  "PersonaConfig",
+  "KnowledgeEmbedding",
+  "JarvisMessage",
+  "JarvisProposal",
+  "LifeGoal",
+  "HabitDefinition",
+  "ScheduleWindow",
+  "JarvisTask",
+  "HabitLog",
+  "FinanceEntry",
+  "JobApplication",
+  "Reminder",
+  "BriefingDispatch",
+  "ProviderSecret",
+  "LlmUsageLog",
+  "JarvisSettings",
+];

@@ -29,8 +29,6 @@ import {
   getTelegramSettingsStatus,
   getUpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
-import { listAvailableVoices } from "@/server/jarvis/voice-service";
-import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
 import { PageHeader } from "@/components/admin/page-header";
 import { SettingsDashboard } from "@/components/admin/settings/settings-dashboard";
 
@@ -40,30 +38,25 @@ export const metadata = {
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const [providers, telegram, upstash, integrations, voiceSettings, voices] =
-    await Promise.all([
-      getProviderKeyStatus(),
-      getTelegramSettingsStatus(),
-      getUpstashSettingsStatus(),
-      getIntegrationSettingsStatus(),
-      getJarvisSettings(),
-      listAvailableVoices().catch(() => []),
-    ]);
+  const [providers, telegram, upstash, integrations] = await Promise.all([
+    getProviderKeyStatus(),
+    getTelegramSettingsStatus(),
+    getUpstashSettingsStatus(),
+    getIntegrationSettingsStatus(),
+  ]);
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="SYSTEMS"
         title="Keys"
-        description="Configure AES-256-GCM encrypted API keys, voice synthesis, Firecrawl search, Upstash Redis/QStash, and Telegram bot settings. Database secrets override environment variables."
+        description="Configure AES-256-GCM encrypted API keys, Murf and Firecrawl integration secrets, Upstash Redis/QStash, and Telegram bot settings. Voice and model choices live on Settings. Database secrets override environment variables."
       />
       <SettingsDashboard
         initialProviders={providers}
         initialTelegram={telegram}
         initialUpstash={upstash}
         initialIntegrations={integrations}
-        initialVoiceSettings={voiceSettings}
-        initialVoices={voices}
       />
     </div>
   );

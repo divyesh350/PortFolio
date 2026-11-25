@@ -1446,6 +1446,10 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
       resolveActiveAdminNavHref("/admin/settings"),
       "/admin/settings",
     );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/preferences"),
+      "/admin/preferences",
+    );
     assert.strictEqual(resolveActiveAdminNavHref("/admin/unknown"), null);
   });
 });
@@ -2017,6 +2021,7 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
       activeVoiceProvider: "murf",
       activeVoiceId: "Gordon",
       voiceCallAutoSend: true,
+      modelPreferences: null,
     });
 
     try {

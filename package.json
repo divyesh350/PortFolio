@@ -19,6 +19,8 @@
     "db:deploy": "prisma migrate deploy && tsx prisma/seed-deploy.ts",
     "vercel:build": "node scripts/vercel-build.mjs",
     "db:studio": "prisma studio",
+    "db:neon:copy": "node scripts/neon-region-copy.mjs",
+    "db:neon:compare": "node scripts/neon-region-compare.mjs",
     "extract:model": "node scripts/extract-model.mjs",
     "telegram:set-webhook": "tsx scripts/set-telegram-webhook.ts",
     "postinstall": "prisma generate",
