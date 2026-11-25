@@ -1,7 +1,7 @@
 /**
  * @file use-live-voice-call.ts
  * @description Reusable client hook powering Murf Falcon 2.1 live voice turns,
- *              Edge-TTS fallback playback, MediaRecorder silence detection (~700ms),
+ *              Edge-TTS fallback playback, sustained-speech gate (~400ms) + silence send (~700ms),
  *              AnalyserNode volume output, and /api/jarvis/messages/[id] reply loading.
  *
  * @responsibilities
@@ -50,9 +50,13 @@ export interface UseLiveVoiceCallOptions {
   onVoiceTurnComplete?: (payload: VoiceTurnCompletedPayload) => void;
   onAmplitudeChange?: (level: number) => void;
   latestAssistantReply?: string;
+  /** When true, reopen the mic after each JARVIS reply (Live Call drawer). */
+  continuousCall?: boolean;
 }
 
 const SILENCE_DURATION_MS = 700;
+const MIN_SUSTAINED_SPEECH_MS = 400;
+const POST_PLAYBACK_RESUME_MS = 450;
 const SPEECH_RMS_THRESHOLD = 0.02;
 const DEFAULT_VOICE_ID = "Gordon";
 
@@ -60,6 +64,7 @@ export function useLiveVoiceCall({
   onVoiceTurnComplete,
   onAmplitudeChange,
   latestAssistantReply,
+  continuousCall = false,
 }: UseLiveVoiceCallOptions) {
   const [phase, setPhase] = useState<VoiceCallPhase>("idle");
   const [isMuted, setIsMuted] = useState(false);
@@ -94,10 +99,38 @@ export function useLiveVoiceCall({
   const activeObjectUrlRef = useRef<string | null>(null);
   const cachedMp3BufferRef = useRef<ArrayBuffer | null>(null);
   const amplitudeCallbackRef = useRef(onAmplitudeChange);
+  const micCaptureEpochRef = useRef(0);
+  const micSessionCommitRef = useRef(false);
+  const pendingUploadMetaRef = useRef<{
+    speechMs: number;
+    manualSend: boolean;
+  } | null>(null);
+  const micCommitStopRef = useRef<((manualSend: boolean) => void) | null>(null);
+  const continuousCallRef = useRef(continuousCall);
+  const resumeListenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const startListeningTurnRef = useRef<() => Promise<void>>(async () => {});
+  const scheduleContinuousResumeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     amplitudeCallbackRef.current = onAmplitudeChange;
   }, [onAmplitudeChange]);
+
+  useEffect(() => {
+    continuousCallRef.current = continuousCall;
+    if (!continuousCall && resumeListenTimerRef.current) {
+      clearTimeout(resumeListenTimerRef.current);
+      resumeListenTimerRef.current = null;
+    }
+  }, [continuousCall]);
+
+  const clearResumeListenTimer = useCallback(() => {
+    if (resumeListenTimerRef.current) {
+      clearTimeout(resumeListenTimerRef.current);
+      resumeListenTimerRef.current = null;
+    }
+  }, []);
 
   const setAmplitude = useCallback((level: number) => {
     const clamped = Math.max(0, Math.min(1, level));
@@ -175,6 +208,10 @@ export function useLiveVoiceCall({
   }, [setAmplitude]);
 
   const stopMicCapture = useCallback(() => {
+    micCaptureEpochRef.current += 1;
+    micSessionCommitRef.current = false;
+    pendingUploadMetaRef.current = null;
+    micCommitStopRef.current = null;
     if (
       mediaRecorderRef.current &&
       mediaRecorderRef.current.state !== "inactive"
@@ -254,6 +291,9 @@ export function useLiveVoiceCall({
           activeSourcesRef.current.delete(source);
           if (activeSourcesRef.current.size === 0) {
             updatePhase(isMutedRef.current ? "muted" : "idle");
+            if (!isMutedRef.current) {
+              scheduleContinuousResumeRef.current();
+            }
           }
           resolve();
         };
@@ -305,6 +345,9 @@ export function useLiveVoiceCall({
             activeObjectUrlRef.current = null;
           }
           updatePhase(isMutedRef.current ? "muted" : "idle");
+          if (!isMutedRef.current) {
+            scheduleContinuousResumeRef.current();
+          }
           resolve();
         };
 
@@ -421,6 +464,9 @@ export function useLiveVoiceCall({
       const arrayBuf = await res.arrayBuffer();
       if (arrayBuf.byteLength === 0) {
         updatePhase(isMutedRef.current ? "muted" : "idle");
+        if (!isMutedRef.current) {
+          scheduleContinuousResumeRef.current();
+        }
         return;
       }
       cachedMp3BufferRef.current = arrayBuf.slice(0);
@@ -453,9 +499,15 @@ export function useLiveVoiceCall({
   );
 
   const sendRecordedTurn = useCallback(
-    async (audioBlob: Blob) => {
+    async (
+      audioBlob: Blob,
+      meta: { speechMs: number; manualSend: boolean },
+    ) => {
       if (audioBlob.size === 0) {
         updatePhase(isMutedRef.current ? "muted" : "idle");
+        if (!isMutedRef.current) {
+          scheduleContinuousResumeRef.current();
+        }
         return;
       }
 
@@ -467,6 +519,10 @@ export function useLiveVoiceCall({
       try {
         const formData = new FormData();
         formData.append("audio", audioBlob, "voice-turn.webm");
+        formData.append("speechMs", String(Math.round(meta.speechMs)));
+        if (meta.manualSend) {
+          formData.append("manualSend", "true");
+        }
 
         const res = await fetch("/api/jarvis/voice-turn", {
           method: "POST",
@@ -528,12 +584,18 @@ export function useLiveVoiceCall({
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           updatePhase(isMutedRef.current ? "muted" : "idle");
+          if (!isMutedRef.current) {
+            scheduleContinuousResumeRef.current();
+          }
           return;
         }
         setErrorMessage(
           err instanceof Error ? err.message : "Voice turn failed.",
         );
         updatePhase(isMutedRef.current ? "muted" : "idle");
+        if (!isMutedRef.current) {
+          scheduleContinuousResumeRef.current();
+        }
       } finally {
         abortControllerRef.current = null;
       }
@@ -547,9 +609,13 @@ export function useLiveVoiceCall({
   );
 
   const startListeningTurn = useCallback(async () => {
+    clearResumeListenTimer();
     setErrorMessage(null);
-    isMutedRef.current = false;
-    setIsMuted(false);
+
+    if (isMutedRef.current) {
+      updatePhase("muted");
+      return;
+    }
 
     if (
       typeof navigator === "undefined" ||
@@ -577,7 +643,7 @@ export function useLiveVoiceCall({
       mediaRecorderRef.current = recorder;
 
       const chunks: Blob[] = [];
-      let cancelledByStop = false;
+      const sessionEpoch = micCaptureEpochRef.current;
 
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
@@ -591,17 +657,30 @@ export function useLiveVoiceCall({
         }
         mediaStreamRef.current = null;
         setAmplitude(0);
-        if (
-          !cancelledByStop &&
+
+        const shouldUpload =
+          sessionEpoch === micCaptureEpochRef.current &&
+          micSessionCommitRef.current &&
           !isMutedRef.current &&
-          phaseRef.current === "listening"
-        ) {
+          phaseRef.current === "listening";
+
+        micSessionCommitRef.current = false;
+        const uploadMeta = pendingUploadMetaRef.current;
+        pendingUploadMetaRef.current = null;
+
+        if (shouldUpload && uploadMeta) {
           const blob = new Blob(chunks, {
             type: mimeType || "audio/webm",
           });
-          void sendRecordedTurn(blob);
-        } else {
-          cancelledByStop = true;
+          void sendRecordedTurn(blob, uploadMeta);
+        } else if (
+          phaseRef.current === "listening" &&
+          sessionEpoch === micCaptureEpochRef.current
+        ) {
+          updatePhase(isMutedRef.current ? "muted" : "idle");
+          if (!isMutedRef.current) {
+            scheduleContinuousResumeRef.current();
+          }
         }
       };
 
@@ -615,8 +694,20 @@ export function useLiveVoiceCall({
       recorder.start(200);
 
       const samples = new Uint8Array(analyser.fftSize);
-      let heardSpeech = false;
+      let autoSendEligible = false;
       let silenceStartedAt: number | null = null;
+      let speechAboveSince: number | null = null;
+      let totalSpeechMs = 0;
+      let lastFrameAt = performance.now();
+
+      const commitRecordingStop = (manualSend: boolean) => {
+        micSessionCommitRef.current = true;
+        pendingUploadMetaRef.current = {
+          speechMs: totalSpeechMs,
+          manualSend,
+        };
+        recorder.stop();
+      };
 
       const checkSilence = () => {
         if (
@@ -625,6 +716,10 @@ export function useLiveVoiceCall({
         ) {
           return;
         }
+        const now = performance.now();
+        const frameMs = Math.min(now - lastFrameAt, 120);
+        lastFrameAt = now;
+
         analyser.getByteTimeDomainData(samples);
         let sumSq = 0;
         for (let i = 0; i < samples.length; i++) {
@@ -635,22 +730,29 @@ export function useLiveVoiceCall({
         setAmplitude(rms * 5);
 
         if (rms >= SPEECH_RMS_THRESHOLD) {
-          heardSpeech = true;
+          totalSpeechMs += frameMs;
+          if (speechAboveSince === null) {
+            speechAboveSince = now;
+          }
+          if (now - speechAboveSince >= MIN_SUSTAINED_SPEECH_MS) {
+            autoSendEligible = true;
+          }
           silenceStartedAt = null;
-        } else if (heardSpeech && autoSendRef.current) {
-          if (silenceStartedAt === null) {
-            silenceStartedAt = performance.now();
-          } else if (
-            performance.now() - silenceStartedAt >=
-            SILENCE_DURATION_MS
-          ) {
-            recorder.stop();
-            return;
+        } else {
+          speechAboveSince = null;
+          if (autoSendEligible && autoSendRef.current) {
+            if (silenceStartedAt === null) {
+              silenceStartedAt = now;
+            } else if (now - silenceStartedAt >= SILENCE_DURATION_MS) {
+              commitRecordingStop(false);
+              return;
+            }
           }
         }
         requestAnimationFrame(checkSilence);
       };
       requestAnimationFrame(checkSilence);
+      micCommitStopRef.current = commitRecordingStop;
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : "Microphone permission denied.",
@@ -661,15 +763,38 @@ export function useLiveVoiceCall({
     ensureAudioContext,
     sendRecordedTurn,
     setAmplitude,
+    clearResumeListenTimer,
     stopMicCapture,
     updatePhase,
   ]);
+
+  useEffect(() => {
+    startListeningTurnRef.current = startListeningTurn;
+  }, [startListeningTurn]);
+
+  useEffect(() => {
+    scheduleContinuousResumeRef.current = () => {
+      if (!continuousCallRef.current || isMutedRef.current) return;
+      clearResumeListenTimer();
+      resumeListenTimerRef.current = setTimeout(() => {
+        resumeListenTimerRef.current = null;
+        if (!continuousCallRef.current || isMutedRef.current) return;
+        const phase = phaseRef.current;
+        if (phase === "idle" || phase === "muted") {
+          void startListeningTurnRef.current();
+        }
+      }, POST_PLAYBACK_RESUME_MS);
+    };
+  }, [clearResumeListenTimer]);
 
   const interrupt = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     stopPlayback();
     updatePhase(isMutedRef.current ? "muted" : "idle");
+    if (!isMutedRef.current) {
+      scheduleContinuousResumeRef.current();
+    }
   }, [stopPlayback, updatePhase]);
 
   const toggleMute = useCallback(() => {
@@ -689,6 +814,7 @@ export function useLiveVoiceCall({
   }, [startListeningTurn, stopMicCapture, updatePhase]);
 
   const endCall = useCallback(() => {
+    clearResumeListenTimer();
     isMutedRef.current = false;
     setIsMuted(false);
     abortControllerRef.current?.abort();
@@ -696,10 +822,14 @@ export function useLiveVoiceCall({
     stopMicCapture();
     stopPlayback();
     updatePhase("idle");
-  }, [stopMicCapture, stopPlayback, updatePhase]);
+  }, [clearResumeListenTimer, stopMicCapture, stopPlayback, updatePhase]);
 
   const triggerPrimaryAction = useCallback(() => {
     if (phaseRef.current === "idle" || phaseRef.current === "muted") {
+      if (isMutedRef.current) {
+        isMutedRef.current = false;
+        setIsMuted(false);
+      }
       void startListeningTurn();
       return;
     }
@@ -708,7 +838,16 @@ export function useLiveVoiceCall({
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state === "recording"
       ) {
-        mediaRecorderRef.current.stop();
+        if (micCommitStopRef.current) {
+          micCommitStopRef.current(true);
+        } else {
+          micSessionCommitRef.current = true;
+          pendingUploadMetaRef.current = {
+            speechMs: MIN_SUSTAINED_SPEECH_MS,
+            manualSend: true,
+          };
+          mediaRecorderRef.current.stop();
+        }
       } else {
         stopMicCapture();
         updatePhase("idle");
@@ -807,12 +946,13 @@ export function useLiveVoiceCall({
 
   useEffect(() => {
     return () => {
+      clearResumeListenTimer();
       abortControllerRef.current?.abort();
       stopMicCapture();
       stopPlayback();
       audioCtxRef.current?.close().catch(() => {});
     };
-  }, [stopMicCapture, stopPlayback]);
+  }, [clearResumeListenTimer, stopMicCapture, stopPlayback]);
 
   const selectedDropdownValue =
     settings.activeVoiceProvider === "edge"

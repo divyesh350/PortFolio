@@ -40,9 +40,21 @@ import {
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import {
+  isLiveCallSpeechDurationSufficient,
+  MIN_LIVE_CALL_SPEECH_MS,
+} from "@/server/jarvis/voice-turn-guards";
+import {
   synthesizeSelectedLiveAudio,
   transcribeAudio,
 } from "@/server/jarvis/voice-service";
+
+function parseSpeechMsField(
+  raw: FormDataEntryValue | null,
+): number | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
 
 export const maxDuration = 60;
 
@@ -146,6 +158,21 @@ export async function POST(req: NextRequest) {
         ? audioFile.name
         : "voice-turn.webm";
     const mimeType = audioFile.type || "audio/webm";
+    const speechMs = parseSpeechMsField(formData.get("speechMs"));
+    const manualSend = formData.get("manualSend") === "true";
+
+    if (
+      !isLiveCallSpeechDurationSufficient(speechMs, {
+        manualSend,
+      })
+    ) {
+      return NextResponse.json(
+        {
+          error: `No clear speech detected. Speak for at least ${MIN_LIVE_CALL_SPEECH_MS}ms and try again.`,
+        },
+        { status: 400 },
+      );
+    }
 
     return await runWithUsageCollector(usagePromises, async () => {
       const transcript = await transcribeAudio(buffer, filename, mimeType);

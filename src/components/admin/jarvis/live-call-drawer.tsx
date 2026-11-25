@@ -47,11 +47,14 @@ type DrawerStatusWord = "LISTENING" | "THINKING" | "SPEAKING" | "MUTED";
 function getOneWordStatus(
   phase: VoiceCallPhase,
   isMuted: boolean,
+  sessionOpen: boolean,
 ): DrawerStatusWord {
   if (phase === "thinking") return "THINKING";
   if (phase === "speaking") return "SPEAKING";
-  if (isMuted || phase === "muted" || phase === "idle") return "MUTED";
-  return "LISTENING";
+  if (isMuted || phase === "muted") return "MUTED";
+  if (phase === "listening") return "LISTENING";
+  if (sessionOpen && phase === "idle") return "LISTENING";
+  return "MUTED";
 }
 
 export function LiveCallDrawer({
@@ -73,6 +76,7 @@ export function LiveCallDrawer({
     onVoiceTurnComplete,
     onAmplitudeChange: handleAmplitudeChange,
     latestAssistantReply,
+    continuousCall: open,
   });
 
   const {
@@ -90,6 +94,17 @@ export function LiveCallDrawer({
     handleVoiceChange,
   } = voice;
 
+  const startListeningTurnRef = useRef(startListeningTurn);
+  const endCallRef = useRef(endCall);
+
+  useEffect(() => {
+    startListeningTurnRef.current = startListeningTurn;
+  }, [startListeningTurn]);
+
+  useEffect(() => {
+    endCallRef.current = endCall;
+  }, [endCall]);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -98,19 +113,19 @@ export function LiveCallDrawer({
       if (!dialog.open) {
         dialog.showModal();
       }
-      void startListeningTurn();
+      void startListeningTurnRef.current();
     } else if (dialog.open) {
-      endCall();
+      endCallRef.current();
       dialog.close();
     }
-  }, [endCall, open, startListeningTurn]);
+  }, [open]);
 
   const closeDrawer = useCallback(() => {
     endCall();
     onOpenChange(false);
   }, [endCall, onOpenChange]);
 
-  const statusWord = getOneWordStatus(phase, isMuted);
+  const statusWord = getOneWordStatus(phase, isMuted, open);
   const isBusyTurn = phase === "thinking" || phase === "speaking";
 
   const statusToneClass =
