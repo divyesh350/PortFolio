@@ -1,8 +1,8 @@
 /**
  * @file page.tsx
  * @description Server Component route for /admin/jarvis/finance.
- *              Loads debt payoff metrics (₹66,000 to ₹0), monthly budget splits,
- *              recent financial transactions, and the AI Engineer career pipeline funnel.
+ *              Loads stored debt targets, monthly cashflow splits,
+ *              recent financial transactions, and the career pipeline funnel.
  *
  * @responsibilities
  * - Authenticate via requireAdminSession() through getFinanceAndPipelineDataAction().

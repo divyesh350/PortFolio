@@ -48,6 +48,7 @@ import {
   saveNewPersonaVersion,
 } from "@/server/jarvis/persona-repository";
 import { redactSecrets } from "@/server/jarvis/redaction";
+import { listPendingProposals } from "@/server/jarvis/proposal-repository";
 import {
   addMemorySchema,
   deleteMemorySchema,
@@ -346,14 +347,19 @@ export async function sendTestChatMessageAction(input: unknown) {
 
   try {
     const result = await handleTestChatSubmission(sanitizedMessage);
-    const updatedMessages = await getRecentChatMessages(10);
-    const updatedMemories = await listMemoryEntries();
+    const [updatedMessages, updatedMemories, updatedProposals] =
+      await Promise.all([
+        getRecentChatMessages(10),
+        listMemoryEntries(),
+        listPendingProposals(),
+      ]);
 
     return {
       success: true,
       result,
       messages: updatedMessages,
       memories: updatedMemories,
+      proposals: updatedProposals,
     };
   } catch (error) {
     return {

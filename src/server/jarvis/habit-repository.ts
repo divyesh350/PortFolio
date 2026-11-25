@@ -1,20 +1,25 @@
 /**
  * @file habit-repository.ts
- * @description Data access layer for JARVIS daily habits (Gym, Study, Protein, Spoken English, Micro-confidence).
- *              Ensures single-entry-per-day idempotency via (habitName, logDate) unique constraint
+ * @description Data access layer for user-defined JARVIS daily habits.
+ *              Reads canonical habit names from HabitDefinition (zero compiled habit list),
+ *              enforces single-entry-per-day idempotency via (habitName, logDate),
  *              and computes consecutive completion streaks.
  *
  * @responsibilities
+ * - Validate habit names against active HabitDefinition records.
  * - Log or toggle habit completion for a specific calendar date.
  * - Calculate consecutive daily completion streaks.
- * - Provide today's completion dashboard metrics for command center UI.
+ * - Provide today's completion dashboard metrics and weekly counts.
+ * - Support injectable Prisma client for database-free unit tests.
  *
  * @dependencies
  * - src/server/db/prisma.ts: Prisma client
- * - src/server/jarvis/life-targets.ts: FIXED_HABIT_NAMES constant
+ * - src/server/jarvis/profile-repository.ts: listHabitDefinitions
  *
  * @usedBy
+ * - src/server/jarvis/proposal-repository.ts
  * - src/server/jarvis/tool-orchestrator.ts
+ * - src/server/jarvis/briefing-dispatcher.ts
  * - src/server/actions/jarvis-phase2.actions.ts
  *
  * @author Divyesh
@@ -22,13 +27,35 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
-import { FIXED_HABIT_NAMES, type FixedHabitName } from "./life-targets";
+import {
+  findHabitDefinitionByName,
+  listHabitDefinitions,
+  type ProfilePrismaClient,
+} from "./profile-repository";
 
 export interface HabitItemStatus {
-  name: FixedHabitName;
+  name: string;
+  description: string | null;
+  targetDays: number;
   completedToday: boolean;
   streak: number;
   notes: string | null;
+}
+
+export interface HabitLogRecord {
+  id: string;
+  habitName: string;
+  logDate: Date;
+  date: Date;
+  completed: boolean;
+  notes: string | null;
+}
+
+export interface HabitPrismaClient extends ProfilePrismaClient {
+  habitLog: {
+    upsert(args: unknown): Promise<HabitLogRecord>;
+    findMany(args?: unknown): Promise<HabitLogRecord[]>;
+  };
 }
 
 /**
@@ -45,36 +72,44 @@ export function normalizeDateToDay(date = new Date()): Date {
 }
 
 /**
- * Validates that the habit name is one of the 5 canonical PRD habits.
+ * Resolves a habit name against active HabitDefinition records in the database.
  */
-export function normalizeHabitName(input: string): FixedHabitName {
-  const trimmed = input.trim();
-  const match = FIXED_HABIT_NAMES.find(
-    (h) => h.toLowerCase() === trimmed.toLowerCase(),
-  );
+export async function resolveDefinedHabitName(
+  input: string,
+  client?: HabitPrismaClient,
+): Promise<string> {
+  const match = await findHabitDefinitionByName(input, client);
   if (!match) {
+    const defined = await listHabitDefinitions(false, client);
+    if (defined.length === 0) {
+      throw new Error(
+        `No habits are defined yet. Ask the user which habits they want to track before logging "${input}".`,
+      );
+    }
     throw new Error(
-      `Invalid habit name "${input}". Allowed habits: ${FIXED_HABIT_NAMES.join(", ")}`,
+      `Habit "${input}" is not defined. Configured habits: ${defined.map((d) => d.name).join(", ")}`,
     );
   }
-  return match;
+  return match.name;
 }
 
 /**
  * Logs or toggles habit completion for today (or a specified date).
- * Idempotently upserts on the (habitName, logDate) unique compound index.
+ * Only succeeds if the habit exists in HabitDefinition.
  */
-export async function logHabitEntry(input: {
-  habitName: string;
-  completed?: boolean;
-  notes?: string;
-  date?: Date;
-}): Promise<{ habitName: FixedHabitName; completed: boolean; logDate: Date }> {
-  const habitName = normalizeHabitName(input.habitName);
+export async function logHabitEntry(
+  input: {
+    habitName: string;
+    completed?: boolean;
+    notes?: string;
+    date?: Date;
+  },
+  client?: HabitPrismaClient,
+): Promise<{ habitName: string; completed: boolean; logDate: Date }> {
+  const prisma = client ?? (getPrisma() as unknown as HabitPrismaClient);
+  const habitName = await resolveDefinedHabitName(input.habitName, prisma);
   const logDate = normalizeDateToDay(input.date || new Date());
   const completed = input.completed ?? true;
-
-  const prisma = getPrisma();
 
   await prisma.habitLog.upsert({
     where: {
@@ -101,11 +136,14 @@ export async function logHabitEntry(input: {
 }
 
 /**
- * Calculates current consecutive completion streak (in days) for a habit.
+ * Calculates current consecutive completion streak (in days) for a defined habit.
  */
-export async function getHabitStreak(rawHabitName: string): Promise<number> {
-  const habitName = normalizeHabitName(rawHabitName);
-  const prisma = getPrisma();
+export async function getHabitStreak(
+  rawHabitName: string,
+  client?: HabitPrismaClient,
+): Promise<number> {
+  const prisma = client ?? (getPrisma() as unknown as HabitPrismaClient);
+  const habitName = await resolveDefinedHabitName(rawHabitName, prisma);
 
   const logs = await prisma.habitLog.findMany({
     where: {
@@ -122,7 +160,6 @@ export async function getHabitStreak(rawHabitName: string): Promise<number> {
   const yesterday = new Date(today);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
 
-  // Check if most recent completed log is today or yesterday
   const mostRecent = normalizeDateToDay(logs[0].logDate);
   const mostRecentTime = mostRecent.getTime();
 
@@ -130,7 +167,7 @@ export async function getHabitStreak(rawHabitName: string): Promise<number> {
     mostRecentTime !== today.getTime() &&
     mostRecentTime !== yesterday.getTime()
   ) {
-    return 0; // Streak broken
+    return 0;
   }
 
   let streak = 0;
@@ -140,7 +177,6 @@ export async function getHabitStreak(rawHabitName: string): Promise<number> {
     const logDay = normalizeDateToDay(log.logDate);
     if (logDay.getTime() === checkDate.getTime()) {
       streak++;
-      // Expected prior day
       checkDate = new Date(checkDate);
       checkDate.setUTCDate(checkDate.getUTCDate() - 1);
     } else {
@@ -152,28 +188,55 @@ export async function getHabitStreak(rawHabitName: string): Promise<number> {
 }
 
 /**
- * Retrieves today's completion status and streaks for all 5 canonical habits.
+ * Checks whether a defined habit is already completed on a specific date.
  */
-export async function getTodayHabitsOverview(): Promise<HabitItemStatus[]> {
-  const prisma = getPrisma();
-  const today = normalizeDateToDay(new Date());
-
-  const todayLogs = await prisma.habitLog.findMany({
+export async function isHabitCompletedOnDate(
+  habitName: string,
+  date: Date = new Date(),
+  client?: HabitPrismaClient,
+): Promise<boolean> {
+  const prisma = client ?? (getPrisma() as unknown as HabitPrismaClient);
+  const logDate = normalizeDateToDay(date);
+  const logs = await prisma.habitLog.findMany({
     where: {
-      logDate: today,
+      habitName,
+      logDate,
+      completed: true,
     },
+  });
+  return logs.length > 0;
+}
+
+/**
+ * Retrieves today's completion status and streaks for all active user-defined habits.
+ * Returns [] if the user has not defined any habits yet.
+ */
+export async function getTodayHabitsOverview(
+  client?: HabitPrismaClient,
+): Promise<HabitItemStatus[]> {
+  const prisma = client ?? (getPrisma() as unknown as HabitPrismaClient);
+  const definitions = await listHabitDefinitions(false, prisma);
+
+  if (definitions.length === 0) {
+    return [];
+  }
+
+  const today = normalizeDateToDay(new Date());
+  const todayLogs = await prisma.habitLog.findMany({
+    where: { logDate: today },
   });
 
   const todayLogMap = new Map(todayLogs.map((l) => [l.habitName, l]));
-
   const results: HabitItemStatus[] = [];
 
-  for (const habit of FIXED_HABIT_NAMES) {
-    const log = todayLogMap.get(habit);
-    const streak = await getHabitStreak(habit);
+  for (const def of definitions) {
+    const log = todayLogMap.get(def.name);
+    const streak = await getHabitStreak(def.name, prisma);
 
     results.push({
-      name: habit,
+      name: def.name,
+      description: def.description,
+      targetDays: def.targetDays,
       completedToday: log?.completed ?? false,
       streak,
       notes: log?.notes ?? null,
@@ -184,12 +247,23 @@ export async function getTodayHabitsOverview(): Promise<HabitItemStatus[]> {
 }
 
 /**
- * Retrieves completion count for each of the 5 canonical habits for the current Indian week (Monday through Sunday).
+ * Retrieves completion count for each active user-defined habit for the current Indian week (Mon–Sun).
  */
 export async function getWeekHabitCompletions(
   date = new Date(),
-): Promise<Record<FixedHabitName, number>> {
-  const prisma = getPrisma();
+  client?: HabitPrismaClient,
+): Promise<Record<string, number>> {
+  const prisma = client ?? (getPrisma() as unknown as HabitPrismaClient);
+  const definitions = await listHabitDefinitions(false, prisma);
+  const counts: Record<string, number> = {};
+
+  for (const def of definitions) {
+    counts[def.name] = 0;
+  }
+
+  if (definitions.length === 0) {
+    return counts;
+  }
 
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
@@ -233,17 +307,9 @@ export async function getWeekHabitCompletions(
     select: { habitName: true },
   });
 
-  const counts: Record<FixedHabitName, number> = {
-    Gym: 0,
-    Study: 0,
-    Protein: 0,
-    "Spoken English": 0,
-    "Micro-confidence": 0,
-  };
-
   for (const log of logs) {
     if (log.habitName in counts) {
-      counts[log.habitName as FixedHabitName]++;
+      counts[log.habitName]++;
     }
   }
 

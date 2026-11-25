@@ -753,7 +753,7 @@ describe("JARVIS Telegram on Keys: Masking, Precedence & Webhook Security", () =
     assert.deepStrictEqual(JSON.parse(capturedBody), {
       url: "https://divyesh.example.com/api/telegram/webhook",
       secret_token: "secret_1234",
-      allowed_updates: ["message"],
+      allowed_updates: ["message", "callback_query"],
       drop_pending_updates: false,
     });
   });

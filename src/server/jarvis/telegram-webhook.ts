@@ -3,19 +3,24 @@
  * @description Inbound Telegram Webhook request processor for JARVIS.
  *              Validates X-Telegram-Bot-Api-Secret-Token and chat allowlist using
  *              database-first encrypted secrets (falling back to env).
+ *              Handles text messages, voice notes, and callback_query button presses
+ *              for proposals (Approve/Skip) and askUser choices.
  *
  * @responsibilities
  * - Verify X-Telegram-Bot-Api-Secret-Token with constant-time comparison against DB -> env secret.
- * - Enforce chat ID isolation against DB -> env allowlist.
- * - Transcribe inbound voice notes via Groq Whisper and dispatch text through handleTestChatSubmission.
- * - Support injectable Prisma client for database-free unit testing.
+ * - Enforce chat ID isolation against DB -> env allowlist for both messages and callback_query.
+ * - Handle callback_query for prop:approve:<id>, prop:reject:<id>, and opt:<messageId>:<idx>.
+ * - Send askUser option buttons and createdProposals Approve/Skip buttons to Telegram.
+ * - Transcribe inbound voice notes via Groq Whisper and dispatch text through chat-service.
+ * - Support injectable dependencies for database-free unit testing.
  *
  * @dependencies
  * - node:crypto: Constant-time secret comparison
  * - next/server: NextResponse
  * - src/server/jarvis/provider-secret-service.ts: Secret resolution
  * - src/server/jarvis/chat-service.ts: Shared tool loop & message persistence
- * - src/server/jarvis/telegram-service.ts: Outbound message & voice helpers
+ * - src/server/jarvis/proposal-repository.ts: Proposal approve/reject
+ * - src/server/jarvis/telegram-service.ts: Outbound messages, inline buttons & callbacks
  * - src/server/jarvis/voice-service.ts: Whisper & Edge-TTS
  *
  * @usedBy
@@ -27,15 +32,28 @@
 
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
-import { handleTestChatSubmission } from "./chat-service";
+import {
+  type ChatCompletionResponse,
+  getChatMessageById,
+  handleTestChatSubmission,
+  markQuestionMessageAnswered,
+} from "./chat-service";
+import {
+  approveProposal,
+  type ProposalPrismaClient,
+  rejectProposal,
+} from "./proposal-repository";
 import {
   type OptionalProviderPrismaClient,
   resolveTelegramSecret,
 } from "./provider-secret-service";
 import {
+  answerTelegramCallbackQuery,
   downloadTelegramFile,
+  editTelegramMessageReplyMarkup,
   sendTelegramMessage,
   sendTelegramVoice,
+  type TelegramReplyMarkup,
 } from "./telegram-service";
 import { synthesizeSpeech, transcribeAudio } from "./voice-service";
 
@@ -50,11 +68,98 @@ export function isMatchingSecret(
   return crypto.timingSafeEqual(a, b);
 }
 
-export async function handleTelegramWebhookRequest(
-  req: Request,
+export function buildQuestionReplyMarkup(
+  messageId: string,
+  options: string[],
+): TelegramReplyMarkup {
+  return {
+    inline_keyboard: options.map((label, idx) => [
+      {
+        text: label,
+        callback_data: `opt:${messageId}:${idx}`,
+      },
+    ]),
+  };
+}
+
+export function buildProposalReplyMarkup(
+  proposalId: string,
+  labels: { approve?: string; skip?: string } = {},
+): TelegramReplyMarkup {
+  return {
+    inline_keyboard: [
+      [
+        {
+          text: labels.approve ?? "Approve",
+          callback_data: `prop:approve:${proposalId}`,
+        },
+        {
+          text: labels.skip ?? "Skip",
+          callback_data: `prop:reject:${proposalId}`,
+        },
+      ],
+    ],
+  };
+}
+
+async function dispatchChatResponseToTelegram(
+  chatId: string,
+  result: ChatCompletionResponse,
   options?: {
     prisma?: OptionalProviderPrismaClient;
+    fetchImpl?: typeof fetch;
+    wantsVoiceReply?: boolean;
   },
+): Promise<void> {
+  const replyMarkup = result.pendingQuestion
+    ? buildQuestionReplyMarkup(
+        result.pendingQuestion.messageId,
+        result.pendingQuestion.options,
+      )
+    : undefined;
+
+  await sendTelegramMessage(chatId, result.reply, options?.prisma, {
+    replyMarkup,
+    fetchImpl: options?.fetchImpl,
+  });
+
+  if (result.createdProposals && result.createdProposals.length > 0) {
+    for (const proposal of result.createdProposals) {
+      await sendTelegramMessage(
+        chatId,
+        `📝 *Pending Approval*\n${proposal.summary}`,
+        options?.prisma,
+        {
+          replyMarkup: buildProposalReplyMarkup(proposal.id),
+          fetchImpl: options?.fetchImpl,
+        },
+      );
+    }
+  }
+
+  if (options?.wantsVoiceReply) {
+    try {
+      const audioBuffer = await synthesizeSpeech(result.reply);
+      await sendTelegramVoice(chatId, audioBuffer, undefined, options?.prisma);
+    } catch (voiceErr) {
+      console.warn("[Telegram Webhook] Voice synthesis failed:", voiceErr);
+    }
+  }
+}
+
+export interface TelegramWebhookOptions {
+  prisma?: OptionalProviderPrismaClient & Partial<ProposalPrismaClient>;
+  fetchImpl?: typeof fetch;
+  submitChatFn?: typeof handleTestChatSubmission;
+  getMessageByIdFn?: typeof getChatMessageById;
+  markAnsweredFn?: typeof markQuestionMessageAnswered;
+  approveProposalFn?: typeof approveProposal;
+  rejectProposalFn?: typeof rejectProposal;
+}
+
+export async function handleTelegramWebhookRequest(
+  req: Request,
+  options?: TelegramWebhookOptions,
 ): Promise<NextResponse> {
   // 1. Guard: Validate Secret Token Header (DB first, then env fallback)
   const secretHeader = req.headers.get("x-telegram-bot-api-secret-token");
@@ -76,6 +181,15 @@ export async function handleTelegramWebhookRequest(
       voice?: { file_id: string; duration?: number };
       audio?: { file_id: string };
     };
+    callback_query?: {
+      id: string;
+      from?: { id: number | string; first_name?: string };
+      message?: {
+        message_id?: number;
+        chat?: { id: number | string };
+      };
+      data?: string;
+    };
   };
 
   try {
@@ -87,18 +201,186 @@ export async function handleTelegramWebhookRequest(
     );
   }
 
+  const allowedChatId = await resolveTelegramSecret(
+    "telegram_chat",
+    options?.prisma,
+  );
+
+  // 3. Handle callback_query (Approve / Skip proposals & askUser option taps)
+  if (update.callback_query) {
+    const cb = update.callback_query;
+    const cbChatId =
+      cb.message?.chat?.id != null ? String(cb.message.chat.id) : null;
+
+    if (!allowedChatId || !cbChatId || cbChatId !== allowedChatId) {
+      return NextResponse.json({ ok: true, ignored: "unauthorized_chat_id" });
+    }
+
+    const proposalClient =
+      options?.prisma && "jarvisProposal" in options.prisma
+        ? (options.prisma as ProposalPrismaClient)
+        : undefined;
+    const approveFn = options?.approveProposalFn ?? approveProposal;
+    const rejectFn = options?.rejectProposalFn ?? rejectProposal;
+    const getMsgFn = options?.getMessageByIdFn ?? getChatMessageById;
+    const markAnsweredFn =
+      options?.markAnsweredFn ?? markQuestionMessageAnswered;
+    const submitChatFn = options?.submitChatFn ?? handleTestChatSubmission;
+
+    const data = (cb.data || "").trim();
+
+    if (data.startsWith("prop:approve:")) {
+      const proposalId = data.slice("prop:approve:".length).trim();
+      const res = await approveFn(proposalId, { prisma: proposalClient });
+      await answerTelegramCallbackQuery(
+        cb.id,
+        res.ok ? "Approved" : res.message,
+        options?.prisma,
+        { fetchImpl: options?.fetchImpl },
+      );
+
+      if (cb.message?.message_id) {
+        await editTelegramMessageReplyMarkup(
+          cbChatId,
+          cb.message.message_id,
+          undefined,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+
+      if (res.ok) {
+        await sendTelegramMessage(
+          cbChatId,
+          `✅ ${res.message}`,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        callback: "approve",
+        status: res.status,
+      });
+    }
+
+    if (data.startsWith("prop:reject:")) {
+      const proposalId = data.slice("prop:reject:".length).trim();
+      const res = await rejectFn(proposalId, { prisma: proposalClient });
+      await answerTelegramCallbackQuery(
+        cb.id,
+        res.ok ? "Skipped" : res.message,
+        options?.prisma,
+        { fetchImpl: options?.fetchImpl },
+      );
+
+      if (cb.message?.message_id) {
+        await editTelegramMessageReplyMarkup(
+          cbChatId,
+          cb.message.message_id,
+          undefined,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+
+      if (res.ok) {
+        await sendTelegramMessage(
+          cbChatId,
+          `⏭️ ${res.message}`,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        callback: "reject",
+        status: res.status,
+      });
+    }
+
+    if (data.startsWith("opt:")) {
+      const parts = data.split(":");
+      const messageId = parts[1];
+      const optionIdx = Number.parseInt(parts[2] ?? "", 10);
+
+      const msg = messageId ? await getMsgFn(messageId) : null;
+      const question = msg?.metadata?.question;
+      const selectedLabel =
+        question &&
+        !question.answeredAt &&
+        Number.isInteger(optionIdx) &&
+        optionIdx >= 0 &&
+        optionIdx < question.options.length
+          ? question.options[optionIdx]
+          : null;
+
+      if (!selectedLabel) {
+        await answerTelegramCallbackQuery(
+          cb.id,
+          "This question was already answered or expired.",
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+        return NextResponse.json({
+          ok: true,
+          ignored: "stale_question_callback",
+        });
+      }
+
+      await markAnsweredFn(messageId);
+      await answerTelegramCallbackQuery(
+        cb.id,
+        `Selected: ${selectedLabel}`,
+        options?.prisma,
+        { fetchImpl: options?.fetchImpl },
+      );
+
+      if (cb.message?.message_id) {
+        await editTelegramMessageReplyMarkup(
+          cbChatId,
+          cb.message.message_id,
+          undefined,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+
+      const result = await submitChatFn(selectedLabel);
+      await dispatchChatResponseToTelegram(cbChatId, result, {
+        prisma: options?.prisma,
+        fetchImpl: options?.fetchImpl,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        callback: "option",
+        selected: selectedLabel,
+      });
+    }
+
+    await answerTelegramCallbackQuery(
+      cb.id,
+      "Unknown action",
+      options?.prisma,
+      {
+        fetchImpl: options?.fetchImpl,
+      },
+    );
+    return NextResponse.json({ ok: true, ignored: "unknown_callback_data" });
+  }
+
+  // 4. Handle regular message update
   const message = update.message;
   if (!message || !message.chat) {
     return NextResponse.json({ ok: true, ignored: true });
   }
 
   const incomingChatId = String(message.chat.id);
-  const allowedChatId = await resolveTelegramSecret(
-    "telegram_chat",
-    options?.prisma,
-  );
 
-  // 3. Guard: Verify Chat ID belongs to Divyesh
+  // Guard: Verify Chat ID belongs to allowlisted user
   if (!allowedChatId || incomingChatId !== allowedChatId) {
     return NextResponse.json({ ok: true, ignored: "unauthorized_chat_id" });
   }
@@ -106,7 +388,7 @@ export async function handleTelegramWebhookRequest(
   let userText = (message.text || "").trim();
   let isInboundVoice = false;
 
-  // 4. Voice Note Transcription via Groq Whisper
+  // 5. Voice Note Transcription via Groq Whisper
   if (message.voice?.file_id || message.audio?.file_id) {
     isInboundVoice = true;
     const fileId = message.voice?.file_id || message.audio?.file_id;
@@ -120,6 +402,7 @@ export async function handleTelegramWebhookRequest(
         incomingChatId,
         "⚠️ Failed to process voice note. Please try again or type your message.",
         options?.prisma,
+        { fetchImpl: options?.fetchImpl },
       );
       return NextResponse.json({ ok: true });
     }
@@ -136,27 +419,13 @@ export async function handleTelegramWebhookRequest(
     );
 
   try {
-    // 5. Execute Existing Tool Loop & Message Recording (shared with /admin/jarvis)
-    const result = await handleTestChatSubmission(userText);
-    const replyText = result.reply;
-
-    // 6. Send Text Reply
-    await sendTelegramMessage(incomingChatId, replyText, options?.prisma);
-
-    // 7. If Voice Note was received or voice was requested, send Edge-TTS voice message
-    if (wantsVoiceReply) {
-      try {
-        const audioBuffer = await synthesizeSpeech(replyText);
-        await sendTelegramVoice(
-          incomingChatId,
-          audioBuffer,
-          undefined,
-          options?.prisma,
-        );
-      } catch (voiceErr) {
-        console.warn("[Telegram Webhook] Voice synthesis failed:", voiceErr);
-      }
-    }
+    const submitChatFn = options?.submitChatFn ?? handleTestChatSubmission;
+    const result = await submitChatFn(userText);
+    await dispatchChatResponseToTelegram(incomingChatId, result, {
+      prisma: options?.prisma,
+      fetchImpl: options?.fetchImpl,
+      wantsVoiceReply,
+    });
 
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
@@ -167,6 +436,7 @@ export async function handleTelegramWebhookRequest(
       incomingChatId,
       `⚠️ Error executing request: ${errorMessage}`,
       options?.prisma,
+      { fetchImpl: options?.fetchImpl },
     );
     return NextResponse.json({ ok: true });
   }

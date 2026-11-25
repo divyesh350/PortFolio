@@ -11,10 +11,12 @@
  *
  * @dependencies
  * - src/server/db/prisma.ts: Prisma client
- * - src/server/jarvis/life-targets.ts: ProjectTag types
+ * - src/server/jarvis/categories.ts: ProjectTag types
  *
  * @usedBy
+ * - src/server/jarvis/proposal-repository.ts
  * - src/server/jarvis/tool-orchestrator.ts
+ * - src/server/jarvis/briefing-dispatcher.ts
  * - src/server/actions/jarvis-phase2.actions.ts
  *
  * @author Divyesh
@@ -23,7 +25,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "@/server/db/prisma";
-import type { ProjectTag } from "./life-targets";
+import type { ProjectTag } from "./categories";
 
 export interface TaskRecord {
   id: string;
@@ -37,19 +39,31 @@ export interface TaskRecord {
   updatedAt: Date;
 }
 
-export async function createTask(input: {
-  title: string;
-  description?: string;
-  priority?: "low" | "medium" | "high" | "urgent";
-  projectTag?: ProjectTag;
-  dueDate?: Date;
-}): Promise<TaskRecord> {
+export interface TaskPrismaClient {
+  jarvisTask: {
+    create(args: { data: unknown }): Promise<TaskRecord>;
+    update(args: { where: { id: string }; data: unknown }): Promise<TaskRecord>;
+    findFirst(args: unknown): Promise<TaskRecord | null>;
+    findMany(args?: unknown): Promise<TaskRecord[]>;
+  };
+}
+
+export async function createTask(
+  input: {
+    title: string;
+    description?: string;
+    priority?: "low" | "medium" | "high" | "urgent";
+    projectTag?: ProjectTag;
+    dueDate?: Date;
+  },
+  client?: TaskPrismaClient,
+): Promise<TaskRecord> {
   const cleanTitle = input.title.trim();
   if (!cleanTitle) {
     throw new Error("Task title cannot be empty.");
   }
 
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
   return prisma.jarvisTask.create({
     data: {
       title: cleanTitle,
@@ -62,8 +76,11 @@ export async function createTask(input: {
   });
 }
 
-export async function completeTask(id: string): Promise<TaskRecord> {
-  const prisma = getPrisma();
+export async function completeTask(
+  id: string,
+  client?: TaskPrismaClient,
+): Promise<TaskRecord> {
+  const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
   return prisma.jarvisTask.update({
     where: { id },
     data: { status: "completed" },
@@ -72,9 +89,10 @@ export async function completeTask(id: string): Promise<TaskRecord> {
 
 export async function completeTaskByTitle(
   query: string,
+  client?: TaskPrismaClient,
 ): Promise<{ completed: boolean; task?: TaskRecord; message: string }> {
   const cleanQuery = query.trim();
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
 
   const match = await prisma.jarvisTask.findFirst({
     where: {
@@ -103,12 +121,15 @@ export async function completeTaskByTitle(
   };
 }
 
-export async function listTasks(options?: {
-  status?: string;
-  projectTag?: string;
-  take?: number;
-}): Promise<TaskRecord[]> {
-  const prisma = getPrisma();
+export async function listTasks(
+  options?: {
+    status?: string;
+    projectTag?: string;
+    take?: number;
+  },
+  client?: TaskPrismaClient,
+): Promise<TaskRecord[]> {
+  const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
   const where: Prisma.JarvisTaskWhereInput = {};
 
   if (options?.status && options.status !== "all") {
@@ -131,8 +152,10 @@ export interface TodayTasksSummary {
   tasks: TaskRecord[];
 }
 
-export async function getTodayTasksSummary(): Promise<TodayTasksSummary> {
-  const prisma = getPrisma();
+export async function getTodayTasksSummary(
+  client?: TaskPrismaClient,
+): Promise<TodayTasksSummary> {
+  const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
   const tasks = await prisma.jarvisTask.findMany({
     orderBy: [{ status: "asc" }, { createdAt: "desc" }],
     take: 30,

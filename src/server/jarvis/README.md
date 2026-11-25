@@ -17,7 +17,7 @@ The JARVIS Brain module provides autonomous AI co-pilot capabilities embedded wi
 
 ```
 src/server/jarvis/
-├── default-persona.ts      # Immutable canonical Persona v1 constant
+├── default-persona.ts      # Immutable canonical Persona v1 constant (no hardcoded targets)
 ├── router-config.ts        # Centralized multi-provider routing tables & models
 ├── circuit-breaker.ts      # Upstash Redis & local cooldown circuit breaker
 ├── redaction.ts            # Outbound secret & token sanitization filter
@@ -26,7 +26,16 @@ src/server/jarvis/
 ├── memory-repository.ts    # pgvector cosine distance retrieval & memory CRUD
 ├── persona-repository.ts   # Persona versioning, transaction rollbacks, & meta-prompting
 ├── fact-extraction.ts      # Inline fact extraction pipeline
-├── chat-service.ts         # Test chat orchestration & memory injection
+├── money.ts                # Paise conversions & INR formatting
+├── categories.ts           # Task tags, job statuses, finance entry types, weekdays
+├── profile-repository.ts   # LifeGoal, HabitDefinition, ScheduleWindow storage
+├── proposal-repository.ts  # JarvisProposal queue, 24h expiry, deduplication & atomic execution
+├── tool-definitions.ts     # Dynamic tool schemas including askUser & proposal gates
+├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser & proposal queueing
+├── briefing-dispatcher.ts  # IST cron briefings, gym check-in proposals, weekly task proposals
+├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
+├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
+├── chat-service.ts         # Chat orchestration, empty-profile onboarding, & choice persistence
 ├── types.ts                # TypeScript interfaces and typed error contracts
 └── README.md               # Module architecture & developer documentation
 ```

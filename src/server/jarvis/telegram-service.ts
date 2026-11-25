@@ -2,14 +2,16 @@
  * @file telegram-service.ts
  * @description Outbound and inbound Telegram Bot API client for JARVIS.
  *              Resolves bot token and webhook secret from encrypted DB rows (falling back to env),
- *              sends text messages and voice notes, downloads attachments, and registers webhooks.
+ *              sends text messages (with optional inline keyboard buttons) and voice notes,
+ *              answers callback queries, downloads attachments, and registers webhooks.
  *
  * @responsibilities
  * - Resolve bot token from encrypted database storage with environment fallback.
- * - Send markdown / plain-text messages to authenticated Telegram chats.
+ * - Send markdown / plain-text messages with optional inline_keyboard buttons.
+ * - Answer callback_query interactions and clear resolved inline keyboards.
  * - Send synthesized MP3 voice messages via sendVoice.
  * - Download voice audio attachments via getFile and bot file download URL.
- * - Register Telegram webhook on public HTTPS deployments (skipping localhost safely).
+ * - Register Telegram webhook (message + callback_query) on public HTTPS deployments.
  *
  * @dependencies
  * - native fetch & FormData
@@ -30,6 +32,15 @@ import {
   resolveTelegramConfig,
   resolveTelegramSecret,
 } from "./provider-secret-service";
+
+export interface TelegramInlineButton {
+  text: string;
+  callback_data: string;
+}
+
+export interface TelegramReplyMarkup {
+  inline_keyboard: TelegramInlineButton[][];
+}
 
 async function getBotToken(
   client?: OptionalProviderPrismaClient,
@@ -146,7 +157,7 @@ export async function registerTelegramWebhook(options?: {
         body: JSON.stringify({
           url: webhookUrl,
           secret_token: webhookSecret,
-          allowed_updates: ["message"],
+          allowed_updates: ["message", "callback_query"],
           drop_pending_updates: false,
         }),
       },
@@ -185,13 +196,17 @@ export async function registerTelegramWebhook(options?: {
 }
 
 /**
- * Sends a text message to a specified Telegram chat.
+ * Sends a text message to a specified Telegram chat, with optional inline keyboard buttons.
  * Attempts Markdown formatting first, falling back to plain text if parsing fails.
  */
 export async function sendTelegramMessage(
   chatId: string | number,
   text: string,
   client?: OptionalProviderPrismaClient,
+  options?: {
+    replyMarkup?: TelegramReplyMarkup;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
   const token = await getBotToken(client);
   if (!token) {
@@ -201,16 +216,22 @@ export async function sendTelegramMessage(
     return { ok: false, error: "missing_token" };
   }
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  const fetchFn = options?.fetchImpl ?? fetch;
+
+  const extraPayload = options?.replyMarkup
+    ? { reply_markup: options.replyMarkup }
+    : {};
 
   // First try with Markdown
   try {
-    const res = await fetch(url, {
+    const res = await fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
         text,
         parse_mode: "Markdown",
+        ...extraPayload,
       }),
     });
 
@@ -226,12 +247,13 @@ export async function sendTelegramMessage(
   }
 
   // Fallback to plain text without parse_mode
-  const fallbackRes = await fetch(url, {
+  const fallbackRes = await fetchFn(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
       text,
+      ...extraPayload,
     }),
   });
 
@@ -248,6 +270,83 @@ export async function sendTelegramMessage(
   }
 
   return { ok: true, messageId: fallbackData.result?.message_id };
+}
+
+/**
+ * Answers a Telegram callback_query so the inline button spinner clears immediately.
+ */
+export async function answerTelegramCallbackQuery(
+  callbackQueryId: string,
+  text?: string,
+  client?: OptionalProviderPrismaClient,
+  options?: {
+    showAlert?: boolean;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<{ ok: boolean; error?: string }> {
+  const token = await getBotToken(client);
+  if (!token) {
+    return { ok: false, error: "missing_token" };
+  }
+
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const res = await fetchFn(
+    `https://api.telegram.org/bot${token}/answerCallbackQuery`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        ...(text ? { text: text.slice(0, 200) } : {}),
+        ...(options?.showAlert ? { show_alert: true } : {}),
+      }),
+    },
+  );
+
+  const data = (await res.json()) as { ok: boolean; description?: string };
+  if (!res.ok || !data.ok) {
+    return {
+      ok: false,
+      error: data.description || `HTTP ${res.status}`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Updates or clears inline keyboard markup on an existing Telegram message.
+ */
+export async function editTelegramMessageReplyMarkup(
+  chatId: string | number,
+  messageId: number,
+  replyMarkup?: TelegramReplyMarkup,
+  client?: OptionalProviderPrismaClient,
+  options?: {
+    fetchImpl?: typeof fetch;
+  },
+): Promise<{ ok: boolean }> {
+  const token = await getBotToken(client);
+  if (!token) return { ok: false };
+
+  const fetchFn = options?.fetchImpl ?? fetch;
+  try {
+    const res = await fetchFn(
+      `https://api.telegram.org/bot${token}/editMessageReplyMarkup`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          reply_markup: replyMarkup ?? { inline_keyboard: [] },
+        }),
+      },
+    );
+    const data = (await res.json()) as { ok: boolean };
+    return { ok: Boolean(res.ok && data.ok) };
+  } catch {
+    return { ok: false };
+  }
 }
 
 /**

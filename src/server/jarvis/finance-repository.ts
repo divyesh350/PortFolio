@@ -1,20 +1,25 @@
 /**
  * @file finance-repository.ts
  * @description Data access layer for financial entries, loan tracking, expense logs,
- *              and monthly budget allocations. Enforces integer paise currency storage.
+ *              and monthly cashflow computed solely from database entries and user-saved LifeGoals.
+ *              Enforces integer paise currency storage and leaves targets unset until stored.
  *
  * @responsibilities
  * - Record expenses, loan repayments, and income in integer paise.
- * - Calculate remaining debt balance from initial ₹66,000 principal.
- * - Compute current month budget split (income, loan EMI, family, expenses, net savings).
+ * - Calculate remaining debt balance against stored loan_principal LifeGoal (or report unset).
+ * - Compute current month cashflow from actual entries and user-saved LifeGoal benchmarks.
  * - Retrieve recent financial transactions.
+ * - Support injectable Prisma client for database-free unit tests.
  *
  * @dependencies
  * - src/server/db/prisma.ts: Prisma client
- * - src/server/jarvis/life-targets.ts: LIFE_TARGETS, rupeesToPaise, paiseToRupees
+ * - src/server/jarvis/money.ts: rupeesToPaise, paiseToRupees
+ * - src/server/jarvis/profile-repository.ts: listLifeGoals
  *
  * @usedBy
+ * - src/server/jarvis/proposal-repository.ts
  * - src/server/jarvis/tool-orchestrator.ts
+ * - src/server/jarvis/briefing-dispatcher.ts
  * - src/server/actions/jarvis-phase2.actions.ts
  *
  * @author Divyesh
@@ -22,27 +27,60 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
-import { LIFE_TARGETS, paiseToRupees, rupeesToPaise } from "./life-targets";
+import { paiseToRupees, rupeesToPaise } from "./money";
+import { listLifeGoals, type ProfilePrismaClient } from "./profile-repository";
+
+export interface FinanceEntryRecord {
+  id: string;
+  amount: number;
+  amountPaise: number;
+  type: string;
+  category: string;
+  description: string;
+  date: Date;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export interface FinancePrismaClient extends ProfilePrismaClient {
+  financeEntry: {
+    create(args: { data: unknown }): Promise<FinanceEntryRecord>;
+    findMany(args?: unknown): Promise<FinanceEntryRecord[]>;
+  };
+}
 
 export interface FinanceSummaryData {
   loan: {
-    totalPrincipalRupees: number;
+    isConfigured: boolean;
+    totalPrincipalRupees: number | null;
     totalPaidRupees: number;
-    remainingBalanceRupees: number;
-    totalPrincipalPaise: number;
+    remainingBalanceRupees: number | null;
+    totalPrincipalPaise: number | null;
     totalPaidPaise: number;
-    remainingBalancePaise: number;
-    percentPaid: number;
-    monthlyTargetRupees: number;
+    remainingBalancePaise: number | null;
+    percentPaid: number | null;
+    monthlyTargetRupees: number | null;
+  };
+  income: {
+    currentTargetRupees: number | null;
+    goalTargetRupees: number | null;
+  };
+  family: {
+    monthlyTargetRupees: number | null;
+  };
+  relocation: {
+    label: string | null;
   };
   monthly: {
     monthName: string;
-    incomeRupees: number;
+    loggedIncomeRupees: number;
+    incomeRupees: number | null;
     loanPaymentsRupees: number;
-    familyRupees: number;
+    familyExpensesRupees: number;
+    familyTargetRupees: number | null;
     otherExpensesRupees: number;
     totalExpensesRupees: number;
-    savingsRupees: number;
+    savingsRupees: number | null;
   };
   recentEntries: Array<{
     id: string;
@@ -54,14 +92,17 @@ export interface FinanceSummaryData {
   }>;
 }
 
-export async function logExpenseEntry(input: {
-  amountRupees: number;
-  category: string;
-  description: string;
-  date?: Date;
-}) {
+export async function logExpenseEntry(
+  input: {
+    amountRupees: number;
+    category: string;
+    description: string;
+    date?: Date;
+  },
+  client?: FinancePrismaClient,
+) {
   const amountPaise = rupeesToPaise(input.amountRupees);
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
   return prisma.financeEntry.create({
     data: {
@@ -75,13 +116,16 @@ export async function logExpenseEntry(input: {
   });
 }
 
-export async function logLoanPaymentEntry(input: {
-  amountRupees: number;
-  notes?: string;
-  date?: Date;
-}) {
+export async function logLoanPaymentEntry(
+  input: {
+    amountRupees: number;
+    notes?: string;
+    date?: Date;
+  },
+  client?: FinancePrismaClient,
+) {
   const amountPaise = rupeesToPaise(input.amountRupees);
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
   return prisma.financeEntry.create({
     data: {
@@ -89,21 +133,23 @@ export async function logLoanPaymentEntry(input: {
       amount: 0,
       amountPaise,
       category: "loan",
-      description:
-        input.notes?.trim() || "₹15,000/mo loan repayment allocation",
+      description: input.notes?.trim() || "Loan principal repayment",
       date: input.date || new Date(),
     },
   });
 }
 
-export async function logIncomeEntry(input: {
-  amountRupees: number;
-  category?: string;
-  description?: string;
-  date?: Date;
-}) {
+export async function logIncomeEntry(
+  input: {
+    amountRupees: number;
+    category?: string;
+    description?: string;
+    date?: Date;
+  },
+  client?: FinancePrismaClient,
+) {
   const amountPaise = rupeesToPaise(input.amountRupees);
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
   return prisma.financeEntry.create({
     data: {
@@ -117,31 +163,55 @@ export async function logIncomeEntry(input: {
   });
 }
 
-export async function getFinanceSummary(): Promise<FinanceSummaryData> {
-  const prisma = getPrisma();
+export async function getFinanceSummary(
+  client?: FinancePrismaClient,
+): Promise<FinanceSummaryData> {
+  const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
-  // 1. Fetch all loan payment entries to compute exact loan balance
-  const loanPayments = await prisma.financeEntry.findMany({
-    where: { type: "loan_payment" },
-    select: { amountPaise: true, amount: true },
-  });
+  const [loanPayments, goals] = await Promise.all([
+    prisma.financeEntry.findMany({
+      where: { type: "loan_payment" },
+      select: { amountPaise: true, amount: true },
+    }),
+    listLifeGoals(prisma),
+  ]);
+
+  const goalByKind = new Map(goals.map((g) => [g.kind, g]));
+  const loanGoal = goalByKind.get("loan_principal");
+  const monthlyLoanGoal = goalByKind.get("monthly_loan_target");
+  const incomeGoal = goalByKind.get("income");
+  const familyGoal = goalByKind.get("family_support");
+  const relocationGoal = goalByKind.get("relocation");
 
   const totalPaidPaise = loanPayments.reduce(
     (acc, cur) => acc + (cur.amountPaise || Math.round(cur.amount * 100)),
     0,
   );
 
-  const totalPrincipalPaise = LIFE_TARGETS.debt.totalLoanPrincipalPaise;
-  const remainingBalancePaise = Math.max(
-    0,
-    totalPrincipalPaise - totalPaidPaise,
-  );
-  const percentPaid = Math.min(
-    100,
-    Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
-  );
+  const hasLoanPrincipal =
+    loanGoal !== undefined &&
+    loanGoal.target !== null &&
+    Number.isFinite(loanGoal.target) &&
+    loanGoal.target >= 0;
 
-  // 2. Fetch current calendar month entries in Asia/Kolkata: [startOfMonth, startOfNextMonth)
+  const totalPrincipalPaise = hasLoanPrincipal
+    ? Math.round(loanGoal!.target! * 100)
+    : null;
+  const remainingBalancePaise =
+    totalPrincipalPaise !== null
+      ? Math.max(0, totalPrincipalPaise - totalPaidPaise)
+      : null;
+  const percentPaid =
+    totalPrincipalPaise !== null
+      ? totalPrincipalPaise === 0
+        ? 100
+        : Math.min(
+            100,
+            Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
+          )
+      : null;
+
+  // Current Asia/Kolkata calendar month boundaries
   const now = new Date();
   const kolkataParts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
@@ -181,25 +251,37 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
 
   let monthIncomePaise = 0;
   let monthLoanPaymentsPaise = 0;
-  let monthExpensesPaise = 0;
+  let monthFamilyExpensesPaise = 0;
+  let monthOtherExpensesPaise = 0;
 
   for (const entry of monthEntries) {
     const paise = entry.amountPaise || Math.round(entry.amount * 100);
     if (entry.type === "income") monthIncomePaise += paise;
     else if (entry.type === "loan_payment") monthLoanPaymentsPaise += paise;
-    else if (entry.type === "expense") monthExpensesPaise += paise;
+    else if (entry.type === "expense") {
+      if (entry.category.toLowerCase() === "family") {
+        monthFamilyExpensesPaise += paise;
+      } else {
+        monthOtherExpensesPaise += paise;
+      }
+    }
   }
 
-  // If no income logged yet this month, display baseline ₹28,000 for realistic budget split
+  const currentIncomeGoalPaise =
+    incomeGoal?.current != null && Number.isFinite(incomeGoal.current)
+      ? Math.round(incomeGoal.current * 100)
+      : null;
+
   const effectiveIncomePaise =
-    monthIncomePaise > 0 ? monthIncomePaise : LIFE_TARGETS.income.currentPaise;
-  const familyPaise = LIFE_TARGETS.family.monthlyContributionPaise;
+    monthIncomePaise > 0 ? monthIncomePaise : currentIncomeGoalPaise;
 
   const totalOutflowPaise =
-    monthLoanPaymentsPaise + familyPaise + monthExpensesPaise;
-  const savingsPaise = Math.max(0, effectiveIncomePaise - totalOutflowPaise);
+    monthLoanPaymentsPaise + monthFamilyExpensesPaise + monthOtherExpensesPaise;
+  const savingsPaise =
+    effectiveIncomePaise !== null
+      ? effectiveIncomePaise - totalOutflowPaise
+      : null;
 
-  // 3. Fetch recent 20 entries
   const recentRaw = await prisma.financeEntry.findMany({
     orderBy: { date: "desc" },
     take: 20,
@@ -214,25 +296,63 @@ export async function getFinanceSummary(): Promise<FinanceSummaryData> {
     date: e.date,
   }));
 
+  const monthlyLoanTargetRupees =
+    monthlyLoanGoal?.target != null && Number.isFinite(monthlyLoanGoal.target)
+      ? monthlyLoanGoal.target
+      : null;
+
+  const familyTargetRupees =
+    familyGoal?.target != null && Number.isFinite(familyGoal.target)
+      ? familyGoal.target
+      : null;
+
   return {
     loan: {
-      totalPrincipalRupees: paiseToRupees(totalPrincipalPaise),
+      isConfigured: hasLoanPrincipal,
+      totalPrincipalRupees:
+        totalPrincipalPaise !== null
+          ? paiseToRupees(totalPrincipalPaise)
+          : null,
       totalPaidRupees: paiseToRupees(totalPaidPaise),
-      remainingBalanceRupees: paiseToRupees(remainingBalancePaise),
+      remainingBalanceRupees:
+        remainingBalancePaise !== null
+          ? paiseToRupees(remainingBalancePaise)
+          : null,
       totalPrincipalPaise,
       totalPaidPaise,
       remainingBalancePaise,
       percentPaid,
-      monthlyTargetRupees: LIFE_TARGETS.debt.monthlyPaymentTargetRupees,
+      monthlyTargetRupees: monthlyLoanTargetRupees,
+    },
+    income: {
+      currentTargetRupees:
+        incomeGoal?.current != null && Number.isFinite(incomeGoal.current)
+          ? incomeGoal.current
+          : null,
+      goalTargetRupees:
+        incomeGoal?.target != null && Number.isFinite(incomeGoal.target)
+          ? incomeGoal.target
+          : null,
+    },
+    family: {
+      monthlyTargetRupees: familyTargetRupees,
+    },
+    relocation: {
+      label: relocationGoal?.note || relocationGoal?.title || null,
     },
     monthly: {
       monthName,
-      incomeRupees: paiseToRupees(effectiveIncomePaise),
+      loggedIncomeRupees: paiseToRupees(monthIncomePaise),
+      incomeRupees:
+        effectiveIncomePaise !== null
+          ? paiseToRupees(effectiveIncomePaise)
+          : null,
       loanPaymentsRupees: paiseToRupees(monthLoanPaymentsPaise),
-      familyRupees: paiseToRupees(familyPaise),
-      otherExpensesRupees: paiseToRupees(monthExpensesPaise),
+      familyExpensesRupees: paiseToRupees(monthFamilyExpensesPaise),
+      familyTargetRupees,
+      otherExpensesRupees: paiseToRupees(monthOtherExpensesPaise),
       totalExpensesRupees: paiseToRupees(totalOutflowPaise),
-      savingsRupees: paiseToRupees(savingsPaise),
+      savingsRupees: savingsPaise !== null ? paiseToRupees(savingsPaise) : null,
     },
     recentEntries,
   };

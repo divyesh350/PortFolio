@@ -1,22 +1,25 @@
 /**
  * @file jarvis-phase2.actions.ts
- * @description Next.js Server Actions for JARVIS Phase 2 command center, habit tracking,
- *              task completion, loan tracking, and job application pipeline.
+ * @description Next.js Server Actions for JARVIS command center, habit tracking,
+ *              task completion, loan tracking, job application pipeline, and proposal approvals.
  *
  * @responsibilities
  * - Guard all operations with requireAdminSession().
  * - Provide data loaders for /admin/jarvis and /admin/jarvis/finance.
+ * - Handle proposal approve/skip actions atomically via proposal-repository.
  * - Handle habit checkboxes, task status toggling, and fast creation from UI.
  * - Handle expense, loan payment, and job application creation.
  * - Zero portfolio cache invalidations (JARVIS state is admin-only).
  *
  * @dependencies
  * - src/server/auth/session.ts: Admin JWT guard
+ * - src/server/jarvis/chat-service.ts: Recent messages & onboarding
  * - src/server/jarvis/finance-repository.ts: Finance CRUD & metrics
  * - src/server/jarvis/habit-repository.ts: Habit logging & streaks
  * - src/server/jarvis/job-repository.ts: Job application tracking
  * - src/server/jarvis/task-repository.ts: Task mutations
- * - src/server/jarvis/chat-service.ts: Recent messages
+ * - src/server/jarvis/profile-repository.ts: LifeGoals & ScheduleWindows
+ * - src/server/jarvis/proposal-repository.ts: Proposal queue & resolution
  *
  * @usedBy
  * - src/components/admin/jarvis/*
@@ -29,7 +32,10 @@
 "use server";
 
 import { requireAdminSession } from "@/server/auth/session";
-import { getRecentChatMessages } from "@/server/jarvis/chat-service";
+import {
+  ensureInitialOnboardingQuestion,
+  getRecentChatMessages,
+} from "@/server/jarvis/chat-service";
 import {
   getFinanceSummary,
   logExpenseEntry,
@@ -45,6 +51,15 @@ import {
   updateJobApplicationStatus,
 } from "@/server/jarvis/job-repository";
 import {
+  listLifeGoals,
+  listScheduleWindows,
+} from "@/server/jarvis/profile-repository";
+import {
+  approveProposal,
+  listPendingProposals,
+  rejectProposal,
+} from "@/server/jarvis/proposal-repository";
+import {
   completeTask,
   createTask,
   getTodayTasksSummary,
@@ -52,20 +67,34 @@ import {
 import type {
   JobApplicationStatus,
   ProjectTag,
-} from "@/server/jarvis/life-targets";
+} from "@/server/jarvis/categories";
 
 /**
  * Loads data for /admin/jarvis Command Center.
+ * Seeds the first onboarding question when the profile and transcript are empty.
  */
 export async function getJarvisCommandCenterDataAction() {
   await requireAdminSession();
 
   try {
-    const [tasksSummary, habits, finance, messages] = await Promise.all([
+    await ensureInitialOnboardingQuestion();
+
+    const [
+      tasksSummary,
+      habits,
+      finance,
+      messages,
+      proposals,
+      scheduleWindows,
+      goals,
+    ] = await Promise.all([
       getTodayTasksSummary(),
       getTodayHabitsOverview(),
       getFinanceSummary(),
       getRecentChatMessages(10),
+      listPendingProposals(),
+      listScheduleWindows(),
+      listLifeGoals(),
     ]);
 
     return {
@@ -75,6 +104,9 @@ export async function getJarvisCommandCenterDataAction() {
         habits,
         finance,
         messages,
+        proposals,
+        scheduleWindows,
+        goals,
       },
     };
   } catch (error) {
@@ -84,6 +116,84 @@ export async function getJarvisCommandCenterDataAction() {
         error instanceof Error
           ? error.message
           : "Failed to load command center data.",
+    };
+  }
+}
+
+/**
+ * Loads current pending proposals and full command center summary after chat or approval.
+ */
+export async function getPendingProposalsAction() {
+  await requireAdminSession();
+  try {
+    const proposals = await listPendingProposals();
+    return { success: true, proposals };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to load proposals.",
+    };
+  }
+}
+
+/**
+ * Approves a pending proposal and refreshes all affected Center panels.
+ */
+export async function approveProposalAction(proposalId: string) {
+  await requireAdminSession();
+
+  try {
+    const resolution = await approveProposal(proposalId);
+    const [proposals, tasksSummary, habits, finance, scheduleWindows, goals] =
+      await Promise.all([
+        listPendingProposals(),
+        getTodayTasksSummary(),
+        getTodayHabitsOverview(),
+        getFinanceSummary(),
+        listScheduleWindows(),
+        listLifeGoals(),
+      ]);
+
+    return {
+      success: resolution.ok,
+      message: resolution.message,
+      proposals,
+      tasksSummary,
+      habits,
+      finance,
+      scheduleWindows,
+      goals,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to approve proposal.",
+    };
+  }
+}
+
+/**
+ * Skips (rejects) a pending proposal without executing any repository write.
+ */
+export async function rejectProposalAction(proposalId: string) {
+  await requireAdminSession();
+
+  try {
+    const resolution = await rejectProposal(proposalId);
+    const proposals = await listPendingProposals();
+
+    return {
+      success: resolution.ok,
+      message: resolution.message,
+      proposals,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to skip proposal.",
     };
   }
 }
@@ -105,6 +215,26 @@ export async function getTodayHabitsAction() {
 }
 
 /**
+ * Loads stored schedule windows and life goals.
+ */
+export async function getProfileSnapshotAction() {
+  await requireAdminSession();
+  try {
+    const [scheduleWindows, goals] = await Promise.all([
+      listScheduleWindows(),
+      listLifeGoals(),
+    ]);
+    return { success: true, scheduleWindows, goals };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to load profile data.",
+    };
+  }
+}
+
+/**
  * Loads today's tasks summary.
  */
 export async function getTodayTasksSummaryAction() {
@@ -121,7 +251,7 @@ export async function getTodayTasksSummaryAction() {
 }
 
 /**
- * Toggles or logs completion for a daily habit.
+ * Toggles or logs completion for a user-defined habit.
  */
 export async function toggleHabitAction(
   habitName: string,

@@ -37,7 +37,7 @@ import {
   toggleTaskCompleteAction,
 } from "@/server/actions/jarvis-phase2.actions";
 import type { TaskRecord } from "@/server/jarvis/task-repository";
-import type { ProjectTag } from "@/server/jarvis/life-targets";
+import type { ProjectTag } from "@/server/jarvis/categories";
 
 interface TaskCardProps {
   tasks: TaskRecord[];

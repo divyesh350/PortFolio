@@ -1,16 +1,17 @@
 /**
  * @file tool-definitions.ts
  * @description OpenAI function tool specifications and Zod parameter validators
- *              for the JARVIS Phase 2 bounded tool loop.
+ *              for the JARVIS operator tool loop.
+ *              Habit enums come dynamically from HabitDefinition; money writes and
+ *              goal updates queue proposals; missing facts use askUser.
  *
  * @responsibilities
- * - Export JSON schema definitions for the 10 core JARVIS autonomous tools.
- * - Enforce parameter constraints (positive numbers for money, fixed habit names).
- * - Provide typed Zod parsers for tool call arguments.
+ * - Export dynamic tool definitions builder getJarvisTools(definedHabitNames).
+ * - Provide strict Zod argument validators for all JARVIS tools.
  *
  * @dependencies
  * - zod: Schema parsing
- * - src/server/jarvis/life-targets.ts: Constants for habits, tags, statuses
+ * - src/server/jarvis/categories.ts: PROJECT_TAGS, JOB_APPLICATION_STATUSES, WEEKDAYS
  *
  * @usedBy
  * - src/server/jarvis/tool-orchestrator.ts
@@ -20,275 +21,546 @@
  */
 
 import { z } from "zod";
-import {
-  FIXED_HABIT_NAMES,
-  JOB_APPLICATION_STATUSES,
-  PROJECT_TAGS,
-} from "./life-targets";
+import { JOB_APPLICATION_STATUSES, PROJECT_TAGS, WEEKDAYS } from "./categories";
 
-export const JARVIS_TOOLS: Array<{
+export interface JarvisToolDefinition {
   type: "function";
   function: {
     name: string;
     description: string;
     parameters: Record<string, unknown>;
   };
-}> = [
-  {
-    type: "function",
-    function: {
-      name: "createTask",
-      description:
-        "Creates a new task with projectTag category (career, mezudion, fresh-pallet, personal) and priority.",
-      parameters: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Clear actionable task title" },
-          description: {
-            type: "string",
-            description: "Optional extra task details",
+}
+
+export const GOAL_KINDS = [
+  "loan_principal",
+  "monthly_loan_target",
+  "income",
+  "family_support",
+  "relocation",
+  "career",
+  "custom",
+] as const;
+
+export const SCHEDULE_KINDS = ["gym", "study", "custom"] as const;
+
+/**
+ * Builds the OpenAI function tool list using active user-defined habits from the database.
+ */
+export function getJarvisTools(
+  definedHabitNames: string[] = [],
+): JarvisToolDefinition[] {
+  const habitParamSchema: Record<string, unknown> =
+    definedHabitNames.length > 0
+      ? {
+          type: "string",
+          enum: definedHabitNames,
+          description: `One of the user's configured habits: ${definedHabitNames.join(", ")}`,
+        }
+      : {
+          type: "string",
+          description:
+            "Name of a habit already defined by the user. Currently none are configured.",
+        };
+
+  const habitDescription =
+    definedHabitNames.length > 0
+      ? `Logs completion of one of the user's configured habits (${definedHabitNames.join(", ")}). Writes immediately once the habit exists.`
+      : "Logs completion of a user-defined habit. Currently no habits exist — ask the user with askUser and add habits before logging.";
+
+  return [
+    {
+      type: "function",
+      function: {
+        name: "askUser",
+        description:
+          "Asks the user a single concise question with 2 to 5 short clickable option labels when a personal goal, rupee amount, habit list, or schedule is missing or ambiguous. Does not write any goal or data.",
+        parameters: {
+          type: "object",
+          properties: {
+            question: {
+              type: "string",
+              description: "One crisp question to ask the user.",
+            },
+            options: {
+              type: "array",
+              items: { type: "string" },
+              minItems: 2,
+              maxItems: 5,
+              description:
+                "2 to 5 short option button labels (user can still type custom text below the buttons).",
+            },
+            topic: {
+              type: "string",
+              description:
+                "Optional topic key such as loan_principal, income, habits, gym_schedule, study_schedule, or expense_amount.",
+            },
           },
-          priority: {
-            type: "string",
-            enum: ["low", "medium", "high", "urgent"],
-            description: "Task priority level",
-          },
-          projectTag: {
-            type: "string",
-            enum: PROJECT_TAGS,
-            description:
-              "Project domain tag (career, mezudion, fresh-pallet, personal)",
-          },
-        },
-        required: ["title"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "completeTask",
-      description: "Marks a task as completed by taskId or matching title.",
-      parameters: {
-        type: "object",
-        properties: {
-          taskId: { type: "string", description: "Unique task ID if known" },
-          query: {
-            type: "string",
-            description: "Task title keywords to search and complete",
-          },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "listTasks",
-      description:
-        "Lists active or completed tasks filtered by status or projectTag.",
-      parameters: {
-        type: "object",
-        properties: {
-          status: {
-            type: "string",
-            enum: ["all", "pending", "completed"],
-            description: "Filter by status",
-          },
-          projectTag: {
-            type: "string",
-            enum: ["all", ...PROJECT_TAGS],
-            description: "Filter by projectTag",
-          },
-        },
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "logHabit",
-      description:
-        "Logs completion of one of Divyesh's 5 core daily habits (Gym, Study, Protein, Spoken English, Micro-confidence).",
-      parameters: {
-        type: "object",
-        properties: {
-          habitName: {
-            type: "string",
-            enum: FIXED_HABIT_NAMES,
-            description: "One of the 5 canonical habits",
-          },
-          completed: {
-            type: "boolean",
-            description: "True if completed, false if missed (default true)",
-          },
-          notes: {
-            type: "string",
-            description: "Optional notes about the habit session",
-          },
-        },
-        required: ["habitName"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "getHabitStreak",
-      description:
-        "Returns the current consecutive daily completion streak for a habit.",
-      parameters: {
-        type: "object",
-        properties: {
-          habitName: {
-            type: "string",
-            enum: FIXED_HABIT_NAMES,
-            description: "One of the 5 canonical habits",
-          },
-        },
-        required: ["habitName"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "logExpense",
-      description:
-        "Logs a personal expense in Rupees. Stored accurately as integer paise.",
-      parameters: {
-        type: "object",
-        properties: {
-          amountRupees: {
-            type: "number",
-            description: "Positive amount in INR (e.g. 250, 1500)",
-          },
-          category: {
-            type: "string",
-            description: "Expense category (e.g. food, transit, study, cloud)",
-          },
-          description: {
-            type: "string",
-            description: "Brief description of the purchase",
-          },
-        },
-        required: ["amountRupees", "category", "description"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "logLoanPayment",
-      description:
-        "Logs a loan principal payment in Rupees towards the ₹66,000 debt balance (target ₹15,000/mo). Stored as integer paise.",
-      parameters: {
-        type: "object",
-        properties: {
-          amountRupees: {
-            type: "number",
-            description: "Positive amount in INR (e.g. 5000, 15000)",
-          },
-          notes: {
-            type: "string",
-            description: "Optional payment notes (e.g. EMI installment 2)",
-          },
-        },
-        required: ["amountRupees"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "getFinanceSummary",
-      description:
-        "Returns financial overview: ₹66,000 loan balance, amount paid so far, remaining debt, current month income, loan, family, expenses, and savings.",
-      parameters: {
-        type: "object",
-        properties: {},
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "logJobApplication",
-      description:
-        "Records an AI Engineer job application in the career pipeline.",
-      parameters: {
-        type: "object",
-        properties: {
-          company: { type: "string", description: "Company or startup name" },
-          role: {
-            type: "string",
-            description:
-              "Role title (e.g. AI Engineer, Full-Stack AI Developer)",
-          },
-          status: {
-            type: "string",
-            enum: JOB_APPLICATION_STATUSES,
-            description:
-              "Pipeline status (saved, applied, interview, offer, rejected)",
-          },
-          notes: {
-            type: "string",
-            description: "Interview notes, contact, or job link",
-          },
-        },
-        required: ["company", "role"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "listJobApplications",
-      description: "Lists job applications in the pipeline filtered by status.",
-      parameters: {
-        type: "object",
-        properties: {
-          status: {
-            type: "string",
-            enum: ["all", ...JOB_APPLICATION_STATUSES],
-            description: "Status filter",
-          },
+          required: ["question", "options"],
         },
       },
     },
-  },
-  {
-    type: "function",
-    function: {
-      name: "createReminder",
-      description:
-        "Creates a reminder alert for Divyesh with a message, triggerAt timestamp (ISO 8601 or date-time string), and recurrence (once, daily, weekly).",
-      parameters: {
-        type: "object",
-        properties: {
-          message: {
-            type: "string",
-            description: "What to remind Divyesh about",
-          },
-          triggerAt: {
-            type: "string",
-            description:
-              "ISO date-time or timestamp string when the reminder is due (e.g. 2026-11-25T09:00:00+05:30)",
-          },
-          recurrence: {
-            type: "string",
-            enum: ["once", "daily", "weekly"],
-            description:
-              "Recurrence pattern: 'once', 'daily', or 'weekly' (default once)",
-          },
+    {
+      type: "function",
+      function: {
+        name: "getProfile",
+        description:
+          "Returns all stored LifeGoals, HabitDefinitions, ScheduleWindows, and which core profile slots are still unset.",
+        parameters: {
+          type: "object",
+          properties: {},
         },
-        required: ["message", "triggerAt"],
       },
     },
-  },
-];
+    {
+      type: "function",
+      function: {
+        name: "saveLifeGoal",
+        description:
+          "Saves a personal goal or target that the user explicitly answered or stated when that goal kind is currently unset. If a goal of that kind already exists, queues an update_goal proposal for user approval instead of overwriting.",
+        parameters: {
+          type: "object",
+          properties: {
+            kind: {
+              type: "string",
+              enum: GOAL_KINDS,
+              description: "Goal slot category",
+            },
+            title: {
+              type: "string",
+              description:
+                "Readable title (e.g. Loan Principal, Monthly Income)",
+            },
+            target: {
+              type: "number",
+              description: "Numeric target value (e.g. INR amount)",
+            },
+            current: {
+              type: "number",
+              description: "Optional current baseline value",
+            },
+            unit: {
+              type: "string",
+              description: "Optional unit such as INR, INR/month, or milestone",
+            },
+            note: {
+              type: "string",
+              description: "Optional note such as target timeline or city",
+            },
+          },
+          required: ["kind", "title"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "addHabitDefinition",
+        description:
+          "Adds a user-named daily habit to HabitDefinition after the user explicitly named or confirmed it.",
+        parameters: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+              description: "Habit name stated by the user",
+            },
+            description: {
+              type: "string",
+              description: "Optional short habit note or target description",
+            },
+            targetDays: {
+              type: "number",
+              description: "Weekly target days between 1 and 7 (default 7)",
+            },
+          },
+          required: ["name"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "setScheduleWindow",
+        description:
+          "Saves a recurring schedule block (e.g. gym or study) with weekdays and 24-hour HH:MM clock times explicitly provided by the user. If that kind already exists, queues an update_goal proposal instead.",
+        parameters: {
+          type: "object",
+          properties: {
+            name: {
+              type: "string",
+              description: "Window name (e.g. Gym, Study)",
+            },
+            kind: {
+              type: "string",
+              enum: SCHEDULE_KINDS,
+              description: "Schedule block type (gym, study, custom)",
+            },
+            weekdays: {
+              type: "array",
+              items: { type: "string", enum: WEEKDAYS },
+              minItems: 1,
+              description: "Active weekdays",
+            },
+            startTime: {
+              type: "string",
+              description: "24-hour IST start time HH:MM (e.g. 19:15)",
+            },
+            endTime: {
+              type: "string",
+              description: "Optional 24-hour IST end time HH:MM",
+            },
+          },
+          required: ["name", "kind", "weekdays", "startTime"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "proposeGoalUpdate",
+        description:
+          "Creates a pending update_goal proposal to change an existing stored goal, habit target, or schedule window. Does not overwrite until approved.",
+        parameters: {
+          type: "object",
+          properties: {
+            targetType: {
+              type: "string",
+              enum: ["goal", "habit", "schedule"],
+              description: "Which stored entity to update",
+            },
+            summary: {
+              type: "string",
+              description: "Plain sentence describing the proposed update",
+            },
+            kind: { type: "string" },
+            title: { type: "string" },
+            target: { type: "number" },
+            current: { type: "number" },
+            unit: { type: "string" },
+            note: { type: "string" },
+            name: { type: "string" },
+            description: { type: "string" },
+            targetDays: { type: "number" },
+            weekdays: {
+              type: "array",
+              items: { type: "string", enum: WEEKDAYS },
+            },
+            startTime: { type: "string" },
+            endTime: { type: "string" },
+          },
+          required: ["targetType", "summary"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "createTask",
+        description:
+          "Creates a new task requested in chat with projectTag category (career, mezudion, fresh-pallet, personal) and priority.",
+        parameters: {
+          type: "object",
+          properties: {
+            title: {
+              type: "string",
+              description: "Clear actionable task title",
+            },
+            description: {
+              type: "string",
+              description: "Optional extra task details",
+            },
+            priority: {
+              type: "string",
+              enum: ["low", "medium", "high", "urgent"],
+              description: "Task priority level",
+            },
+            projectTag: {
+              type: "string",
+              enum: PROJECT_TAGS,
+              description:
+                "Project domain tag (career, mezudion, fresh-pallet, personal)",
+            },
+          },
+          required: ["title"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "completeTask",
+        description: "Marks a task as completed by taskId or matching title.",
+        parameters: {
+          type: "object",
+          properties: {
+            taskId: { type: "string", description: "Unique task ID if known" },
+            query: {
+              type: "string",
+              description: "Task title keywords to search and complete",
+            },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "listTasks",
+        description:
+          "Lists active or completed tasks filtered by status or projectTag.",
+        parameters: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["all", "pending", "completed"],
+              description: "Filter by status",
+            },
+            projectTag: {
+              type: "string",
+              enum: ["all", ...PROJECT_TAGS],
+              description: "Filter by projectTag",
+            },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "logHabit",
+        description: habitDescription,
+        parameters: {
+          type: "object",
+          properties: {
+            habitName: habitParamSchema,
+            completed: {
+              type: "boolean",
+              description: "True if completed, false if missed (default true)",
+            },
+            notes: {
+              type: "string",
+              description: "Optional notes about the habit session",
+            },
+          },
+          required: ["habitName"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "getHabitStreak",
+        description:
+          "Returns the current consecutive daily completion streak for a configured habit.",
+        parameters: {
+          type: "object",
+          properties: {
+            habitName: habitParamSchema,
+          },
+          required: ["habitName"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "logExpense",
+        description:
+          "Queues a personal expense proposal in Rupees for approval. Does NOT write to the ledger until approved. Must quote the exact rupee amount already stated by the user.",
+        parameters: {
+          type: "object",
+          properties: {
+            amountRupees: {
+              type: "number",
+              description: "Positive amount in INR stated by the user",
+            },
+            category: {
+              type: "string",
+              description:
+                "Expense category (e.g. food, transit, study, cloud)",
+            },
+            description: {
+              type: "string",
+              description: "Brief description of the purchase",
+            },
+          },
+          required: ["amountRupees", "category", "description"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "logLoanPayment",
+        description:
+          "Queues a loan principal payment proposal in Rupees for approval. Does NOT write to the ledger until approved. Must quote the exact rupee amount already stated by the user.",
+        parameters: {
+          type: "object",
+          properties: {
+            amountRupees: {
+              type: "number",
+              description: "Positive amount in INR stated by the user",
+            },
+            notes: {
+              type: "string",
+              description: "Optional payment notes",
+            },
+          },
+          required: ["amountRupees"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "getFinanceSummary",
+        description:
+          "Returns financial overview using stored goals and recorded transactions, showing unset for unconfigured targets.",
+        parameters: {
+          type: "object",
+          properties: {},
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "logJobApplication",
+        description: "Records a job application in the career pipeline.",
+        parameters: {
+          type: "object",
+          properties: {
+            company: { type: "string", description: "Company or startup name" },
+            role: {
+              type: "string",
+              description: "Role title",
+            },
+            status: {
+              type: "string",
+              enum: JOB_APPLICATION_STATUSES,
+              description:
+                "Pipeline status (saved, applied, interview, offer, rejected)",
+            },
+            notes: {
+              type: "string",
+              description: "Interview notes, contact, or job link",
+            },
+          },
+          required: ["company", "role"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "listJobApplications",
+        description:
+          "Lists job applications in the pipeline filtered by status.",
+        parameters: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["all", ...JOB_APPLICATION_STATUSES],
+              description: "Status filter",
+            },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "createReminder",
+        description:
+          "Creates a reminder alert requested in chat with a message, triggerAt timestamp (ISO 8601), and recurrence (once, daily, weekly).",
+        parameters: {
+          type: "object",
+          properties: {
+            message: {
+              type: "string",
+              description: "What to remind the user about",
+            },
+            triggerAt: {
+              type: "string",
+              description:
+                "ISO date-time string when the reminder is due (e.g. 2026-11-25T09:00:00+05:30)",
+            },
+            recurrence: {
+              type: "string",
+              enum: ["once", "daily", "weekly"],
+              description:
+                "Recurrence pattern: 'once', 'daily', or 'weekly' (default once)",
+            },
+          },
+          required: ["message", "triggerAt"],
+        },
+      },
+    },
+  ];
+}
+
+export const JARVIS_TOOLS = getJarvisTools();
 
 // Zod schemas for tool argument validation
+export const askUserArgsSchema = z.object({
+  question: z.string().trim().min(3, "Question cannot be empty."),
+  options: z
+    .array(z.string().trim().min(1).max(64))
+    .min(2, "Provide at least 2 options.")
+    .max(5, "Provide at most 5 options."),
+  topic: z.string().trim().optional(),
+});
+
+export const saveLifeGoalArgsSchema = z.object({
+  kind: z.string().trim().min(1),
+  title: z.string().trim().min(1),
+  target: z.number().finite().nonnegative().optional(),
+  current: z.number().finite().nonnegative().optional(),
+  unit: z.string().trim().optional(),
+  note: z.string().trim().optional(),
+});
+
+export const addHabitDefinitionArgsSchema = z.object({
+  name: z.string().trim().min(1),
+  description: z.string().trim().optional(),
+  targetDays: z.number().int().min(1).max(7).optional(),
+});
+
+export const setScheduleWindowArgsSchema = z.object({
+  name: z.string().trim().min(1),
+  kind: z.string().trim().min(1),
+  weekdays: z.array(z.string().trim().min(1)).min(1),
+  startTime: z
+    .string()
+    .trim()
+    .regex(/^([01]?\d|2[0-3]):[0-5]\d$/),
+  endTime: z
+    .string()
+    .trim()
+    .regex(/^([01]?\d|2[0-3]):[0-5]\d$/)
+    .optional(),
+});
+
+export const proposeGoalUpdateArgsSchema = z.object({
+  targetType: z.enum(["goal", "habit", "schedule"]),
+  summary: z.string().trim().min(3),
+  kind: z.string().trim().optional(),
+  title: z.string().trim().optional(),
+  target: z.number().finite().nonnegative().optional(),
+  current: z.number().finite().nonnegative().optional(),
+  unit: z.string().trim().optional(),
+  note: z.string().trim().optional(),
+  name: z.string().trim().optional(),
+  description: z.string().trim().optional(),
+  targetDays: z.number().int().min(1).max(7).optional(),
+  weekdays: z.array(z.string().trim().min(1)).optional(),
+  startTime: z.string().trim().optional(),
+  endTime: z.string().trim().optional(),
+});
+
 export const createTaskArgsSchema = z.object({
   title: z.string().min(1),
   description: z.string().optional(),
@@ -307,13 +579,13 @@ export const listTasksArgsSchema = z.object({
 });
 
 export const logHabitArgsSchema = z.object({
-  habitName: z.string(),
+  habitName: z.string().trim().min(1),
   completed: z.boolean().optional(),
   notes: z.string().optional(),
 });
 
 export const getHabitStreakArgsSchema = z.object({
-  habitName: z.string(),
+  habitName: z.string().trim().min(1),
 });
 
 export const logExpenseArgsSchema = z.object({

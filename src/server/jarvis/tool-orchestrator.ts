@@ -1,41 +1,42 @@
 /**
  * @file tool-orchestrator.ts
  * @description Autonomous tool calling loop for JARVIS co-pilot.
- *              Executes reasoning-tier completions, validates tool call arguments with Zod,
- *              dispatches to specialized repositories, and caps loop execution at 4 hops.
+ *              Gates money writes and goal modifications through JarvisProposal,
+ *              handles structured askUser questions with option buttons,
+ *              and executes immediate chat tasks/reminders/defined habits.
  *
  * @responsibilities
  * - Execute bounded multi-hop tool loop (max 4 iterations).
- * - Validate tool arguments for tasks, habits, finance entries, and job applications.
- * - Append tool execution messages with tool_call_id according to OpenAI protocol.
- * - Provide graceful fallback if hop limit is reached.
+ * - Queue proposals for logExpense, logLoanPayment, and existing goal changes.
+ * - Return structured askUser question + 2-5 option labels to clients without writing goals.
+ * - Save initial unset LifeGoal / HabitDefinition / ScheduleWindow only after user input.
+ * - Support injectable Prisma and LLM completion implementations for unit tests.
  *
  * @dependencies
  * - src/server/jarvis/llm-router.ts: LLM completion engine
  * - src/server/jarvis/tool-definitions.ts: Schemas and Zod parsers
- * - src/server/jarvis/task-repository.ts: Task mutations
+ * - src/server/jarvis/proposal-repository.ts: Proposal queueing
+ * - src/server/jarvis/profile-repository.ts: LifeGoal, HabitDefinition, ScheduleWindow
+ * - src/server/jarvis/finance-repository.ts: Finance summary reads
  * - src/server/jarvis/habit-repository.ts: Habit logging & streaks
- * - src/server/jarvis/finance-repository.ts: Expenses & loan payments
+ * - src/server/jarvis/task-repository.ts: Task mutations
  * - src/server/jarvis/job-repository.ts: Job application tracking
- * - src/server/jarvis/types.ts: Type contracts
+ * - src/server/jarvis/reminder-repository.ts: Reminder mutations
+ * - src/server/jarvis/money.ts: INR formatting
  *
  * @usedBy
  * - src/server/jarvis/chat-service.ts
- * - src/server/actions/jarvis-phase2.actions.ts
+ * - src/server/actions/jarvis.actions.ts
  *
  * @author Divyesh
  * @created 2026-11-24
  */
 
-import {
-  getFinanceSummary,
-  logExpenseEntry,
-  logLoanPaymentEntry,
-} from "./finance-repository";
+import { getFinanceSummary } from "./finance-repository";
 import {
   getHabitStreak,
   logHabitEntry,
-  normalizeHabitName,
+  resolveDefinedHabitName,
 } from "./habit-repository";
 import {
   getJobFunnelMetrics,
@@ -43,25 +44,47 @@ import {
   logJobApplicationEntry,
 } from "./job-repository";
 import { executeLlmCompletion } from "./llm-router";
+import { formatINR } from "./money";
+import {
+  CANONICAL_GOAL_KINDS,
+  findHabitDefinitionByName,
+  getLifeGoalByKind,
+  getScheduleWindowByKind,
+  getUserProfileSnapshot,
+  listHabitDefinitions,
+  upsertHabitDefinition,
+  upsertLifeGoal,
+  upsertScheduleWindow,
+} from "./profile-repository";
+import {
+  createProposal,
+  type JarvisProposalRecord,
+  type ProposalPrismaClient,
+} from "./proposal-repository";
+import { createReminder } from "./reminder-repository";
 import {
   completeTask,
   completeTaskByTitle,
   createTask,
   listTasks,
 } from "./task-repository";
-import { createReminder } from "./reminder-repository";
 import {
+  addHabitDefinitionArgsSchema,
+  askUserArgsSchema,
   completeTaskArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
   getHabitStreakArgsSchema,
-  JARVIS_TOOLS,
+  getJarvisTools,
   listJobApplicationsArgsSchema,
   listTasksArgsSchema,
   logExpenseArgsSchema,
   logHabitArgsSchema,
   logJobApplicationArgsSchema,
   logLoanPaymentArgsSchema,
+  proposeGoalUpdateArgsSchema,
+  saveLifeGoalArgsSchema,
+  setScheduleWindowArgsSchema,
 } from "./tool-definitions";
 import type { LlmMessage } from "./types";
 
@@ -71,18 +94,38 @@ export interface ExecutedToolRecord {
   result: unknown;
 }
 
+export interface PendingQuestionPrompt {
+  question: string;
+  options: string[];
+  topic?: string;
+}
+
 export interface ToolLoopResult {
   reply: string;
   executedTools: ExecutedToolRecord[];
+  createdProposals: JarvisProposalRecord[];
+  pendingQuestion: PendingQuestionPrompt | null;
   provider: string;
   model: string;
   latencyMs: number;
 }
 
+export interface ToolExecutionContext {
+  hasUserAnswer: boolean;
+  prisma?: ProposalPrismaClient;
+  createdProposals: JarvisProposalRecord[];
+  pendingQuestion: PendingQuestionPrompt | null;
+}
+
 /**
- * Dispatches an individual tool call to the corresponding database repository.
+ * Dispatches an individual tool call. Money writes and updates to existing goals
+ * are always routed into JarvisProposal instead of writing immediately.
  */
-async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
+async function dispatchTool(
+  name: string,
+  rawArgs: string,
+  ctx: ToolExecutionContext,
+): Promise<unknown> {
   let parsedJson: Record<string, unknown> = {};
   try {
     parsedJson = rawArgs ? JSON.parse(rawArgs) : {};
@@ -91,20 +134,211 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
   }
 
   switch (name) {
+    case "askUser": {
+      const args = askUserArgsSchema.parse(parsedJson);
+      ctx.pendingQuestion = {
+        question: args.question,
+        options: args.options,
+        topic: args.topic,
+      };
+      return {
+        asked: true,
+        question: args.question,
+        options: args.options,
+        topic: args.topic ?? null,
+      };
+    }
+
+    case "getProfile": {
+      return getUserProfileSnapshot(ctx.prisma);
+    }
+
+    case "saveLifeGoal": {
+      if (!ctx.hasUserAnswer) {
+        return {
+          saved: false,
+          error:
+            "Cannot write a goal before the user answers an askUser question or states the value.",
+        };
+      }
+
+      const args = saveLifeGoalArgsSchema.parse(parsedJson);
+      const cleanKind = args.kind.toLowerCase();
+      const isCanonical = (CANONICAL_GOAL_KINDS as readonly string[]).includes(
+        cleanKind,
+      );
+      const existing = isCanonical
+        ? await getLifeGoalByKind(cleanKind, ctx.prisma)
+        : null;
+
+      if (existing) {
+        const summaryParts: string[] = [`Update ${args.title}`];
+        if (args.target !== undefined) {
+          summaryParts.push(
+            args.unit?.toUpperCase().includes("INR")
+              ? `to ${formatINR(args.target)}`
+              : `to ${args.target}${args.unit ? ` ${args.unit}` : ""}`,
+          );
+        }
+        const summary = summaryParts.join(" ");
+        const { proposal } = await createProposal(
+          {
+            source: "chat",
+            kind: "update_goal",
+            summary,
+            payload: {
+              targetType: "goal",
+              id: existing.id,
+              kind: cleanKind,
+              title: args.title,
+              target: args.target,
+              current: args.current,
+              unit: args.unit,
+              note: args.note,
+            },
+          },
+          ctx.prisma,
+        );
+        ctx.createdProposals.push(proposal);
+        return {
+          proposed: true,
+          proposalId: proposal.id,
+          summary: proposal.summary,
+          message:
+            "Goal already exists; created an approval proposal instead of overwriting.",
+        };
+      }
+
+      const goal = await upsertLifeGoal(
+        {
+          kind: cleanKind,
+          title: args.title,
+          target: args.target,
+          current: args.current,
+          unit: args.unit,
+          note: args.note,
+        },
+        ctx.prisma,
+      );
+      return { success: true, goal };
+    }
+
+    case "addHabitDefinition": {
+      if (!ctx.hasUserAnswer) {
+        return {
+          saved: false,
+          error: "Ask the user to name or confirm habits before adding them.",
+        };
+      }
+      const args = addHabitDefinitionArgsSchema.parse(parsedJson);
+      const existing = await findHabitDefinitionByName(args.name, ctx.prisma);
+      if (existing) {
+        return {
+          success: true,
+          alreadyExists: true,
+          habit: existing,
+        };
+      }
+      const habit = await upsertHabitDefinition(args, ctx.prisma);
+      return { success: true, habit };
+    }
+
+    case "setScheduleWindow": {
+      if (!ctx.hasUserAnswer) {
+        return {
+          saved: false,
+          error:
+            "Ask the user for days and times via askUser before saving a schedule.",
+        };
+      }
+      const args = setScheduleWindowArgsSchema.parse(parsedJson);
+      const cleanKind = args.kind.toLowerCase();
+      const existing =
+        cleanKind === "gym" || cleanKind === "study"
+          ? await getScheduleWindowByKind(cleanKind, ctx.prisma)
+          : null;
+
+      if (existing) {
+        const summary = `Update ${args.name} schedule (${args.weekdays.join(", ")} at ${args.startTime}${args.endTime ? `–${args.endTime}` : ""})`;
+        const { proposal } = await createProposal(
+          {
+            source: "chat",
+            kind: "update_goal",
+            summary,
+            payload: {
+              targetType: "schedule",
+              name: args.name,
+              kind: cleanKind,
+              weekdays: args.weekdays,
+              startTime: args.startTime,
+              endTime: args.endTime,
+            },
+          },
+          ctx.prisma,
+        );
+        ctx.createdProposals.push(proposal);
+        return {
+          proposed: true,
+          proposalId: proposal.id,
+          summary: proposal.summary,
+          message:
+            "Schedule window already exists; created an approval proposal instead of overwriting.",
+        };
+      }
+
+      const scheduleWindow = await upsertScheduleWindow(args, ctx.prisma);
+      return { success: true, scheduleWindow };
+    }
+
+    case "proposeGoalUpdate": {
+      const args = proposeGoalUpdateArgsSchema.parse(parsedJson);
+      const payload: Record<string, unknown> = {
+        targetType: args.targetType,
+        kind: args.kind,
+        title: args.title,
+        target: args.target,
+        current: args.current,
+        unit: args.unit,
+        note: args.note,
+        name: args.name,
+        description: args.description,
+        targetDays: args.targetDays,
+        weekdays: args.weekdays,
+        startTime: args.startTime,
+        endTime: args.endTime,
+      };
+      const { proposal } = await createProposal(
+        {
+          source: "chat",
+          kind: "update_goal",
+          summary: args.summary,
+          payload,
+        },
+        ctx.prisma,
+      );
+      ctx.createdProposals.push(proposal);
+      return {
+        proposed: true,
+        proposalId: proposal.id,
+        summary: proposal.summary,
+        message: "Queued goal update proposal awaiting user approval.",
+      };
+    }
+
     case "createTask": {
       const args = createTaskArgsSchema.parse(parsedJson);
-      const task = await createTask(args);
+      const task = await createTask(args, ctx.prisma);
       return { success: true, task };
     }
 
     case "completeTask": {
       const args = completeTaskArgsSchema.parse(parsedJson);
       if (args.taskId) {
-        const task = await completeTask(args.taskId);
+        const task = await completeTask(args.taskId, ctx.prisma);
         return { success: true, task };
       }
       if (args.query) {
-        return completeTaskByTitle(args.query);
+        return completeTaskByTitle(args.query, ctx.prisma);
       }
       return {
         success: false,
@@ -114,14 +348,14 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
 
     case "listTasks": {
       const args = listTasksArgsSchema.parse(parsedJson);
-      const tasks = await listTasks(args);
+      const tasks = await listTasks(args, ctx.prisma);
       return { success: true, count: tasks.length, tasks };
     }
 
     case "logHabit": {
       const args = logHabitArgsSchema.parse(parsedJson);
-      const habit = await logHabitEntry(args);
-      const streak = await getHabitStreak(habit.habitName);
+      const habit = await logHabitEntry(args, ctx.prisma);
+      const streak = await getHabitStreak(habit.habitName, ctx.prisma);
       return {
         success: true,
         habitName: habit.habitName,
@@ -132,40 +366,72 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
 
     case "getHabitStreak": {
       const args = getHabitStreakArgsSchema.parse(parsedJson);
-      const habitName = normalizeHabitName(args.habitName);
-      const streak = await getHabitStreak(habitName);
+      const habitName = await resolveDefinedHabitName(
+        args.habitName,
+        ctx.prisma,
+      );
+      const streak = await getHabitStreak(habitName, ctx.prisma);
       return { habitName, streak };
     }
 
     case "logExpense": {
       const args = logExpenseArgsSchema.parse(parsedJson);
-      const expense = await logExpenseEntry(args);
+      const summary = `Log ${formatINR(args.amountRupees)} expense: ${args.description.trim()} (${args.category.trim().toLowerCase()})`;
+      const { proposal } = await createProposal(
+        {
+          source: "chat",
+          kind: "log_expense",
+          summary,
+          payload: {
+            amountRupees: args.amountRupees,
+            category: args.category.trim().toLowerCase(),
+            description: args.description.trim(),
+          },
+        },
+        ctx.prisma,
+      );
+      ctx.createdProposals.push(proposal);
       return {
-        success: true,
-        id: expense.id,
-        amountRupees: args.amountRupees,
-        category: expense.category,
-        description: expense.description,
+        proposed: true,
+        proposalId: proposal.id,
+        summary: proposal.summary,
+        message:
+          "Expense queued as a proposal awaiting approval. Nothing written to finance ledger yet.",
       };
     }
 
     case "logLoanPayment": {
       const args = logLoanPaymentArgsSchema.parse(parsedJson);
-      const payment = await logLoanPaymentEntry(args);
-      const summary = await getFinanceSummary();
+      const summary = `Log ${formatINR(args.amountRupees)} loan payment${args.notes ? ` (${args.notes.trim()})` : ""}`;
+      const { proposal } = await createProposal(
+        {
+          source: "chat",
+          kind: "log_loan_payment",
+          summary,
+          payload: {
+            amountRupees: args.amountRupees,
+            notes: args.notes?.trim() || undefined,
+          },
+        },
+        ctx.prisma,
+      );
+      ctx.createdProposals.push(proposal);
       return {
-        success: true,
-        id: payment.id,
-        amountRupees: args.amountRupees,
-        remainingDebtRupees: summary.loan.remainingBalanceRupees,
-        percentPaid: summary.loan.percentPaid,
+        proposed: true,
+        proposalId: proposal.id,
+        summary: proposal.summary,
+        message:
+          "Loan payment queued as a proposal awaiting approval. Nothing written to finance ledger yet.",
       };
     }
 
     case "getFinanceSummary": {
-      const summary = await getFinanceSummary();
+      const summary = await getFinanceSummary(ctx.prisma);
       return {
         loan: summary.loan,
+        income: summary.income,
+        family: summary.family,
+        relocation: summary.relocation,
         monthly: summary.monthly,
       };
     }
@@ -189,7 +455,7 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
 
     case "createReminder": {
       const args = createReminderArgsSchema.parse(parsedJson);
-      const reminder = await createReminder(args);
+      const reminder = await createReminder(args, ctx.prisma);
       return {
         success: true,
         reminder: {
@@ -211,19 +477,45 @@ async function dispatchTool(name: string, rawArgs: string): Promise<unknown> {
  */
 export async function executeToolLoop(
   messages: LlmMessage[],
+  options?: {
+    hasUserAnswer?: boolean;
+    prisma?: ProposalPrismaClient;
+    completionFn?: typeof executeLlmCompletion;
+    definedHabitNames?: string[];
+  },
 ): Promise<ToolLoopResult> {
+  const completionFn = options?.completionFn ?? executeLlmCompletion;
   const currentMessages: LlmMessage[] = [...messages];
   const executedTools: ExecutedToolRecord[] = [];
+  const ctx: ToolExecutionContext = {
+    hasUserAnswer: options?.hasUserAnswer ?? true,
+    prisma: options?.prisma,
+    createdProposals: [],
+    pendingQuestion: null,
+  };
+
+  let definedHabitNames = options?.definedHabitNames;
+  if (!definedHabitNames) {
+    try {
+      const habits = await listHabitDefinitions(false, options?.prisma);
+      definedHabitNames = habits.map((h) => h.name);
+    } catch {
+      definedHabitNames = [];
+    }
+  }
+
+  const tools = getJarvisTools(definedHabitNames);
+
   let hopCount = 0;
   let lastProvider = "unknown";
   let lastModel = "unknown";
   let totalLatencyMs = 0;
 
   while (hopCount < 4) {
-    const completion = await executeLlmCompletion({
+    const completion = await completionFn({
       tier: "reasoning",
       messages: currentMessages,
-      tools: JARVIS_TOOLS,
+      tools,
       toolChoice: "auto",
       temperature: 0.7,
     });
@@ -232,25 +524,24 @@ export async function executeToolLoop(
     lastModel = completion.model;
     totalLatencyMs += completion.latencyMs;
 
-    // If no tool calls requested, model provided final conversational reply
     if (!completion.toolCalls || completion.toolCalls.length === 0) {
       return {
         reply: completion.content,
         executedTools,
+        createdProposals: ctx.createdProposals,
+        pendingQuestion: ctx.pendingQuestion,
         provider: lastProvider,
         model: lastModel,
         latencyMs: totalLatencyMs,
       };
     }
 
-    // Append assistant tool-call response
     currentMessages.push({
       role: "assistant",
       content: completion.content || null,
       tool_calls: completion.toolCalls,
     });
 
-    // Execute each tool call and append tool result messages
     for (const toolCall of completion.toolCalls) {
       let result: unknown;
       let parsedArgs: Record<string, unknown> = {};
@@ -262,6 +553,7 @@ export async function executeToolLoop(
         result = await dispatchTool(
           toolCall.function.name,
           toolCall.function.arguments,
+          ctx,
         );
       } catch (err) {
         result = {
@@ -285,11 +577,27 @@ export async function executeToolLoop(
       });
     }
 
+    // When JARVIS calls askUser, pause immediately and hand the question + buttons to the user.
+    if (ctx.pendingQuestion) {
+      const prose = completion.content?.trim() ?? "";
+      const q = ctx.pendingQuestion.question;
+      const reply = prose.includes(q) ? prose : prose ? `${prose}\n\n${q}` : q;
+
+      return {
+        reply,
+        executedTools,
+        createdProposals: ctx.createdProposals,
+        pendingQuestion: ctx.pendingQuestion,
+        provider: lastProvider,
+        model: lastModel,
+        latencyMs: totalLatencyMs,
+      };
+    }
+
     hopCount++;
   }
 
-  // Bounded cap reached (4 hops): force conversational synthesis without further tool calls
-  const finalCompletion = await executeLlmCompletion({
+  const finalCompletion = await completionFn({
     tier: "reasoning",
     messages: currentMessages,
     toolChoice: "none",
@@ -301,6 +609,8 @@ export async function executeToolLoop(
   return {
     reply: finalCompletion.content,
     executedTools,
+    createdProposals: ctx.createdProposals,
+    pendingQuestion: ctx.pendingQuestion,
     provider: finalCompletion.provider,
     model: finalCompletion.model,
     latencyMs: totalLatencyMs,

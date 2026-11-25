@@ -13,6 +13,7 @@
  * - src/server/db/prisma.ts: Prisma client
  *
  * @usedBy
+ * - src/server/jarvis/proposal-repository.ts
  * - src/server/jarvis/tool-orchestrator.ts
  * - src/server/jarvis/briefing-dispatcher.ts
  *
@@ -41,6 +42,18 @@ export interface ReminderRecord {
   updatedAt: Date;
 }
 
+export interface ReminderPrismaClient {
+  reminder: {
+    create(args: { data: unknown }): Promise<ReminderRecord>;
+    findMany(args?: unknown): Promise<ReminderRecord[]>;
+    findUnique(args: { where: { id: string } }): Promise<ReminderRecord | null>;
+    update(args: {
+      where: { id: string };
+      data: unknown;
+    }): Promise<ReminderRecord>;
+  };
+}
+
 /**
  * Parses user or ISO input date string into a validated Date object.
  */
@@ -67,6 +80,7 @@ export function parseTriggerDate(input: string | Date): Date {
  */
 export async function createReminder(
   input: CreateReminderInput,
+  client?: ReminderPrismaClient,
 ): Promise<ReminderRecord> {
   const cleanMessage = input.message.trim();
   if (!cleanMessage) {
@@ -75,7 +89,7 @@ export async function createReminder(
 
   const dueAt = parseTriggerDate(input.triggerAt);
   const recurrence: ReminderRecurrence = input.recurrence ?? "once";
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   const reminder = await prisma.reminder.create({
     data: {
@@ -96,8 +110,9 @@ export async function createReminder(
  */
 export async function getDueReminders(
   asOf = new Date(),
+  client?: ReminderPrismaClient,
 ): Promise<ReminderRecord[]> {
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   return prisma.reminder.findMany({
     where: {
@@ -113,8 +128,9 @@ export async function getDueReminders(
  */
 export async function advanceOrCompleteReminder(
   id: string,
+  client?: ReminderPrismaClient,
 ): Promise<ReminderRecord> {
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   const reminder = await prisma.reminder.findUnique({
     where: { id },
@@ -148,7 +164,6 @@ export async function advanceOrCompleteReminder(
     });
   }
 
-  // "once" or unknown
   return prisma.reminder.update({
     where: { id },
     data: {
@@ -163,8 +178,9 @@ export async function advanceOrCompleteReminder(
  */
 export async function listReminders(
   status: "all" | "pending" | "completed" = "all",
+  client?: ReminderPrismaClient,
 ): Promise<ReminderRecord[]> {
-  const prisma = getPrisma();
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   return prisma.reminder.findMany({
     where:

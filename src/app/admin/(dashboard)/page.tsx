@@ -46,7 +46,7 @@ import { listTasks } from "@/server/jarvis/task-repository";
 import { getTodayHabitsOverview } from "@/server/jarvis/habit-repository";
 import { getFinanceSummary } from "@/server/jarvis/finance-repository";
 import { getProviderKeyStatus } from "@/server/jarvis/provider-secret-service";
-import { formatINR } from "@/server/jarvis/life-targets";
+import { formatINR } from "@/server/jarvis/money";
 
 export default async function AdminOverviewPage() {
   await connection();
@@ -59,8 +59,9 @@ export default async function AdminOverviewPage() {
 
   let openTasksCount = 0;
   let habitsDoneCount = 0;
-  let totalHabitsCount = 5;
-  let remainingLoanRupees = 66000;
+  let totalHabitsCount = 0;
+  let remainingLoanRupees: number | null = null;
+  let totalPrincipalRupees: number | null = null;
   let configuredKeysCount = 0;
 
   try {
@@ -93,8 +94,15 @@ export default async function AdminOverviewPage() {
 
     openTasksCount = tasks.length;
     habitsDoneCount = habits.filter((h) => h.completedToday).length;
-    totalHabitsCount = habits.length || 5;
-    remainingLoanRupees = finance ? finance.loan.remainingBalanceRupees : 66000;
+    totalHabitsCount = habits.length;
+    remainingLoanRupees =
+      finance && finance.loan.isConfigured
+        ? finance.loan.remainingBalanceRupees
+        : null;
+    totalPrincipalRupees =
+      finance && finance.loan.isConfigured
+        ? finance.loan.totalPrincipalRupees
+        : null;
     configuredKeysCount = keyStatuses.filter(
       (k) => k.source !== "missing",
     ).length;
@@ -173,12 +181,16 @@ export default async function AdminOverviewPage() {
               <CheckCircle2 className="size-3.5 text-gold group-hover:text-gold/80" />
             </div>
             <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
-              {habitsDoneCount} / {totalHabitsCount}
+              {totalHabitsCount > 0
+                ? `${habitsDoneCount} / ${totalHabitsCount}`
+                : "Unset"}
             </p>
             <p className="text-[11px] font-mono text-mute">
-              {habitsDoneCount === totalHabitsCount
-                ? "All completed"
-                : "In progress"}
+              {totalHabitsCount === 0
+                ? "No habits defined"
+                : habitsDoneCount === totalHabitsCount
+                  ? "All completed"
+                  : "In progress"}
             </p>
           </Link>
 
@@ -192,10 +204,14 @@ export default async function AdminOverviewPage() {
               <CreditCard className="size-3.5 text-red group-hover:text-red/80" />
             </div>
             <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
-              {formatINR(remainingLoanRupees)}
+              {remainingLoanRupees !== null
+                ? formatINR(remainingLoanRupees)
+                : "Unset"}
             </p>
             <p className="text-[11px] font-mono text-mute">
-              ₹66,000 target balance
+              {totalPrincipalRupees !== null
+                ? `${formatINR(totalPrincipalRupees)} target principal`
+                : "Set loan target in Center"}
             </p>
           </Link>
 

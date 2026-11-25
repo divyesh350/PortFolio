@@ -107,9 +107,68 @@ model JarvisMessage {
   id        String   @id @default(cuid())
   role      String
   content   String
+  metadata  Json?
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+model JarvisProposal {
+  id          String    @id @default(cuid())
+  source      String
+  kind        String
+  summary     String
+  payload     Json
+  payloadHash String
+  status      String    @default("pending")
+  expiresAt   DateTime
+  resolvedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, expiresAt])
+  @@index([kind, payloadHash, status])
+}
+
+model LifeGoal {
+  id        String   @id @default(cuid())
+  title     String
+  kind      String
+  target    Float?
+  current   Float?
+  unit      String?
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([kind])
+}
+
+model HabitDefinition {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  targetDays  Int      @default(7)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model ScheduleWindow {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  kind      String
+  weekdays  String[]
+  startTime String
+  endTime   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([kind, isActive])
 }
 
 model JarvisTask {

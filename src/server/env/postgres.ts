@@ -2,21 +2,23 @@ import { parseEnv } from "@neon/env";
 
 import neonConfig from "../../../neon";
 
-/** Neon-parsed database URLs (pooled + direct) from neon.ts + `.env`. */
-export const neonPostgresEnv = parseEnv(neonConfig, [
-  "DATABASE_URL",
-  "DATABASE_URL_UNPOOLED",
-]);
+/**
+ * Lazily parses Neon database URLs only when runtime/migration URLs are requested,
+ * keeping database-free CI unit test imports working without DATABASE_URL set.
+ */
+function getNeonPostgresEnv() {
+  return parseEnv(neonConfig, ["DATABASE_URL", "DATABASE_URL_UNPOOLED"]);
+}
 
 export function getRuntimeDatabaseUrl(): string {
-  return process.env.DATABASE_URL ?? neonPostgresEnv.postgres.databaseUrl;
+  return process.env.DATABASE_URL ?? getNeonPostgresEnv().postgres.databaseUrl;
 }
 
 export function getMigrationDatabaseUrl(): string {
   return (
     process.env.DIRECT_DATABASE_URL ??
     process.env.DATABASE_URL_UNPOOLED ??
-    neonPostgresEnv.postgres.databaseUrlUnpooled ??
+    getNeonPostgresEnv().postgres.databaseUrlUnpooled ??
     getRuntimeDatabaseUrl()
   );
 }

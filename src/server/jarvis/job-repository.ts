@@ -1,6 +1,6 @@
 /**
  * @file job-repository.ts
- * @description Data access layer for AI Engineer career job application tracking
+ * @description Data access layer for career job application tracking
  *              and pipeline funnel analytics.
  *
  * @responsibilities
@@ -10,7 +10,7 @@
  *
  * @dependencies
  * - src/server/db/prisma.ts: Prisma client
- * - src/server/jarvis/life-targets.ts: JobApplicationStatus types
+ * - src/server/jarvis/categories.ts: JobApplicationStatus types
  *
  * @usedBy
  * - src/server/jarvis/tool-orchestrator.ts
@@ -22,7 +22,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "@/server/db/prisma";
-import type { JobApplicationStatus } from "./life-targets";
+import type { JobApplicationStatus } from "./categories";
 
 export interface JobApplicationRecord {
   id: string;

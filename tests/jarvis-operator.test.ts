@@ -1,0 +1,1324 @@
+/**
+ * @file jarvis-operator.test.ts
+ * @description Database-free unit tests for JARVIS Operator controls:
+ *              proposal creation & idempotent deduplication, single-execution approval
+ *              on loan payments and expenses, gym callback gating, empty-profile onboarding
+ *              via askUser, morning briefing model failure fallback with zero hardcoded life targets,
+ *              and Telegram callback_query authorization/expiry guards.
+ *
+ * @dependencies
+ * - node:test & node:assert
+ * - src/server/jarvis/proposal-repository.ts
+ * - src/server/jarvis/tool-orchestrator.ts
+ * - src/server/jarvis/briefing-dispatcher.ts
+ * - src/server/jarvis/telegram-webhook.ts
+ * - src/server/jarvis/finance-repository.ts
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import "dotenv/config";
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildMorningBriefing,
+  buildWeeklyReview,
+  executeCronDispatcher,
+} from "../src/server/jarvis/briefing-dispatcher";
+import { getFinanceSummary } from "../src/server/jarvis/finance-repository";
+import type {
+  HabitDefinitionRecord,
+  LifeGoalRecord,
+  ScheduleWindowRecord,
+} from "../src/server/jarvis/profile-repository";
+import {
+  approveProposal,
+  createProposal,
+  type JarvisProposalRecord,
+  type ProposalPrismaClient,
+  rejectProposal,
+} from "../src/server/jarvis/proposal-repository";
+import { handleTelegramWebhookRequest } from "../src/server/jarvis/telegram-webhook";
+import { executeToolLoop } from "../src/server/jarvis/tool-orchestrator";
+import type { TaskRecord } from "../src/server/jarvis/task-repository";
+import type { HabitLogRecord } from "../src/server/jarvis/habit-repository";
+import type { ReminderRecord } from "../src/server/jarvis/reminder-repository";
+import type { FinanceEntryRecord } from "../src/server/jarvis/finance-repository";
+import { encryptSecret } from "../src/server/crypto/provider-encryption";
+
+function createFakeOperatorPrisma(seed?: {
+  goals?: LifeGoalRecord[];
+  habits?: HabitDefinitionRecord[];
+  scheduleWindows?: ScheduleWindowRecord[];
+  secrets?: Array<{
+    provider: string;
+    ciphertext: string;
+    iv: string;
+    authTag: string;
+    lastFour: string;
+  }>;
+}) {
+  let seq = 1;
+  const proposals: JarvisProposalRecord[] = [];
+  const financeEntries: FinanceEntryRecord[] = [];
+  const habitLogs: HabitLogRecord[] = [];
+  const tasks: TaskRecord[] = [];
+  const reminders: ReminderRecord[] = [];
+  const goals: LifeGoalRecord[] = [...(seed?.goals ?? [])];
+  const habitDefinitions: HabitDefinitionRecord[] = [...(seed?.habits ?? [])];
+  const scheduleWindows: ScheduleWindowRecord[] = [
+    ...(seed?.scheduleWindows ?? []),
+  ];
+  const dispatches: Array<{
+    kind: string;
+    dispatchDate: Date;
+    payload: string;
+  }> = [];
+  const secretStore = new Map(
+    (seed?.secrets ?? []).map((s) => [s.provider, s]),
+  );
+
+  const client: ProposalPrismaClient & {
+    providerSecret: {
+      findUnique(args: {
+        where: { provider: string };
+      }): Promise<{ ciphertext: string; iv: string; authTag: string } | null>;
+      findMany(): Promise<
+        Array<{
+          provider: string;
+          lastFour: string | null;
+          updatedAt: Date | null;
+        }>
+      >;
+    };
+    briefingDispatch: {
+      findUnique(args: {
+        where: { kind_dispatchDate: { kind: string; dispatchDate: Date } };
+      }): Promise<unknown>;
+      create(args: {
+        data: { kind: string; dispatchDate: Date; payload: string };
+      }): Promise<unknown>;
+    };
+  } = {
+    providerSecret: {
+      findUnique: async ({ where }) => {
+        const row = secretStore.get(where.provider);
+        return row
+          ? { ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag }
+          : null;
+      },
+      findMany: async () =>
+        Array.from(secretStore.values()).map((s) => ({
+          provider: s.provider,
+          lastFour: s.lastFour,
+          updatedAt: new Date(),
+        })),
+    },
+    briefingDispatch: {
+      findUnique: async ({ where }) =>
+        dispatches.find(
+          (d) =>
+            d.kind === where.kind_dispatchDate.kind &&
+            d.dispatchDate.getTime() ===
+              where.kind_dispatchDate.dispatchDate.getTime(),
+        ) ?? null,
+      create: async ({ data }) => {
+        dispatches.push(data);
+        return data;
+      },
+    },
+    jarvisProposal: {
+      findUnique: async ({ where }) =>
+        proposals.find((p) => p.id === where.id) ?? null,
+      findFirst: async ({ where }) => {
+        const w = where as Record<string, unknown>;
+        return (
+          proposals.find((p) => {
+            if (w.kind && p.kind !== w.kind) return false;
+            if (w.payloadHash && p.payloadHash !== w.payloadHash) return false;
+            if (w.status && p.status !== w.status) return false;
+            const exp = w.expiresAt as { gt?: Date } | undefined;
+            if (exp?.gt && p.expiresAt.getTime() <= exp.gt.getTime()) {
+              return false;
+            }
+            return true;
+          }) ?? null
+        );
+      },
+      findMany: async (args) => {
+        const w = (args.where ?? {}) as Record<string, unknown>;
+        return proposals.filter((p) => {
+          if (w.status && p.status !== w.status) return false;
+          const exp = w.expiresAt as { gt?: Date } | undefined;
+          if (exp?.gt && p.expiresAt.getTime() <= exp.gt.getTime()) {
+            return false;
+          }
+          return true;
+        });
+      },
+      create: async ({ data }) => {
+        const d = data as Omit<
+          JarvisProposalRecord,
+          "id" | "resolvedAt" | "createdAt" | "updatedAt"
+        >;
+        const row: JarvisProposalRecord = {
+          id: `prop_${seq++}`,
+          ...d,
+          resolvedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        proposals.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = proposals.find((p) => p.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+      updateMany: async ({ where, data }) => {
+        const w = where as Record<string, unknown>;
+        const d = data as Record<string, unknown>;
+        let count = 0;
+        for (const p of proposals) {
+          if (w.id && p.id !== w.id) continue;
+          if (w.status && p.status !== w.status) continue;
+          const exp = w.expiresAt as { gt?: Date; lte?: Date } | undefined;
+          if (exp?.gt && p.expiresAt.getTime() <= exp.gt.getTime()) continue;
+          if (exp?.lte && p.expiresAt.getTime() > exp.lte.getTime()) continue;
+          Object.assign(p, d);
+          count++;
+        }
+        return { count };
+      },
+    },
+    financeEntry: {
+      create: async ({ data }) => {
+        const d = data as Omit<FinanceEntryRecord, "id">;
+        const row: FinanceEntryRecord = {
+          id: `fin_${seq++}`,
+          ...d,
+        };
+        financeEntries.push(row);
+        return row;
+      },
+      findMany: async (args) => {
+        const w = ((args as { where?: Record<string, unknown> })?.where ??
+          {}) as Record<string, unknown>;
+        return financeEntries.filter((e) => {
+          if (w.type && e.type !== w.type) return false;
+          const dr = w.date as { gte?: Date; lt?: Date } | undefined;
+          if (dr?.gte && e.date < dr.gte) return false;
+          if (dr?.lt && e.date >= dr.lt) return false;
+          return true;
+        });
+      },
+    },
+    habitLog: {
+      upsert: async (args) => {
+        const a = args as {
+          where: { habitName_logDate: { habitName: string; logDate: Date } };
+          create: Omit<HabitLogRecord, "id">;
+          update: Partial<HabitLogRecord>;
+        };
+        const existing = habitLogs.find(
+          (l) =>
+            l.habitName === a.where.habitName_logDate.habitName &&
+            l.logDate.getTime() === a.where.habitName_logDate.logDate.getTime(),
+        );
+        if (existing) {
+          Object.assign(existing, a.update);
+          return existing;
+        }
+        const row: HabitLogRecord = { id: `hlog_${seq++}`, ...a.create };
+        habitLogs.push(row);
+        return row;
+      },
+      findMany: async (args) => {
+        const w = ((args as { where?: Record<string, unknown> })?.where ??
+          {}) as Record<string, unknown>;
+        return habitLogs.filter((l) => {
+          if (w.habitName && l.habitName !== w.habitName) return false;
+          if (w.completed !== undefined && l.completed !== w.completed) {
+            return false;
+          }
+          if (w.logDate instanceof Date) {
+            return l.logDate.getTime() === w.logDate.getTime();
+          }
+          const range = w.logDate as { gte?: Date; lte?: Date } | undefined;
+          if (range?.gte && l.logDate < range.gte) return false;
+          if (range?.lte && l.logDate > range.lte) return false;
+          return true;
+        });
+      },
+    },
+    jarvisTask: {
+      create: async ({ data }) => {
+        const d = data as Omit<TaskRecord, "id" | "createdAt" | "updatedAt">;
+        const row: TaskRecord = {
+          id: `task_${seq++}`,
+          ...d,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        tasks.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = tasks.find((t) => t.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+      findFirst: async () => tasks[0] ?? null,
+      findMany: async () => [...tasks],
+    },
+    reminder: {
+      create: async ({ data }) => {
+        const d = data as Omit<
+          ReminderRecord,
+          "id" | "createdAt" | "updatedAt"
+        >;
+        const row: ReminderRecord = {
+          id: `rem_${seq++}`,
+          ...d,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        reminders.push(row);
+        return row;
+      },
+      findMany: async () => [...reminders],
+      findUnique: async ({ where }) =>
+        reminders.find((r) => r.id === where.id) ?? null,
+      update: async ({ where, data }) => {
+        const row = reminders.find((r) => r.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+    },
+    lifeGoal: {
+      findMany: async () => [...goals],
+      findFirst: async (args) => {
+        const w = (args as { where?: { id?: string; kind?: string } }).where;
+        if (w?.id) return goals.find((g) => g.id === w.id) ?? null;
+        if (w?.kind) return goals.find((g) => g.kind === w.kind) ?? null;
+        return null;
+      },
+      create: async ({ data }) => {
+        const d = data as Omit<
+          LifeGoalRecord,
+          "id" | "createdAt" | "updatedAt"
+        >;
+        const row: LifeGoalRecord = {
+          id: `goal_${seq++}`,
+          ...d,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        goals.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = goals.find((g) => g.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+    },
+    habitDefinition: {
+      findMany: async (args) => {
+        const w = (args as { where?: { isActive?: boolean } })?.where;
+        return habitDefinitions.filter((h) =>
+          w?.isActive !== undefined ? h.isActive === w.isActive : true,
+        );
+      },
+      findFirst: async (args) => {
+        const w = (args as { where?: { id?: string } }).where;
+        return habitDefinitions.find((h) => h.id === w?.id) ?? null;
+      },
+      create: async ({ data }) => {
+        const d = data as Omit<
+          HabitDefinitionRecord,
+          "id" | "createdAt" | "updatedAt"
+        >;
+        const row: HabitDefinitionRecord = {
+          id: `hab_${seq++}`,
+          ...d,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        habitDefinitions.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = habitDefinitions.find((h) => h.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+    },
+    scheduleWindow: {
+      findMany: async (args) => {
+        const w = (args as { where?: { isActive?: boolean } })?.where;
+        return scheduleWindows.filter((sw) =>
+          w?.isActive !== undefined ? sw.isActive === w.isActive : true,
+        );
+      },
+      findFirst: async (args) => {
+        const w = (args as { where?: { id?: string } }).where;
+        return scheduleWindows.find((sw) => sw.id === w?.id) ?? null;
+      },
+      create: async ({ data }) => {
+        const d = data as Omit<
+          ScheduleWindowRecord,
+          "id" | "createdAt" | "updatedAt"
+        >;
+        const row: ScheduleWindowRecord = {
+          id: `win_${seq++}`,
+          ...d,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        scheduleWindows.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = scheduleWindows.find((sw) => sw.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data, { updatedAt: new Date() });
+        return row;
+      },
+    },
+  };
+
+  return {
+    client,
+    proposals,
+    financeEntries,
+    habitLogs,
+    tasks,
+    reminders,
+    goals,
+    habitDefinitions,
+    scheduleWindows,
+    dispatches,
+  };
+}
+
+describe("JARVIS Operator: Proposals Gate Money Writes", () => {
+  it("keeps finance table unchanged until approve, then unchanged on second approve", async () => {
+    const fake = createFakeOperatorPrisma();
+
+    // 1. Tool loop calls logLoanPayment -> must create proposal and NOT write FinanceEntry
+    let callIdx = 0;
+    const loopResult = await executeToolLoop(
+      [{ role: "user", content: "I paid ₹5,000 toward my loan today" }],
+      {
+        prisma: fake.client,
+        definedHabitNames: [],
+        completionFn: async () => {
+          callIdx++;
+          if (callIdx === 1) {
+            return {
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc_loan_1",
+                  type: "function",
+                  function: {
+                    name: "logLoanPayment",
+                    arguments: JSON.stringify({
+                      amountRupees: 5000,
+                      notes: "UPI transfer",
+                    }),
+                  },
+                },
+              ],
+              provider: "groq",
+              model: "test-model",
+              tier: "reasoning",
+              promptTokens: 10,
+              completionTokens: 10,
+              totalTokens: 20,
+              latencyMs: 5,
+            };
+          }
+          return {
+            content: "Queued ₹5,000 loan payment for your approval.",
+            provider: "groq",
+            model: "test-model",
+            tier: "reasoning",
+            promptTokens: 10,
+            completionTokens: 10,
+            totalTokens: 20,
+            latencyMs: 5,
+          };
+        },
+      },
+    );
+
+    assert.strictEqual(loopResult.createdProposals.length, 1);
+    assert.strictEqual(
+      fake.financeEntries.length,
+      0,
+      "FinanceEntry must stay empty before approval",
+    );
+
+    const proposalId = loopResult.createdProposals[0].id;
+
+    // 2. First approve writes exactly one FinanceEntry (500,000 paise = ₹5,000)
+    const firstApprove = await approveProposal(proposalId, {
+      prisma: fake.client,
+    });
+    assert.strictEqual(firstApprove.ok, true);
+    assert.strictEqual(firstApprove.status, "approved");
+    assert.strictEqual(fake.financeEntries.length, 1);
+    assert.strictEqual(fake.financeEntries[0].type, "loan_payment");
+    assert.strictEqual(fake.financeEntries[0].amountPaise, 500000);
+
+    // 3. Second approve must be a no-op; finance table stays unchanged
+    const secondApprove = await approveProposal(proposalId, {
+      prisma: fake.client,
+    });
+    assert.strictEqual(secondApprove.ok, false);
+    assert.strictEqual(secondApprove.status, "already_resolved");
+    assert.strictEqual(
+      fake.financeEntries.length,
+      1,
+      "Second approve must NOT write a duplicate FinanceEntry",
+    );
+  });
+
+  it("deduplicates identical pending proposals and never writes when rejected or expired", async () => {
+    const fake = createFakeOperatorPrisma();
+    const t0 = new Date("2026-11-25T10:00:00Z");
+
+    const p1 = await createProposal(
+      {
+        source: "chat",
+        kind: "log_expense",
+        summary: "Log ₹350 expense: lunch (food)",
+        payload: { category: "food", amountRupees: 350, description: "lunch" },
+        now: t0,
+      },
+      fake.client,
+    );
+    const p2 = await createProposal(
+      {
+        source: "chat",
+        kind: "log_expense",
+        summary: "Log ₹350 expense: lunch (food)",
+        payload: { description: "lunch", amountRupees: 350, category: "food" },
+        now: t0,
+      },
+      fake.client,
+    );
+
+    assert.strictEqual(p1.created, true);
+    assert.strictEqual(p2.created, false);
+    assert.strictEqual(p1.proposal.id, p2.proposal.id);
+    assert.strictEqual(fake.proposals.length, 1);
+
+    // Skip marks rejected and writes nothing
+    const skipRes = await rejectProposal(p1.proposal.id, {
+      prisma: fake.client,
+      now: t0,
+    });
+    assert.strictEqual(skipRes.ok, true);
+    assert.strictEqual(skipRes.status, "rejected");
+    assert.strictEqual(fake.financeEntries.length, 0);
+
+    // Expired proposal (>24h later) refuses to execute
+    const p3 = await createProposal(
+      {
+        source: "chat",
+        kind: "log_loan_payment",
+        summary: "Log ₹2,000 loan payment",
+        payload: { amountRupees: 2000 },
+        now: t0,
+      },
+      fake.client,
+    );
+    const after25Hours = new Date(t0.getTime() + 25 * 60 * 60 * 1000);
+    const expiredApprove = await approveProposal(p3.proposal.id, {
+      prisma: fake.client,
+      now: after25Hours,
+    });
+    assert.strictEqual(expiredApprove.ok, false);
+    assert.strictEqual(expiredApprove.status, "expired");
+    assert.strictEqual(fake.financeEntries.length, 0);
+  });
+
+  it("reports loan remaining as unset until a loan_principal LifeGoal is stored", async () => {
+    const empty = createFakeOperatorPrisma();
+    const unsetSummary = await getFinanceSummary(empty.client);
+    assert.strictEqual(unsetSummary.loan.isConfigured, false);
+    assert.strictEqual(unsetSummary.loan.totalPrincipalRupees, null);
+    assert.strictEqual(unsetSummary.loan.remainingBalanceRupees, null);
+    assert.strictEqual(unsetSummary.monthly.incomeRupees, null);
+
+    const withGoal = createFakeOperatorPrisma({
+      goals: [
+        {
+          id: "g1",
+          title: "Car Loan",
+          kind: "loan_principal",
+          target: 40000,
+          current: null,
+          unit: "INR",
+          note: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    const configuredSummary = await getFinanceSummary(withGoal.client);
+    assert.strictEqual(configuredSummary.loan.isConfigured, true);
+    assert.strictEqual(configuredSummary.loan.totalPrincipalRupees, 40000);
+    assert.strictEqual(configuredSummary.loan.remainingBalanceRupees, 40000);
+  });
+});
+
+describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
+  const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
+
+  it("does not write a habit log on gym cron until Telegram callback says yes", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
+
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+    const webhookSecret = encryptSecret("wh_sec_test_1234", testSecret);
+
+    const fake = createFakeOperatorPrisma({
+      habits: [
+        {
+          id: "hab_gym",
+          name: "Gym",
+          description: "Strength training",
+          targetDays: 4,
+          isActive: true,
+          sortOrder: 0,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      scheduleWindows: [
+        {
+          id: "win_gym",
+          name: "Gym",
+          kind: "gym",
+          weekdays: ["Wednesday"],
+          startTime: "19:15",
+          endTime: null,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+        { provider: "telegram_webhook", ...webhookSecret },
+      ],
+    });
+
+    const sentTelegramPayloads: Array<{ url: string; body: unknown }> = [];
+    const fakeFetch = (async (
+      url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      sentTelegramPayloads.push({
+        url: String(url),
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      });
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 42 } }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    try {
+      // 1. Run gym cron on Wednesday 7:15 PM IST (13:45 UTC)
+      const cronRes = await executeCronDispatcher({
+        forcedKind: "gym",
+        now: new Date("2026-11-25T13:45:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+
+      assert.deepStrictEqual(cronRes.briefingsDispatched, ["gym"]);
+      assert.strictEqual(cronRes.proposalsCreated, 1);
+      assert.strictEqual(
+        fake.habitLogs.length,
+        0,
+        "Gym cron MUST NOT write HabitLog automatically",
+      );
+      assert.strictEqual(fake.proposals.length, 1);
+      assert.strictEqual(fake.proposals[0].kind, "log_habit");
+
+      // Telegram message has Yes and Not yet buttons
+      const sendBody = sentTelegramPayloads[0].body as {
+        reply_markup: {
+          inline_keyboard: Array<
+            Array<{ text: string; callback_data: string }>
+          >;
+        };
+      };
+      assert.strictEqual(
+        sendBody.reply_markup.inline_keyboard[0][0].text,
+        "Yes",
+      );
+      assert.strictEqual(
+        sendBody.reply_markup.inline_keyboard[0][1].text,
+        "Not yet",
+      );
+
+      const proposalId = fake.proposals[0].id;
+
+      // 2. Forged callback from unauthorized chat ID does not write
+      const forgedReq = new Request(
+        "http://localhost:3000/api/telegram/webhook",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+          },
+          body: JSON.stringify({
+            callback_query: {
+              id: "cb_forged",
+              message: { message_id: 42, chat: { id: 111111 } },
+              data: `prop:approve:${proposalId}`,
+            },
+          }),
+        },
+      );
+      const forgedRes = await handleTelegramWebhookRequest(forgedReq, {
+        prisma: fake.client,
+        fetchImpl: fakeFetch,
+      });
+      const forgedJson = (await forgedRes.json()) as { ignored?: string };
+      assert.strictEqual(forgedJson.ignored, "unauthorized_chat_id");
+      assert.strictEqual(fake.habitLogs.length, 0);
+
+      // 3. Valid callback from allowlisted chat ID saying Yes writes HabitLog once
+      const yesReq = new Request("http://localhost:3000/api/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+        },
+        body: JSON.stringify({
+          callback_query: {
+            id: "cb_yes_1",
+            message: { message_id: 42, chat: { id: 777888999 } },
+            data: `prop:approve:${proposalId}`,
+          },
+        }),
+      });
+      const yesRes = await handleTelegramWebhookRequest(yesReq, {
+        prisma: fake.client,
+        fetchImpl: fakeFetch,
+      });
+      const yesJson = (await yesRes.json()) as { ok: boolean; status: string };
+      assert.strictEqual(yesJson.ok, true);
+      assert.strictEqual(yesJson.status, "approved");
+      assert.strictEqual(fake.habitLogs.length, 1);
+      assert.strictEqual(fake.habitLogs[0].habitName, "Gym");
+      assert.strictEqual(fake.habitLogs[0].completed, true);
+
+      // 4. Late / duplicate callback does not write again
+      const lateReq = new Request(
+        "http://localhost:3000/api/telegram/webhook",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+          },
+          body: JSON.stringify({
+            callback_query: {
+              id: "cb_yes_2",
+              message: { message_id: 42, chat: { id: 777888999 } },
+              data: `prop:approve:${proposalId}`,
+            },
+          }),
+        },
+      );
+      const lateRes = await handleTelegramWebhookRequest(lateReq, {
+        prisma: fake.client,
+        fetchImpl: fakeFetch,
+      });
+      const lateJson = (await lateRes.json()) as { status: string };
+      assert.strictEqual(lateJson.status, "already_resolved");
+      assert.strictEqual(fake.habitLogs.length, 1);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
+  });
+
+  it("stays quiet on gym cron when no habits exist (never invents Gym)", async () => {
+    const fake = createFakeOperatorPrisma({
+      scheduleWindows: [
+        {
+          id: "win_gym",
+          name: "Gym",
+          kind: "gym",
+          weekdays: ["Wednesday"],
+          startTime: "19:15",
+          endTime: null,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+
+    const res = await executeCronDispatcher({
+      forcedKind: "gym",
+      now: new Date("2026-11-25T13:45:00.000Z"),
+      prisma: fake.client,
+      skipReminders: true,
+    });
+
+    assert.strictEqual(res.briefingsDispatched.length, 0);
+    assert.strictEqual(res.proposalsCreated, 0);
+    assert.strictEqual(fake.habitLogs.length, 0);
+    assert.ok(res.briefingsSkipped[0].includes("no matching habit defined"));
+  });
+
+  it("handles Telegram 'Not yet' gym callback without writing HabitLog, and handles opt choice taps", async () => {
+    const origAuth = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = testSecret;
+
+    const botSecret = encryptSecret("123456:fake-bot-token", testSecret);
+    const chatSecret = encryptSecret("777888999", testSecret);
+    const webhookSecret = encryptSecret("wh_sec_test_1234", testSecret);
+
+    const fake = createFakeOperatorPrisma({
+      habits: [
+        {
+          id: "hab_gym",
+          name: "Gym",
+          description: null,
+          targetDays: 4,
+          isActive: true,
+          sortOrder: 0,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      scheduleWindows: [
+        {
+          id: "win_gym",
+          name: "Gym",
+          kind: "gym",
+          weekdays: ["Wednesday"],
+          startTime: "19:15",
+          endTime: null,
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      secrets: [
+        { provider: "telegram_bot", ...botSecret },
+        { provider: "telegram_chat", ...chatSecret },
+        { provider: "telegram_webhook", ...webhookSecret },
+      ],
+    });
+
+    const fakeFetch = (async () =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 99 } }), {
+        status: 200,
+      })) as typeof fetch;
+
+    try {
+      await executeCronDispatcher({
+        forcedKind: "gym",
+        now: new Date("2026-11-25T13:45:00.000Z"),
+        prisma: fake.client,
+        skipReminders: true,
+        fetchImpl: fakeFetch,
+      });
+
+      const proposalId = fake.proposals[0].id;
+
+      // Tap "Not yet" -> prop:reject:<id>
+      const notYetReq = new Request(
+        "http://localhost:3000/api/telegram/webhook",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+          },
+          body: JSON.stringify({
+            callback_query: {
+              id: "cb_not_yet",
+              message: { message_id: 99, chat: { id: 777888999 } },
+              data: `prop:reject:${proposalId}`,
+            },
+          }),
+        },
+      );
+      const notYetRes = await handleTelegramWebhookRequest(notYetReq, {
+        prisma: fake.client,
+        fetchImpl: fakeFetch,
+      });
+      const notYetJson = (await notYetRes.json()) as { status: string };
+      assert.strictEqual(notYetJson.status, "rejected");
+      assert.strictEqual(fake.habitLogs.length, 0);
+
+      // Choice button tap: opt:<messageId>:<idx>
+      let answeredAt: string | undefined;
+      const submittedReplies: string[] = [];
+      const optReq = new Request("http://localhost:3000/api/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+        },
+        body: JSON.stringify({
+          callback_query: {
+            id: "cb_opt_1",
+            message: { message_id: 100, chat: { id: 777888999 } },
+            data: "opt:msg_q_1:1",
+          },
+        }),
+      });
+
+      const optRes = await handleTelegramWebhookRequest(optReq, {
+        prisma: fake.client,
+        fetchImpl: fakeFetch,
+        getMessageByIdFn: async (id) =>
+          id === "msg_q_1"
+            ? {
+                id: "msg_q_1",
+                role: "assistant",
+                content: "Pick your monthly income goal:",
+                metadata: {
+                  question: {
+                    text: "Pick your monthly income goal:",
+                    options: ["₹40,000", "₹60,000"],
+                    answeredAt,
+                  },
+                },
+                createdAt: new Date(),
+              }
+            : null,
+        markAnsweredFn: async () => {
+          answeredAt = new Date().toISOString();
+        },
+        submitChatFn: async (text) => {
+          submittedReplies.push(text);
+          return {
+            reply: `Saved ${text}`,
+            assistantMessageId: "msg_next",
+            provider: "groq",
+            model: "test",
+            latencyMs: 5,
+            extractedFacts: [],
+            retrievedMemories: [],
+          };
+        },
+      });
+
+      const optJson = (await optRes.json()) as {
+        ok: boolean;
+        selected?: string;
+      };
+      assert.strictEqual(optJson.ok, true);
+      assert.strictEqual(optJson.selected, "₹60,000");
+      assert.deepStrictEqual(submittedReplies, ["₹60,000"]);
+
+      // Second tap on same option button must be ignored as stale
+      const optReplay = await handleTelegramWebhookRequest(
+        new Request("http://localhost:3000/api/telegram/webhook", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+          },
+          body: JSON.stringify({
+            callback_query: {
+              id: "cb_opt_2",
+              message: { message_id: 100, chat: { id: 777888999 } },
+              data: "opt:msg_q_1:1",
+            },
+          }),
+        }),
+        {
+          prisma: fake.client,
+          fetchImpl: fakeFetch,
+          getMessageByIdFn: async () => ({
+            id: "msg_q_1",
+            role: "assistant",
+            content: "Pick your monthly income goal:",
+            metadata: {
+              question: {
+                text: "Pick your monthly income goal:",
+                options: ["₹40,000", "₹60,000"],
+                answeredAt,
+              },
+            },
+            createdAt: new Date(),
+          }),
+          markAnsweredFn: async () => {},
+          submitChatFn: async (text) => {
+            submittedReplies.push(text);
+            throw new Error("Should not replay");
+          },
+        },
+      );
+      const replayJson = (await optReplay.json()) as { ignored?: string };
+      assert.strictEqual(replayJson.ignored, "stale_question_callback");
+      assert.strictEqual(submittedReplies.length, 1);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
+  });
+});
+
+describe("JARVIS Operator: Morning & Weekly Briefings Without Hardcoded Targets", () => {
+  it("builds morning text cleanly when model throws and contains zero hardcoded loan, habit, or clock time", async () => {
+    const fake = createFakeOperatorPrisma();
+
+    const morning = await buildMorningBriefing({
+      prisma: fake.client,
+      completionFn: async () => {
+        throw new Error("Simulated LLM outage");
+      },
+    });
+
+    assert.strictEqual(morning.proposedItems.length, 0);
+    assert.ok(morning.text.includes("JARVIS Morning Briefing"));
+    assert.ok(morning.text.includes("Unset"));
+
+    const forbidden = [
+      "66,000",
+      "66000",
+      "28,000",
+      "28000",
+      "50,000",
+      "50000",
+      "15,000",
+      "15000",
+      "4,000",
+      "4000",
+      "21:15",
+      "23:15",
+      "9:15",
+      "Spoken English",
+      "Micro-confidence",
+      "Bengaluru",
+    ];
+    for (const token of forbidden) {
+      assert.strictEqual(
+        morning.text.includes(token),
+        false,
+        `Morning text must not contain hardcoded token "${token}"`,
+      );
+    }
+  });
+
+  it("filters out any monetary write proposal from morning cron and allows up to 3 valid proposals", async () => {
+    const fake = createFakeOperatorPrisma({
+      goals: [
+        {
+          id: "g_monthly",
+          title: "Monthly Loan Target",
+          kind: "monthly_loan_target",
+          target: 10000,
+          current: null,
+          unit: "INR/month",
+          note: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+
+    const morning = await buildMorningBriefing({
+      prisma: fake.client,
+      completionFn: async () => ({
+        content: JSON.stringify({
+          proposals: [
+            {
+              kind: "log_loan_payment",
+              summary: "Invented loan payment",
+              payload: { amountRupees: 9999 },
+            },
+            {
+              kind: "create_reminder",
+              summary: "Review monthly loan payment",
+              payload: {
+                message: "Review monthly loan payment target",
+                triggerAt: "2026-11-25T18:00:00+05:30",
+                recurrence: "once",
+              },
+            },
+            {
+              kind: "create_task",
+              summary: "Add task: Ship tests",
+              payload: {
+                title: "Ship tests",
+                priority: "high",
+                projectTag: "career",
+              },
+            },
+          ],
+        }),
+        provider: "groq",
+        model: "test",
+        tier: "fast",
+        promptTokens: 10,
+        completionTokens: 10,
+        totalTokens: 20,
+        latencyMs: 5,
+      }),
+    });
+
+    assert.strictEqual(morning.proposedItems.length, 2);
+    assert.strictEqual(
+      morning.proposedItems.some(
+        (p) => (p.kind as string) === "log_loan_payment",
+      ),
+      false,
+    );
+    assert.strictEqual(morning.proposedItems[0].kind, "create_reminder");
+    assert.strictEqual(morning.proposedItems[1].kind, "create_task");
+  });
+
+  it("reports missing loan/habit as Unset in Sunday review and converts focus lines to create_task proposals", async () => {
+    const fake = createFakeOperatorPrisma();
+    const review = await buildWeeklyReview({
+      prisma: fake.client,
+      completionFn: async () => ({
+        content: JSON.stringify({
+          focusTasks: [
+            {
+              title: "Ship portfolio CI test suite",
+              priority: "high",
+              projectTag: "career",
+            },
+          ],
+        }),
+        provider: "gemini",
+        model: "test",
+        tier: "reasoning",
+        promptTokens: 10,
+        completionTokens: 10,
+        totalTokens: 20,
+        latencyMs: 5,
+      }),
+    });
+
+    assert.ok(review.text.includes("Loan target: Unset"));
+    assert.ok(review.text.includes("Habits: Unset"));
+    assert.strictEqual(review.focusTasks.length, 1);
+    assert.strictEqual(
+      review.focusTasks[0].title,
+      "Ship portfolio CI test suite",
+    );
+  });
+});
+
+describe("JARVIS Operator: Empty Profile Onboarding via askUser", () => {
+  it("produces an askUser question on empty profile and writes a goal only after an answer", async () => {
+    const fake = createFakeOperatorPrisma();
+
+    // 1. Empty profile without user answer: saveLifeGoal is blocked, askUser returns options
+    let hop = 0;
+    const askResult = await executeToolLoop(
+      [{ role: "user", content: "Start setup" }],
+      {
+        hasUserAnswer: false,
+        prisma: fake.client,
+        definedHabitNames: [],
+        completionFn: async () => {
+          hop++;
+          if (hop === 1) {
+            return {
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc_blocked",
+                  type: "function",
+                  function: {
+                    name: "saveLifeGoal",
+                    arguments: JSON.stringify({
+                      kind: "loan_principal",
+                      title: "Loan Principal",
+                      target: 66000,
+                      unit: "INR",
+                    }),
+                  },
+                },
+                {
+                  id: "tc_ask",
+                  type: "function",
+                  function: {
+                    name: "askUser",
+                    arguments: JSON.stringify({
+                      question: "What is your total loan principal?",
+                      options: ["₹30,000", "₹50,000", "No active loan"],
+                      topic: "loan_principal",
+                    }),
+                  },
+                },
+              ],
+              provider: "gemini",
+              model: "test",
+              tier: "reasoning",
+              promptTokens: 10,
+              completionTokens: 10,
+              totalTokens: 20,
+              latencyMs: 5,
+            };
+          }
+          throw new Error("Should pause immediately after askUser");
+        },
+      },
+    );
+
+    assert.strictEqual(
+      fake.goals.length,
+      0,
+      "Must NOT write any goal before user chooses an option or types an answer",
+    );
+    assert.ok(askResult.pendingQuestion !== null);
+    assert.strictEqual(
+      askResult.pendingQuestion!.question,
+      "What is your total loan principal?",
+    );
+    assert.deepStrictEqual(askResult.pendingQuestion!.options, [
+      "₹30,000",
+      "₹50,000",
+      "No active loan",
+    ]);
+
+    // 2. User chooses "₹50,000" -> saveLifeGoal stores the unset goal
+    let hop2 = 0;
+    await executeToolLoop([{ role: "user", content: "₹50,000" }], {
+      hasUserAnswer: true,
+      prisma: fake.client,
+      definedHabitNames: [],
+      completionFn: async () => {
+        hop2++;
+        if (hop2 === 1) {
+          return {
+            content: "",
+            toolCalls: [
+              {
+                id: "tc_save",
+                type: "function",
+                function: {
+                  name: "saveLifeGoal",
+                  arguments: JSON.stringify({
+                    kind: "loan_principal",
+                    title: "Loan Principal",
+                    target: 50000,
+                    unit: "INR",
+                  }),
+                },
+              },
+            ],
+            provider: "gemini",
+            model: "test",
+            tier: "reasoning",
+            promptTokens: 10,
+            completionTokens: 10,
+            totalTokens: 20,
+            latencyMs: 5,
+          };
+        }
+        return {
+          content: "Saved your ₹50,000 loan principal.",
+          provider: "gemini",
+          model: "test",
+          tier: "reasoning",
+          promptTokens: 10,
+          completionTokens: 10,
+          totalTokens: 20,
+          latencyMs: 5,
+        };
+      },
+    });
+
+    assert.strictEqual(fake.goals.length, 1);
+    assert.strictEqual(fake.goals[0].target, 50000);
+
+    // 3. Changing an already-stored goal creates an update_goal proposal instead of overwriting
+    let hop3 = 0;
+    const changeRes = await executeToolLoop(
+      [{ role: "user", content: "Change my loan principal to ₹45,000" }],
+      {
+        hasUserAnswer: true,
+        prisma: fake.client,
+        definedHabitNames: [],
+        completionFn: async () => {
+          hop3++;
+          if (hop3 === 1) {
+            return {
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc_change",
+                  type: "function",
+                  function: {
+                    name: "saveLifeGoal",
+                    arguments: JSON.stringify({
+                      kind: "loan_principal",
+                      title: "Loan Principal",
+                      target: 45000,
+                      unit: "INR",
+                    }),
+                  },
+                },
+              ],
+              provider: "gemini",
+              model: "test",
+              tier: "reasoning",
+              promptTokens: 10,
+              completionTokens: 10,
+              totalTokens: 20,
+              latencyMs: 5,
+            };
+          }
+          return {
+            content: "Proposed updating your loan principal to ₹45,000.",
+            provider: "gemini",
+            model: "test",
+            tier: "reasoning",
+            promptTokens: 10,
+            completionTokens: 10,
+            totalTokens: 20,
+            latencyMs: 5,
+          };
+        },
+      },
+    );
+
+    assert.strictEqual(changeRes.createdProposals.length, 1);
+    assert.strictEqual(changeRes.createdProposals[0].kind, "update_goal");
+    assert.strictEqual(
+      fake.goals[0].target,
+      50000,
+      "Stored goal must remain 50000 until proposal is approved",
+    );
+
+    await approveProposal(changeRes.createdProposals[0].id, {
+      prisma: fake.client,
+    });
+    assert.strictEqual(fake.goals[0].target, 45000);
+  });
+});
