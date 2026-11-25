@@ -34,27 +34,25 @@ import {
   type AiProvider,
   clearProviderSecret,
   clearTelegramSecret,
-  clearUpstashSecret,
   getProviderKeyStatus,
   getTelegramSettingsStatus,
   getUpstashSettingsStatus,
   type ProviderKeyStatus,
   saveProviderSecret,
   saveTelegramSecret,
-  saveUpstashSecret,
   type TelegramSecretKind,
   type TelegramSettingsStatus,
-  type UpstashSecretKind,
   type UpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
 import {
-  registerJarvisQStashSchedule,
-  type QStashScheduleRegistrationResult,
-} from "@/server/jarvis/qstash-schedule-service";
+  clearUpstashSetting,
+  saveUpstashSetting,
+} from "@/server/admin/settings-upstash-mutation";
 import {
   registerTelegramWebhook,
   type WebhookRegistrationResult,
 } from "@/server/jarvis/telegram-service";
+import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import {
   clearProviderSecretSchema,
   clearTelegramSecretSchema,
@@ -284,31 +282,34 @@ export async function saveUpstashSecretAction(
       };
     }
 
-    await saveUpstashSecret(parsed.data.kind, parsed.data.value);
-
-    let qstashScheduleStatus: QStashScheduleRegistrationResult | undefined;
-    if (parsed.data.kind === "qstash_token") {
-      qstashScheduleStatus = await registerJarvisQStashSchedule({
-        qstashToken: parsed.data.value,
-      });
+    const mutation = await saveUpstashSetting(
+      parsed.data.kind,
+      parsed.data.value,
+    );
+    if (!mutation.success) {
+      return { success: false, error: mutation.error };
     }
 
-    const { providers, telegram, upstash } = await loadSanitizedSettings();
+    const { providers, telegram } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
-      upstash,
-      qstashScheduleStatus,
+      upstash: mutation.upstash,
+      qstashScheduleStatus: mutation.qstashScheduleStatus,
     };
   } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Failed to save encrypted Upstash credential.";
     return {
       success: false,
       error:
-        err instanceof Error
-          ? err.message
-          : "Failed to save encrypted Upstash credential.",
+        message === "UNAUTHORIZED"
+          ? "Session expired. Sign in again and retry."
+          : message,
     };
   }
 }
@@ -331,22 +332,30 @@ export async function clearUpstashSecretAction(
       };
     }
 
-    await clearUpstashSecret(parsed.data.kind as UpstashSecretKind);
-    const { providers, telegram, upstash } = await loadSanitizedSettings();
+    const mutation = await clearUpstashSetting(parsed.data.kind);
+    if (!mutation.success) {
+      return { success: false, error: mutation.error };
+    }
+
+    const { providers, telegram } = await loadSanitizedSettings();
 
     return {
       success: true,
       providers,
       telegram,
-      upstash,
+      upstash: mutation.upstash,
     };
   } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Failed to clear Upstash credential.";
     return {
       success: false,
       error:
-        err instanceof Error
-          ? err.message
-          : "Failed to clear Upstash credential.",
+        message === "UNAUTHORIZED"
+          ? "Session expired. Sign in again and retry."
+          : message,
     };
   }
 }

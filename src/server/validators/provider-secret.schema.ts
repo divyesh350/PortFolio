@@ -109,54 +109,97 @@ export const UPSTASH_SECRET_KINDS = [
 
 export const upstashSecretKindEnum = z.enum(UPSTASH_SECRET_KINDS);
 
+/** Strips env-line prefixes and stray whitespace from pasted Upstash secrets. */
+export function normalizeUpstashSecretPaste(
+  kind: (typeof UPSTASH_SECRET_KINDS)[number],
+  raw: string,
+): string {
+  const trimmed = raw.trim();
+  if (kind === "upstash_redis_url") {
+    const withoutPrefix = trimmed.replace(
+      /^UPSTASH_REDIS_REST_URL\s*=\s*/i,
+      "",
+    );
+    const unquoted = withoutPrefix.replace(/^["']|["']$/g, "");
+    const embedded = unquoted.match(/https:\/\/[^\s"']+/);
+    return (embedded ? embedded[0] : unquoted).trim();
+  }
+
+  let value = trimmed.replace(/^Bearer\s+/i, "");
+  const envPrefix =
+    kind === "upstash_redis_token"
+      ? /^UPSTASH_REDIS_REST_TOKEN\s*=\s*/i
+      : kind === "qstash_token"
+        ? /^QSTASH_TOKEN\s*=\s*/i
+        : kind === "qstash_current_signing_key"
+          ? /^QSTASH_CURRENT_SIGNING_KEY\s*=\s*/i
+          : /^QSTASH_NEXT_SIGNING_KEY\s*=\s*/i;
+  value = value.replace(envPrefix, "");
+  value = value.replace(/^["']|["']$/g, "");
+  return value.replace(/\s+/g, "");
+}
+
+const upstashTokenValue = z
+  .string()
+  .transform((v) => v)
+  .pipe(
+    z
+      .string()
+      .min(
+        8,
+        "Secret must be at least 8 characters after normalizing the paste.",
+      )
+      .max(2048, "Secret exceeds maximum length of 2048 characters."),
+  );
+
 export const saveUpstashSecretSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("upstash_redis_url"),
     value: z
       .string()
-      .trim()
-      .url("Redis REST URL must be a valid HTTPS URL.")
-      .max(512, "Redis REST URL exceeds maximum length of 512 characters.")
-      .refine(
-        (v) => v.startsWith("https://"),
-        "Redis REST URL must use HTTPS.",
+      .transform((v) => normalizeUpstashSecretPaste("upstash_redis_url", v))
+      .pipe(
+        z
+          .string()
+          .url("Redis REST URL must be a valid HTTPS URL.")
+          .max(512, "Redis REST URL exceeds maximum length of 512 characters.")
+          .refine(
+            (v) => v.startsWith("https://"),
+            "Redis REST URL must use HTTPS.",
+          ),
       ),
   }),
   z.object({
     kind: z.literal("upstash_redis_token"),
     value: z
       .string()
-      .trim()
-      .min(8, "Redis REST token must be at least 8 characters.")
-      .max(512, "Redis REST token exceeds maximum length of 512 characters.")
-      .refine((v) => !/\s/.test(v), "Token must not contain whitespace."),
+      .transform((v) => normalizeUpstashSecretPaste("upstash_redis_token", v))
+      .pipe(upstashTokenValue),
   }),
   z.object({
     kind: z.literal("qstash_token"),
     value: z
       .string()
-      .trim()
-      .min(8, "QStash token must be at least 8 characters.")
-      .max(512, "QStash token exceeds maximum length of 512 characters.")
-      .refine((v) => !/\s/.test(v), "Token must not contain whitespace."),
+      .transform((v) => normalizeUpstashSecretPaste("qstash_token", v))
+      .pipe(upstashTokenValue),
   }),
   z.object({
     kind: z.literal("qstash_current_signing_key"),
     value: z
       .string()
-      .trim()
-      .min(8, "Signing key must be at least 8 characters.")
-      .max(512, "Signing key exceeds maximum length of 512 characters.")
-      .refine((v) => !/\s/.test(v), "Signing key must not contain whitespace."),
+      .transform((v) =>
+        normalizeUpstashSecretPaste("qstash_current_signing_key", v),
+      )
+      .pipe(upstashTokenValue),
   }),
   z.object({
     kind: z.literal("qstash_next_signing_key"),
     value: z
       .string()
-      .trim()
-      .min(8, "Signing key must be at least 8 characters.")
-      .max(512, "Signing key exceeds maximum length of 512 characters.")
-      .refine((v) => !/\s/.test(v), "Signing key must not contain whitespace."),
+      .transform((v) =>
+        normalizeUpstashSecretPaste("qstash_next_signing_key", v),
+      )
+      .pipe(upstashTokenValue),
   }),
 ]);
 

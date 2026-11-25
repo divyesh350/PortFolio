@@ -50,10 +50,8 @@ import { Input } from "@/components/ui/input";
 import {
   clearProviderSecretAction,
   clearTelegramSecretAction,
-  clearUpstashSecretAction,
   saveProviderSecretAction,
   saveTelegramSecretAction,
-  saveUpstashSecretAction,
 } from "@/server/actions/settings.actions";
 import type {
   KeySource,
@@ -307,21 +305,37 @@ export function SettingsDashboard({
     setActiveKeyLoading(kind);
 
     startTransition(async () => {
-      const res = await saveUpstashSecretAction(kind, val);
-      setActiveKeyLoading(null);
+      try {
+        const response = await fetch("/api/admin/settings/upstash", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind, value: val }),
+        });
+        const res = (await response.json()) as {
+          success?: boolean;
+          error?: string;
+          upstash?: UpstashSettingsStatus;
+          qstashScheduleStatus?: QStashScheduleRegistrationResult;
+        };
+        setActiveKeyLoading(null);
 
-      if (res.success && res.upstash) {
-        setUpstash(res.upstash);
-        if (res.providers) setProviders(res.providers);
-        if (res.telegram) setTelegram(res.telegram);
-        setUpstashInputs((prev) => ({ ...prev, [kind]: "" }));
-        setQstashScheduleStatus(res.qstashScheduleStatus ?? null);
-        setStatusMessage(
-          `Successfully encrypted and saved ${label} in database.`,
+        if (response.ok && res.success) {
+          if (res.upstash) setUpstash(res.upstash);
+          setUpstashInputs((prev) => ({ ...prev, [kind]: "" }));
+          setQstashScheduleStatus(res.qstashScheduleStatus ?? null);
+          setStatusMessage(
+            `Successfully encrypted and saved ${label} in database.`,
+          );
+        } else {
+          setErrorMessage(res.error || `Failed to save ${label}.`);
+          focusField(`upstash-input-${kind}`);
+        }
+      } catch {
+        setActiveKeyLoading(null);
+        setErrorMessage(
+          `Network error while saving ${label}. Retry after a hard refresh.`,
         );
-        router.refresh();
-      } else {
-        setErrorMessage(res.error || `Failed to save ${label}.`);
         focusField(`upstash-input-${kind}`);
       }
     });
@@ -335,19 +349,31 @@ export function SettingsDashboard({
     setActiveKeyLoading(kind);
 
     startTransition(async () => {
-      const res = await clearUpstashSecretAction(kind);
-      setActiveKeyLoading(null);
+      try {
+        const response = await fetch("/api/admin/settings/upstash", {
+          method: "DELETE",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind }),
+        });
+        const res = (await response.json()) as {
+          success?: boolean;
+          error?: string;
+          upstash?: UpstashSettingsStatus;
+        };
+        setActiveKeyLoading(null);
 
-      if (res.success && res.upstash) {
-        setUpstash(res.upstash);
-        if (res.providers) setProviders(res.providers);
-        if (res.telegram) setTelegram(res.telegram);
-        setStatusMessage(
-          `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
-        );
-        router.refresh();
-      } else {
-        setErrorMessage(res.error || `Failed to clear ${label}.`);
+        if (response.ok && res.success && res.upstash) {
+          setUpstash(res.upstash);
+          setStatusMessage(
+            `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
+          );
+        } else {
+          setErrorMessage(res.error || `Failed to clear ${label}.`);
+        }
+      } catch {
+        setActiveKeyLoading(null);
+        setErrorMessage(`Network error while clearing ${label}.`);
       }
     });
   };
