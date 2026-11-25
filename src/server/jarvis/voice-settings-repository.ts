@@ -1,11 +1,11 @@
 /**
  * @file voice-settings-repository.ts
  * @description Single-row persistence layer for JarvisSettings (active voice provider,
- *              selected ElevenLabs voice ID, and live-call auto-send preference).
+ *              selected activeVoiceId, and live-call auto-send preference).
  *
  * @responsibilities
  * - Retrieve the singleton JarvisSettings row (id: "default") with safe defaults when absent.
- * - Upsert activeVoiceProvider ("elevenlabs" | "edge"), elevenLabsVoiceId, and voiceCallAutoSend.
+ * - Upsert activeVoiceProvider ("murf" | "edge"), activeVoiceId, and voiceCallAutoSend.
  * - Support injectable Prisma client for database-free unit tests.
  *
  * @dependencies
@@ -22,12 +22,12 @@
 
 import { getPrisma } from "@/server/db/prisma";
 
-export type VoiceProvider = "elevenlabs" | "edge";
+export type VoiceProvider = "murf" | "edge";
 
 export interface JarvisSettingsRecord {
   id: string;
   activeVoiceProvider: VoiceProvider;
-  elevenLabsVoiceId: string | null;
+  activeVoiceId: string | null;
   voiceCallAutoSend: boolean;
   createdAt?: Date;
   updatedAt?: Date;
@@ -37,7 +37,7 @@ export interface JarvisSettingsStore {
   findUnique(args: { where: { id: string } }): Promise<{
     id: string;
     activeVoiceProvider: string;
-    elevenLabsVoiceId: string | null;
+    activeVoiceId: string | null;
     voiceCallAutoSend: boolean;
     createdAt?: Date;
     updatedAt?: Date;
@@ -49,7 +49,7 @@ export interface JarvisSettingsStore {
   }): Promise<{
     id: string;
     activeVoiceProvider: string;
-    elevenLabsVoiceId: string | null;
+    activeVoiceId: string | null;
     voiceCallAutoSend: boolean;
     createdAt?: Date;
     updatedAt?: Date;
@@ -63,12 +63,12 @@ export interface OptionalJarvisSettingsPrismaClient {
 export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsRecord = {
   id: "default",
   activeVoiceProvider: "edge",
-  elevenLabsVoiceId: null,
+  activeVoiceId: null,
   voiceCallAutoSend: true,
 };
 
 function normalizeVoiceProvider(raw: string | null | undefined): VoiceProvider {
-  return raw === "elevenlabs" ? "elevenlabs" : "edge";
+  return raw === "murf" ? "murf" : "edge";
 }
 
 /**
@@ -96,7 +96,7 @@ export async function getJarvisSettings(
     return {
       id: row.id,
       activeVoiceProvider: normalizeVoiceProvider(row.activeVoiceProvider),
-      elevenLabsVoiceId: row.elevenLabsVoiceId ?? null,
+      activeVoiceId: row.activeVoiceId ?? null,
       voiceCallAutoSend: row.voiceCallAutoSend,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -112,7 +112,7 @@ export async function getJarvisSettings(
 export async function updateJarvisSettings(
   input: {
     activeVoiceProvider: VoiceProvider;
-    elevenLabsVoiceId?: string | null;
+    activeVoiceId?: string | null;
     voiceCallAutoSend?: boolean;
   },
   client?: OptionalJarvisSettingsPrismaClient,
@@ -127,8 +127,8 @@ export async function updateJarvisSettings(
   }
 
   const cleanVoiceId =
-    input.elevenLabsVoiceId !== undefined
-      ? input.elevenLabsVoiceId?.trim() || null
+    input.activeVoiceId !== undefined
+      ? input.activeVoiceId?.trim() || null
       : undefined;
 
   const existing = await prisma.jarvisSettings.findUnique({
@@ -139,7 +139,7 @@ export async function updateJarvisSettings(
   const nextVoiceId =
     cleanVoiceId !== undefined
       ? cleanVoiceId
-      : (existing?.elevenLabsVoiceId ?? null);
+      : (existing?.activeVoiceId ?? null);
   const nextAutoSend =
     input.voiceCallAutoSend !== undefined
       ? input.voiceCallAutoSend
@@ -149,14 +149,14 @@ export async function updateJarvisSettings(
     where: { id: "default" },
     update: {
       activeVoiceProvider: nextProvider,
-      elevenLabsVoiceId: nextVoiceId,
+      activeVoiceId: nextVoiceId,
       voiceCallAutoSend: nextAutoSend,
       updatedAt: new Date(),
     },
     create: {
       id: "default",
       activeVoiceProvider: nextProvider,
-      elevenLabsVoiceId: nextVoiceId,
+      activeVoiceId: nextVoiceId,
       voiceCallAutoSend: nextAutoSend,
     },
   });
@@ -164,7 +164,7 @@ export async function updateJarvisSettings(
   return {
     id: saved.id,
     activeVoiceProvider: normalizeVoiceProvider(saved.activeVoiceProvider),
-    elevenLabsVoiceId: saved.elevenLabsVoiceId ?? null,
+    activeVoiceId: saved.activeVoiceId ?? null,
     voiceCallAutoSend: saved.voiceCallAutoSend,
     createdAt: saved.createdAt,
     updatedAt: saved.updatedAt,

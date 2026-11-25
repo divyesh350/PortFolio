@@ -48,6 +48,7 @@ export const FIRECRAWL_REMOTE_TOOLS = {
 export interface FirecrawlToolResult {
   ok: boolean;
   cached?: boolean;
+  latencyMs?: number;
   content?: string;
   truncated?: boolean;
   error?: string;
@@ -98,6 +99,7 @@ function extractMcpTextContent(result: {
 }
 
 export interface FirecrawlCallDeps {
+  apiKeyOverride?: string | null;
   resolveApiKey?: () => Promise<string | null>;
   getRedis?: typeof getUpstashRedisClient;
   callRemoteTool?: (
@@ -154,6 +156,7 @@ async function executeCachedFirecrawlCall(
   args: Record<string, unknown>,
   deps?: FirecrawlCallDeps,
 ): Promise<FirecrawlToolResult> {
+  const startTime = performance.now();
   const cacheKey = buildFirecrawlCacheKey(remoteToolName, args);
   const getRedis = deps?.getRedis ?? getUpstashRedisClient;
   const redis = await getRedis().catch(() => null);
@@ -166,6 +169,7 @@ async function executeCachedFirecrawlCall(
         return {
           ok: true,
           cached: true,
+          latencyMs: Math.round(performance.now() - startTime),
           content: text,
           truncated,
         };
@@ -175,9 +179,10 @@ async function executeCachedFirecrawlCall(
     }
   }
 
-  const startTime = performance.now();
   const resolveKey =
-    deps?.resolveApiKey ?? (() => resolveIntegrationSecret("firecrawl"));
+    deps?.apiKeyOverride !== undefined
+      ? () => Promise.resolve(deps.apiKeyOverride ?? null)
+      : (deps?.resolveApiKey ?? (() => resolveIntegrationSecret("firecrawl")));
   const callRemote = deps?.callRemoteTool ?? defaultCallRemoteTool;
 
   try {
@@ -197,6 +202,7 @@ async function executeCachedFirecrawlCall(
       });
       return {
         ok: false,
+        latencyMs,
         error: remote.text || "Firecrawl MCP returned an error.",
       };
     }
@@ -224,6 +230,7 @@ async function executeCachedFirecrawlCall(
     return {
       ok: true,
       cached: false,
+      latencyMs,
       content: text,
       truncated,
     };
@@ -249,6 +256,7 @@ async function executeCachedFirecrawlCall(
 
     return {
       ok: false,
+      latencyMs,
       error: message,
     };
   }

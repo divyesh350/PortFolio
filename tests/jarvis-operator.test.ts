@@ -31,8 +31,16 @@ import {
   guardUnverifiedApprovalReply,
   handleTestChatSubmission,
   hasUnverifiedApprovalClaim,
+  shouldSkipMemorySearch,
 } from "../src/server/jarvis/chat-service";
 import { getFinanceSummary } from "../src/server/jarvis/finance-repository";
+import {
+  invalidateKeysHotCache,
+  invalidatePersonaHotCache,
+  invalidateProfileHotCache,
+  loadJarvisTurnHotContext,
+} from "../src/server/jarvis/hot-cache";
+import { executeLlmStream } from "../src/server/jarvis/llm-router";
 import {
   buildFirecrawlCacheKey,
   scrapeUrlViaFirecrawl,
@@ -1984,21 +1992,21 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
     assert.ok(rateLimited.error?.includes("429"));
   });
 
-  it("keeps elevenlabs & firecrawl outside AI_PROVIDERS, merges voice list, and falls back to Edge on 401/429", async () => {
-    assert.strictEqual(AI_PROVIDERS.includes("elevenlabs" as never), false);
+  it("keeps murf & firecrawl outside AI_PROVIDERS, merges Falcon 2.1 voices, and falls back to Edge on 401/429", async () => {
+    assert.strictEqual(AI_PROVIDERS.includes("murf" as never), false);
     assert.strictEqual(AI_PROVIDERS.includes("firecrawl" as never), false);
 
     const origAuth = process.env.AUTH_SECRET;
     const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
     process.env.AUTH_SECRET = testSecret;
-    const encEl = encryptSecret("el_test_key_1234", testSecret);
+    const encMurf = encryptSecret("murf_test_key_1234", testSecret);
     const encBot = encryptSecret("123456:fake-bot-token", testSecret);
     const encChat = encryptSecret("777888999", testSecret);
     const encWh = encryptSecret("wh_sec_test_1234", testSecret);
 
     const fake = createFakeOperatorPrisma({
       secrets: [
-        { provider: "elevenlabs", ...encEl },
+        { provider: "murf", ...encMurf },
         { provider: "telegram_bot", ...encBot },
         { provider: "telegram_chat", ...encChat },
         { provider: "telegram_webhook", ...encWh },
@@ -2006,8 +2014,8 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
     });
     fake.setVoiceSettings({
       id: "default",
-      activeVoiceProvider: "elevenlabs",
-      elevenLabsVoiceId: "JBFqnCBsd6RMkjVDRZzb",
+      activeVoiceProvider: "murf",
+      activeVoiceId: "Gordon",
       voiceCallAutoSend: true,
     });
 
@@ -2020,23 +2028,28 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
         getRedis: async () => null,
         fetchImpl: (async () =>
           new Response(
-            JSON.stringify({
-              voices: [{ voice_id: "custom_1", name: "Jarvis Custom" }],
-            }),
+            JSON.stringify([
+              {
+                voiceId: "custom_falcon_1",
+                displayName: "Jarvis Custom",
+                locale: "en-IN",
+                gender: "Male",
+              },
+            ]),
             { status: 200 },
           )) as typeof fetch,
       });
       assert.ok(voices.some((v) => v.name === "Jarvis Custom"));
-      assert.ok(voices.some((v) => v.name === "George"));
+      assert.ok(voices.some((v) => v.name === "Gordon"));
       assert.ok(voices.some((v) => v.provider === "edge"));
 
-      // ElevenLabs returns 429 -> sets cooldown:elevenlabs:tts and falls back to Edge MP3
+      // Murf returns 429 -> sets cooldown:murf:tts and falls back to Edge MP3
       let cooldownRecorded = false;
       const mp3Res = await synthesizeSelectedSpeech("System online.", {
         prisma: fake.client,
         isCoolingDownFn: async () => false,
         setCooldownFn: async (provider, model) => {
-          if (provider === "elevenlabs" && model === "tts") {
+          if (provider === "murf" && model === "tts") {
             cooldownRecorded = true;
           }
         },
@@ -2048,20 +2061,57 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
       assert.strictEqual(mp3Res.provider, "edge");
       assert.strictEqual(mp3Res.buffer.toString(), "EDGE_MP3_BYTES");
 
-      // Live call PCM stream works when ElevenLabs succeeds
-      const pcmRes = await synthesizeSelectedLiveAudio("System online.", {
+      // Murf returns 401 -> also triggers cooldown:murf:tts and Edge fallback
+      let unauthorizedCooldown = false;
+      const unauthRes = await synthesizeSelectedLiveAudio("System online.", {
         prisma: fake.client,
         isCoolingDownFn: async () => false,
+        setCooldownFn: async (provider, model) => {
+          if (provider === "murf" && model === "tts") {
+            unauthorizedCooldown = true;
+          }
+        },
         fetchImpl: (async () =>
-          new Response(new Uint8Array([1, 2, 3, 4]), {
+          new Response("unauthorized", { status: 401 })) as typeof fetch,
+        edgeSynthesizeFn: async () => Buffer.from("EDGE_FALLBACK"),
+      });
+      assert.strictEqual(unauthorizedCooldown, true);
+      assert.strictEqual(unauthRes.provider, "edge");
+
+      // Live call MP3 stream works when Murf Falcon 2.1 succeeds
+      let capturedUrl = "";
+      let capturedApiKey = "";
+      let capturedBody: Record<string, unknown> = {};
+      const murfRes = await synthesizeSelectedLiveAudio("System online.", {
+        prisma: fake.client,
+        isCoolingDownFn: async () => false,
+        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+          capturedUrl = String(url);
+          const hdrs = (init?.headers ?? {}) as Record<string, string>;
+          capturedApiKey = hdrs["api-key"] || "";
+          capturedBody = JSON.parse(String(init?.body || "{}")) as Record<
+            string,
+            unknown
+          >;
+          return new Response(new Uint8Array([1, 2, 3, 4]), {
             status: 200,
-          })) as typeof fetch,
+          });
+        }) as typeof fetch,
         edgeSynthesizeFn: async () => Buffer.from("EDGE_MP3_BYTES"),
       });
-      assert.strictEqual(pcmRes.provider, "elevenlabs");
-      assert.strictEqual(pcmRes.format, "pcm_24000");
+      assert.strictEqual(
+        capturedUrl,
+        "https://global.api.murf.ai/v1/speech/stream",
+      );
+      assert.strictEqual(capturedApiKey, "murf_test_key_1234");
+      assert.strictEqual(capturedBody.model, "falcon-2.1");
+      assert.strictEqual(capturedBody.format, "MP3");
+      assert.strictEqual(capturedBody.sampleRate, 24000);
+      assert.strictEqual(capturedBody.voiceId, "Gordon");
+      assert.strictEqual(murfRes.provider, "murf");
+      assert.strictEqual(murfRes.format, "mp3");
 
-      // Telegram "reply in voice" routes through selected voice + passes short caption
+      // Telegram "reply in voice" routes through selected Murf voice + passes short caption
       let sentCaption: string | undefined;
       let sentAudioText = "";
       const tgReq = new Request("http://localhost:3000/api/telegram/webhook", {
@@ -2097,8 +2147,8 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
         }),
         synthesizeVoiceFn: async () => ({
           buffer: Buffer.from("SELECTED_VOICE_MP3"),
-          provider: "elevenlabs",
-          voiceId: "JBFqnCBsd6RMkjVDRZzb",
+          provider: "murf",
+          voiceId: "Gordon",
         }),
         sendVoiceFn: async (_chatId, buf, caption) => {
           sentAudioText = buf.toString();
@@ -2156,8 +2206,8 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
           )) as typeof fetch,
         synthesizeVoiceFn: async () => ({
           buffer: Buffer.from("BRIEFING_VOICE"),
-          provider: "elevenlabs",
-          voiceId: "JBFqnCBsd6RMkjVDRZzb",
+          provider: "murf",
+          voiceId: "Gordon",
         }),
         sendVoiceFn: async () => {
           briefingVoiceCalls++;
@@ -2169,5 +2219,339 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
       if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
       else delete process.env.AUTH_SECRET;
     }
+  });
+
+  it("loads hot context in one Redis MGET, avoids logging secrets, and invalidates on mutation helpers", async () => {
+    const store = new Map<string, unknown>();
+    let mgetCount = 0;
+    let dbReads = 0;
+    const logs: string[] = [];
+
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    console.warn = (...args: unknown[]) =>
+      logs.push(args.map(String).join(" "));
+
+    const fakeRedis = {
+      mget: async <T extends unknown[]>(...keys: string[]) => {
+        mgetCount++;
+        return keys.map((k) => store.get(k) ?? null) as T;
+      },
+      set: async (key: string, value: unknown) => {
+        store.set(key, JSON.stringify(value));
+        return "OK";
+      },
+      del: async (...keys: string[]) => {
+        let count = 0;
+        for (const k of keys) {
+          if (store.delete(k)) count++;
+        }
+        return count;
+      },
+    };
+
+    try {
+      const loaders = {
+        redis: fakeRedis,
+        loadPersona: async () => {
+          dbReads++;
+          return {
+            id: "persona_1",
+            version: 1,
+            systemPrompt: "You are JARVIS.",
+            changeSummary: "Initial",
+            isActive: true,
+            createdAt: new Date("2026-11-25T00:00:00Z"),
+          };
+        },
+        loadProfile: async () => {
+          dbReads++;
+          return {
+            goals: [],
+            habits: [],
+            scheduleWindows: [],
+            isEmpty: false,
+            missingSlots: [],
+            debtPaidPaise: 500000,
+            debtRemainingPaise: 1500000,
+            debtPrincipalPaise: 2000000,
+            percentPaid: 25,
+            loanConfigured: true,
+          };
+        },
+        loadKeys: async () => {
+          dbReads++;
+          return {
+            groq: "gsk_super_secret_do_not_log",
+            gemini: null,
+            mistral: null,
+            openrouter: null,
+            murf: "murf_super_secret",
+            firecrawl: null,
+          };
+        },
+      };
+
+      const missRes = await loadJarvisTurnHotContext(loaders);
+      assert.strictEqual(missRes.cacheStatus, "miss");
+      assert.strictEqual(mgetCount, 1);
+      assert.strictEqual(dbReads, 3);
+      assert.strictEqual(missRes.compactProfile.debtPaidPaise, 500000);
+      assert.strictEqual(missRes.compactProfile.debtRemainingPaise, 1500000);
+
+      const hitRes = await loadJarvisTurnHotContext(loaders);
+      assert.strictEqual(hitRes.cacheStatus, "hit");
+      assert.strictEqual(mgetCount, 2);
+      assert.strictEqual(dbReads, 3);
+      assert.strictEqual(
+        hitRes.providerKeys.groq,
+        "gsk_super_secret_do_not_log",
+      );
+
+      await invalidateProfileHotCache(fakeRedis);
+      const partialRes = await loadJarvisTurnHotContext(loaders);
+      assert.strictEqual(partialRes.cacheStatus, "partial");
+      assert.strictEqual(dbReads, 4);
+
+      await invalidatePersonaHotCache(fakeRedis);
+      await invalidateKeysHotCache(fakeRedis);
+      const afterClearRes = await loadJarvisTurnHotContext(loaders);
+      assert.strictEqual(afterClearRes.cacheStatus, "partial");
+
+      const allLogOutput = logs.join("\n");
+      assert.ok(!allLogOutput.includes("gsk_super_secret_do_not_log"));
+      assert.ok(!allLogOutput.includes("murf_super_secret"));
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+  });
+
+  it("skips semantic memory lookup on short commands, bare affirmatives, and single-proposal matches", async () => {
+    const fake = createFakeOperatorPrisma();
+    await fake.client.jarvisProposal.create({
+      data: {
+        source: "chat",
+        kind: "loan_payment",
+        summary: "Record loan payment of Rs. 20000",
+        payload: { amountRupees: 20000 },
+        payloadHash: "hash_skip_1",
+        status: "pending",
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+
+    assert.strictEqual(shouldSkipMemorySearch("how much loan left", []), true);
+    assert.strictEqual(shouldSkipMemorySearch("yes", []), true);
+    assert.strictEqual(
+      shouldSkipMemorySearch("Please confirm that 20000 loan payment now", [
+        {
+          id: "prop_1",
+          kind: "loan_payment",
+          summary: "Record loan payment of Rs. 20000",
+        },
+      ]),
+      true,
+    );
+    assert.strictEqual(
+      shouldSkipMemorySearch(
+        "What did we discuss last week regarding career interviews?",
+        [],
+      ),
+      false,
+    );
+
+    const localPersonaStub = async () => ({
+      id: "persona_skip_test",
+      version: 1,
+      systemPrompt: "You are JARVIS.",
+      changeSummary: "stub",
+      isActive: true,
+      createdAt: new Date(),
+    });
+
+    let memoryCalls = 0;
+    await handleTestChatSubmission("check my loan balance", {
+      prisma: fake.client,
+      skipFactExtraction: true,
+      getActivePersonaFn: localPersonaStub,
+      searchSimilarMemoryFn: async () => {
+        memoryCalls++;
+        return [];
+      },
+      completionFn: async () => ({
+        content: "Loan summary checked.",
+        provider: "groq",
+        model: "llama-3.3-70b-versatile",
+        tier: "fast",
+        promptTokens: 5,
+        completionTokens: 5,
+        totalTokens: 10,
+        latencyMs: 12,
+      }),
+    });
+    assert.strictEqual(memoryCalls, 0);
+
+    await handleTestChatSubmission(
+      "Explain our long term career strategy for Germany roles",
+      {
+        prisma: fake.client,
+        skipFactExtraction: true,
+        getActivePersonaFn: localPersonaStub,
+        searchSimilarMemoryFn: async () => {
+          memoryCalls++;
+          return [];
+        },
+        completionFn: async () => ({
+          content: "Long term strategy reviewed.",
+          provider: "gemini",
+          model: "gemini-2.5-flash",
+          tier: "reasoning",
+          promptTokens: 5,
+          completionTokens: 5,
+          totalTokens: 10,
+          latencyMs: 25,
+        }),
+      },
+    );
+    assert.strictEqual(memoryCalls, 1);
+  });
+
+  it("streams LLM text and tool-call delta chunks cleanly and surfaces Firecrawl latency", async () => {
+    const streamedTokens: string[] = [];
+    const streamRes = await executeLlmStream(
+      {
+        tier: "fast",
+        resolvedKeys: {
+          groq: "gsk_stream_test_1234",
+          gemini: null,
+          mistral: null,
+          openrouter: null,
+        },
+        messages: [{ role: "user", content: "Check weather" }],
+      },
+      {
+        onToken: (delta) => streamedTokens.push(delta),
+        createStream: async () => {
+          async function* mockChunks() {
+            yield {
+              choices: [{ delta: { content: "Checking " } }],
+            };
+            yield {
+              choices: [
+                {
+                  delta: {
+                    content: "now.",
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_fc_1",
+                        function: { name: "webSearch", arguments: '{"query":' },
+                      },
+                    ],
+                  },
+                },
+              ],
+            };
+            yield {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        function: { arguments: '"Bengaluru news"}' },
+                      },
+                    ],
+                  },
+                },
+              ],
+              usage: {
+                prompt_tokens: 10,
+                completion_tokens: 8,
+                total_tokens: 18,
+              },
+            };
+          }
+          return mockChunks() as never;
+        },
+      },
+    );
+
+    assert.strictEqual(streamedTokens.join(""), "Checking now.");
+    assert.strictEqual(streamRes.content, "Checking now.");
+    assert.strictEqual(streamRes.toolCalls?.[0]?.function.name, "webSearch");
+    assert.strictEqual(
+      streamRes.toolCalls?.[0]?.function.arguments,
+      '{"query":"Bengaluru news"}',
+    );
+
+    const fcRes = await searchWebViaFirecrawl("test", 3, {
+      getRedis: async () => null,
+      resolveApiKey: async () => null,
+      callRemoteTool: async () => ({ text: "Live snippet", isError: false }),
+    });
+    assert.strictEqual(fcRes.ok, true);
+    assert.strictEqual(typeof fcRes.latencyMs, "number");
+
+    const started: string[] = [];
+    const finished: Array<{ name: string; latencyMs: number; ok: boolean }> =
+      [];
+    const fake = createFakeOperatorPrisma();
+    let hop = 0;
+    const loopRes = await executeToolLoop(
+      [{ role: "user", content: "Create task Buy cables" }],
+      {
+        prisma: fake.client,
+        definedHabitNames: [],
+        streamHooks: {
+          onToolStart: (name) => started.push(name),
+          onToolDone: (name, latencyMs, ok) =>
+            finished.push({ name, latencyMs, ok }),
+        },
+        streamCompletionFn: async () => {
+          hop++;
+          if (hop === 1) {
+            return {
+              content: "",
+              toolCalls: [
+                {
+                  id: "tc_task_1",
+                  type: "function",
+                  function: {
+                    name: "createTask",
+                    arguments: JSON.stringify({ title: "Buy cables" }),
+                  },
+                },
+              ],
+              provider: "groq",
+              model: "test",
+              tier: "fast",
+              promptTokens: 1,
+              completionTokens: 1,
+              totalTokens: 2,
+              latencyMs: 5,
+            };
+          }
+          return {
+            content: "Task added.",
+            provider: "groq",
+            model: "test",
+            tier: "fast",
+            promptTokens: 1,
+            completionTokens: 1,
+            totalTokens: 2,
+            latencyMs: 5,
+          };
+        },
+      },
+    );
+
+    assert.deepStrictEqual(started, ["createTask"]);
+    assert.strictEqual(finished.length, 1);
+    assert.strictEqual(finished[0]!.ok, true);
+    assert.strictEqual(typeof finished[0]!.latencyMs, "number");
+    assert.strictEqual(typeof loopRes.executedTools[0]?.latencyMs, "number");
   });
 });

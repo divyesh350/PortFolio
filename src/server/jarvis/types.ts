@@ -54,6 +54,7 @@ export interface LlmCompletionOptions {
   temperature?: number;
   maxTokens?: number;
   responseFormat?: { type: "json_object" | "text" };
+  resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
   tools?: Array<{
     type: "function";
     function: {

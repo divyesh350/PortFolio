@@ -322,11 +322,11 @@ export default async function AdminOverviewPage({
               <span>Loan Cleared</span>
               <CreditCard className="size-3.5 text-red" aria-hidden="true" />
             </div>
-            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors">
+            <p className="font-display text-3xl font-black text-ink group-hover:text-gold transition-colors tabular-nums">
               {loanPercentCleared !== null ? `${loanPercentCleared}%` : "Unset"}
             </p>
             <MetricSparkline values={loanSparkline} className="text-red" />
-            <p className="text-[11px] font-mono text-mute truncate">
+            <p className="text-[11px] font-mono text-mute truncate tabular-nums">
               {remainingLoanRupees !== null
                 ? `${formatINR(remainingLoanRupees)} remaining`
                 : "Set loan target in Center"}

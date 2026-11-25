@@ -561,11 +561,18 @@ export async function approveProposal(
     };
   };
 
-  if (typeof prisma.$transaction === "function") {
-    return prisma.$transaction((tx) => runApprove(tx));
+  const result =
+    typeof prisma.$transaction === "function"
+      ? await prisma.$transaction((tx) => runApprove(tx))
+      : await runApprove(prisma);
+
+  if (!options?.prisma && result.ok) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
   }
 
-  return runApprove(prisma);
+  return result;
 }
 
 /**

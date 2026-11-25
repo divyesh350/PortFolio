@@ -214,7 +214,7 @@ export function FinanceDashboard({
                 {finance.relocation.label}
               </Badge>
             )}
-            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs px-2.5 py-1">
+            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs px-2.5 py-1 tabular-nums">
               Income Goal:{" "}
               {finance.income.goalTargetRupees !== null
                 ? formatINR(finance.income.goalTargetRupees)
@@ -258,7 +258,7 @@ export function FinanceDashboard({
                   } as CSSProperties
                 }
               />
-              <div className="flex justify-between text-[11px] font-mono text-mute">
+              <div className="flex justify-between text-[11px] font-mono text-mute tabular-nums">
                 <span>Paid: {formatINR(loan.totalPaidRupees)}</span>
                 <span className="text-red font-semibold">
                   Remaining: {formatINR(loan.remainingBalanceRupees)}
@@ -278,7 +278,7 @@ export function FinanceDashboard({
               <span className="block text-[10px] font-mono text-mute uppercase">
                 Principal
               </span>
-              <span className="font-mono text-xs font-bold text-ink">
+              <span className="font-mono text-xs font-bold text-ink tabular-nums">
                 {loan.totalPrincipalRupees !== null
                   ? formatINR(loan.totalPrincipalRupees)
                   : "Unset"}
@@ -288,7 +288,7 @@ export function FinanceDashboard({
               <span className="block text-[10px] font-mono text-mute uppercase">
                 Monthly Target
               </span>
-              <span className="font-mono text-xs font-bold text-gold">
+              <span className="font-mono text-xs font-bold text-gold tabular-nums">
                 {loan.monthlyTargetRupees !== null
                   ? `${formatINR(loan.monthlyTargetRupees)}/mo`
                   : "Unset"}
@@ -363,7 +363,7 @@ export function FinanceDashboard({
                 Monthly Budget Split ({monthly.monthName})
               </h2>
             </div>
-            <span className="text-xs font-mono text-mute">
+            <span className="text-xs font-mono text-mute tabular-nums">
               Baseline:{" "}
               {finance.income.currentTargetRupees !== null
                 ? formatINR(finance.income.currentTargetRupees)
@@ -371,7 +371,7 @@ export function FinanceDashboard({
             </span>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2 tabular-nums">
             <div className="flex items-center justify-between p-2 rounded-md border border-line bg-line/10 text-xs font-mono">
               <span className="text-mute">Income (Logged / Baseline):</span>
               <span className="font-bold text-ink">
@@ -774,7 +774,7 @@ export function FinanceDashboard({
                     </td>
                     <td className="p-3 text-ink">{entry.description}</td>
                     <td
-                      className={`p-3 text-right font-bold ${
+                      className={`p-3 text-right font-bold tabular-nums ${
                         entry.type === "loan_payment"
                           ? "text-gold"
                           : entry.type === "income"

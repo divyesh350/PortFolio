@@ -59,7 +59,7 @@ export const UPSTASH_SECRET_KINDS = [
 ] as const;
 export type UpstashSecretKind = (typeof UPSTASH_SECRET_KINDS)[number];
 
-export const INTEGRATION_SECRET_KINDS = ["elevenlabs", "firecrawl"] as const;
+export const INTEGRATION_SECRET_KINDS = ["murf", "firecrawl"] as const;
 export type IntegrationSecretKind = (typeof INTEGRATION_SECRET_KINDS)[number];
 
 export type StoredSecretKey =
@@ -88,7 +88,7 @@ export const UPSTASH_ENV_MAP: Record<UpstashSecretKind, string> = {
 };
 
 export const INTEGRATION_ENV_MAP: Record<IntegrationSecretKind, string> = {
-  elevenlabs: "ELEVENLABS_API_KEY",
+  murf: "MURF_API_KEY",
   firecrawl: "FIRECRAWL_API_KEY",
 };
 
@@ -96,10 +96,10 @@ export const INTEGRATION_LABELS: Record<
   IntegrationSecretKind,
   { name: string; description: string }
 > = {
-  elevenlabs: {
-    name: "ElevenLabs",
+  murf: {
+    name: "Murf Falcon 2.1",
     description:
-      "Flash v2.5 voice synthesis for live calls and Telegram voice notes (Edge-TTS fallback on quota/cooldown).",
+      "Streaming Falcon 2.1 speech synthesis for live calls and Telegram voice notes (Edge-TTS fallback on quota/cooldown).",
   },
   firecrawl: {
     name: "Firecrawl",
@@ -629,6 +629,11 @@ async function saveEncryptedSecret<T extends StoredSecretKey>(
     },
   });
 
+  // Dynamic import avoids a static cycle because circuit-breaker imports this module.
+  await import("./hot-cache")
+    .then((m) => m.invalidateKeysHotCache())
+    .catch(() => {});
+
   return {
     success: true,
     provider: key,
@@ -644,6 +649,10 @@ async function clearEncryptedSecret<T extends StoredSecretKey>(
   await prisma.providerSecret.deleteMany({
     where: { provider: key },
   });
+
+  await import("./hot-cache")
+    .then((m) => m.invalidateKeysHotCache())
+    .catch(() => {});
 
   return {
     success: true,
@@ -717,7 +726,7 @@ export async function clearUpstashSecret(
 }
 
 /**
- * Resolves an integration API key (ElevenLabs or Firecrawl) from database first, then env fallback.
+ * Resolves an integration API key (Murf or Firecrawl) from database first, then env fallback.
  */
 export async function resolveIntegrationSecret(
   kind: IntegrationSecretKind,
@@ -732,7 +741,7 @@ export async function resolveIntegrationSecret(
 }
 
 /**
- * Returns sanitized status for ElevenLabs and Firecrawl keys (never exposes ciphertext or raw keys).
+ * Returns sanitized status for Murf and Firecrawl keys (never exposes ciphertext or raw keys).
  */
 export async function getIntegrationSettingsStatus(
   client?: ProviderPrismaClient,
@@ -782,7 +791,7 @@ export async function getIntegrationSettingsStatus(
 }
 
 /**
- * Encrypts and saves or replaces an integration API key (ElevenLabs or Firecrawl).
+ * Encrypts and saves or replaces an integration API key (Murf or Firecrawl).
  */
 export async function saveIntegrationSecret(
   kind: IntegrationSecretKind,

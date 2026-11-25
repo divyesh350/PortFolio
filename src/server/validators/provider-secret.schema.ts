@@ -233,7 +233,7 @@ export const clearUpstashSecretSchema = z.object({
 
 export type ClearUpstashSecretInput = z.infer<typeof clearUpstashSecretSchema>;
 
-export const INTEGRATION_SECRET_KINDS = ["elevenlabs", "firecrawl"] as const;
+export const INTEGRATION_SECRET_KINDS = ["murf", "firecrawl"] as const;
 
 export const integrationSecretKindEnum = z.enum(INTEGRATION_SECRET_KINDS);
 
@@ -251,7 +251,7 @@ export const clearIntegrationSecretSchema = z.object({
 });
 
 export const updateJarvisVoiceSettingsSchema = z.object({
-  activeVoiceProvider: z.enum(["elevenlabs", "edge"]),
-  elevenLabsVoiceId: z.string().trim().max(128).nullable().optional(),
+  activeVoiceProvider: z.enum(["murf", "edge"]),
+  activeVoiceId: z.string().trim().max(128).nullable().optional(),
   voiceCallAutoSend: z.boolean().optional(),
 });

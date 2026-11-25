@@ -424,7 +424,7 @@ export async function clearUpstashSecretAction(
 }
 
 /**
- * Encrypts and saves an ElevenLabs or Firecrawl API key.
+ * Encrypts and saves a Murf or Firecrawl API key.
  */
 export async function saveIntegrationSecretAction(
   kind: string,
@@ -444,9 +444,9 @@ export async function saveIntegrationSecretAction(
 
     await saveIntegrationSecret(parsed.data.kind, parsed.data.apiKey);
 
-    if (parsed.data.kind === "elevenlabs") {
+    if (parsed.data.kind === "murf") {
       await Promise.all([
-        clearCooldown("elevenlabs", "tts"),
+        clearCooldown("murf", "tts"),
         invalidateVoicesCache(),
       ]);
     }
@@ -469,7 +469,7 @@ export async function saveIntegrationSecretAction(
 }
 
 /**
- * Clears a database secret for ElevenLabs or Firecrawl, restoring environment fallback if present.
+ * Clears a database secret for Murf or Firecrawl, restoring environment fallback if present.
  */
 export async function clearIntegrationSecretAction(
   kind: string,
@@ -488,9 +488,9 @@ export async function clearIntegrationSecretAction(
 
     await clearIntegrationSecret(parsed.data.kind as IntegrationSecretKind);
 
-    if (parsed.data.kind === "elevenlabs") {
+    if (parsed.data.kind === "murf") {
       await Promise.all([
-        clearCooldown("elevenlabs", "tts"),
+        clearCooldown("murf", "tts"),
         invalidateVoicesCache(),
       ]);
     }
@@ -513,11 +513,11 @@ export async function clearIntegrationSecretAction(
 }
 
 /**
- * Updates active voice provider (elevenlabs | edge), selected ElevenLabs voiceId, and live-call auto-send.
+ * Updates active voice provider (murf | edge), selected Murf voiceId, and live-call auto-send.
  */
 export async function updateJarvisVoiceSettingsAction(input: {
   activeVoiceProvider: string;
-  elevenLabsVoiceId?: string | null;
+  activeVoiceId?: string | null;
   voiceCallAutoSend?: boolean;
 }): Promise<SettingsActionResult> {
   try {

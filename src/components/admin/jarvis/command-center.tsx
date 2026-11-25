@@ -1,19 +1,18 @@
 /**
  * @file command-center.tsx
  * @description Main client-side container for the JARVIS Command Center (/admin/jarvis).
- *              Orchestrates the autonomous chat panel, pending proposal queue under chat,
- *              and a narrow instrument column with stored targets, daily habits, and tasks.
+ *              Orchestrates the streaming SSE chat workspace (with inline pending proposals
+ *              and `<lg` telemetry swipe strip) alongside a desktop telemetry column (`lg+`).
  *
  * @responsibilities
- * - Render command deck layout (chat + proposal queue in primary column, instrument column on right).
- * - Maintain centralized state for habits, tasks, finance, goals, schedules, and proposals.
- * - Wire synchronization callbacks across CommandChat, ProposalQueue, and sibling panels.
+ * - Render command deck layout (`lg:grid-cols-12`, chat primary column, desktop telemetry rail).
+ * - Keep desktop loan, habit, and task cards mounted while Live Call drawer is active.
+ * - Synchronize centralized state for habits, tasks, finance, goals, schedules, and proposals.
  * - Integrate standardized PageHeader.
  *
  * @dependencies
  * - src/components/admin/page-header.tsx
  * - src/components/admin/jarvis/command-chat.tsx
- * - src/components/admin/jarvis/proposal-queue.tsx
  * - src/components/admin/jarvis/metric-bars.tsx
  * - src/components/admin/jarvis/habit-card.tsx
  * - src/components/admin/jarvis/task-card.tsx
@@ -32,13 +31,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Brain, CreditCard } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/admin/page-header";
-import { CommandChat } from "./command-chat";
-import { HabitCard } from "./habit-card";
-import { MetricBars } from "./metric-bars";
-import { ProposalQueue } from "./proposal-queue";
-import { TaskCard } from "./task-card";
+import { Button } from "@/components/ui/button";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { FinanceSummaryData } from "@/server/jarvis/finance-repository";
 import type { HabitItemStatus } from "@/server/jarvis/habit-repository";
@@ -51,6 +45,10 @@ import type {
   TaskRecord,
   TodayTasksSummary,
 } from "@/server/jarvis/task-repository";
+import { CommandChat } from "./command-chat";
+import { HabitCard } from "./habit-card";
+import { MetricBars } from "./metric-bars";
+import { TaskCard } from "./task-card";
 
 export interface CommandCenterInitialData {
   tasksSummary: TodayTasksSummary;
@@ -95,16 +93,19 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
       <PageHeader
         eyebrow="SYSTEMS"
         title="Center"
-        description="Live transcript, approval queue, and active operational metrics."
+        description="Streaming transcript, inline approvals, and live command telemetry."
         actions={
           <div className="flex items-center gap-2">
             <Link href="/admin/jarvis/finance">
               <Button
                 variant="default"
                 size="sm"
-                className="rounded-lg border-line hover:border-gold/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+                className="rounded-lg border-line hover:border-amber/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-arc"
               >
-                <CreditCard className="size-3.5 text-gold" aria-hidden="true" />
+                <CreditCard
+                  className="size-3.5 text-amber"
+                  aria-hidden="true"
+                />
                 Finance & Pipeline
                 <ArrowUpRight className="size-3 text-mute" aria-hidden="true" />
               </Button>
@@ -113,7 +114,7 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
               <Button
                 variant="default"
                 size="sm"
-                className="rounded-lg border-line hover:border-arc/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+                className="rounded-lg border-line hover:border-arc/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-arc"
               >
                 <Brain className="size-3.5 text-arc" aria-hidden="true" />
                 Brain & Memory
@@ -124,30 +125,28 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
         }
       />
 
-      {/* Main Grid: Transcript + Approval Queue on left, compact Metric Cards on right */}
+      {/* Main Grid: Streaming Chat + Inline Proposals on left, Desktop Telemetry Column on right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8 flex flex-col space-y-4">
+        <div className="lg:col-span-8 flex flex-col">
           <CommandChat
             initialMessages={initialData.messages}
-            onHabitsUpdated={setHabits}
-            onTasksUpdated={setTasks}
-            onFinanceUpdated={setFinance}
-            onProposalsUpdated={setProposals}
-            onProfileUpdated={handleProfileUpdated}
-          />
-
-          <ProposalQueue
             proposals={proposals}
-            onProposalsUpdated={setProposals}
-            onTasksUpdated={setTasks}
+            finance={finance}
+            habits={habits}
+            tasks={tasks}
             onHabitsUpdated={setHabits}
+            onTasksUpdated={setTasks}
             onFinanceUpdated={setFinance}
+            onProposalsUpdated={setProposals}
             onProfileUpdated={handleProfileUpdated}
           />
         </div>
 
-        {/* Right: Compact Metric Cards (4 cols on desktop) */}
-        <div className="lg:col-span-4 space-y-3.5">
+        {/* Right: Desktop Telemetry Cards (hidden below lg where MobileTelemetryStrip appears inside chat) */}
+        <div
+          data-testid="desktop-telemetry-column"
+          className="hidden lg:block lg:col-span-4 space-y-3.5"
+        >
           <MetricBars
             finance={finance}
             scheduleWindows={scheduleWindows}

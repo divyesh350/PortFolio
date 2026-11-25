@@ -202,14 +202,20 @@ export async function upsertLifeGoal(
     note: input.note?.trim() || null,
   };
 
-  if (existing) {
-    return prisma.lifeGoal.update({
-      where: { id: existing.id },
-      data: { ...data, updatedAt: new Date() },
-    });
+  const saved = existing
+    ? await prisma.lifeGoal.update({
+        where: { id: existing.id },
+        data: { ...data, updatedAt: new Date() },
+      })
+    : await prisma.lifeGoal.create({ data });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
   }
 
-  return prisma.lifeGoal.create({ data });
+  return saved;
 }
 
 /**
@@ -275,31 +281,37 @@ export async function upsertHabitDefinition(
       ? input.targetDays
       : (existing?.targetDays ?? 7);
 
-  if (existing) {
-    return prisma.habitDefinition.update({
-      where: { id: existing.id },
-      data: {
-        name: cleanName,
-        description:
-          input.description !== undefined
-            ? input.description?.trim() || null
-            : existing.description,
-        targetDays,
-        isActive: input.isActive ?? true,
-        updatedAt: new Date(),
-      },
-    });
+  const saved = existing
+    ? await prisma.habitDefinition.update({
+        where: { id: existing.id },
+        data: {
+          name: cleanName,
+          description:
+            input.description !== undefined
+              ? input.description?.trim() || null
+              : existing.description,
+          targetDays,
+          isActive: input.isActive ?? true,
+          updatedAt: new Date(),
+        },
+      })
+    : await prisma.habitDefinition.create({
+        data: {
+          name: cleanName,
+          description: input.description?.trim() || null,
+          targetDays,
+          isActive: input.isActive ?? true,
+          sortOrder: allExisting.length,
+        },
+      });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
   }
 
-  return prisma.habitDefinition.create({
-    data: {
-      name: cleanName,
-      description: input.description?.trim() || null,
-      targetDays,
-      isActive: input.isActive ?? true,
-      sortOrder: allExisting.length,
-    },
-  });
+  return saved;
 }
 
 /**
@@ -379,14 +391,20 @@ export async function upsertScheduleWindow(
     isActive: input.isActive ?? true,
   };
 
-  if (existing) {
-    return prisma.scheduleWindow.update({
-      where: { id: existing.id },
-      data: { ...data, updatedAt: new Date() },
-    });
+  const saved = existing
+    ? await prisma.scheduleWindow.update({
+        where: { id: existing.id },
+        data: { ...data, updatedAt: new Date() },
+      })
+    : await prisma.scheduleWindow.create({ data });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
   }
 
-  return prisma.scheduleWindow.create({ data });
+  return saved;
 }
 
 /**

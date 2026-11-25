@@ -337,15 +337,15 @@ function edgeTtsRow(): ServiceHealthRow {
   };
 }
 
-async function probeElevenLabs(): Promise<ServiceHealthRow> {
+async function probeMurf(): Promise<ServiceHealthRow> {
   const integrations = await getIntegrationSettingsStatus();
-  const meta = integrations.elevenlabs;
-  const key = await resolveIntegrationSecret("elevenlabs");
+  const meta = integrations.murf;
+  const key = await resolveIntegrationSecret("murf");
 
   if (!key) {
     return {
-      id: "elevenlabs",
-      name: "ElevenLabs",
+      id: "murf",
+      name: "Murf Falcon 2.1",
       state: "unconfigured",
       detail: "No API key (using Edge-TTS fallback).",
       lastFour: null,
@@ -353,22 +353,25 @@ async function probeElevenLabs(): Promise<ServiceHealthRow> {
   }
 
   try {
-    const res = await fetchWithTimeout("https://api.elevenlabs.io/v1/voices", {
-      headers: { "xi-api-key": key },
-    });
+    const res = await fetchWithTimeout(
+      "https://api.murf.ai/v1/speech/voices?model=falcon-2.1",
+      {
+        headers: { "api-key": key },
+      },
+    );
     return {
-      id: "elevenlabs",
-      name: "ElevenLabs",
+      id: "murf",
+      name: "Murf Falcon 2.1",
       state: res.ok ? "live" : "down",
       detail: res.ok
         ? `Voices endpoint OK · …${meta.lastFour ?? ""}`
-        : `ElevenLabs probe HTTP ${res.status}`,
+        : `Murf probe HTTP ${res.status}`,
       lastFour: meta.lastFour,
     };
   } catch (err) {
     return {
-      id: "elevenlabs",
-      name: "ElevenLabs",
+      id: "murf",
+      name: "Murf Falcon 2.1",
       state: "down",
       detail:
         err instanceof Error ? err.message.slice(0, 120) : "Probe timed out",
@@ -409,7 +412,7 @@ export async function getServiceHealth(options?: {
     telegram,
     qstash,
     redis,
-    elevenlabs,
+    murf,
     firecrawl,
   ] = await Promise.all([
     probeOpenAiCompatibleModels("groq"),
@@ -419,7 +422,7 @@ export async function getServiceHealth(options?: {
     probeTelegram(),
     probeQStash(),
     probeRedis(),
-    probeElevenLabs(),
+    probeMurf(),
     probeFirecrawl(),
   ]);
 
@@ -433,7 +436,7 @@ export async function getServiceHealth(options?: {
       telegram,
       qstash,
       redis,
-      elevenlabs,
+      murf,
       firecrawl,
       edgeTtsRow(),
     ],

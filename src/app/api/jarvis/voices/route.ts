@@ -1,12 +1,12 @@
 /**
  * @file route.ts
- * @description Admin-only endpoint for listing available ElevenLabs/Edge voices and
+ * @description Admin-only endpoint for listing available Murf Falcon 2.1 / Edge voices and
  *              persisting the selected JarvisSettings voice preference.
  *
  * @responsibilities
  * - Enforce admin JWT session via requireAdminSession().
- * - GET: Return merged voice list (ElevenLabs + curated presets + Edge fallback) and current JarvisSettings.
- * - PATCH: Validate and update JarvisSettings (activeVoiceProvider, elevenLabsVoiceId, voiceCallAutoSend).
+ * - GET: Return merged voice list (Murf Falcon 2.1 + curated presets + Edge fallback) and current JarvisSettings.
+ * - PATCH: Validate and update JarvisSettings (activeVoiceProvider, activeVoiceId, voiceCallAutoSend).
  *
  * @dependencies
  * - src/server/auth/session.ts: requireAdminSession
@@ -15,7 +15,9 @@
  * - src/server/validators/provider-secret.schema.ts: updateJarvisVoiceSettingsSchema
  *
  * @usedBy
+ * - src/hooks/use-live-voice-call.ts
  * - src/components/admin/jarvis/voice-orb.tsx
+ * - src/components/admin/jarvis/live-call-drawer.tsx
  *
  * @author Divyesh
  * @created 2026-11-25

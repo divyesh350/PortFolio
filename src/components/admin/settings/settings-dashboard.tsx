@@ -139,7 +139,7 @@ export function SettingsDashboard({
   const [integrationInputs, setIntegrationInputs] = useState<
     Record<IntegrationSecretKind, string>
   >({
-    elevenlabs: "",
+    murf: "",
     firecrawl: "",
   });
   const [telegramInputs, setTelegramInputs] = useState<
@@ -277,7 +277,7 @@ export function SettingsDashboard({
     startTransition(async () => {
       const res = await updateJarvisVoiceSettingsAction({
         activeVoiceProvider: nextProvider,
-        elevenLabsVoiceId: nextVoiceId,
+        activeVoiceId: nextVoiceId,
         voiceCallAutoSend: nextAutoSend,
       });
       setActiveKeyLoading(null);
@@ -286,7 +286,7 @@ export function SettingsDashboard({
         setVoiceSettings(res.voiceSettings);
         if (res.voices) setVoices(res.voices);
         setStatusMessage(
-          `Saved active voice provider (${res.voiceSettings.activeVoiceProvider === "elevenlabs" ? "ElevenLabs Flash v2.5" : "Edge-TTS Christopher"}).`,
+          `Saved active voice provider (${res.voiceSettings.activeVoiceProvider === "murf" ? "Murf Falcon 2.1" : "Edge-TTS Christopher"}).`,
         );
         router.refresh();
       } else {
@@ -837,14 +837,14 @@ export function SettingsDashboard({
               Voice &amp; Web Search
             </h2>
             <p className="text-xs font-mono text-mute">
-              ElevenLabs Flash v2.5 TTS (Edge fallback) and Firecrawl MCP
-              search. Database secrets override env.
+              Murf Falcon 2.1 TTS (Edge fallback) and Firecrawl MCP search.
+              Database secrets override env.
             </p>
           </div>
           <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
             <Mic className="size-3" aria-hidden="true" />{" "}
-            {voiceSettings.activeVoiceProvider === "elevenlabs"
-              ? "ElevenLabs"
+            {voiceSettings.activeVoiceProvider === "murf"
+              ? "Murf Falcon 2.1"
               : "Edge-TTS"}
           </Badge>
         </div>
@@ -857,7 +857,7 @@ export function SettingsDashboard({
             const currentInput = integrationInputs[kind] || "";
             const inputId = `integration-input-${kind}`;
             const headingId = `integration-heading-${kind}`;
-            const isElevenLabs = kind === "elevenlabs";
+            const isMurf = kind === "murf";
 
             return (
               <Card
@@ -867,7 +867,7 @@ export function SettingsDashboard({
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
                   <div className="flex items-center gap-3">
                     <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                      {isElevenLabs ? (
+                      {isMurf ? (
                         <Mic className="size-4 text-gold" aria-hidden="true" />
                       ) : (
                         <Globe className="size-4 text-arc" aria-hidden="true" />
@@ -906,7 +906,7 @@ export function SettingsDashboard({
                       </span>
                     ) : (
                       <span className="text-mute">
-                        {isElevenLabs
+                        {isMurf
                           ? "Not configured (Edge-TTS active fallback)"
                           : "Not configured (keyless MCP mode)"}
                       </span>
@@ -989,7 +989,7 @@ export function SettingsDashboard({
                   </div>
                 </form>
 
-                {isElevenLabs && (
+                {isMurf && (
                   <div className="border-t border-line pt-4 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1.5">
@@ -1005,7 +1005,7 @@ export function SettingsDashboard({
                           value={
                             voiceSettings.activeVoiceProvider === "edge"
                               ? "edge:en-US-ChristopherNeural"
-                              : `elevenlabs:${voiceSettings.elevenLabsVoiceId || voices.find((v) => v.provider === "elevenlabs")?.id || "JBFqnCBsd6RMkjVDRZzb"}`
+                              : `murf:${voiceSettings.activeVoiceId || voices.find((v) => v.provider === "murf")?.id || "Gordon"}`
                           }
                           onChange={(e) => {
                             const raw = e.target.value;
@@ -1015,11 +1015,11 @@ export function SettingsDashboard({
                                 activeVoiceProvider: "edge",
                               }));
                             } else {
-                              const id = raw.replace("elevenlabs:", "");
+                              const id = raw.replace("murf:", "");
                               setVoiceSettings((prev) => ({
                                 ...prev,
-                                activeVoiceProvider: "elevenlabs",
-                                elevenLabsVoiceId: id,
+                                activeVoiceProvider: "murf",
+                                activeVoiceId: id,
                               }));
                             }
                           }}
@@ -1031,8 +1031,8 @@ export function SettingsDashboard({
                               value={`${v.provider}:${v.id}`}
                             >
                               {v.name} (
-                              {v.provider === "elevenlabs"
-                                ? "ElevenLabs"
+                              {v.provider === "murf"
+                                ? "Murf Falcon 2.1"
                                 : "Edge-TTS"}
                               )
                             </option>
@@ -1070,7 +1070,7 @@ export function SettingsDashboard({
                           onClick={() =>
                             handleVoicePreferenceSave(
                               voiceSettings.activeVoiceProvider,
-                              voiceSettings.elevenLabsVoiceId,
+                              voiceSettings.activeVoiceId,
                               voiceSettings.voiceCallAutoSend,
                             )
                           }

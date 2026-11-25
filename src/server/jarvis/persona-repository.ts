@@ -129,7 +129,7 @@ export async function saveNewPersonaVersion(
 
   const prisma = getPrisma();
 
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     // 1. Deactivate all currently active versions
     await tx.personaConfig.updateMany({
       where: { isActive: true },
@@ -152,6 +152,12 @@ export async function saveNewPersonaVersion(
       },
     });
   });
+
+  await import("./hot-cache")
+    .then((m) => m.invalidatePersonaHotCache())
+    .catch(() => {});
+
+  return saved;
 }
 
 /**
@@ -164,7 +170,7 @@ export async function rollbackPersonaVersion(
 ): Promise<PersonaConfigItem> {
   const prisma = getPrisma();
 
-  return prisma.$transaction(async (tx) => {
+  const restored = await prisma.$transaction(async (tx) => {
     const target = await tx.personaConfig.findUnique({
       where: { version: targetVersion },
     });
@@ -185,6 +191,12 @@ export async function rollbackPersonaVersion(
       data: { isActive: true },
     });
   });
+
+  await import("./hot-cache")
+    .then((m) => m.invalidatePersonaHotCache())
+    .catch(() => {});
+
+  return restored;
 }
 
 /**

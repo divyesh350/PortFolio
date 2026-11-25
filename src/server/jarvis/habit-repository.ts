@@ -132,6 +132,12 @@ export async function logHabitEntry(
     },
   });
 
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
   return { habitName, completed, logDate };
 }
 

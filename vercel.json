@@ -3,7 +3,7 @@
   "framework": "nextjs",
   "installCommand": "pnpm install",
   "buildCommand": "node scripts/vercel-build.mjs",
-  "regions": ["bom1"],
+  "regions": ["sin1"],
   "headers": [
     {
       "source": "/models/(.*)",

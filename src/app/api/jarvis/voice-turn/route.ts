@@ -1,38 +1,53 @@
 /**
  * @file route.ts
  * @description Admin-only serverless live voice turn endpoint.
- *              Transcribes uploaded audio/webm via Groq Whisper, runs chat-service
+ *              Transcribes uploaded audio via Groq Whisper, runs chat-service
  *              with `voiceMode: true` (including tools, proposals, and approval gate),
- *              and streams ElevenLabs `pcm_24000` chunks or falls back to Edge MP3.
+ *              schedules deferred fact extraction and usage logging via Next.js `after()`,
+ *              and streams Murf Falcon 2.1 `audio/mpeg` or falls back to Edge MP3.
  *
  * @responsibilities
  * - Verify admin JWT session via requireAdminSession().
  * - Transcribe browser audio recording via Groq Whisper.
- * - Execute shared handleTestChatSubmission(..., { voiceMode: true }).
- * - Stream ElevenLabs PCM_24000 audio chunks or return Edge-TTS MP3 fallback.
- * - Emit ASCII-safe response headers carrying transcript, reply, and mutatedDomains.
+ * - Execute shared handleTestChatSubmission(..., { voiceMode: true, skipFactExtraction: true }).
+ * - Schedule fact extraction + LlmUsageLog persistence via after().
+ * - Pipe `audio/mpeg` bytes without placing long replies inside HTTP headers.
  *
  * @dependencies
+ * - next/server: NextRequest, NextResponse, after
  * - src/server/auth/session.ts: requireAdminSession
- * - src/server/jarvis/chat-service.ts: handleTestChatSubmission
+ * - src/server/jarvis/chat-service.ts: handleTestChatSubmission, getChatMessageById, runDeferredFactExtraction
+ * - src/server/jarvis/usage-log.ts: runWithUsageCollector
  * - src/server/jarvis/voice-service.ts: transcribeAudio, synthesizeSelectedLiveAudio
  *
  * @usedBy
+ * - src/hooks/use-live-voice-call.ts
  * - src/components/admin/jarvis/voice-orb.tsx
  *
  * @author Divyesh
  * @created 2026-11-25
  */
 
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/server/auth/session";
-import { handleTestChatSubmission } from "@/server/jarvis/chat-service";
+import {
+  getChatMessageById,
+  handleTestChatSubmission,
+  runDeferredFactExtraction,
+} from "@/server/jarvis/chat-service";
+import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import {
   synthesizeSelectedLiveAudio,
   transcribeAudio,
 } from "@/server/jarvis/voice-service";
 
 export const maxDuration = 60;
+
+function formatTranscriptHeader(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const capped = clean.length > 300 ? `${clean.slice(0, 297)}...` : clean;
+  return encodeURIComponent(capped);
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -41,36 +56,58 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const usagePromises: Promise<void>[] = [];
+  let deferredWork: (() => Promise<void>) | null = null;
+
+  after(async () => {
+    const tasks: Promise<unknown>[] = [...usagePromises];
+    if (deferredWork) {
+      tasks.push(deferredWork());
+    }
+    await Promise.allSettled(tasks);
+  });
+
   const contentType = req.headers.get("content-type") || "";
 
-  // Replay path for "Past" chip when client has not cached audio yet
+  // Replay path using persisted messageId or inline replayText
   if (contentType.includes("application/json")) {
     try {
-      const body = (await req.json()) as { replayText?: string };
-      const replayText = body.replayText?.trim();
+      const body = (await req.json()) as {
+        messageId?: string;
+        replayText?: string;
+      };
+      let replayText = body.replayText?.trim() || "";
+      if (!replayText && body.messageId?.trim()) {
+        const msg = await getChatMessageById(body.messageId.trim());
+        replayText = msg?.content?.trim() || "";
+      }
+
       if (!replayText) {
         return NextResponse.json(
-          { error: "replayText is required." },
+          { error: "messageId or replayText is required." },
           { status: 400 },
         );
       }
 
-      const audioResult = await synthesizeSelectedLiveAudio(replayText);
+      const audioResult = await runWithUsageCollector(usagePromises, () =>
+        synthesizeSelectedLiveAudio(replayText),
+      );
       const headers = new Headers({
         "Cache-Control": "no-store",
+        "Content-Type": "audio/mpeg",
         "X-Jarvis-Audio-Format": audioResult.format,
         "X-Jarvis-Voice-Provider": audioResult.provider,
-        "X-Jarvis-Assistant-Reply": encodeURIComponent(replayText),
+        ...(body.messageId?.trim()
+          ? { "X-Jarvis-Assistant-Message-Id": body.messageId.trim() }
+          : {}),
         "X-Jarvis-Mutated-Domains": "[]",
         "X-Jarvis-Has-Proposals": "false",
       });
 
-      if (audioResult.format === "pcm_24000") {
-        headers.set("Content-Type", "audio/pcm; rate=24000; encoding=s16le");
+      if ("stream" in audioResult) {
         return new Response(audioResult.stream, { status: 200, headers });
       }
 
-      headers.set("Content-Type", "audio/mpeg");
       return new Response(new Uint8Array(audioResult.buffer), {
         status: 200,
         headers,
@@ -107,43 +144,53 @@ export async function POST(req: NextRequest) {
         : "voice-turn.webm";
     const mimeType = audioFile.type || "audio/webm";
 
-    const transcript = await transcribeAudio(buffer, filename, mimeType);
-    if (!transcript) {
-      return NextResponse.json(
-        { error: "No clear speech detected. Please try again." },
-        { status: 400 },
-      );
-    }
+    return await runWithUsageCollector(usagePromises, async () => {
+      const transcript = await transcribeAudio(buffer, filename, mimeType);
+      if (!transcript) {
+        return NextResponse.json(
+          { error: "No clear speech detected. Please try again." },
+          { status: 400 },
+        );
+      }
 
-    const chatResult = await handleTestChatSubmission(transcript, {
-      voiceMode: true,
-    });
-    const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply);
+      const chatResult = await handleTestChatSubmission(transcript, {
+        voiceMode: true,
+        skipFactExtraction: true,
+      });
 
-    const headers = new Headers({
-      "Cache-Control": "no-store",
-      "X-Jarvis-User-Transcript": encodeURIComponent(transcript),
-      "X-Jarvis-Assistant-Reply": encodeURIComponent(chatResult.reply),
-      "X-Jarvis-Assistant-Message-Id": chatResult.assistantMessageId,
-      "X-Jarvis-Mutated-Domains": JSON.stringify(
-        chatResult.mutatedDomains ?? [],
-      ),
-      "X-Jarvis-Has-Proposals": String(
-        (chatResult.createdProposals?.length ?? 0) > 0,
-      ),
-      "X-Jarvis-Voice-Provider": audioResult.provider,
-      "X-Jarvis-Audio-Format": audioResult.format,
-    });
+      deferredWork = async () => {
+        await runDeferredFactExtraction(
+          transcript,
+          chatResult.reply,
+          chatResult.retrievedMemories,
+        );
+      };
 
-    if (audioResult.format === "pcm_24000") {
-      headers.set("Content-Type", "audio/pcm; rate=24000; encoding=s16le");
-      return new Response(audioResult.stream, { status: 200, headers });
-    }
+      const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply);
 
-    headers.set("Content-Type", "audio/mpeg");
-    return new Response(new Uint8Array(audioResult.buffer), {
-      status: 200,
-      headers,
+      const headers = new Headers({
+        "Cache-Control": "no-store",
+        "Content-Type": "audio/mpeg",
+        "X-Jarvis-User-Transcript": formatTranscriptHeader(transcript),
+        "X-Jarvis-Assistant-Message-Id": chatResult.assistantMessageId,
+        "X-Jarvis-Mutated-Domains": JSON.stringify(
+          chatResult.mutatedDomains ?? [],
+        ),
+        "X-Jarvis-Has-Proposals": String(
+          (chatResult.createdProposals?.length ?? 0) > 0,
+        ),
+        "X-Jarvis-Voice-Provider": audioResult.provider,
+        "X-Jarvis-Audio-Format": audioResult.format,
+      });
+
+      if ("stream" in audioResult) {
+        return new Response(audioResult.stream, { status: 200, headers });
+      }
+
+      return new Response(new Uint8Array(audioResult.buffer), {
+        status: 200,
+        headers,
+      });
     });
   } catch (err) {
     console.error("[JARVIS VoiceTurn] Failed:", err);

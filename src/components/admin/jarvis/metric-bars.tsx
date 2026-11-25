@@ -74,7 +74,7 @@ export function MetricBars({
           )}
         </div>
 
-        <p className="font-display text-3xl font-black text-ink">
+        <p className="font-display text-3xl font-black text-ink tabular-nums">
           {loan.isConfigured && loan.remainingBalanceRupees !== null
             ? formatINR(loan.remainingBalanceRupees)
             : "Unset"}
@@ -93,7 +93,7 @@ export function MetricBars({
                 { "--progress-bar-fill": "var(--color-gold)" } as CSSProperties
               }
             />
-            <div className="flex justify-between text-[11px] text-mute font-mono">
+            <div className="flex justify-between text-[11px] text-mute font-mono tabular-nums">
               <span>{formatINR(loan.totalPaidRupees)} paid</span>
               <span>
                 {loan.totalPrincipalRupees !== null
@@ -122,7 +122,7 @@ export function MetricBars({
           )}
         </div>
 
-        <p className="font-display text-3xl font-black text-ink">
+        <p className="font-display text-3xl font-black text-ink tabular-nums">
           {hasIncomeTargets
             ? `${formatINR(targetIncome!)}/mo`
             : currentIncome !== null
@@ -141,7 +141,7 @@ export function MetricBars({
                 { "--progress-bar-fill": "var(--color-arc)" } as CSSProperties
               }
             />
-            <div className="flex justify-between text-[11px] text-mute font-mono">
+            <div className="flex justify-between text-[11px] text-mute font-mono tabular-nums">
               <span>Current: {formatINR(currentIncome!)}</span>
               <span>{finance.relocation.label || `${goals.length} goals`}</span>
             </div>

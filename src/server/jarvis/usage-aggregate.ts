@@ -125,11 +125,11 @@ export const USAGE_BUCKET_TEMPLATES: Array<UsageBucketKey & { label: string }> =
     },
     {
       surface: "tts",
-      provider: "elevenlabs",
-      model: "eleven_flash_v2_5",
+      provider: "murf",
+      model: "falcon-2.1",
       operation: "synthesize",
       backend: "provider",
-      label: "ElevenLabs · TTS",
+      label: "Murf · TTS",
     },
     {
       surface: "tts",

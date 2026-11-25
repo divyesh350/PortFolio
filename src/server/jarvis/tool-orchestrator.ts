@@ -43,7 +43,7 @@ import {
   listJobApplications,
   logJobApplicationEntry,
 } from "./job-repository";
-import { executeLlmCompletion } from "./llm-router";
+import { executeLlmCompletion, executeLlmStream } from "./llm-router";
 import { scrapeUrlViaFirecrawl, searchWebViaFirecrawl } from "./mcp/firecrawl";
 import { formatINR } from "./money";
 import {
@@ -95,12 +95,19 @@ import {
   voidFinanceEntryArgsSchema,
   webSearchArgsSchema,
 } from "./tool-definitions";
-import type { LlmMessage } from "./types";
+import type { LlmMessage, LlmProviderName, LlmTier } from "./types";
 
 export interface ExecutedToolRecord {
   name: string;
   args: Record<string, unknown>;
   result: unknown;
+  latencyMs?: number;
+}
+
+export interface ToolLoopStreamHooks {
+  onToken?: (delta: string) => void;
+  onToolStart?: (toolName: string) => void;
+  onToolDone?: (toolName: string, latencyMs: number, ok: boolean) => void;
 }
 
 export interface PendingQuestionPrompt {
@@ -124,6 +131,7 @@ export interface ToolLoopResult {
 export interface ToolExecutionContext {
   hasUserAnswer: boolean;
   prisma?: ProposalPrismaClient;
+  firecrawlApiKey?: string | null;
   createdProposals: JarvisProposalRecord[];
   pendingQuestion: PendingQuestionPrompt | null;
   mutatedDomains: Set<MutatedDomain>;
@@ -573,12 +581,23 @@ async function dispatchTool(
 
     case "webSearch": {
       const args = webSearchArgsSchema.parse(parsedJson);
-      return searchWebViaFirecrawl(args.query, args.limit ?? 5);
+      return searchWebViaFirecrawl(
+        args.query,
+        args.limit ?? 5,
+        ctx.firecrawlApiKey !== undefined
+          ? { apiKeyOverride: ctx.firecrawlApiKey }
+          : undefined,
+      );
     }
 
     case "scrapeUrl": {
       const args = scrapeUrlArgsSchema.parse(parsedJson);
-      return scrapeUrlViaFirecrawl(args.url);
+      return scrapeUrlViaFirecrawl(
+        args.url,
+        ctx.firecrawlApiKey !== undefined
+          ? { apiKeyOverride: ctx.firecrawlApiKey }
+          : undefined,
+      );
     }
 
     default:
@@ -592,18 +611,30 @@ async function dispatchTool(
 export async function executeToolLoop(
   messages: LlmMessage[],
   options?: {
+    tier?: LlmTier;
+    resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+    firecrawlApiKey?: string | null;
+    signal?: AbortSignal;
     hasUserAnswer?: boolean;
     prisma?: ProposalPrismaClient;
     completionFn?: typeof executeLlmCompletion;
+    streamCompletionFn?: typeof executeLlmStream;
+    streamHooks?: ToolLoopStreamHooks;
     definedHabitNames?: string[];
   },
 ): Promise<ToolLoopResult> {
   const completionFn = options?.completionFn ?? executeLlmCompletion;
+  const useStreaming = Boolean(
+    options?.streamHooks || options?.streamCompletionFn,
+  );
+  const streamCompletionFn = options?.streamCompletionFn ?? executeLlmStream;
+  const tier = options?.tier ?? "reasoning";
   const currentMessages: LlmMessage[] = [...messages];
   const executedTools: ExecutedToolRecord[] = [];
   const ctx: ToolExecutionContext = {
     hasUserAnswer: options?.hasUserAnswer ?? true,
     prisma: options?.prisma,
+    firecrawlApiKey: options?.firecrawlApiKey,
     createdProposals: [],
     pendingQuestion: null,
     mutatedDomains: new Set<MutatedDomain>(),
@@ -622,19 +653,31 @@ export async function executeToolLoop(
 
   const tools = getJarvisTools(definedHabitNames);
 
+  const runHop = (hopMessages: LlmMessage[], toolChoice: "auto" | "none") => {
+    const req = {
+      tier,
+      messages: hopMessages,
+      tools: toolChoice === "auto" ? tools : undefined,
+      toolChoice: toolChoice === "auto" ? ("auto" as const) : ("none" as const),
+      temperature: 0.7,
+      resolvedKeys: options?.resolvedKeys,
+    };
+    if (useStreaming) {
+      return streamCompletionFn(req, {
+        onToken: options?.streamHooks?.onToken,
+        signal: options?.signal,
+      });
+    }
+    return completionFn(req);
+  };
+
   let hopCount = 0;
   let lastProvider = "unknown";
   let lastModel = "unknown";
   let totalLatencyMs = 0;
 
   while (hopCount < 4) {
-    const completion = await completionFn({
-      tier: "reasoning",
-      messages: currentMessages,
-      tools,
-      toolChoice: "auto",
-      temperature: 0.7,
-    });
+    const completion = await runHop(currentMessages, "auto");
 
     lastProvider = completion.provider;
     lastModel = completion.model;
@@ -663,6 +706,10 @@ export async function executeToolLoop(
     for (const toolCall of completion.toolCalls) {
       let result: unknown;
       let parsedArgs: Record<string, unknown> = {};
+      let toolOk = true;
+      const toolStart = performance.now();
+
+      options?.streamHooks?.onToolStart?.(toolCall.function.name);
 
       try {
         parsedArgs = toolCall.function.arguments
@@ -673,7 +720,17 @@ export async function executeToolLoop(
           toolCall.function.arguments,
           ctx,
         );
+        if (
+          result &&
+          typeof result === "object" &&
+          (("error" in result &&
+            Boolean((result as { error?: unknown }).error)) ||
+            ("ok" in result && (result as { ok?: boolean }).ok === false))
+        ) {
+          toolOk = false;
+        }
       } catch (err) {
+        toolOk = false;
         result = {
           error:
             err instanceof Error
@@ -682,10 +739,24 @@ export async function executeToolLoop(
         };
       }
 
+      const toolLatencyMs =
+        result &&
+        typeof result === "object" &&
+        typeof (result as { latencyMs?: unknown }).latencyMs === "number"
+          ? (result as { latencyMs: number }).latencyMs
+          : Math.round(performance.now() - toolStart);
+
+      options?.streamHooks?.onToolDone?.(
+        toolCall.function.name,
+        toolLatencyMs,
+        toolOk,
+      );
+
       executedTools.push({
         name: toolCall.function.name,
         args: parsedArgs,
         result,
+        latencyMs: toolLatencyMs,
       });
 
       currentMessages.push({
@@ -717,12 +788,7 @@ export async function executeToolLoop(
     hopCount++;
   }
 
-  const finalCompletion = await completionFn({
-    tier: "reasoning",
-    messages: currentMessages,
-    toolChoice: "none",
-    temperature: 0.7,
-  });
+  const finalCompletion = await runHop(currentMessages, "none");
 
   totalLatencyMs += finalCompletion.latencyMs;
 

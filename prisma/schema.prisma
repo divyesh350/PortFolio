@@ -293,7 +293,7 @@ model LlmUsageLog {
 model JarvisSettings {
   id                  String   @id @default("default")
   activeVoiceProvider String   @default("edge")
-  elevenLabsVoiceId   String?
+  activeVoiceId       String?
   voiceCallAutoSend   Boolean  @default(true)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt

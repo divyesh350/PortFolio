@@ -23,7 +23,8 @@ src/server/jarvis/
 ├── router-config.ts        # Centralized multi-provider routing tables & models
 ├── circuit-breaker.ts      # Upstash Redis & local cooldown circuit breaker
 ├── redaction.ts            # Outbound secret & token sanitization filter
-├── llm-router.ts           # Tiered LLM completion executor & usage telemetry
+├── hot-cache.ts            # Upstash Redis MGET hot cache for persona, profile, & decrypted keys
+├── llm-router.ts           # Tiered LLM completion & streaming executor + after() usage telemetry
 ├── embedding.ts            # Locked Gemini embedContent REST client (768d)
 ├── memory-repository.ts    # pgvector cosine distance retrieval & memory CRUD
 ├── persona-repository.ts   # Persona versioning, transaction rollbacks, & meta-prompting
@@ -35,7 +36,7 @@ src/server/jarvis/
 ├── tool-definitions.ts     # Dynamic tool schemas including askUser, proposal gates, void/reset, & Firecrawl
 ├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser, proposal queueing & mutatedDomains
 ├── mcp/firecrawl.ts        # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
-├── voice-service.ts        # Groq Whisper STT + ElevenLabs Flash v2.5 TTS with Edge fallback & cooldowns
+├── voice-service.ts        # Groq Whisper STT + Murf Falcon 2.1 TTS with Edge fallback & cooldowns
 ├── voice-settings-repository.ts # Singleton JarvisSettings storage for active voice & call preferences
 ├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, voice briefings, habit check-ins & reminders
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers

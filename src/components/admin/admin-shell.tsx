@@ -101,7 +101,7 @@ export function AdminShell({
   }, [configuredKeysCount]);
 
   return (
-    <div className="min-h-screen bg-bg text-ink">
+    <div className="admin-command-deck min-h-screen bg-bg text-ink">
       {/* Desktop Fixed Left Rail */}
       <aside
         className="hidden md:flex md:w-64 md:fixed md:inset-y-0 md:flex-col md:justify-between border-r border-line bg-surface/85 backdrop-blur-md p-6 z-30"

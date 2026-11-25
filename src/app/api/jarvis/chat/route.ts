@@ -1,0 +1,192 @@
+/**
+ * @file route.ts
+ * @description Server-Sent Events (SSE) chat endpoint for JARVIS Command Center.
+ *              Streams assistant tokens and live tool latency pills, emits domain mutations,
+ *              and schedules fact extraction and API usage inserts inside Next.js `after()`.
+ *
+ * @responsibilities
+ * - Enforce admin JWT authentication.
+ * - Validate input via Zod schema and redact leaked credentials.
+ * - Stream SSE events: `token`, `tool_start`, `tool_done`, `mutated_domains`, `done`, `error`.
+ * - Run deferred pgvector fact extraction and LlmUsageLog persistence inside `after()`.
+ *
+ * @dependencies
+ * - next/server: NextRequest, after()
+ * - src/server/auth/session.ts: requireAdminSession
+ * - src/server/jarvis/chat-service.ts: streamChatSubmission, runDeferredFactExtraction
+ * - src/server/jarvis/redaction.ts: redactSecrets
+ * - src/server/jarvis/usage-log.ts: runWithUsageCollector
+ * - src/server/validators/jarvis.schema.ts: sendChatMessageSchema
+ *
+ * @usedBy
+ * - src/components/admin/jarvis/command-chat.tsx
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import { after, type NextRequest } from "next/server";
+import { z } from "zod";
+import { requireAdminSession } from "@/server/auth/session";
+import {
+  runDeferredFactExtraction,
+  streamChatSubmission,
+} from "@/server/jarvis/chat-service";
+import { redactSecrets } from "@/server/jarvis/redaction";
+import { runWithUsageCollector } from "@/server/jarvis/usage-log";
+import { sendChatMessageSchema } from "@/server/validators/jarvis.schema";
+
+export const maxDuration = 60;
+
+const chatStreamRequestSchema = sendChatMessageSchema.extend({
+  voiceMode: z.boolean().optional(),
+});
+
+function formatSseEvent(event: string, data: unknown): string {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
+export async function POST(request: NextRequest): Promise<Response> {
+  const session = await requireAdminSession().catch(() => null);
+  if (!session) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return Response.json(
+      { error: "Invalid JSON request body." },
+      { status: 400 },
+    );
+  }
+
+  const parsed = chatStreamRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return Response.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid message payload." },
+      { status: 400 },
+    );
+  }
+
+  const cleanInput = redactSecrets(parsed.data.message);
+  const voiceMode = parsed.data.voiceMode ?? false;
+
+  const encoder = new TextEncoder();
+  const usagePromises: Promise<void>[] = [];
+  let deferredWork: (() => Promise<void>) | null = null;
+  let markStreamSettled!: () => void;
+  const streamSettled = new Promise<void>((resolve) => {
+    markStreamSettled = resolve;
+  });
+
+  // Register after() synchronously before returning Response so Hobby isolates stay awake
+  // through stream completion, fact extraction, and LlmUsageLog writes.
+  after(async () => {
+    await streamSettled;
+    const tasks: Promise<unknown>[] = [...usagePromises];
+    if (deferredWork) {
+      tasks.push(deferredWork());
+    }
+    await Promise.allSettled(tasks);
+  });
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: string, payload: unknown) => {
+        try {
+          controller.enqueue(encoder.encode(formatSseEvent(event, payload)));
+        } catch {
+          // Ignore enqueue failures if client disconnected early.
+        }
+      };
+
+      try {
+        await runWithUsageCollector(usagePromises, async () => {
+          const outcome = await streamChatSubmission(
+            cleanInput,
+            {
+              onToken: (delta) => {
+                send("token", { delta });
+              },
+              onToolStart: (name) => {
+                send("tool_start", { name });
+              },
+              onToolDone: (name, latencyMs, ok) => {
+                send("tool_done", { name, latencyMs, ok });
+              },
+            },
+            {
+              voiceMode,
+              signal: request.signal,
+            },
+          );
+
+          if (outcome.shouldExtractFacts) {
+            deferredWork = async () => {
+              await runDeferredFactExtraction(
+                outcome.cleanInput,
+                outcome.response.reply,
+                outcome.retrievedMemories,
+              );
+            };
+          }
+
+          const mutatedDomains = outcome.response.mutatedDomains ?? [];
+          if (mutatedDomains.length > 0 || outcome.response.financeSummary) {
+            send("mutated_domains", {
+              domains: mutatedDomains,
+              financeSummary: outcome.response.financeSummary ?? null,
+            });
+          }
+
+          send("done", {
+            reply: outcome.response.reply,
+            messageId: outcome.response.assistantMessageId,
+            assistantMessageId: outcome.response.assistantMessageId,
+            proposals: outcome.response.createdProposals ?? [],
+            createdProposals: outcome.response.createdProposals ?? [],
+            pendingProposals: outcome.response.pendingProposals ?? undefined,
+            pendingQuestion: outcome.response.pendingQuestion ?? null,
+            mutatedDomains,
+            financeSummary: outcome.response.financeSummary ?? null,
+            executedTools: outcome.response.executedTools ?? [],
+            provider: outcome.response.provider,
+            model: outcome.response.model,
+            latencyMs: outcome.response.latencyMs,
+          });
+        });
+      } catch (err: unknown) {
+        if (!request.signal.aborted) {
+          send("error", {
+            message:
+              err instanceof Error
+                ? err.message
+                : "JARVIS encountered an error while responding.",
+          });
+        }
+      } finally {
+        markStreamSettled();
+        try {
+          controller.close();
+        } catch {
+          // Stream may already be closed.
+        }
+      }
+    },
+    cancel() {
+      markStreamSettled();
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}

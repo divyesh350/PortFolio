@@ -303,10 +303,13 @@ export async function toggleTaskCompleteAction(
       await completeTask(taskId);
     } else {
       const { getPrisma } = await import("@/server/db/prisma");
+      const { invalidateProfileHotCache } =
+        await import("@/server/jarvis/hot-cache");
       await getPrisma().jarvisTask.update({
         where: { id: taskId },
         data: { status: "pending" },
       });
+      await invalidateProfileHotCache();
     }
 
     const tasksSummary = await getTodayTasksSummary();

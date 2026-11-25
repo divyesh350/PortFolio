@@ -38,7 +38,7 @@ async function LoginSessionRedirect() {
 
 export default function AdminLoginPage() {
   return (
-    <div className="flex min-h-svh items-center justify-center bg-bg px-4 text-ink sm:px-6">
+    <div className="admin-command-deck flex min-h-svh items-center justify-center bg-bg px-4 text-ink sm:px-6">
       <Suspense fallback={null}>
         <LoginSessionRedirect />
       </Suspense>

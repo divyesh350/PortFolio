@@ -129,7 +129,7 @@ export async function logExpenseEntry(
   const amountPaise = rupeesToPaise(input.amountRupees);
   const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
-  return prisma.financeEntry.create({
+  const created = await prisma.financeEntry.create({
     data: {
       type: "expense",
       amount: 0,
@@ -139,6 +139,14 @@ export async function logExpenseEntry(
       date: input.date || new Date(),
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
+  return created;
 }
 
 export async function logLoanPaymentEntry(
@@ -152,7 +160,7 @@ export async function logLoanPaymentEntry(
   const amountPaise = rupeesToPaise(input.amountRupees);
   const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
-  return prisma.financeEntry.create({
+  const created = await prisma.financeEntry.create({
     data: {
       type: "loan_payment",
       amount: 0,
@@ -162,6 +170,14 @@ export async function logLoanPaymentEntry(
       date: input.date || new Date(),
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
+  return created;
 }
 
 export async function logIncomeEntry(
@@ -176,7 +192,7 @@ export async function logIncomeEntry(
   const amountPaise = rupeesToPaise(input.amountRupees);
   const prisma = client ?? (getPrisma() as unknown as FinancePrismaClient);
 
-  return prisma.financeEntry.create({
+  const created = await prisma.financeEntry.create({
     data: {
       type: "income",
       amount: 0,
@@ -186,6 +202,14 @@ export async function logIncomeEntry(
       date: input.date || new Date(),
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
+  return created;
 }
 
 /**

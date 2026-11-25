@@ -64,7 +64,7 @@ export async function createTask(
   }
 
   const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
-  return prisma.jarvisTask.create({
+  const created = await prisma.jarvisTask.create({
     data: {
       title: cleanTitle,
       description: input.description?.trim() || null,
@@ -74,6 +74,14 @@ export async function createTask(
       status: "pending",
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
+  return created;
 }
 
 export async function completeTask(
@@ -81,10 +89,18 @@ export async function completeTask(
   client?: TaskPrismaClient,
 ): Promise<TaskRecord> {
   const prisma = client ?? (getPrisma() as unknown as TaskPrismaClient);
-  return prisma.jarvisTask.update({
+  const updated = await prisma.jarvisTask.update({
     where: { id },
     data: { status: "completed" },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
+
+  return updated;
 }
 
 export async function completeTaskByTitle(
@@ -113,6 +129,12 @@ export async function completeTaskByTitle(
     where: { id: match.id },
     data: { status: "completed" },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateProfileHotCache())
+      .catch(() => {});
+  }
 
   return {
     completed: true,

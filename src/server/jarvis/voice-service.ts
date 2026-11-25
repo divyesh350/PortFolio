@@ -2,16 +2,16 @@
  * @file voice-service.ts
  * @description Voice processing service for JARVIS.
  *              Transcribes inbound audio via Groq Whisper (whisper-large-v3-turbo),
- *              fetches/caches ElevenLabs voices merged with curated presets + Edge fallback,
- *              and synthesizes speech via ElevenLabs Flash v2.5 with automatic Redis cooldown
+ *              fetches/caches Murf Falcon 2.1 voices merged with curated presets + Edge fallback,
+ *              and synthesizes MP3 speech via Murf Falcon 2.1 with automatic Redis cooldown
  *              failover to Microsoft Edge-TTS (en-US-ChristopherNeural).
  *
  * @responsibilities
  * - Transcribe inbound voice note or browser call audio buffers using Groq Whisper.
  * - Clean and cap outbound spoken text to guarantee rapid TTS completion.
- * - List available voices from ElevenLabs `/v1/voices` (24h Redis cache) + curated presets + Edge fallback.
- * - Synthesize speech via selected provider (`elevenlabs` or `edge`) for Telegram and live calls.
- * - On ElevenLabs 401, 429, or quota failure, record `cooldown:elevenlabs:tts` and fall back to Edge-TTS.
+ * - List available voices from Murf `/v1/speech/voices?model=falcon-2.1` (24h Redis cache) + presets + Edge fallback.
+ * - Synthesize speech via selected provider (`murf` or `edge`) for Telegram and live voice calls.
+ * - On Murf 401, 429, or credit exhaustion, record `cooldown:murf:tts` and fall back to Edge-TTS.
  *
  * @dependencies
  * - msedge-tts: Microsoft Edge keyless speech synthesis
@@ -48,11 +48,14 @@ import {
   type VoiceProvider,
 } from "./voice-settings-repository";
 
-export const ELEVENLABS_BASE_URL = "https://api.elevenlabs.io/v1";
-export const ELEVENLABS_MODEL_ID = "eleven_flash_v2_5";
+export const MURF_STREAM_URL = "https://global.api.murf.ai/v1/speech/stream";
+export const MURF_VOICES_URL =
+  "https://api.murf.ai/v1/speech/voices?model=falcon-2.1";
+export const MURF_MODEL_ID = "falcon-2.1";
+export const MURF_SAMPLE_RATE = 24000;
 export const EDGE_FALLBACK_VOICE_ID = "en-US-ChristopherNeural";
-export const ELEVENLABS_VOICES_CACHE_KEY = "elevenlabs:voices:cache";
-export const ELEVENLABS_VOICES_CACHE_TTL_SECONDS = 24 * 60 * 60;
+export const MURF_VOICES_CACHE_KEY = "murf:voices:cache";
+export const MURF_VOICES_CACHE_TTL_SECONDS = 24 * 60 * 60;
 
 export interface VoiceOption {
   id: string;
@@ -62,34 +65,34 @@ export interface VoiceOption {
   description?: string;
 }
 
-export const CURATED_ELEVENLABS_VOICES: VoiceOption[] = [
+export const CURATED_MURF_VOICES: VoiceOption[] = [
   {
-    id: "pNInz6obpgDQGcFmaJgB",
-    name: "Adam",
-    provider: "elevenlabs",
+    id: "Gordon",
+    name: "Gordon",
+    provider: "murf",
     category: "preset",
-    description: "Deep, steady narrator",
+    description: "Warm British executive (Falcon 2.1)",
   },
   {
-    id: "JBFqnCBsd6RMkjVDRZzb",
-    name: "George",
-    provider: "elevenlabs",
+    id: "Matthew",
+    name: "Matthew",
+    provider: "murf",
     category: "preset",
-    description: "Warm British executive",
+    description: "Steady conversational narrator (Falcon 2.1)",
   },
   {
-    id: "21m00Tcm4TlvDq8ikWAM",
-    name: "Rachel",
-    provider: "elevenlabs",
+    id: "Natalie",
+    name: "Natalie",
+    provider: "murf",
     category: "preset",
-    description: "Clear, conversational",
+    description: "Crisp operator voice (Falcon 2.1)",
   },
   {
-    id: "nPczCjzI2devNBz1zQrb",
-    name: "Brian",
-    provider: "elevenlabs",
+    id: "Terrell",
+    name: "Terrell",
+    provider: "murf",
     category: "preset",
-    description: "Crisp, resonant anchor",
+    description: "Deep baritone anchor (Falcon 2.1)",
   },
 ];
 
@@ -101,7 +104,7 @@ export const EDGE_FALLBACK_VOICE_OPTION: VoiceOption = {
   description: "Keyless Microsoft Edge neural voice",
 };
 
-export const DEFAULT_ELEVENLABS_VOICE_ID = CURATED_ELEVENLABS_VOICES[1]!.id; // George
+export const DEFAULT_MURF_VOICE_ID = CURATED_MURF_VOICES[0]!.id; // Gordon
 
 /**
  * Truncates and cleans response text for natural, rapid spoken voice note replies.
@@ -194,6 +197,7 @@ export async function transcribeAudio(
   const latencyMs = Math.round(performance.now() - startTime);
 
   if (!response.ok) {
+    const errText = await response.text().catch(() => "");
     recordApiUsage({
       surface: "transcription",
       operation: "transcribe",
@@ -203,13 +207,11 @@ export async function transcribeAudio(
       statusCode: response.status,
       errorMessage: `HTTP ${response.status}`,
     });
-    const errorText = await response.text();
     throw new Error(
-      `Groq Whisper transcription failed (${response.status}): ${errorText}`,
+      `Groq Whisper transcription failed (${response.status}): ${errText.slice(0, 200)}`,
     );
   }
 
-  const data = (await response.json()) as { text?: string };
   recordApiUsage({
     surface: "transcription",
     operation: "transcribe",
@@ -218,12 +220,13 @@ export async function transcribeAudio(
     latencyMs,
     statusCode: 200,
   });
-  return (data.text || "").trim();
+
+  const payload = (await response.json()) as { text?: string };
+  return (payload.text || "").trim();
 }
 
 /**
- * Synthesizes speech using Microsoft Edge-TTS (en-US-ChristopherNeural).
- * Returns MP3 audio buffer.
+ * Keyless Microsoft Edge neural speech synthesis returning MP3 audio Buffer.
  */
 export async function synthesizeSpeech(text: string): Promise<Buffer> {
   const spokenText = sanitizeForSpeech(text);
@@ -232,11 +235,7 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
   }
 
   const startTime = performance.now();
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 6000,
-    synthesisTimeoutMs: 15000,
-  });
-
+  const tts = new MsEdgeTTS();
   await tts.setMetadata(
     EDGE_FALLBACK_VOICE_ID,
     OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3,
@@ -281,7 +280,7 @@ export async function synthesizeSpeech(text: string): Promise<Buffer> {
 function mergeVoiceOptions(fetched: VoiceOption[]): VoiceOption[] {
   const byId = new Map<string, VoiceOption>();
 
-  for (const preset of CURATED_ELEVENLABS_VOICES) {
+  for (const preset of CURATED_MURF_VOICES) {
     byId.set(preset.id, preset);
   }
   for (const voice of fetched) {
@@ -293,15 +292,23 @@ function mergeVoiceOptions(fetched: VoiceOption[]): VoiceOption[] {
   return [...Array.from(byId.values()), EDGE_FALLBACK_VOICE_OPTION];
 }
 
+interface MurfApiVoiceItem {
+  voiceId?: string;
+  displayName?: string;
+  locale?: string;
+  gender?: string;
+  description?: string;
+}
+
 /**
- * Lists ElevenLabs voices (cached 24h in Redis) merged with curated presets and Edge fallback.
+ * Lists Murf Falcon 2.1 voices (cached 24h in Redis) merged with curated presets and Edge fallback.
  */
 export async function listAvailableVoices(options?: {
   prisma?: OptionalProviderPrismaClient;
   fetchImpl?: typeof fetch;
   getRedis?: typeof getUpstashRedisClient;
 }): Promise<VoiceOption[]> {
-  const apiKey = await resolveIntegrationSecret("elevenlabs", options?.prisma);
+  const apiKey = await resolveIntegrationSecret("murf", options?.prisma);
   if (!apiKey) {
     return mergeVoiceOptions([]);
   }
@@ -311,9 +318,7 @@ export async function listAvailableVoices(options?: {
 
   if (redis) {
     try {
-      const cached = await redis.get<VoiceOption[]>(
-        ELEVENLABS_VOICES_CACHE_KEY,
-      );
+      const cached = await redis.get<VoiceOption[]>(MURF_VOICES_CACHE_KEY);
       if (Array.isArray(cached) && cached.length > 0) {
         return mergeVoiceOptions(cached);
       }
@@ -324,43 +329,45 @@ export async function listAvailableVoices(options?: {
 
   const fetchFn = options?.fetchImpl ?? fetch;
   try {
-    const res = await fetchFn(`${ELEVENLABS_BASE_URL}/voices`, {
+    const res = await fetchFn(MURF_VOICES_URL, {
       method: "GET",
       headers: {
-        "xi-api-key": apiKey,
+        "api-key": apiKey,
       },
     });
     if (!res.ok) {
       return mergeVoiceOptions([]);
     }
 
-    const payload = (await res.json()) as {
-      voices?: Array<{
-        voice_id?: string;
-        name?: string;
-        category?: string;
-        labels?: Record<string, string>;
-      }>;
-    };
+    const payload = (await res.json()) as
+      | MurfApiVoiceItem[]
+      | { voices?: MurfApiVoiceItem[]; data?: MurfApiVoiceItem[] };
+    const rawVoices = Array.isArray(payload)
+      ? payload
+      : (payload.voices ?? payload.data ?? []);
 
-    const parsed: VoiceOption[] = (payload.voices ?? [])
+    const parsed: VoiceOption[] = rawVoices
       .filter(
-        (v) => typeof v.voice_id === "string" && typeof v.name === "string",
+        (v) =>
+          typeof v.voiceId === "string" &&
+          v.voiceId.trim().length > 0 &&
+          typeof v.displayName === "string",
       )
       .map((v) => ({
-        id: v.voice_id!,
-        name: v.name!,
-        provider: "elevenlabs" as const,
-        category: v.category || "library",
-        description: v.labels
-          ? Object.values(v.labels).slice(0, 2).join(" · ")
-          : undefined,
+        id: v.voiceId!,
+        name: v.displayName!,
+        provider: "murf" as const,
+        category: v.locale || v.gender || "falcon-2.1",
+        description:
+          v.description ||
+          [v.gender, v.locale].filter(Boolean).join(" · ") ||
+          undefined,
       }));
 
     if (redis && parsed.length > 0) {
       try {
-        await redis.set(ELEVENLABS_VOICES_CACHE_KEY, parsed, {
-          ex: ELEVENLABS_VOICES_CACHE_TTL_SECONDS,
+        await redis.set(MURF_VOICES_CACHE_KEY, parsed, {
+          ex: MURF_VOICES_CACHE_TTL_SECONDS,
         });
       } catch {
         // Non-fatal
@@ -374,21 +381,18 @@ export async function listAvailableVoices(options?: {
 }
 
 /**
- * Clears the cached ElevenLabs voices list in Redis (e.g. when API key changes).
+ * Clears the cached Murf voices list in Redis (e.g. when API key changes).
  */
 export async function invalidateVoicesCache(
   getRedis: typeof getUpstashRedisClient = getUpstashRedisClient,
 ): Promise<void> {
   const redis = await getRedis().catch(() => null);
   if (redis) {
-    await redis.del(ELEVENLABS_VOICES_CACHE_KEY).catch(() => {});
+    await redis.del(MURF_VOICES_CACHE_KEY).catch(() => {});
   }
 }
 
-function isElevenLabsCooldownTrigger(
-  status: number,
-  bodyText: string,
-): boolean {
+function isMurfCooldownTrigger(status: number, bodyText: string): boolean {
   if (status === 401 || status === 402 || status === 429) {
     return true;
   }
@@ -396,16 +400,16 @@ function isElevenLabsCooldownTrigger(
   return (
     lower.includes("quota") ||
     lower.includes("credit") ||
+    lower.includes("insufficient") ||
     lower.includes("rate_limit") ||
     lower.includes("limit_exceeded")
   );
 }
 
-async function requestElevenLabsTtsStream(options: {
+async function requestMurfTtsStream(options: {
   spokenText: string;
   voiceId: string;
   apiKey: string;
-  outputFormat: "mp3_44100_128" | "pcm_24000";
   fetchImpl?: typeof fetch;
   setCooldownFn?: typeof setCooldown;
 }): Promise<Response> {
@@ -413,20 +417,19 @@ async function requestElevenLabsTtsStream(options: {
   const setCooldownFn = options.setCooldownFn ?? setCooldown;
   const startTime = performance.now();
 
-  const url = `${ELEVENLABS_BASE_URL}/text-to-speech/${encodeURIComponent(
-    options.voiceId,
-  )}/stream?output_format=${options.outputFormat}`;
-
-  const res = await fetchFn(url, {
+  const res = await fetchFn(MURF_STREAM_URL, {
     method: "POST",
     headers: {
-      "xi-api-key": options.apiKey,
+      "api-key": options.apiKey,
       "Content-Type": "application/json",
-      Accept: options.outputFormat === "pcm_24000" ? "audio/pcm" : "audio/mpeg",
+      Accept: "audio/mpeg",
     },
     body: JSON.stringify({
       text: options.spokenText,
-      model_id: ELEVENLABS_MODEL_ID,
+      voiceId: options.voiceId,
+      model: MURF_MODEL_ID,
+      format: "MP3",
+      sampleRate: MURF_SAMPLE_RATE,
     }),
   });
 
@@ -434,31 +437,31 @@ async function requestElevenLabsTtsStream(options: {
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    if (isElevenLabsCooldownTrigger(res.status, errText)) {
+    if (isMurfCooldownTrigger(res.status, errText)) {
       const ttl = res.status === 429 ? 300 : 3600;
-      await setCooldownFn("elevenlabs", "tts", ttl);
+      await setCooldownFn("murf", "tts", ttl);
     }
 
     recordApiUsage({
       surface: "tts",
       operation: "synthesize",
-      provider: "elevenlabs",
-      model: ELEVENLABS_MODEL_ID,
+      provider: "murf",
+      model: MURF_MODEL_ID,
       latencyMs,
       statusCode: res.status,
       errorMessage: `HTTP ${res.status}`,
     });
 
     throw new Error(
-      `ElevenLabs TTS failed (${res.status}): ${errText.slice(0, 160)}`,
+      `Murf TTS failed (${res.status}): ${errText.slice(0, 160)}`,
     );
   }
 
   recordApiUsage({
     surface: "tts",
     operation: "synthesize",
-    provider: "elevenlabs",
-    model: ELEVENLABS_MODEL_ID,
+    provider: "murf",
+    model: MURF_MODEL_ID,
     latencyMs,
     statusCode: 200,
   });
@@ -475,7 +478,7 @@ export interface VoiceSynthesisDeps {
 }
 
 /**
- * Synthesizes an MP3 Buffer using the selected voice settings (ElevenLabs Flash v2.5 with Edge fallback).
+ * Synthesizes an MP3 Buffer using the selected voice settings (Murf Falcon 2.1 with Edge fallback).
  * Shared by Telegram webhook replies and voice briefings.
  */
 export async function synthesizeSelectedSpeech(
@@ -495,32 +498,31 @@ export async function synthesizeSelectedSpeech(
   const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
   const settings = await getJarvisSettings(deps?.prisma);
 
-  if (settings.activeVoiceProvider === "elevenlabs") {
-    const cooling = await checkCooldown("elevenlabs", "tts").catch(() => false);
+  if (settings.activeVoiceProvider === "murf") {
+    const cooling = await checkCooldown("murf", "tts").catch(() => false);
     const apiKey = cooling
       ? null
-      : await resolveIntegrationSecret("elevenlabs", deps?.prisma);
+      : await resolveIntegrationSecret("murf", deps?.prisma);
 
     if (apiKey) {
-      const voiceId = settings.elevenLabsVoiceId || DEFAULT_ELEVENLABS_VOICE_ID;
+      const voiceId = settings.activeVoiceId || DEFAULT_MURF_VOICE_ID;
       try {
-        const res = await requestElevenLabsTtsStream({
+        const res = await requestMurfTtsStream({
           spokenText,
           voiceId,
           apiKey,
-          outputFormat: "mp3_44100_128",
           fetchImpl: deps?.fetchImpl,
           setCooldownFn: deps?.setCooldownFn,
         });
         const arrayBuf = await res.arrayBuffer();
         return {
           buffer: Buffer.from(arrayBuf),
-          provider: "elevenlabs",
+          provider: "murf",
           voiceId,
         };
       } catch (err) {
         console.warn(
-          "[VoiceService] ElevenLabs MP3 synthesis failed, falling back to Edge-TTS:",
+          "[VoiceService] Murf MP3 synthesis failed, falling back to Edge-TTS:",
           err,
         );
       }
@@ -537,10 +539,10 @@ export async function synthesizeSelectedSpeech(
 
 export type LiveVoiceSynthesisResult =
   | {
-      format: "pcm_24000";
+      format: "mp3";
       sampleRate: 24000;
       stream: ReadableStream<Uint8Array>;
-      provider: "elevenlabs";
+      provider: "murf";
       voiceId: string;
     }
   | {
@@ -551,8 +553,8 @@ export type LiveVoiceSynthesisResult =
     };
 
 /**
- * Synthesizes live-call audio: streams raw `pcm_24000` chunks from ElevenLabs Flash v2.5,
- * or returns a full Edge-TTS MP3 buffer on Edge selection, missing key, or ElevenLabs 401/429/quota.
+ * Synthesizes live-call MP3 audio: pipes Murf Falcon 2.1 `audio/mpeg` stream directly,
+ * or returns a full Edge-TTS MP3 buffer on Edge selection, missing key, or Murf 401/429/credit error.
  */
 export async function synthesizeSelectedLiveAudio(
   text: string,
@@ -567,35 +569,34 @@ export async function synthesizeSelectedLiveAudio(
   const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
   const settings = await getJarvisSettings(deps?.prisma);
 
-  if (settings.activeVoiceProvider === "elevenlabs") {
-    const cooling = await checkCooldown("elevenlabs", "tts").catch(() => false);
+  if (settings.activeVoiceProvider === "murf") {
+    const cooling = await checkCooldown("murf", "tts").catch(() => false);
     const apiKey = cooling
       ? null
-      : await resolveIntegrationSecret("elevenlabs", deps?.prisma);
+      : await resolveIntegrationSecret("murf", deps?.prisma);
 
     if (apiKey) {
-      const voiceId = settings.elevenLabsVoiceId || DEFAULT_ELEVENLABS_VOICE_ID;
+      const voiceId = settings.activeVoiceId || DEFAULT_MURF_VOICE_ID;
       try {
-        const res = await requestElevenLabsTtsStream({
+        const res = await requestMurfTtsStream({
           spokenText,
           voiceId,
           apiKey,
-          outputFormat: "pcm_24000",
           fetchImpl: deps?.fetchImpl,
           setCooldownFn: deps?.setCooldownFn,
         });
         if (res.body) {
           return {
-            format: "pcm_24000",
-            sampleRate: 24000,
+            format: "mp3",
+            sampleRate: MURF_SAMPLE_RATE,
             stream: res.body,
-            provider: "elevenlabs",
+            provider: "murf",
             voiceId,
           };
         }
       } catch (err) {
         console.warn(
-          "[VoiceService] ElevenLabs PCM stream failed, falling back to Edge-TTS:",
+          "[VoiceService] Murf audio stream failed, falling back to Edge-TTS:",
           err,
         );
       }

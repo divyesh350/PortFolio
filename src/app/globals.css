@@ -14,6 +14,9 @@
   --color-red-glow: rgba(200, 16, 46, 0.24);
   --color-gold: #b99a5b;
   --color-arc: #9fe8ff;
+  --color-amber: #f59e0b;
+  --color-emerald: #10b981;
+  --color-danger: #ef4444;
   --color-line: rgba(235, 231, 223, 0.14);
   --color-stroke-subtle: rgba(235, 231, 223, 0.45);
   --color-on-difference: #ffffff;
@@ -106,6 +109,9 @@
   --color-red: var(--color-red);
   --color-gold: var(--color-gold);
   --color-arc: var(--color-arc);
+  --color-amber: var(--color-amber);
+  --color-emerald: var(--color-emerald);
+  --color-danger: var(--color-danger);
   --color-line: var(--color-line);
   --color-on-difference: var(--color-on-difference);
   --font-display: var(--font-display);
@@ -540,6 +546,135 @@ progress.jarvis-progress::-moz-progress-bar {
 
   select.jarvis-select option::checkmark {
     color: var(--color-gold);
+  }
+}
+
+/* Admin-scoped Command Deck tokens (leaves public Iron Man portfolio untouched) */
+.admin-command-deck {
+  --color-bg: #090b10;
+  --color-surface: #11151e;
+  --color-surface-card: #11151e;
+  --color-surface-card-hover: #161c29;
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-arc: #38bdf8;
+  --color-amber: #f59e0b;
+  --color-emerald: #10b981;
+  --color-danger: #ef4444;
+  --color-red: #ef4444;
+  --color-primary: #ef4444;
+  --color-red-glow: rgba(239, 68, 68, 0.24);
+  --shadow-arc: 0 0 12px var(--color-arc);
+  --shadow-arc-sm: 0 0 6px var(--color-arc);
+  font-family: var(--font-body);
+}
+
+/* Native top-layer Live Call Drawer & mobile bottom sheet */
+.live-call-dialog {
+  padding: 0;
+  border: 0;
+  max-width: 100dvw;
+  max-height: 100dvh;
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.live-call-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: auto;
+  margin-block-end: 0;
+  margin-inline: 0;
+  inline-size: 100dvw;
+  block-size: min(82svh, 540px);
+}
+
+.live-call-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.live-call-dialog::backdrop {
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 1024px) {
+  .live-call-dialog[open] {
+    margin-block: 0;
+    margin-inline-start: auto;
+    margin-inline-end: 0;
+    inline-size: min(400px, 100dvw);
+    block-size: 100dvh;
+  }
+}
+
+.arc-reactor-ring {
+  --reactor-level: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+}
+
+.arc-reactor-core {
+  transform: scale(calc(1 + var(--reactor-level, 0) * 0.16));
+  transition: transform 90ms linear;
+}
+
+.arc-reactor-orbit {
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in oklab, var(--color-arc) 65%, transparent) 0deg 80deg,
+    transparent 80deg 180deg,
+    color-mix(in oklab, var(--color-amber) 55%, transparent) 180deg 250deg,
+    transparent 250deg 360deg
+  );
+  opacity: calc(0.45 + var(--reactor-level, 0) * 0.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes arc-reactor-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes live-call-slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes live-call-slide-left {
+    from {
+      opacity: 0;
+      transform: translateX(24px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  .arc-reactor-orbit[data-active="true"] {
+    animation: arc-reactor-spin 3.2s linear infinite;
+  }
+
+  .live-call-dialog[open] {
+    animation: live-call-slide-up 200ms ease-out;
+  }
+
+  @media (min-width: 1024px) {
+    .live-call-dialog[open] {
+      animation: live-call-slide-left 220ms ease-out;
+    }
   }
 }
 
