@@ -2022,6 +2022,12 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
       activeVoiceId: "Gordon",
       voiceCallAutoSend: true,
       modelPreferences: null,
+      orchestrationMode: "auto",
+      maxParallelAgents: 4,
+      ragTopK: 4,
+      murfMonthlyCharCap: 100000,
+      reserveMurfForLiveCall: false,
+      pairedEdgeVoiceId: "en-US-ChristopherNeural",
     });
 
     try {

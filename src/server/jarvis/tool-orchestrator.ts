@@ -142,7 +142,7 @@ export interface ToolExecutionContext {
  * Dispatches an individual tool call. Money writes and updates to existing goals
  * are always routed into JarvisProposal instead of writing immediately.
  */
-async function dispatchTool(
+export async function dispatchTool(
   name: string,
   rawArgs: string,
   ctx: ToolExecutionContext,

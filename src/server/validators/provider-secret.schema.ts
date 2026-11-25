@@ -275,6 +275,15 @@ export const updateJarvisVoiceSettingsSchema = z.object({
   activeVoiceProvider: z.enum(["murf", "edge"]),
   activeVoiceId: z.string().trim().max(128).nullable().optional(),
   voiceCallAutoSend: z.boolean().optional(),
+  murfMonthlyCharCap: z.number().int().min(1000).max(10_000_000).optional(),
+  reserveMurfForLiveCall: z.boolean().optional(),
+  pairedEdgeVoiceId: z.string().trim().min(1).max(128).optional(),
+});
+
+export const updateJarvisOrchestrationSettingsSchema = z.object({
+  orchestrationMode: z.enum(["auto", "manual"]),
+  maxParallelAgents: z.number().int().min(1).max(4).optional(),
+  ragTopK: z.number().int().min(1).max(10).optional(),
 });
 
 export const adminVoicePreviewSchema = z.object({

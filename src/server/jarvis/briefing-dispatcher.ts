@@ -409,6 +409,7 @@ export async function executeCronDispatcher(options?: {
           const synthesized = await synthesizeFn(text, {
             prisma: options?.prisma,
             fetchImpl: options?.fetchImpl,
+            channel: "briefing",
           });
           const caption = sanitizeForSpeech(text, 180) || window.name;
           await sendVoiceFn(

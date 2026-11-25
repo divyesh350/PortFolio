@@ -69,9 +69,16 @@ import type { ModelPreferences } from "@/server/jarvis/router-config";
 import {
   getJarvisSettings,
   type JarvisSettingsRecord,
+  type OrchestrationMode,
   updateJarvisModelPreferences,
+  updateJarvisOrchestrationSettings,
   updateJarvisSettings,
 } from "@/server/jarvis/voice-settings-repository";
+import {
+  computeMurfQuotaSnapshot,
+  getMurfMonthlyUsageChars,
+  type MurfWarningLevel,
+} from "@/server/jarvis/voice/tts-router";
 import {
   clearIntegrationSecretSchema,
   clearProviderSecretSchema,
@@ -82,8 +89,16 @@ import {
   saveTelegramSecretSchema,
   saveUpstashSecretSchema,
   updateJarvisModelPreferencesSchema,
+  updateJarvisOrchestrationSettingsSchema,
   updateJarvisVoiceSettingsSchema,
 } from "@/server/validators/provider-secret.schema";
+
+export interface MurfMonthlyUsageSummary {
+  usedChars: number;
+  monthlyCap: number;
+  percentUsed: number;
+  warningLevel: MurfWarningLevel;
+}
 
 export interface SettingsActionResult {
   success: boolean;
@@ -93,22 +108,48 @@ export interface SettingsActionResult {
   upstash?: UpstashSettingsStatus;
   integrations?: IntegrationSettingsStatus;
   voiceSettings?: JarvisSettingsRecord;
+  murfMonthlyUsage?: MurfMonthlyUsageSummary;
   voices?: VoiceOption[];
   webhookStatus?: WebhookRegistrationResult;
   qstashScheduleStatus?: QStashScheduleRegistrationResult;
 }
 
 async function loadSanitizedSettings() {
-  const [providers, telegram, upstash, integrations, voiceSettings, voices] =
-    await Promise.all([
-      getProviderKeyStatus(),
-      getTelegramSettingsStatus(),
-      getUpstashSettingsStatus(),
-      getIntegrationSettingsStatus(),
-      getJarvisSettings(),
-      listAvailableVoices().catch(() => [] as VoiceOption[]),
-    ]);
-  return { providers, telegram, upstash, integrations, voiceSettings, voices };
+  const [
+    providers,
+    telegram,
+    upstash,
+    integrations,
+    voiceSettings,
+    voices,
+    usedMurfChars,
+  ] = await Promise.all([
+    getProviderKeyStatus(),
+    getTelegramSettingsStatus(),
+    getUpstashSettingsStatus(),
+    getIntegrationSettingsStatus(),
+    getJarvisSettings(),
+    listAvailableVoices().catch(() => [] as VoiceOption[]),
+    getMurfMonthlyUsageChars(),
+  ]);
+  const quota = computeMurfQuotaSnapshot(
+    usedMurfChars,
+    voiceSettings.murfMonthlyCharCap,
+  );
+  return {
+    providers,
+    telegram,
+    upstash,
+    integrations,
+    voiceSettings,
+    voices,
+    murfMonthlyUsage: {
+      usedChars: quota.usedChars,
+      monthlyCap: quota.monthlyCap,
+      percentUsed: quota.percentUsed,
+      warningLevel: quota.warningLevel,
+    },
+  };
 }
 
 /**
@@ -555,6 +596,9 @@ export async function updateJarvisVoiceSettingsAction(input: {
   activeVoiceProvider: string;
   activeVoiceId?: string | null;
   voiceCallAutoSend?: boolean;
+  murfMonthlyCharCap?: number;
+  reserveMurfForLiveCall?: boolean;
+  pairedEdgeVoiceId?: string;
 }): Promise<SettingsActionResult> {
   try {
     await requireAdminSession();
@@ -578,6 +622,43 @@ export async function updateJarvisVoiceSettingsAction(input: {
       success: false,
       error:
         err instanceof Error ? err.message : "Failed to save voice settings.",
+    };
+  }
+}
+
+/**
+ * Updates JARVIS v4 orchestration controls (auto vs manual mode, max parallel agents, RAG top-K).
+ */
+export async function updateJarvisOrchestrationSettingsAction(input: {
+  orchestrationMode: OrchestrationMode;
+  maxParallelAgents?: number;
+  ragTopK?: number;
+}): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = updateJarvisOrchestrationSettingsSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid orchestration settings.",
+      };
+    }
+
+    await updateJarvisOrchestrationSettings(parsed.data);
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save orchestration settings.",
     };
   }
 }

@@ -71,12 +71,48 @@ export interface RecordApiUsageInput {
   provider: string;
   model: string;
   tier?: string;
+  agentName?: string;
+  thinkingLevel?: string;
+  inputTokens?: number;
+  outputTokens?: number;
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
   latencyMs: number;
   statusCode: number;
   errorMessage?: string;
+}
+
+const DAILY_COUNTER_PROVIDERS = new Set([
+  "groq",
+  "gemini",
+  "mistral",
+  "openrouter",
+  "murf",
+]);
+
+/**
+ * Formats a Date into IST calendar date YYYY-MM-DD for `usage:daily:<provider>:YYYY-MM-DD` keys.
+ */
+export function getIstDateKey(now: Date = new Date()): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(now)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function getDailyUsageRedisKey(
+  provider: string,
+  now: Date = new Date(),
+): string {
+  return `usage:daily:${provider}:${getIstDateKey(now)}`;
 }
 
 const usageCollectorStorage = new AsyncLocalStorage<Promise<void>[]>();
@@ -105,27 +141,65 @@ export function setUsageLoggerForTests(
 }
 
 async function persistApiUsage(data: RecordApiUsageInput): Promise<void> {
-  try {
-    const prisma = getPrisma();
-    await prisma.llmUsageLog.create({
-      data: {
-        surface: data.surface,
-        operation: data.operation,
-        backend: data.backend ?? "provider",
-        provider: data.provider,
-        model: data.model,
-        tier: data.tier ?? "—",
-        promptTokens: data.promptTokens ?? 0,
-        completionTokens: data.completionTokens ?? 0,
-        totalTokens: data.totalTokens ?? 0,
-        latencyMs: data.latencyMs,
-        statusCode: data.statusCode,
-        errorMessage: data.errorMessage,
-      },
-    });
-  } catch (err) {
-    console.error("[JARVIS UsageLog] Failed to record usage:", err);
+  const tasks: Promise<unknown>[] = [];
+
+  tasks.push(
+    (async () => {
+      try {
+        const prisma = getPrisma();
+        const promptTokens = data.promptTokens ?? data.inputTokens ?? 0;
+        const completionTokens =
+          data.completionTokens ?? data.outputTokens ?? 0;
+        await prisma.llmUsageLog.create({
+          data: {
+            surface: data.surface,
+            operation: data.operation,
+            backend: data.backend ?? "provider",
+            provider: data.provider,
+            model: data.model,
+            tier: data.tier ?? "—",
+            agentName: data.agentName ?? null,
+            thinkingLevel: data.thinkingLevel ?? null,
+            inputTokens: data.inputTokens ?? null,
+            outputTokens: data.outputTokens ?? null,
+            promptTokens,
+            completionTokens,
+            totalTokens: data.totalTokens ?? promptTokens + completionTokens,
+            latencyMs: data.latencyMs,
+            statusCode: data.statusCode,
+            errorMessage: data.errorMessage,
+          },
+        });
+      } catch (err) {
+        console.error("[JARVIS UsageLog] Failed to record usage:", err);
+      }
+    })(),
+  );
+
+  if (
+    (data.backend ?? "provider") === "provider" &&
+    DAILY_COUNTER_PROVIDERS.has(data.provider) &&
+    data.statusCode > 0
+  ) {
+    tasks.push(
+      (async () => {
+        try {
+          const { getUpstashRedisClient } = await import("./circuit-breaker");
+          const redis = await getUpstashRedisClient();
+          if (!redis) return;
+          const key = getDailyUsageRedisKey(data.provider);
+          const count = await redis.incr(key);
+          if (count === 1) {
+            await redis.expire(key, 7 * 24 * 60 * 60).catch(() => {});
+          }
+        } catch {
+          // Non-fatal if Redis counter increment fails
+        }
+      })(),
+    );
   }
+
+  await Promise.allSettled(tasks);
 }
 
 function scheduleUsagePromise(promise: Promise<void>): void {

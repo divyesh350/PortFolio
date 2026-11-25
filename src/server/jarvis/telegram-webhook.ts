@@ -151,6 +151,7 @@ async function dispatchChatResponseToTelegram(
       const synthesized = await synthesizeFn(result.reply, {
         prisma: options.prisma,
         fetchImpl: options.fetchImpl,
+        channel: "telegram",
       });
       const caption = sanitizeForSpeech(result.reply, 180) || undefined;
       await sendVoiceFn(chatId, synthesized.buffer, caption, options?.prisma);
@@ -439,7 +440,10 @@ export async function handleTelegramWebhookRequest(
 
   try {
     const submitChatFn = options?.submitChatFn ?? handleTestChatSubmission;
-    const result = await submitChatFn(userText);
+    const result = await submitChatFn(userText, {
+      channel: isInboundVoice ? "voice" : "telegram",
+      voiceMode: isInboundVoice,
+    });
     await dispatchChatResponseToTelegram(incomingChatId, result, {
       prisma: options?.prisma,
       fetchImpl: options?.fetchImpl,

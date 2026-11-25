@@ -39,8 +39,19 @@ import {
   type FinanceSummaryData,
 } from "./finance-repository";
 import {
+  runJarvisGraph,
+  type RunJarvisGraphInput,
+  type RunJarvisGraphOutput,
+} from "./graph/workflow";
+import type {
+  GraphStreamHooks,
+  JarvisChannel,
+  RouteTrace,
+} from "./graph/state";
+import {
   compactProfileToLoanTotals,
   loadJarvisTurnHotContext,
+  type HotJarvisTurnContext,
 } from "./hot-cache";
 import { searchSimilarMemory } from "./memory-repository";
 import { formatINR } from "./money";
@@ -64,6 +75,10 @@ import {
   type ToolLoopStreamHooks,
 } from "./tool-orchestrator";
 import type { LlmMessage, LlmProviderName, MemoryChunk } from "./types";
+import {
+  getJarvisSettings,
+  type OrchestrationMode,
+} from "./voice-settings-repository";
 
 export interface ChatQuestionMetadata {
   text: string;
@@ -74,6 +89,7 @@ export interface ChatQuestionMetadata {
 
 export interface ChatMessageMetadata {
   question?: ChatQuestionMetadata;
+  route?: RouteTrace;
 }
 
 export interface ChatMessageRecord {
@@ -98,6 +114,7 @@ export interface ChatCompletionResponse {
   pendingQuestion?: (PendingQuestionPrompt & { messageId: string }) | null;
   mutatedDomains?: MutatedDomain[];
   financeSummary?: FinanceSummaryData;
+  routeTrace?: RouteTrace | null;
 }
 
 export interface ChatServicePrismaClient extends ProposalPrismaClient {
@@ -179,23 +196,46 @@ function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  if (!obj.question || typeof obj.question !== "object") {
+  let question: ChatQuestionMetadata | undefined;
+
+  if (obj.question && typeof obj.question === "object") {
+    const q = obj.question as Record<string, unknown>;
+    if (typeof q.text === "string" && Array.isArray(q.options)) {
+      const options = q.options.filter(
+        (o): o is string => typeof o === "string",
+      );
+      if (options.length > 0) {
+        question = {
+          text: q.text,
+          options,
+          topic: typeof q.topic === "string" ? q.topic : undefined,
+          answeredAt:
+            typeof q.answeredAt === "string" ? q.answeredAt : undefined,
+        };
+      }
+    }
+  }
+
+  let route: RouteTrace | undefined;
+  if (obj.route && typeof obj.route === "object" && !Array.isArray(obj.route)) {
+    const r = obj.route as Record<string, unknown>;
+    if (
+      r.mode === "auto" &&
+      typeof r.entry === "string" &&
+      Array.isArray(r.plan) &&
+      Array.isArray(r.agents)
+    ) {
+      route = obj.route as RouteTrace;
+    }
+  }
+
+  if (!question && !route) {
     return null;
   }
-  const q = obj.question as Record<string, unknown>;
-  if (typeof q.text !== "string" || !Array.isArray(q.options)) {
-    return null;
-  }
-  const options = q.options.filter((o): o is string => typeof o === "string");
-  if (options.length === 0) return null;
 
   return {
-    question: {
-      text: q.text,
-      options,
-      topic: typeof q.topic === "string" ? q.topic : undefined,
-      answeredAt: typeof q.answeredAt === "string" ? q.answeredAt : undefined,
-    },
+    ...(question ? { question } : {}),
+    ...(route ? { route } : {}),
   };
 }
 
@@ -444,6 +484,7 @@ export async function markQuestionMessageAnswered(
           ...meta.question,
           answeredAt: new Date().toISOString(),
         },
+        ...(meta.route ? { route: meta.route } : {}),
       },
     },
   });
@@ -550,6 +591,9 @@ export async function ensureInitialOnboardingQuestion(options?: {
 
 export interface ChatSubmissionOptions {
   voiceMode?: boolean;
+  channel?: JarvisChannel;
+  orchestrationMode?: OrchestrationMode;
+  forceAutoMode?: boolean;
   prisma?: ChatServicePrismaClient;
   completionFn?: Parameters<typeof executeToolLoop>[1] extends infer T
     ? T extends { completionFn?: infer C }
@@ -561,6 +605,8 @@ export interface ChatSubmissionOptions {
       ? S
       : never
     : never;
+  streamHooks?: GraphStreamHooks;
+  runGraphFn?: (input: RunJarvisGraphInput) => Promise<RunJarvisGraphOutput>;
   getActivePersonaFn?: typeof getActivePersona;
   searchSimilarMemoryFn?: typeof searchSimilarMemory;
   extractFactsFn?: typeof extractAndSaveFactsInline;
@@ -622,6 +668,21 @@ type PreparedChatTurn =
       response: ChatCompletionResponse;
     }
   | {
+      kind: "auto_ready";
+      cleanInput: string;
+      channel: JarvisChannel;
+      prisma: ChatServicePrismaClient;
+      proposalClient: ChatServicePrismaClient | undefined;
+      hotContext: HotJarvisTurnContext | null;
+      recentMessages: Array<{ role: string; content: string }>;
+      definedHabitNames: string[];
+      resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+      firecrawlApiKey?: string | null;
+      maxParallelAgents: number;
+      ragTopK: number;
+      startTime: number;
+    }
+  | {
       kind: "ready";
       cleanInput: string;
       prisma: ChatServicePrismaClient;
@@ -652,23 +713,25 @@ async function prepareChatTurn(
   const getPersonaFn = options?.getActivePersonaFn ?? getActivePersona;
   const searchMemoryFn = options?.searchSimilarMemoryFn ?? searchSimilarMemory;
 
-  // Parallel Round 1: fetch recent history, live pending proposals, and Redis hot context together
-  const [recentRaw, pendingProposals, hotContext] = await Promise.all([
-    prisma.jarvisMessage.findMany({
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 10,
-    }),
-    listPendingProposals(proposalClient).catch(
-      () => [] as JarvisProposalRecord[],
-    ),
-    useHotCache
-      ? loadJarvisTurnHotContext({
-          ...(options?.getActivePersonaFn
-            ? { loadPersona: options.getActivePersonaFn }
-            : {}),
-        })
-      : Promise.resolve(null),
-  ]);
+  // Parallel Round 1: fetch history, pending proposals, settings, and Redis hot context together
+  const [recentRaw, pendingProposals, jarvisSettings, hotContext] =
+    await Promise.all([
+      prisma.jarvisMessage.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 10,
+      }),
+      listPendingProposals(proposalClient).catch(
+        () => [] as JarvisProposalRecord[],
+      ),
+      getJarvisSettings(proposalClient as never),
+      useHotCache
+        ? loadJarvisTurnHotContext({
+            ...(options?.getActivePersonaFn
+              ? { loadPersona: options.getActivePersonaFn }
+              : {}),
+          })
+        : Promise.resolve(null),
+    ]);
 
   const latestMsg = recentRaw[0] ?? null;
   const latestMeta =
@@ -683,7 +746,7 @@ async function prepareChatTurn(
     await markQuestionMessageAnswered(latestMsg.id, prisma);
   }
 
-  // Shared approval intercept ahead of LLM (skipped when answering an open askUser prompt)
+  // Shared approval intercept ahead of LLM / LangGraph (skipped when answering an open askUser prompt)
   if (!hasUnansweredAskUser && isBareAffirmative(cleanInput)) {
     if (pendingProposals.length === 1) {
       const target = pendingProposals[0]!;
@@ -821,6 +884,65 @@ async function prepareChatTurn(
     }
   }
 
+  const hasManualMock = Boolean(
+    options?.completionFn || options?.streamCompletionFn,
+  );
+  const orchestrationMode: OrchestrationMode =
+    options?.orchestrationMode ??
+    (hasManualMock && !options?.forceAutoMode
+      ? "manual"
+      : jarvisSettings.orchestrationMode);
+
+  if (orchestrationMode === "auto") {
+    const channel: JarvisChannel =
+      options?.channel ?? (options?.voiceMode ? "voice" : "web");
+    const orderedHistory = recentRaw
+      .slice()
+      .reverse()
+      .map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+
+    let resolvedKeys:
+      Partial<Record<LlmProviderName, string | null>> | undefined;
+    let firecrawlApiKey: string | null | undefined;
+    let definedHabitNames: string[] = [];
+
+    if (hotContext) {
+      resolvedKeys = {
+        groq: hotContext.providerKeys.groq,
+        gemini: hotContext.providerKeys.gemini,
+        mistral: hotContext.providerKeys.mistral,
+        openrouter: hotContext.providerKeys.openrouter,
+      };
+      firecrawlApiKey = hotContext.providerKeys.firecrawl;
+      definedHabitNames = hotContext.profileSnapshot.habits.map((h) => h.name);
+    } else {
+      const loadedProfile = await getUserProfileSnapshot(proposalClient).catch(
+        () => null,
+      );
+      definedHabitNames = loadedProfile?.habits.map((h) => h.name) ?? [];
+    }
+
+    return {
+      kind: "auto_ready",
+      cleanInput,
+      channel,
+      prisma,
+      proposalClient,
+      hotContext,
+      recentMessages: orderedHistory,
+      definedHabitNames,
+      resolvedKeys,
+      firecrawlApiKey,
+      maxParallelAgents: jarvisSettings.maxParallelAgents,
+      ragTopK: jarvisSettings.ragTopK,
+      startTime,
+    };
+  }
+
+  // Manual mode: word-count fast/reasoning tier + upfront top-5 pgvector lookup
   const skipMemory = shouldSkipMemorySearch(cleanInput, pendingProposals);
   const memoryPromise: Promise<MemoryChunk[]> = skipMemory
     ? Promise.resolve([])
@@ -950,6 +1072,92 @@ async function prepareChatTurn(
   };
 }
 
+async function runAutoModeTurn(
+  prepared: Extract<PreparedChatTurn, { kind: "auto_ready" }>,
+  mergedHooks?: GraphStreamHooks,
+  options?: ChatSubmissionOptions,
+): Promise<Omit<ChatCompletionResponse, "extractedFacts">> {
+  const runGraph = options?.runGraphFn ?? runJarvisGraph;
+  const graphResult = await runGraph({
+    userInput: prepared.cleanInput,
+    channel: prepared.channel,
+    recentMessages: prepared.recentMessages,
+    runtimeContext: {
+      prisma: prepared.proposalClient,
+      hotContext: prepared.hotContext,
+      resolvedKeys: prepared.resolvedKeys,
+      firecrawlApiKey: prepared.firecrawlApiKey,
+      definedHabitNames: prepared.definedHabitNames,
+      maxParallelAgents: prepared.maxParallelAgents,
+      ragTopK: prepared.ragTopK,
+      signal: options?.signal,
+      streamHooks: mergedHooks,
+    },
+  });
+
+  const replyText = guardUnverifiedApprovalReply(
+    graphResult.reply,
+    graphResult.verifiedApprovalExecuted,
+  );
+
+  await prepared.prisma.jarvisMessage.create({
+    data: { role: "user", content: prepared.cleanInput },
+  });
+
+  const assistantMetadata: Record<string, unknown> = {
+    route: graphResult.routeTrace,
+    ...(graphResult.pendingQuestion
+      ? {
+          question: {
+            text: graphResult.pendingQuestion.question,
+            options: graphResult.pendingQuestion.options,
+            ...(graphResult.pendingQuestion.topic
+              ? { topic: graphResult.pendingQuestion.topic }
+              : {}),
+          },
+        }
+      : {}),
+  };
+
+  const [savedAssistant, financeSummary, pendingProposals] = await Promise.all([
+    prepared.prisma.jarvisMessage.create({
+      data: {
+        role: "assistant",
+        content: replyText,
+        metadata: assistantMetadata,
+      },
+    }),
+    graphResult.mutatedDomains.includes("finance")
+      ? getFinanceSummary(prepared.proposalClient)
+      : Promise.resolve(undefined),
+    graphResult.createdProposals.length > 0 ||
+    graphResult.verifiedApprovalExecuted
+      ? listPendingProposals(prepared.proposalClient).catch(() => undefined)
+      : Promise.resolve(undefined),
+  ]);
+
+  return {
+    reply: replyText,
+    assistantMessageId: savedAssistant.id,
+    provider: graphResult.provider,
+    model: graphResult.model,
+    latencyMs: graphResult.latencyMs,
+    retrievedMemories: [],
+    executedTools: graphResult.executedTools,
+    createdProposals: graphResult.createdProposals,
+    ...(pendingProposals ? { pendingProposals } : {}),
+    pendingQuestion: graphResult.pendingQuestion
+      ? {
+          ...graphResult.pendingQuestion,
+          messageId: savedAssistant.id,
+        }
+      : null,
+    mutatedDomains: graphResult.mutatedDomains,
+    ...(financeSummary ? { financeSummary } : {}),
+    routeTrace: graphResult.routeTrace,
+  };
+}
+
 async function persistTurnOutcome(
   prepared: Extract<PreparedChatTurn, { kind: "ready" }>,
   loopResult: Awaited<ReturnType<typeof executeToolLoop>>,
@@ -1015,7 +1223,7 @@ async function persistTurnOutcome(
 }
 
 /**
- * Streams a chat submission over token/tool hooks without blocking on fact extraction.
+ * Streams a chat submission over token/tool/graph hooks without blocking on fact extraction.
  * Returns metadata needed for Next.js `after()` to run deferred fact extraction cleanly.
  */
 export async function streamChatSubmission(
@@ -1035,6 +1243,23 @@ export async function streamChatSubmission(
       cleanInput: prepared.cleanInput,
       retrievedMemories: [],
       shouldExtractFacts: false,
+    };
+  }
+
+  if (prepared.kind === "auto_ready") {
+    const mergedHooks: GraphStreamHooks = {
+      ...streamHooks,
+      ...options?.streamHooks,
+    };
+    const persisted = await runAutoModeTurn(prepared, mergedHooks, options);
+    return {
+      response: {
+        ...persisted,
+        extractedFacts: [],
+      },
+      cleanInput: prepared.cleanInput,
+      retrievedMemories: [],
+      shouldExtractFacts: !options?.skipFactExtraction,
     };
   }
 
@@ -1074,6 +1299,27 @@ export async function handleTestChatSubmission(
   const prepared = await prepareChatTurn(userText, options);
   if (prepared.kind === "intercepted") {
     return prepared.response;
+  }
+
+  if (prepared.kind === "auto_ready") {
+    const persisted = await runAutoModeTurn(
+      prepared,
+      options?.streamHooks,
+      options,
+    );
+    const extractedFacts = options?.skipFactExtraction
+      ? []
+      : await runDeferredFactExtraction(
+          prepared.cleanInput,
+          persisted.reply,
+          [],
+          options?.extractFactsFn,
+        );
+
+    return {
+      ...persisted,
+      extractedFacts,
+    };
   }
 
   const loopResult = await executeToolLoop(prepared.outboundMessages, {

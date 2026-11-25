@@ -15,6 +15,10 @@ export interface UsageLogRow {
   provider: string;
   model: string;
   tier: string;
+  agentName?: string | null;
+  thinkingLevel?: string | null;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -63,12 +67,109 @@ export interface UsageOverviewTotals {
   errorCount: number;
 }
 
+export interface DailyProviderCountItem {
+  provider: "gemini" | "groq" | "mistral" | "openrouter" | "murf";
+  label: string;
+  requestsToday: number;
+  softDailyCap: number | null;
+  coolingDown?: boolean;
+}
+
+export interface DailyEfficiencyStats {
+  actualTokens: number;
+  baselineTokens: number;
+  savingsTokens: number;
+  savingsPercent: number;
+  autoTurnsToday: number;
+}
+
+export interface MurfQuotaOverview {
+  usedChars: number;
+  monthlyCap: number;
+  percentUsed: number;
+  warningLevel: "ok" | "amber" | "critical";
+}
+
 export interface UsageOverviewResult {
   range: UsageRange;
   rangeStart: Date | null;
   totals: UsageOverviewTotals;
   buckets: UsageBucketStats[];
   recent: UsageRecentEvent[];
+  dailyProviderCounts?: DailyProviderCountItem[];
+  efficiency?: DailyEfficiencyStats;
+  murfQuota?: MurfQuotaOverview;
+}
+
+export const LEGACY_TURN_BASELINE_TOKENS = 2500;
+
+/**
+ * Computes today's Auto-mode token usage against an uncached full-transcript legacy baseline.
+ */
+export function computeDailyEfficiencyStats(
+  rows: UsageLogRow[],
+  autoTurnTraces: Array<{ sharedPrefixTokens?: number }>,
+  now: Date = new Date(),
+): DailyEfficiencyStats {
+  const todayRows = filterRowsByRange(rows, "today", now);
+  const autoRows = todayRows.filter(
+    (r) =>
+      typeof r.agentName === "string" &&
+      r.agentName.trim().length > 0 &&
+      (r.surface === "chat" || r.surface === "embedding"),
+  );
+
+  const actualTokens = autoRows.reduce((sum, r) => {
+    const tokens =
+      r.totalTokens > 0
+        ? r.totalTokens
+        : (r.inputTokens ?? 0) + (r.outputTokens ?? 0);
+    return sum + Math.max(0, tokens);
+  }, 0);
+
+  const fallbackTurnCount = autoRows.filter(
+    (r) =>
+      r.agentName === "planner" ||
+      r.agentName === "VoiceAgent" ||
+      r.agentName === "OpsAgent",
+  ).length;
+  const autoTurnsToday = Math.max(autoTurnTraces.length, fallbackTurnCount);
+
+  if (autoTurnsToday === 0) {
+    return {
+      actualTokens: 0,
+      baselineTokens: 0,
+      savingsTokens: 0,
+      savingsPercent: 0,
+      autoTurnsToday: 0,
+    };
+  }
+
+  const estimatedBaselineFromTraces =
+    autoTurnTraces.length > 0
+      ? autoTurnTraces.reduce(
+          (sum, t) =>
+            sum +
+            Math.max(
+              LEGACY_TURN_BASELINE_TOKENS,
+              Math.round((t.sharedPrefixTokens ?? 320) * 7.5),
+            ),
+          0,
+        )
+      : autoTurnsToday * LEGACY_TURN_BASELINE_TOKENS;
+
+  const baselineTokens = Math.max(actualTokens, estimatedBaselineFromTraces);
+  const savingsTokens = Math.max(0, baselineTokens - actualTokens);
+  const savingsPercent =
+    baselineTokens > 0 ? Math.round((savingsTokens / baselineTokens) * 100) : 0;
+
+  return {
+    actualTokens,
+    baselineTokens,
+    savingsTokens,
+    savingsPercent,
+    autoTurnsToday,
+  };
 }
 
 const IST_TIMEZONE = "Asia/Kolkata";
@@ -229,7 +330,7 @@ function rowMatchesTemplate(
   return true;
 }
 
-function getIstDayBounds(now: Date): { start: Date; end: Date } {
+export function getIstDayBounds(now: Date): { start: Date; end: Date } {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: IST_TIMEZONE,

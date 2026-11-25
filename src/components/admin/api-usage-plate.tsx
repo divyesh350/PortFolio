@@ -184,7 +184,7 @@ export function ApiUsagePlate({
         <div className="rounded-lg border border-line/60 bg-bg/50 p-3 overflow-x-auto">
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full min-w-[460px] h-auto block"
+            className="w-full min-w-115 h-auto block"
             role="img"
             aria-label="API calls and errors activity by service bucket"
           >
@@ -379,6 +379,112 @@ export function ApiUsagePlate({
 
       {/* Right Rail: Median Reply Time + Degraded/Down Services (4 cols) */}
       <div className="lg:col-span-4 flex flex-col gap-4">
+        {/* Daily Provider Requests + Murf Quota + Auto Efficiency */}
+        {(usage.dailyProviderCounts || usage.efficiency || usage.murfQuota) && (
+          <article
+            data-testid="overview-efficiency-card"
+            className="rounded-xl border border-line bg-surface/80 p-5 space-y-4"
+          >
+            {usage.efficiency && (
+              <div className="space-y-2 border-b border-line/60 pb-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                    Auto Efficiency (Today)
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald font-bold">
+                    {usage.efficiency.autoTurnsToday} auto turns
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                  <div className="rounded-lg border border-line/60 bg-bg/50 px-2.5 py-2">
+                    <span className="block text-[10px] text-mute">Actual</span>
+                    <strong className="text-sm text-ink tabular-nums">
+                      {usage.efficiency.actualTokens.toLocaleString()}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg border border-line/60 bg-bg/50 px-2.5 py-2">
+                    <span className="block text-[10px] text-mute">
+                      Baseline
+                    </span>
+                    <strong className="text-sm text-ink-soft tabular-nums">
+                      {usage.efficiency.baselineTokens.toLocaleString()}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg border border-emerald/40 bg-emerald/10 px-2.5 py-2">
+                    <span className="block text-[10px] text-emerald">
+                      Saved
+                    </span>
+                    <strong className="text-sm text-emerald tabular-nums">
+                      {usage.efficiency.savingsTokens.toLocaleString()}
+                      {usage.efficiency.baselineTokens > 0
+                        ? ` (${usage.efficiency.savingsPercent}%)`
+                        : ""}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {usage.dailyProviderCounts && (
+              <div data-testid="overview-daily-counts" className="space-y-2">
+                <span className="block text-[11px] font-mono uppercase tracking-wider text-mute">
+                  Daily Provider Requests (IST)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-1.5 text-[11px] font-mono">
+                  {usage.dailyProviderCounts.map((item) => (
+                    <div
+                      key={item.provider}
+                      className="flex items-center justify-between gap-1.5 rounded-lg border border-line/60 bg-bg/50 px-2.5 py-1.5"
+                    >
+                      <span className="text-ink-soft truncate">
+                        {item.label}
+                      </span>
+                      <span
+                        className={`tabular-nums font-bold ${
+                          item.coolingDown ? "text-red" : "text-ink"
+                        }`}
+                      >
+                        {item.requestsToday}
+                        {item.softDailyCap !== null ? (
+                          <span className="text-[10px] font-normal text-mute">
+                            /{item.softDailyCap}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {usage.murfQuota && (
+              <div className="space-y-1.5 pt-1 border-t border-line/60">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-mute">Murf monthly chars</span>
+                  <span
+                    className={`tabular-nums font-bold ${
+                      usage.murfQuota.warningLevel === "critical"
+                        ? "text-red"
+                        : usage.murfQuota.warningLevel === "amber"
+                          ? "text-amber"
+                          : "text-arc"
+                    }`}
+                  >
+                    {usage.murfQuota.usedChars.toLocaleString()} /{" "}
+                    {usage.murfQuota.monthlyCap.toLocaleString()} (
+                    {usage.murfQuota.percentUsed}%)
+                  </span>
+                </div>
+                <progress
+                  className="jarvis-progress h-1.5 w-full"
+                  value={usage.murfQuota.percentUsed}
+                  max={100}
+                />
+              </div>
+            )}
+          </article>
+        )}
+
         {/* Median Latency / Reply Time Tile */}
         <article className="rounded-xl border border-line bg-surface/80 p-5 space-y-3">
           <div className="flex items-center justify-between">

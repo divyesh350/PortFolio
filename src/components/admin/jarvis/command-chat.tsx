@@ -68,8 +68,18 @@ import type {
   MutatedDomain,
 } from "@/server/jarvis/proposal-repository";
 import type { TaskRecord } from "@/server/jarvis/task-repository";
+import type {
+  RouteTrace,
+  SpecialistAgentName,
+} from "@/server/jarvis/graph/state";
+import type { ThinkingLevel } from "@/server/jarvis/router/gemini-hydrogen";
 import { LiveCallDrawer } from "./live-call-drawer";
 import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
+import {
+  LiveStreamingRouteBadges,
+  type LiveStreamingRouteState,
+  RouteTraceBadges,
+} from "./route-trace-pills";
 
 interface LiveToolPill {
   id: string;
@@ -119,6 +129,8 @@ export function CommandChat({
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingReply, setStreamingReply] = useState("");
   const [activePills, setActivePills] = useState<LiveToolPill[]>([]);
+  const [streamingRoute, setStreamingRoute] =
+    useState<LiveStreamingRouteState | null>(null);
   const [pillsByMessageId, setPillsByMessageId] = useState<
     Record<string, LiveToolPill[]>
   >({});
@@ -329,6 +341,7 @@ export function CommandChat({
     setProposalFeedback(null);
     setStreamingReply("");
     setActivePills([]);
+    setStreamingRoute(null);
     setIsStreaming(true);
 
     seqRef.current += 1;
@@ -388,6 +401,138 @@ export function CommandChat({
         try {
           data = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
         } catch {
+          return;
+        }
+
+        if (eventType === "plan_created") {
+          const entry =
+            data.entry === "pre_router_ops" ||
+            data.entry === "pre_router_voice" ||
+            data.entry === "planner"
+              ? data.entry
+              : "planner";
+          const taskList = Array.isArray(data.tasks) ? data.tasks : [];
+          setStreamingRoute({
+            entry,
+            planCount: taskList.length,
+            agents: [],
+          });
+          return;
+        }
+
+        if (eventType === "agent_start" && typeof data.agent === "string") {
+          const id =
+            typeof data.id === "string"
+              ? data.id
+              : `${data.agent}_${Date.now()}`;
+          const agent = data.agent as SpecialistAgentName;
+          const provider =
+            typeof data.provider === "string" ? data.provider : "groq";
+          const model = typeof data.model === "string" ? data.model : "";
+          const thinkingLevel =
+            typeof data.thinkingLevel === "string"
+              ? (data.thinkingLevel as ThinkingLevel)
+              : undefined;
+          setStreamingRoute((prev) => {
+            const base: LiveStreamingRouteState = prev ?? {
+              entry: "planner",
+              planCount: 1,
+              agents: [],
+            };
+            const exists = base.agents.some(
+              (a) => a.id === id && a.agent === agent,
+            );
+            return {
+              ...base,
+              agents: exists
+                ? base.agents
+                : [
+                    ...base.agents,
+                    {
+                      id,
+                      agent,
+                      provider,
+                      model,
+                      thinkingLevel,
+                      status: "running",
+                    },
+                  ],
+            };
+          });
+          return;
+        }
+
+        if (eventType === "agent_done" && typeof data.agent === "string") {
+          const id = typeof data.id === "string" ? data.id : "";
+          const agent = data.agent as SpecialistAgentName;
+          const ok = data.ok !== false;
+          const latencyMs =
+            typeof data.latencyMs === "number" ? data.latencyMs : 0;
+          const provider =
+            typeof data.provider === "string" ? data.provider : "groq";
+          const model = typeof data.model === "string" ? data.model : "";
+          const thinkingLevel =
+            typeof data.thinkingLevel === "string"
+              ? (data.thinkingLevel as ThinkingLevel)
+              : undefined;
+          setStreamingRoute((prev) => {
+            const base: LiveStreamingRouteState = prev ?? {
+              entry: "planner",
+              planCount: 1,
+              agents: [],
+            };
+            let matched = false;
+            const nextAgents = base.agents.map((a) => {
+              if (
+                !matched &&
+                (a.id === id || a.agent === agent) &&
+                a.status === "running"
+              ) {
+                matched = true;
+                return {
+                  ...a,
+                  provider,
+                  model,
+                  thinkingLevel: thinkingLevel ?? a.thinkingLevel,
+                  status: ok ? ("done" as const) : ("error" as const),
+                  latencyMs,
+                };
+              }
+              return a;
+            });
+            if (!matched) {
+              nextAgents.push({
+                id: id || `${agent}_${Date.now()}`,
+                agent,
+                provider,
+                model,
+                thinkingLevel,
+                status: ok ? "done" : "error",
+                latencyMs,
+              });
+            }
+            return { ...base, agents: nextAgents };
+          });
+          return;
+        }
+
+        if (eventType === "rag_retrieved") {
+          const chunkCount =
+            typeof data.chunkCount === "number" ? data.chunkCount : 0;
+          const compressedTokens =
+            typeof data.compressedTokens === "number"
+              ? data.compressedTokens
+              : 0;
+          const sqlLatencyMs =
+            typeof data.sqlLatencyMs === "number" ? data.sqlLatencyMs : 0;
+          setStreamingRoute((prev) => ({
+            ...(prev ?? {
+              entry: "planner",
+              planCount: 1,
+              agents: [],
+            }),
+            rag: { chunkCount, compressedTokens, sqlLatencyMs },
+          }));
           return;
         }
 
@@ -470,21 +615,35 @@ export function CommandChat({
             options?: string[];
             topic?: string;
           } | null;
+          const routeTrace =
+            data.routeTrace &&
+            typeof data.routeTrace === "object" &&
+            (data.routeTrace as RouteTrace).mode === "auto"
+              ? (data.routeTrace as RouteTrace)
+              : undefined;
+
+          const hasQuestion =
+            pendingQ &&
+            typeof pendingQ.question === "string" &&
+            Array.isArray(pendingQ.options);
 
           const finalizedAssistant: ChatMessageRecord = {
             id: assistantId,
             role: "assistant",
             content: reply,
             metadata:
-              pendingQ &&
-              typeof pendingQ.question === "string" &&
-              Array.isArray(pendingQ.options)
+              hasQuestion || routeTrace
                 ? {
-                    question: {
-                      text: pendingQ.question,
-                      options: pendingQ.options,
-                      topic: pendingQ.topic,
-                    },
+                    ...(hasQuestion
+                      ? {
+                          question: {
+                            text: pendingQ.question!,
+                            options: pendingQ.options!,
+                            topic: pendingQ.topic,
+                          },
+                        }
+                      : {}),
+                    ...(routeTrace ? { route: routeTrace } : {}),
                   }
                 : null,
             createdAt: new Date(),
@@ -499,6 +658,7 @@ export function CommandChat({
 
           setMessages((prev) => [...prev, finalizedAssistant]);
           setStreamingReply("");
+          setStreamingRoute(null);
 
           if (Array.isArray(data.pendingProposals)) {
             onProposalsUpdated?.(
@@ -663,7 +823,7 @@ export function CommandChat({
   );
 
   return (
-    <Card className="relative rounded-xl border-line bg-surface p-0 flex flex-col h-full min-h-[560px] overflow-hidden">
+    <Card className="relative rounded-xl border-line bg-surface p-0 flex flex-col h-full min-h-140 overflow-hidden">
       {/* Minimal Transcript Header */}
       <div className="flex items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -715,10 +875,10 @@ export function CommandChat({
       </div>
 
       {/* Conversation Stage */}
-      <div className="relative flex-1 flex flex-col min-h-[340px]">
+      <div className="relative flex-1 flex flex-col min-h-85">
         <div
           ref={chatContainerRef}
-          className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 max-h-[540px] font-body"
+          className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 max-h-135 font-body"
         >
           {messages.length === 0 && !isStreaming && proposals.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
@@ -762,6 +922,10 @@ export function CommandChat({
                         })}
                       </span>
                     </div>
+
+                    {msg.role === "assistant" && msg.metadata?.route && (
+                      <RouteTraceBadges route={msg.metadata.route} />
+                    )}
 
                     {msgPills.length > 0 && msg.role === "assistant" && (
                       <div className="flex flex-wrap gap-1.5 mb-1.5">
@@ -815,6 +979,10 @@ export function CommandChat({
                       streaming
                     </span>
                   </div>
+
+                  {streamingRoute && (
+                    <LiveStreamingRouteBadges liveRoute={streamingRoute} />
+                  )}
 
                   {activePills.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mb-1.5">

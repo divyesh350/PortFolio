@@ -1,0 +1,222 @@
+/**
+ * @file tts-router.ts
+ * @description Usage-aware TTS quota router for Murf Falcon 2.1 vs Microsoft Edge-TTS twins.
+ *              Tracks IST monthly Murf character usage in Upstash Redis, raises amber alerts
+ *              at 80%, auto-switches to a paired Edge neural voice at 95% or cooldown, and
+ *              supports reserving Murf capacity strictly for Live Call sessions.
+ *
+ * @responsibilities
+ * - Re-export pure Edge twin map & quota snapshot helpers from `voice-twins.ts`.
+ * - Track monthly Murf character counts in `voice:usage:murf:YYYY-MM` (IST).
+ * - Resolve channel-aware TTS dispatch plans (`live` | `telegram` | `briefing`).
+ * - Never count admin voice previews toward production quota unless explicitly requested.
+ *
+ * @dependencies
+ * - src/server/jarvis/circuit-breaker.ts: getUpstashRedisClient, isCoolingDown
+ * - src/server/jarvis/usage-log.ts: getIstDateKey
+ * - src/server/jarvis/voice-settings-repository.ts: JarvisSettingsRecord
+ * - src/server/jarvis/voice/voice-twins.ts: twin map and quota math
+ *
+ * @usedBy
+ * - src/server/jarvis/voice-service.ts
+ * - src/server/jarvis/usage-repository.ts
+ * - src/server/actions/settings.actions.ts
+ * - src/app/admin/(dashboard)/preferences/page.tsx
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import { getUpstashRedisClient, isCoolingDown } from "../circuit-breaker";
+import { getIstDateKey } from "../usage-log";
+import type { JarvisSettingsRecord } from "../voice-settings-repository";
+import {
+  computeMurfQuotaSnapshot,
+  CURATED_EDGE_TWIN_VOICES,
+  DEFAULT_EDGE_FALLBACK_VOICE_ID,
+  type EdgeTwinVoiceOption,
+  MURF_AMBER_THRESHOLD,
+  MURF_EDGE_TWIN_MAP,
+  MURF_HARD_SWITCH_THRESHOLD,
+  type MurfWarningLevel,
+  resolveEdgeTwinVoiceId,
+} from "./voice-twins";
+
+export {
+  computeMurfQuotaSnapshot,
+  CURATED_EDGE_TWIN_VOICES,
+  DEFAULT_EDGE_FALLBACK_VOICE_ID,
+  MURF_AMBER_THRESHOLD,
+  MURF_EDGE_TWIN_MAP,
+  MURF_HARD_SWITCH_THRESHOLD,
+  resolveEdgeTwinVoiceId,
+};
+export type { EdgeTwinVoiceOption, MurfWarningLevel };
+
+export type TtsChannel = "live" | "telegram" | "briefing";
+
+const MURF_MONTHLY_TTL_SECONDS = 65 * 24 * 60 * 60;
+
+/**
+ * Returns the IST month Redis key `voice:usage:murf:YYYY-MM`.
+ */
+export function getMurfMonthlyUsageRedisKey(date: Date = new Date()): string {
+  const istMonth = getIstDateKey(date).slice(0, 7);
+  return `voice:usage:murf:${istMonth}`;
+}
+
+/**
+ * Reads Murf monthly character usage from Upstash Redis (fail-open to 0).
+ */
+export async function getMurfMonthlyUsageChars(options?: {
+  getRedisFn?: typeof getUpstashRedisClient;
+  now?: Date;
+}): Promise<number> {
+  try {
+    const redis = await (options?.getRedisFn ?? getUpstashRedisClient)();
+    if (!redis) return 0;
+    const raw = await redis.get<number | string>(
+      getMurfMonthlyUsageRedisKey(options?.now),
+    );
+    const parsed = typeof raw === "number" ? raw : Number(raw ?? 0);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Increments monthly Murf character usage in Redis after real non-preview synthesis.
+ */
+export async function incrementMurfMonthlyUsageInAfter(
+  charCount: number,
+  options?: {
+    getRedisFn?: typeof getUpstashRedisClient;
+    now?: Date;
+  },
+): Promise<number | null> {
+  const amount = Math.max(0, Math.round(charCount));
+  if (amount === 0) return null;
+
+  try {
+    const redis = await (options?.getRedisFn ?? getUpstashRedisClient)();
+    if (!redis) return null;
+    const key = getMurfMonthlyUsageRedisKey(options?.now);
+    const updated = await redis.incrby(key, amount);
+    await redis.expire(key, MURF_MONTHLY_TTL_SECONDS).catch(() => {});
+    return updated;
+  } catch {
+    return null;
+  }
+}
+
+export interface TtsDispatchPlan {
+  provider: "murf" | "edge";
+  murfVoiceId: string;
+  edgeVoiceId: string;
+  reason:
+    | "murf_active"
+    | "edge_selected"
+    | "reserved_for_live"
+    | "murf_cooling_down"
+    | "murf_quota_cutoff"
+    | "murf_key_missing";
+  quota: ReturnType<typeof computeMurfQuotaSnapshot>;
+}
+
+/**
+ * Determines whether a TTS turn should use Murf Falcon 2.1 or switch directly to its Edge twin.
+ */
+export async function resolveTtsDispatchPlan(options: {
+  settings: JarvisSettingsRecord;
+  channel: TtsChannel;
+  hasMurfKey: boolean;
+  isCoolingDownFn?: typeof isCoolingDown;
+  getRedisFn?: typeof getUpstashRedisClient;
+  getMonthlyUsageFn?: (opts?: {
+    getRedisFn?: typeof getUpstashRedisClient;
+  }) => Promise<number>;
+}): Promise<TtsDispatchPlan> {
+  const { settings, channel, hasMurfKey } = options;
+  const murfVoiceId = settings.activeVoiceId?.trim() || "Gordon";
+  const edgeVoiceId = resolveEdgeTwinVoiceId(
+    murfVoiceId,
+    settings.pairedEdgeVoiceId,
+  );
+
+  const usedChars = await (
+    options.getMonthlyUsageFn ?? getMurfMonthlyUsageChars
+  )({
+    getRedisFn: options.getRedisFn,
+  });
+  const quota = computeMurfQuotaSnapshot(
+    usedChars,
+    settings.murfMonthlyCharCap,
+  );
+
+  if (settings.activeVoiceProvider !== "murf") {
+    const explicitEdgeVoice = settings.activeVoiceId?.trim();
+    return {
+      provider: "edge",
+      murfVoiceId,
+      edgeVoiceId:
+        explicitEdgeVoice && !MURF_EDGE_TWIN_MAP[explicitEdgeVoice]
+          ? explicitEdgeVoice
+          : edgeVoiceId,
+      reason: "edge_selected",
+      quota,
+    };
+  }
+
+  if (channel !== "live" && settings.reserveMurfForLiveCall) {
+    return {
+      provider: "edge",
+      murfVoiceId,
+      edgeVoiceId,
+      reason: "reserved_for_live",
+      quota,
+    };
+  }
+
+  if (quota.ratio >= MURF_HARD_SWITCH_THRESHOLD) {
+    return {
+      provider: "edge",
+      murfVoiceId,
+      edgeVoiceId,
+      reason: "murf_quota_cutoff",
+      quota,
+    };
+  }
+
+  const cooling = await (options.isCoolingDownFn ?? isCoolingDown)(
+    "murf",
+    "tts",
+  ).catch(() => false);
+  if (cooling) {
+    return {
+      provider: "edge",
+      murfVoiceId,
+      edgeVoiceId,
+      reason: "murf_cooling_down",
+      quota,
+    };
+  }
+
+  if (!hasMurfKey) {
+    return {
+      provider: "edge",
+      murfVoiceId,
+      edgeVoiceId,
+      reason: "murf_key_missing",
+      quota,
+    };
+  }
+
+  return {
+    provider: "murf",
+    murfVoiceId,
+    edgeVoiceId,
+    reason: "murf_active",
+    quota,
+  };
+}

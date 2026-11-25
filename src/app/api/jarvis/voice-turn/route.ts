@@ -28,13 +28,16 @@
  * @created 2026-11-25
  */
 
+import type { Prisma } from "@prisma/client";
 import { after, NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/server/auth/session";
+import { getPrisma } from "@/server/db/prisma";
 import {
   getChatMessageById,
   handleTestChatSubmission,
   runDeferredFactExtraction,
 } from "@/server/jarvis/chat-service";
+import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import {
   synthesizeSelectedLiveAudio,
@@ -90,7 +93,7 @@ export async function POST(req: NextRequest) {
       }
 
       const audioResult = await runWithUsageCollector(usagePromises, () =>
-        synthesizeSelectedLiveAudio(replayText),
+        synthesizeSelectedLiveAudio(replayText, { channel: "live" }),
       );
       const headers = new Headers({
         "Cache-Control": "no-store",
@@ -155,18 +158,59 @@ export async function POST(req: NextRequest) {
 
       const chatResult = await handleTestChatSubmission(transcript, {
         voiceMode: true,
+        channel: "voice",
         skipFactExtraction: true,
       });
 
-      deferredWork = async () => {
-        await runDeferredFactExtraction(
-          transcript,
-          chatResult.reply,
-          chatResult.retrievedMemories,
-        );
-      };
+      const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply, {
+        channel: "live",
+      });
 
-      const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply);
+      deferredWork = async () => {
+        const tasks: Promise<unknown>[] = [
+          runDeferredFactExtraction(
+            transcript,
+            chatResult.reply,
+            chatResult.retrievedMemories,
+          ),
+          refreshRollingSummaryInAfter(transcript, chatResult.reply),
+        ];
+        if (chatResult.routeTrace && chatResult.assistantMessageId) {
+          const prisma = getPrisma();
+          tasks.push(
+            prisma.jarvisMessage
+              .update({
+                where: { id: chatResult.assistantMessageId },
+                data: {
+                  metadata: JSON.parse(
+                    JSON.stringify({
+                      ...(chatResult.pendingQuestion
+                        ? {
+                            question: {
+                              text: chatResult.pendingQuestion.question,
+                              options: chatResult.pendingQuestion.options,
+                              ...(chatResult.pendingQuestion.topic
+                                ? { topic: chatResult.pendingQuestion.topic }
+                                : {}),
+                            },
+                          }
+                        : {}),
+                      route: {
+                        ...chatResult.routeTrace,
+                        tts: {
+                          provider: audioResult.provider,
+                          voiceId: audioResult.voiceId,
+                        },
+                      },
+                    }),
+                  ) as Prisma.InputJsonValue,
+                },
+              })
+              .catch(() => {}),
+          );
+        }
+        await Promise.allSettled(tasks);
+      };
 
       const headers = new Headers({
         "Cache-Control": "no-store",
@@ -180,6 +224,7 @@ export async function POST(req: NextRequest) {
           (chatResult.createdProposals?.length ?? 0) > 0,
         ),
         "X-Jarvis-Voice-Provider": audioResult.provider,
+        "X-Jarvis-Voice-Id": audioResult.voiceId,
         "X-Jarvis-Audio-Format": audioResult.format,
       });
 

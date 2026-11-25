@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Cpu, Mic, Play, RefreshCw } from "lucide-react";
+import { Check, Cpu, GitBranch, Mic, Play, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -18,13 +18,21 @@ import type {
 } from "@/server/jarvis/provider-secret-service";
 import type { VoiceOption } from "@/server/jarvis/voice-service";
 import {
+  type MurfMonthlyUsageSummary,
   updateJarvisModelPreferencesAction,
+  updateJarvisOrchestrationSettingsAction,
   updateJarvisVoiceSettingsAction,
 } from "@/server/actions/settings.actions";
 import type {
   JarvisSettingsRecord,
+  OrchestrationMode,
   VoiceProvider,
 } from "@/server/jarvis/voice-settings-repository";
+import {
+  computeMurfQuotaSnapshot,
+  CURATED_EDGE_TWIN_VOICES,
+  resolveEdgeTwinVoiceId,
+} from "@/server/jarvis/voice/voice-twins";
 import type { LlmTier } from "@/server/jarvis/types";
 import {
   AdminListboxSelect,
@@ -35,9 +43,22 @@ interface PreferencesDashboardProps {
   initialProviders: ProviderKeyStatus[];
   initialVoiceSettings: JarvisSettingsRecord;
   initialVoices: VoiceOption[];
+  initialMurfMonthlyUsage?: MurfMonthlyUsageSummary;
 }
 
 type ProviderModelState = Record<string, { fast: string; reasoning: string }>;
+
+const PARALLEL_AGENT_OPTIONS: AdminListboxOption[] = [1, 2, 3, 4].map((n) => ({
+  value: String(n),
+  label: `${n} ${n === 1 ? "agent" : "agents"} max`,
+  hint: n === 4 ? "Default parallel fan-out" : undefined,
+}));
+
+const RAG_TOP_K_OPTIONS: AdminListboxOption[] = [2, 3, 4, 5, 6, 8].map((n) => ({
+  value: String(n),
+  label: `Top ${n} chunks`,
+  hint: n === 4 ? "Balanced context budget" : undefined,
+}));
 
 function buildInitialModelState(
   providers: ProviderKeyStatus[],
@@ -84,6 +105,7 @@ export function PreferencesDashboard({
   initialProviders,
   initialVoiceSettings,
   initialVoices,
+  initialMurfMonthlyUsage,
 }: PreferencesDashboardProps) {
   const router = useRouter();
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -91,6 +113,19 @@ export function PreferencesDashboard({
   const [voiceSettings, setVoiceSettings] =
     useState<JarvisSettingsRecord>(initialVoiceSettings);
   const [voices] = useState<VoiceOption[]>(initialVoices);
+  const [murfUsage, setMurfUsage] = useState<MurfMonthlyUsageSummary>(() => {
+    if (initialMurfMonthlyUsage) return initialMurfMonthlyUsage;
+    const snap = computeMurfQuotaSnapshot(
+      0,
+      initialVoiceSettings.murfMonthlyCharCap,
+    );
+    return {
+      usedChars: snap.usedChars,
+      monthlyCap: snap.monthlyCap,
+      percentUsed: snap.percentUsed,
+      warningLevel: snap.warningLevel,
+    };
+  });
   const [modelState, setModelState] = useState<ProviderModelState>(() =>
     buildInitialModelState(
       initialProviders,
@@ -122,6 +157,26 @@ export function PreferencesDashboard({
     [voices],
   );
 
+  const edgeTwinOptions = useMemo<AdminListboxOption[]>(
+    () =>
+      CURATED_EDGE_TWIN_VOICES.map((v) => ({
+        value: v.id,
+        label: v.name,
+        hint: v.pairedWith
+          ? `Twin for ${v.pairedWith}`
+          : "Alternate Edge voice",
+      })),
+    [],
+  );
+
+  const displayedQuota = useMemo(() => {
+    const snap = computeMurfQuotaSnapshot(
+      murfUsage.usedChars,
+      voiceSettings.murfMonthlyCharCap,
+    );
+    return snap;
+  }, [murfUsage.usedChars, voiceSettings.murfMonthlyCharCap]);
+
   const handleVoiceSave = () => {
     setErrorMessage(null);
     setStatusMessage(null);
@@ -132,15 +187,51 @@ export function PreferencesDashboard({
         activeVoiceProvider: voiceSettings.activeVoiceProvider,
         activeVoiceId: voiceSettings.activeVoiceId,
         voiceCallAutoSend: voiceSettings.voiceCallAutoSend,
+        murfMonthlyCharCap: voiceSettings.murfMonthlyCharCap,
+        reserveMurfForLiveCall: voiceSettings.reserveMurfForLiveCall,
+        pairedEdgeVoiceId: voiceSettings.pairedEdgeVoiceId,
       });
       setActiveLoading(null);
 
       if (res.success && res.voiceSettings) {
         setVoiceSettings(res.voiceSettings);
-        setStatusMessage("Saved voice preferences for live call and Telegram.");
+        if (res.murfMonthlyUsage) {
+          setMurfUsage(res.murfMonthlyUsage);
+        }
+        setStatusMessage(
+          "Saved voice, Murf quota limit, and Edge twin settings.",
+        );
         router.refresh();
       } else {
         setErrorMessage(res.error || "Failed to save voice settings.");
+      }
+    });
+  };
+
+  const handleOrchestrationSave = (modeOverride?: OrchestrationMode) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setActiveLoading("orchestration");
+
+    const mode = modeOverride ?? voiceSettings.orchestrationMode;
+    startTransition(async () => {
+      const res = await updateJarvisOrchestrationSettingsAction({
+        orchestrationMode: mode,
+        maxParallelAgents: voiceSettings.maxParallelAgents,
+        ragTopK: voiceSettings.ragTopK,
+      });
+      setActiveLoading(null);
+
+      if (res.success && res.voiceSettings) {
+        setVoiceSettings(res.voiceSettings);
+        setStatusMessage(
+          res.voiceSettings.orchestrationMode === "auto"
+            ? "Saved Auto (LangGraph multi-agent) orchestration settings."
+            : "Saved Manual single-loop orchestration mode.",
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || "Failed to save orchestration settings.");
       }
     });
   };
@@ -262,6 +353,7 @@ export function PreferencesDashboard({
         </div>
       )}
 
+      {/* Voice + Murf Monthly Quota Section */}
       <section aria-labelledby="voice-prefs-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
           <div>
@@ -269,44 +361,163 @@ export function PreferencesDashboard({
               id="voice-prefs-heading"
               className="font-display text-lg font-bold uppercase tracking-wider text-ink"
             >
-              Voice
+              Voice &amp; Murf Quota
             </h2>
             <p className="text-xs font-mono text-mute">
-              Live call and Telegram TTS. Murf Falcon 2.1 when configured; Edge
-              Christopher as keyless fallback at runtime.
+              Live call and Telegram TTS. Auto-switches to your paired Edge
+              neural twin at 95% monthly Murf quota or cooldown.
             </p>
           </div>
-          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
-            <Mic className="size-3" aria-hidden="true" />
-            {voiceSettings.activeVoiceProvider === "murf"
-              ? "Murf Falcon 2.1"
-              : "Edge-TTS"}
-          </Badge>
+          <div className="flex items-center gap-2">
+            {displayedQuota.warningLevel !== "ok" && (
+              <Badge
+                data-testid="murf-quota-warning"
+                className={
+                  displayedQuota.warningLevel === "critical"
+                    ? "border-red/40 bg-red/10 text-red font-mono text-xs"
+                    : "border-amber/40 bg-amber/10 text-amber font-mono text-xs"
+                }
+              >
+                {displayedQuota.warningLevel === "critical"
+                  ? "95%+ Edge failover active"
+                  : "80%+ Murf quota used"}
+              </Badge>
+            )}
+            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
+              <Mic className="size-3" aria-hidden="true" />
+              {voiceSettings.activeVoiceProvider === "murf"
+                ? "Murf Falcon 2.1"
+                : "Edge-TTS"}
+            </Badge>
+          </div>
         </div>
 
         <Card className="border-line p-5 space-y-5">
-          <div className="space-y-2">
-            <p
-              id="prefs-voice-label"
-              className="text-[11px] font-mono uppercase tracking-wider text-mute"
-            >
-              Active voice
-            </p>
-            <AdminListboxSelect
-              id="prefs-voice-select"
-              label="Active voice"
-              value={voiceSelectValue(voiceSettings)}
-              options={voiceOptions}
-              leadingIcon={<Mic className="size-4" aria-hidden="true" />}
-              onChange={(raw) => {
-                const { provider, voiceId } = parseVoiceSelect(raw);
-                setVoiceSettings((prev) => ({
-                  ...prev,
-                  activeVoiceProvider: provider,
-                  activeVoiceId: voiceId,
-                }));
-              }}
+          {/* Murf monthly usage progress meter */}
+          <div className="rounded-lg border border-line/70 bg-surface/40 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+              <span className="text-ink-soft">Monthly Murf usage (IST)</span>
+              <span
+                className={`tabular-nums font-bold ${
+                  displayedQuota.warningLevel === "critical"
+                    ? "text-red"
+                    : displayedQuota.warningLevel === "amber"
+                      ? "text-amber"
+                      : "text-arc"
+                }`}
+              >
+                {displayedQuota.usedChars.toLocaleString()} /{" "}
+                {displayedQuota.monthlyCap.toLocaleString()} chars (
+                {displayedQuota.percentUsed}%)
+              </span>
+            </div>
+            <progress
+              className="jarvis-progress h-2 w-full"
+              value={displayedQuota.percentUsed}
+              max={100}
             />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <p
+                id="prefs-voice-label"
+                className="text-[11px] font-mono uppercase tracking-wider text-mute"
+              >
+                Active voice
+              </p>
+              <AdminListboxSelect
+                id="prefs-voice-select"
+                label="Active voice"
+                value={voiceSelectValue(voiceSettings)}
+                options={voiceOptions}
+                leadingIcon={<Mic className="size-4" aria-hidden="true" />}
+                onChange={(raw) => {
+                  const { provider, voiceId } = parseVoiceSelect(raw);
+                  setVoiceSettings((prev) => ({
+                    ...prev,
+                    activeVoiceProvider: provider,
+                    activeVoiceId: voiceId,
+                    pairedEdgeVoiceId:
+                      provider === "murf"
+                        ? resolveEdgeTwinVoiceId(voiceId, null)
+                        : prev.pairedEdgeVoiceId,
+                  }));
+                }}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p
+                id="prefs-edge-twin-label"
+                className="text-[11px] font-mono uppercase tracking-wider text-mute"
+              >
+                Paired Edge-TTS fallback twin
+              </p>
+              <AdminListboxSelect
+                id="prefs-edge-twin-select"
+                label="Paired Edge-TTS twin"
+                value={voiceSettings.pairedEdgeVoiceId}
+                options={edgeTwinOptions}
+                onChange={(pairedEdgeVoiceId) =>
+                  setVoiceSettings((prev) => ({
+                    ...prev,
+                    pairedEdgeVoiceId,
+                  }))
+                }
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="prefs-murf-cap"
+                className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+              >
+                Monthly Murf char cap
+              </label>
+              <input
+                id="prefs-murf-cap"
+                type="number"
+                min={1000}
+                max={10000000}
+                step={5000}
+                value={voiceSettings.murfMonthlyCharCap}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setVoiceSettings((prev) => ({
+                    ...prev,
+                    murfMonthlyCharCap: Number.isFinite(val)
+                      ? Math.max(1000, Math.round(val))
+                      : prev.murfMonthlyCharCap,
+                  }));
+                }}
+                className="h-10 w-full rounded-lg border border-line bg-surface/60 px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col justify-end gap-2">
+              <label
+                htmlFor="prefs-voice-reserve-live"
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 text-xs font-mono text-ink transition-colors hover:border-gold/30 hover:bg-surface/50"
+              >
+                <input
+                  id="prefs-voice-reserve-live"
+                  type="checkbox"
+                  checked={voiceSettings.reserveMurfForLiveCall}
+                  onChange={(e) =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      reserveMurfForLiveCall: e.target.checked,
+                    }))
+                  }
+                  className="size-4 shrink-0 rounded border-line accent-gold cursor-pointer"
+                />
+                Reserve Murf for Live Call only (Telegram &amp; briefings use
+                Edge twin)
+              </label>
+            </div>
           </div>
 
           <label
@@ -359,110 +570,293 @@ export function PreferencesDashboard({
         </Card>
       </section>
 
-      <section aria-labelledby="model-prefs-heading" className="space-y-4">
+      {/* Orchestration Mode (Auto LangGraph vs Manual) */}
+      <section
+        aria-labelledby="orchestration-prefs-heading"
+        className="space-y-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
           <div>
             <h2
-              id="model-prefs-heading"
+              id="orchestration-prefs-heading"
               className="font-display text-lg font-bold uppercase tracking-wider text-ink"
             >
-              LLM Models
+              Orchestration Mode
             </h2>
             <p className="text-xs font-mono text-mute">
-              Per-provider fast and reasoning model ids for the JARVIS router.
-              Failover order is unchanged; only the model id per slot is
-              overridden.
+              Auto routes turns via LangGraph.js (Groq 20B planner + 6
+              specialists + adaptive Hybrid RAG). Manual restores the legacy
+              single-loop dropdown routing.
             </p>
           </div>
-          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
-            <Cpu className="size-3" aria-hidden="true" />
-            {connectedProviders.length} connected
+          <Badge className="border-emerald/40 bg-emerald/10 text-emerald font-mono text-xs gap-1">
+            <GitBranch className="size-3" aria-hidden="true" />
+            {voiceSettings.orchestrationMode === "auto"
+              ? "Auto · LangGraph"
+              : "Manual · Legacy"}
           </Badge>
         </div>
 
-        {connectedProviders.length === 0 ? (
-          <Card className="border-line p-5 text-xs font-mono text-mute">
-            No AI providers are configured yet. Add API keys on{" "}
-            <Link href="/admin/settings" className="text-gold underline">
-              Keys → AI Keys
-            </Link>{" "}
-            to unlock model selection.
-          </Card>
-        ) : (
-          <div className="space-y-4">
-            {connectedProviders.map((item) => {
-              const provider = item.provider as AiProvider;
-              const picks = modelState[provider];
-              const allowed =
-                ALLOWED_PROVIDER_MODELS[
-                  provider as keyof typeof ALLOWED_PROVIDER_MODELS
-                ];
-              if (!picks || !allowed) return null;
-
+        <Card className="border-line p-5 space-y-5">
+          <div
+            role="radiogroup"
+            aria-label="JARVIS orchestration mode"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          >
+            {(
+              [
+                {
+                  mode: "auto" as const,
+                  title: "Auto (LangGraph v4)",
+                  detail:
+                    "0ms pre-router · Groq 20B fan-out · Gemini 4 thinking · Hybrid RAG",
+                },
+                {
+                  mode: "manual" as const,
+                  title: "Manual (Legacy Cascade)",
+                  detail:
+                    "Word-count fast/reasoning split using per-provider dropdown overrides",
+                },
+              ] as const
+            ).map((opt) => {
+              const selected = voiceSettings.orchestrationMode === opt.mode;
               return (
-                <Card key={provider} className="border-line p-5 space-y-4">
-                  <div className="border-b border-line pb-3">
-                    <h3 className="font-display text-base font-bold uppercase text-ink">
-                      {item.name}
-                    </h3>
-                    <p className="text-xs text-mute font-mono">
-                      {item.description}
-                    </p>
+                <button
+                  key={opt.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  data-testid={`orchestration-mode-${opt.mode}`}
+                  onClick={() =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      orchestrationMode: opt.mode,
+                    }))
+                  }
+                  className={`rounded-lg border p-3.5 text-left transition-colors ${
+                    selected
+                      ? "border-gold/70 bg-gold/10 text-ink"
+                      : "border-line bg-surface/40 text-ink-soft hover:border-line hover:bg-surface/60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold uppercase tracking-wider">
+                      {opt.title}
+                    </span>
+                    {selected && (
+                      <Check
+                        className="size-3.5 text-gold shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {(["fast", "reasoning"] as const).map((tier) => (
-                      <div key={tier} className="space-y-1.5">
-                        <label
-                          htmlFor={`model-${provider}-${tier}`}
-                          className="block text-[11px] font-mono uppercase tracking-wider text-mute"
-                        >
-                          {tier === "fast" ? "Fast tier" : "Reasoning tier"}
-                        </label>
-                        <AdminListboxSelect
-                          id={`model-${provider}-${tier}`}
-                          label={
-                            tier === "fast"
-                              ? `${item.name} fast model`
-                              : `${item.name} reasoning model`
-                          }
-                          variant="compact"
-                          value={picks[tier]}
-                          options={allowed[tier].map((modelId) => ({
-                            value: modelId,
-                            label: modelId,
-                          }))}
-                          onChange={(modelId) =>
-                            setTierModel(provider, tier, modelId)
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </Card>
+                  <p className="mt-1 text-[11px] font-mono text-mute">
+                    {opt.detail}
+                  </p>
+                </button>
               );
             })}
-
-            <div className="flex justify-end">
-              <Button
-                type="button"
-                size="sm"
-                disabled={activeLoading === "models" && isPending}
-                onClick={handleModelSave}
-                className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 h-10 px-4 gap-1"
-              >
-                {activeLoading === "models" && isPending ? (
-                  <RefreshCw
-                    className="size-3.5 animate-spin"
-                    aria-hidden="true"
-                  />
-                ) : null}
-                Save models
-              </Button>
-            </div>
           </div>
-        )}
+
+          {voiceSettings.orchestrationMode === "auto" && (
+            <div
+              data-testid="auto-orchestration-controls"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-line/70"
+            >
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                  Max parallel agents
+                </p>
+                <AdminListboxSelect
+                  id="prefs-max-parallel-agents"
+                  label="Max parallel agents"
+                  variant="compact"
+                  value={String(voiceSettings.maxParallelAgents)}
+                  options={PARALLEL_AGENT_OPTIONS}
+                  onChange={(raw) =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      maxParallelAgents: Math.max(
+                        1,
+                        Math.min(4, Number(raw) || 4),
+                      ),
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                  Hybrid RAG top-K chunks
+                </p>
+                <AdminListboxSelect
+                  id="prefs-rag-top-k"
+                  label="Hybrid RAG top-K"
+                  variant="compact"
+                  value={String(voiceSettings.ragTopK)}
+                  options={RAG_TOP_K_OPTIONS}
+                  onChange={(raw) =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      ragTopK: Math.max(1, Math.min(10, Number(raw) || 4)),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end pt-1 border-t border-line">
+            <Button
+              type="button"
+              size="sm"
+              data-testid="save-orchestration-btn"
+              disabled={activeLoading === "orchestration" && isPending}
+              onClick={() => handleOrchestrationSave()}
+              className="bg-emerald text-bg font-mono text-xs font-bold hover:bg-emerald/90 h-10 px-4 gap-1"
+            >
+              {activeLoading === "orchestration" && isPending ? (
+                <RefreshCw
+                  className="size-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : null}
+              Save orchestration
+            </Button>
+          </div>
+        </Card>
       </section>
+
+      {/* Manual Mode Per-Provider Dropdowns (shown when Manual mode is selected) */}
+      {voiceSettings.orchestrationMode === "manual" ? (
+        <section
+          aria-labelledby="model-prefs-heading"
+          data-testid="manual-model-dropdowns"
+          className="space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="model-prefs-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              >
+                Manual LLM Models
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Per-provider fast and reasoning model ids when Orchestration is
+                set to Manual.
+              </p>
+            </div>
+            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+              <Cpu className="size-3" aria-hidden="true" />
+              {connectedProviders.length} connected
+            </Badge>
+          </div>
+
+          {connectedProviders.length === 0 ? (
+            <Card className="border-line p-5 text-xs font-mono text-mute">
+              No AI providers are configured yet. Add API keys on{" "}
+              <Link href="/admin/settings" className="text-gold underline">
+                Keys → AI Keys
+              </Link>{" "}
+              to unlock model selection.
+            </Card>
+          ) : (
+            <div className="space-y-4">
+              {connectedProviders.map((item) => {
+                const provider = item.provider as AiProvider;
+                const picks = modelState[provider];
+                const allowed =
+                  ALLOWED_PROVIDER_MODELS[
+                    provider as keyof typeof ALLOWED_PROVIDER_MODELS
+                  ];
+                if (!picks || !allowed) return null;
+
+                return (
+                  <Card key={provider} className="border-line p-5 space-y-4">
+                    <div className="border-b border-line pb-3">
+                      <h3 className="font-display text-base font-bold uppercase text-ink">
+                        {item.name}
+                      </h3>
+                      <p className="text-xs text-mute font-mono">
+                        {item.description}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {(["fast", "reasoning"] as const).map((tier) => (
+                        <div key={tier} className="space-y-1.5">
+                          <label
+                            htmlFor={`model-${provider}-${tier}`}
+                            className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                          >
+                            {tier === "fast" ? "Fast tier" : "Reasoning tier"}
+                          </label>
+                          <AdminListboxSelect
+                            id={`model-${provider}-${tier}`}
+                            label={
+                              tier === "fast"
+                                ? `${item.name} fast model`
+                                : `${item.name} reasoning model`
+                            }
+                            variant="compact"
+                            value={picks[tier]}
+                            options={allowed[tier].map((modelId) => ({
+                              value: modelId,
+                              label: modelId,
+                            }))}
+                            onChange={(modelId) =>
+                              setTierModel(provider, tier, modelId)
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                );
+              })}
+
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={activeLoading === "models" && isPending}
+                  onClick={handleModelSave}
+                  className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 h-10 px-4 gap-1"
+                >
+                  {activeLoading === "models" && isPending ? (
+                    <RefreshCw
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  Save models
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : (
+        <Card
+          data-testid="auto-routing-profile-summary"
+          className="border-line p-4 flex flex-wrap items-center justify-between gap-3 bg-surface/40"
+        >
+          <div className="space-y-0.5">
+            <p className="text-xs font-mono font-bold text-ink">
+              Auto model routing active
+            </p>
+            <p className="text-[11px] font-mono text-mute">
+              Gemini 4 (Hydrogen/Argon) handles Finance/Brain (high), Research
+              (medium), Strategy (xhigh), and Voice (low) with Groq 20B/120B,
+              Mistral, and OpenRouter fallbacks. Manual dropdowns unlock when
+              Manual mode is selected above.
+            </p>
+          </div>
+          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-[10px]">
+            {connectedProviders.length} keys connected
+          </Badge>
+        </Card>
+      )}
     </div>
   );
 }

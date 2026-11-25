@@ -1,0 +1,269 @@
+/**
+ * @file tool-slice.ts
+ * @description Slices existing JARVIS tool definitions (`tool-definitions.ts`) and Zod schemas
+ *              per specialist agent, binding execution cleanly through `dispatchTool`.
+ *
+ * @responsibilities
+ * - Expose LangChain `DynamicStructuredTool` instances scoped to each specialist's allowed tool names.
+ * - Preserve dynamic `HabitDefinition` enum constraints on `logHabit` / `getHabitStreak`.
+ * - Reuse `dispatchTool` from `tool-orchestrator.ts` so proposal gating, `mutatedDomains`,
+ *   and `verifiedApprovalExecuted` stay 100% consistent.
+ *
+ * @dependencies
+ * - @langchain/core/tools: tool, StructuredToolInterface
+ * - zod: z
+ * - src/server/jarvis/persona-repository.ts: getActivePersona, generateMetaPromptProposal
+ * - src/server/jarvis/tool-definitions.ts: Zod schemas and getJarvisTools
+ * - src/server/jarvis/tool-orchestrator.ts: dispatchTool, ExecutedToolRecord, ToolExecutionContext
+ * - src/server/jarvis/graph/state.ts: GraphStreamHooks
+ *
+ * @usedBy
+ * - src/server/jarvis/graph/agents/*
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import { type StructuredToolInterface, tool } from "@langchain/core/tools";
+import { z } from "zod";
+import {
+  generateMetaPromptProposal,
+  getActivePersona,
+} from "../persona-repository";
+import {
+  addHabitDefinitionArgsSchema,
+  askUserArgsSchema,
+  completeTaskArgsSchema,
+  createReminderArgsSchema,
+  createTaskArgsSchema,
+  executeProposalArgsSchema,
+  getHabitStreakArgsSchema,
+  getJarvisTools,
+  listJobApplicationsArgsSchema,
+  listTasksArgsSchema,
+  logExpenseArgsSchema,
+  logJobApplicationArgsSchema,
+  logLoanPaymentArgsSchema,
+  proposeGoalUpdateArgsSchema,
+  resetLoanPaymentsArgsSchema,
+  saveLifeGoalArgsSchema,
+  scrapeUrlArgsSchema,
+  setScheduleWindowArgsSchema,
+  voidFinanceEntryArgsSchema,
+  webSearchArgsSchema,
+} from "../tool-definitions";
+import {
+  dispatchTool,
+  type ExecutedToolRecord,
+  type ToolExecutionContext,
+} from "../tool-orchestrator";
+import type { GraphStreamHooks } from "./state";
+
+const EMPTY_OBJECT_SCHEMA = z.object({});
+
+const proposePersonaDiffArgsSchema = z.object({
+  instruction: z
+    .string()
+    .trim()
+    .min(5, "Provide an explicit persona revision instruction."),
+});
+
+function getToolZodSchema(
+  toolName: string,
+  definedHabitNames: string[],
+): z.ZodType {
+  switch (toolName) {
+    case "askUser":
+      return askUserArgsSchema;
+    case "getProfile":
+    case "getFinanceSummary":
+      return EMPTY_OBJECT_SCHEMA;
+    case "saveLifeGoal":
+      return saveLifeGoalArgsSchema;
+    case "addHabitDefinition":
+      return addHabitDefinitionArgsSchema;
+    case "setScheduleWindow":
+      return setScheduleWindowArgsSchema;
+    case "proposeGoalUpdate":
+      return proposeGoalUpdateArgsSchema;
+    case "createTask":
+      return createTaskArgsSchema;
+    case "completeTask":
+      return completeTaskArgsSchema;
+    case "listTasks":
+      return listTasksArgsSchema;
+    case "logHabit":
+      return z.object({
+        habitName:
+          definedHabitNames.length > 0
+            ? z.enum(definedHabitNames as [string, ...string[]])
+            : z.string().trim().min(1),
+        completed: z.boolean().optional(),
+        notes: z.string().optional(),
+      });
+    case "getHabitStreak":
+      return definedHabitNames.length > 0
+        ? z.object({
+            habitName: z.enum(definedHabitNames as [string, ...string[]]),
+          })
+        : getHabitStreakArgsSchema;
+    case "logExpense":
+      return logExpenseArgsSchema;
+    case "logLoanPayment":
+      return logLoanPaymentArgsSchema;
+    case "voidFinanceEntry":
+      return voidFinanceEntryArgsSchema;
+    case "resetLoanPayments":
+      return resetLoanPaymentsArgsSchema;
+    case "executeProposal":
+      return executeProposalArgsSchema;
+    case "logJobApplication":
+      return logJobApplicationArgsSchema;
+    case "listJobApplications":
+      return listJobApplicationsArgsSchema;
+    case "createReminder":
+      return createReminderArgsSchema;
+    case "webSearch":
+      return webSearchArgsSchema;
+    case "scrapeUrl":
+      return scrapeUrlArgsSchema;
+    case "proposePersonaDiff":
+      return proposePersonaDiffArgsSchema;
+    default:
+      return EMPTY_OBJECT_SCHEMA;
+  }
+}
+
+/**
+ * Builds scoped LangChain tools for an agent slice and returns a map of executors
+ * bound to the shared `ToolExecutionContext` + SSE hooks.
+ */
+export function buildScopedAgentTools(
+  allowedToolNames: readonly string[],
+  definedHabitNames: string[],
+  toolCtx: ToolExecutionContext,
+  executedTools: ExecutedToolRecord[],
+  streamHooks?: GraphStreamHooks,
+): {
+  tools: StructuredToolInterface[];
+  executeByName: (
+    toolName: string,
+    args: Record<string, unknown>,
+  ) => Promise<unknown>;
+} {
+  if (allowedToolNames.length === 0) {
+    return {
+      tools: [],
+      executeByName: async (toolName) => ({
+        error: `Tool "${toolName}" is not permitted for this agent.`,
+      }),
+    };
+  }
+
+  const allowedSet = new Set(allowedToolNames);
+  const defsByName = new Map(
+    getJarvisTools(definedHabitNames).map((d) => [d.function.name, d]),
+  );
+
+  const executeByName = async (
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> => {
+    if (!allowedSet.has(toolName)) {
+      return {
+        error: `Tool "${toolName}" is outside this specialist agent's scope.`,
+      };
+    }
+
+    const start = performance.now();
+    streamHooks?.onToolStart?.(toolName);
+    let ok = true;
+    let result: unknown;
+
+    try {
+      if (toolName === "proposePersonaDiff") {
+        const parsed = proposePersonaDiffArgsSchema.parse(args);
+        const activePersona = await getActivePersona();
+        const proposal = await generateMetaPromptProposal(
+          activePersona.systemPrompt,
+          parsed.instruction,
+        );
+        result = {
+          proposed: true,
+          currentVersion: activePersona.version,
+          changeSummary: proposal.changeSummary,
+          proposedPromptPreview: proposal.systemPrompt.slice(0, 600),
+          note: "Persona diff generated via persona-repository.ts without auto-activating.",
+        };
+      } else {
+        result = await dispatchTool(toolName, JSON.stringify(args), toolCtx);
+      }
+
+      if (
+        result &&
+        typeof result === "object" &&
+        (("error" in result &&
+          Boolean((result as { error?: unknown }).error)) ||
+          ("ok" in result && (result as { ok?: boolean }).ok === false))
+      ) {
+        ok = false;
+      }
+    } catch (err) {
+      ok = false;
+      result = {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Tool execution or parameter validation failed.",
+      };
+    }
+
+    const latencyMs =
+      result &&
+      typeof result === "object" &&
+      typeof (result as { latencyMs?: unknown }).latencyMs === "number"
+        ? (result as { latencyMs: number }).latencyMs
+        : Math.round(performance.now() - start);
+
+    streamHooks?.onToolDone?.(toolName, latencyMs, ok);
+    executedTools.push({
+      name: toolName,
+      args,
+      result,
+      latencyMs,
+    });
+
+    return result;
+  };
+
+  const tools: StructuredToolInterface[] = [];
+
+  for (const name of allowedToolNames) {
+    const def = defsByName.get(name);
+    const description =
+      name === "proposePersonaDiff"
+        ? "Generates a persona system-prompt revision diff proposal using persona-repository.ts without overwriting the active persona."
+        : def?.function.description;
+    if (!description) continue;
+
+    const schema = getToolZodSchema(name, definedHabitNames);
+    tools.push(
+      tool(
+        async (input) => {
+          const out = await executeByName(
+            name,
+            (input ?? {}) as Record<string, unknown>,
+          );
+          return JSON.stringify(out);
+        },
+        {
+          name,
+          description,
+          schema,
+        },
+      ),
+    );
+  }
+
+  return { tools, executeByName };
+}

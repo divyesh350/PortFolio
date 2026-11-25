@@ -13,7 +13,7 @@ Baseline completed before this pass (10 of 12):
 - **OpenRouter**: `openrouter/free` as the last fallback (previously fallback 2; now fallback 3 after adding Mistral).
 - **Telegram**: Outbound messages, Edge-TTS voice notes, inline option & proposal buttons (`callback_query` approve/skip/choice taps), chat-id allowlist lock, webhook secret header verification, and a single **Upstash QStash** tick every **15 minutes** (`POST /api/cron/jarvis`, signature-verified) that loads active **`ScheduleWindow`** rows (Asia/Kolkata) and dispatches each window at most once per calendar day — no hardcoded morning, gym, study, or Sunday clocks in code. `BriefingDispatch` rows and reminder advancements are written only after Telegram accepts the send (and skipped cleanly when chat id or bot token is missing). Vercel Hobby cannot run `*/15` in `vercel.json`; QStash replaces Vercel Cron.
 - **Operator Controls & Dynamic Goals**: `JarvisProposal` (24h expiry, `(kind, payloadHash)` pending deduplication) gates `logExpense`, `logLoanPayment`, goal updates, gym habit check-ins, and cron-proposed tasks/reminders behind Approve / Skip in Center and Telegram. All personal targets (`LifeGoal`), habits (`HabitDefinition`), and schedules (`ScheduleWindow`) live in Postgres with zero compiled personal defaults; missing facts trigger structured `askUser` choice buttons.
-- **Voice TTS**: Microsoft Edge-TTS (`en-US-ChristopherNeural`) requires no API key; web push-to-talk stays out of scope.
+- **Voice TTS (legacy note in baseline list)**: Superseded by Murf Falcon 2.1 + paired Edge twins and monthly quota routing (see v4 section). **Live Call** in Center uses browser mic + Groq Whisper + quota-aware TTS.
 - **JARVIS Data & Encrypted Keys**: Tasks, habits, finance (paise-safe loan and expense ledger), job pipeline, pgvector knowledge memory, immutable persona versioning, and AES-256-GCM encrypted keys (`groq`, `gemini`, `openrouter`, extended in this pass with `mistral` and Telegram credentials). Settings never returns full secrets or ciphertext for masked keys.
 - **Command Deck Admin UI**: Left rail with `SITE` and `SYSTEMS` groups, gold active rule, glowing arc ring (`keys n/4`), executive overview plate, login ring, and wide Center chat panel built solely on `globals.css` tokens. Public `/` mounts zero admin chrome.
 - **CI & Pre-commit**: GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) runs Prettier check, ESLint, TypeScript typecheck, and database-free unit tests (`pnpm test`). Husky pre-commit runs Prettier, `eslint --fix` on staged TypeScript files, and full `pnpm typecheck`. Phase 4 resolution tests use a fake Prisma client.
@@ -30,9 +30,33 @@ Added in this pass (1 of 2 remaining brief items):
 > [!NOTE]
 > Infrastructure differences from generic `.env` templates: this repository runs on **Neon Postgres** (not a local `jarvis` database unless Docker is started), uses **Upstash Redis REST** for distributed rate-limit cooldowns (managed on `/admin/settings` with env fallback), and **Upstash QStash** for the 15-minute JARVIS dispatcher on Vercel Hobby (also on `/admin/settings`). There is no `REDIS_URL` or BullMQ worker queue.
 
-## Route order after Mistral
+## JARVIS v4 orchestration (shipped)
 
-Both tiers use the `openai` SDK with generic 429/503 cooldown failover (`circuit-breaker.ts`):
+Default **`orchestrationMode` = `auto`** (`JarvisSettings` in Postgres, edited on `/admin/preferences`).
+
+| Mode       | Entrypoint                                                                | When to use                                      |
+| ---------- | ------------------------------------------------------------------------- | ------------------------------------------------ |
+| **Auto**   | [`graph/workflow.ts`](../src/server/jarvis/graph/workflow.ts) LangGraph   | Production Center, Live Call, Telegram (default) |
+| **Manual** | [`llm-router.ts`](../src/server/jarvis/llm-router.ts) + `executeToolLoop` | Debugging or per-provider model overrides        |
+
+**Auto path (summary):**
+
+1. **Pre-router (0 tokens)** — single pending proposal + `yes`/`approve` commits in DB; voice channel → `VoiceAgent`; simple habit/task regex → `OpsAgent`.
+2. **Planner** — Groq `openai/gpt-oss-20b` structured output decomposes into 1..**4** tasks (`maxParallelAgents`, clamped in Preferences); LangGraph `Send()` runs specialists in parallel.
+3. **Specialists** — `VoiceAgent`, `OpsAgent`, `FinanceAgent`, `ResearchAgent`, `BrainAgent`, `StrategyAgent` with scoped tools only. Models and `thinking_level` come from [`router/model-factory.ts`](../src/server/jarvis/router/model-factory.ts) (`gemini-4-hydrogen` pinned; `xhigh` → `HIGH` on argon).
+4. **Synthesizer** — skipped when `tasks.length === 1`; otherwise merges compact JSON agent outputs.
+5. **RAG** — runs only when planner sets `needsRag` or Brain/Strategy agents run: query rewriter → `NeonHybridRetriever` (pgvector + FTS/`pg_trgm` RRF, floor 0.68, `ragTopK` chunks, 450-token cap) → ingestion in `after()` with >0.88 supersede (`supersededById`).
+6. **SSE** — `plan_created`, `agent_start`, `agent_done`, `rag_retrieved`, existing `tool_*`, `mutated_domains`, `done` with `routeTrace` on [`/api/jarvis/chat`](../src/app/api/jarvis/chat/route.ts).
+
+**Voice TTS (v4):** Murf Falcon 2.1 primary; `voice/tts-router.ts` tracks `voice:usage:murf:YYYY-MM` in Redis; 80% amber on Overview/Preferences; 95% or Murf 401/429/5xx → paired Edge-TTS twin (`voice-twins.ts`). `reserveMurfForLiveCall` sends Telegram/QStash briefings to Edge while Live Call keeps Murf until quota/cooldown.
+
+**Preferences-only settings (not env vars):** `orchestrationMode`, `maxParallelAgents` (1–4), `ragTopK`, `murfMonthlyCharCap`, `reserveMurfForLiveCall`, `pairedEdgeVoiceId`, plus existing voice provider/id and Manual-mode `modelPreferences`.
+
+**Tests:** [`tests/jarvis-v4.test.ts`](../tests/jarvis-v4.test.ts) (failover, RAG gate, graph fan-out, Murf quota, efficiency math).
+
+## Route order — Manual mode only
+
+When **`orchestrationMode` = `manual`**, both tiers use the `openai` SDK with 429/503 cooldown failover (`circuit-breaker.ts`):
 
 | Tier          | Primary (0)               | Fallback 1 (1)                 | Fallback 2 (2)               | Fallback 3 (3)               |
 | ------------- | ------------------------- | ------------------------------ | ---------------------------- | ---------------------------- |
@@ -41,7 +65,7 @@ Both tiers use the `openai` SDK with generic 429/503 cooldown failover (`circuit
 
 - **Embeddings**: Locked strictly to `gemini-embedding-2` (768 dimensions) with no fallback to preserve cosine distance consistency.
 - **Voice STT**: Locked to Groq (`whisper-large-v3-turbo`).
-- **Voice TTS**: Microsoft Edge-TTS (`en-US-ChristopherNeural`), zero key required.
+- **Voice TTS**: Murf Falcon 2.1 when key and quota allow; paired Edge-TTS neural twin otherwise (see `voice/tts-router.ts`).
 
 ## Keys and configuration boundary
 
@@ -71,6 +95,5 @@ Infrastructure secrets stay in `.env.local` and Vercel Project Environment Varia
 ## Not in this repo
 
 - **Gmail integration**: No OAuth callback, no `gmail.readonly` inbox scan, no `gmail.compose` draft creation.
-- **Web push-to-talk**: No browser microphone recording or STT UI; voice input/output runs through Telegram voice notes.
 - **BullMQ / `REDIS_URL` queues**: Scheduled reminders and briefings run via Upstash QStash (`POST /api/cron/jarvis` every 15 minutes), and cooldowns use Upstash REST with in-memory fallback.
 - **Autonomous send**: JARVIS never sends emails or external communications on its own initiative without explicit user trigger or scheduled briefing rules.

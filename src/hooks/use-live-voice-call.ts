@@ -71,6 +71,12 @@ export function useLiveVoiceCall({
     activeVoiceId: DEFAULT_VOICE_ID,
     voiceCallAutoSend: true,
     modelPreferences: null,
+    orchestrationMode: "auto",
+    maxParallelAgents: 4,
+    ragTopK: 4,
+    murfMonthlyCharCap: 100000,
+    reserveMurfForLiveCall: false,
+    pairedEdgeVoiceId: "en-US-ChristopherNeural",
   });
   const [hasCachedReplay, setHasCachedReplay] = useState(false);
   const [lastTranscript, setLastTranscript] = useState<string>("");

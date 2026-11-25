@@ -32,6 +32,7 @@ import {
   runDeferredFactExtraction,
   streamChatSubmission,
 } from "@/server/jarvis/chat-service";
+import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { redactSecrets } from "@/server/jarvis/redaction";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import { sendChatMessageSchema } from "@/server/validators/jarvis.schema";
@@ -119,19 +120,51 @@ export async function POST(request: NextRequest): Promise<Response> {
             },
             {
               voiceMode,
+              channel: voiceMode ? "voice" : "web",
               signal: request.signal,
+              streamHooks: {
+                onToken: (delta) => {
+                  send("token", { delta });
+                },
+                onToolStart: (name) => {
+                  send("tool_start", { name });
+                },
+                onToolDone: (name, latencyMs, ok) => {
+                  send("tool_done", { name, latencyMs, ok });
+                },
+                onPlanCreated: (payload) => {
+                  send("plan_created", payload);
+                },
+                onAgentStart: (payload) => {
+                  send("agent_start", payload);
+                },
+                onAgentDone: (payload) => {
+                  send("agent_done", payload);
+                },
+                onRagRetrieved: (payload) => {
+                  send("rag_retrieved", payload);
+                },
+              },
             },
           );
 
-          if (outcome.shouldExtractFacts) {
-            deferredWork = async () => {
-              await runDeferredFactExtraction(
-                outcome.cleanInput,
-                outcome.response.reply,
-                outcome.retrievedMemories,
-              );
-            };
-          }
+          deferredWork = async () => {
+            await Promise.allSettled([
+              outcome.shouldExtractFacts
+                ? runDeferredFactExtraction(
+                    outcome.cleanInput,
+                    outcome.response.reply,
+                    outcome.retrievedMemories,
+                  )
+                : Promise.resolve(),
+              outcome.response.routeTrace
+                ? refreshRollingSummaryInAfter(
+                    outcome.cleanInput,
+                    outcome.response.reply,
+                  )
+                : Promise.resolve(),
+            ]);
+          };
 
           const mutatedDomains = outcome.response.mutatedDomains ?? [];
           if (mutatedDomains.length > 0 || outcome.response.financeSummary) {
@@ -152,6 +185,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             mutatedDomains,
             financeSummary: outcome.response.financeSummary ?? null,
             executedTools: outcome.response.executedTools ?? [],
+            routeTrace: outcome.response.routeTrace ?? null,
             provider: outcome.response.provider,
             model: outcome.response.model,
             latencyMs: outcome.response.latencyMs,

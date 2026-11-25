@@ -2,16 +2,18 @@
 
 ## Overview
 
-JARVIS is the portfolio admin **operator**: multi-provider LLM routing, streaming Command Deck chat, Murf live call with Edge-TTS fallback, tasks/habits/finance/job pipeline, Firecrawl search, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Upstash QStash. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). The root [README](../../../README.md) is the current operator guide.
+JARVIS is the portfolio admin **operator**: **Auto** LangGraph multi-agent orchestration (Groq planner + six specialists on Gemini 4 Hydrogen / Groq / Mistral / OpenRouter) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills, Murf live call with quota-aware Edge twins, tasks/habits/finance/job pipeline, adaptive hybrid RAG, Firecrawl search, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Upstash QStash. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). The root [README](../../../README.md) is the current operator guide.
 
-Core brain capabilities include silent cooldown failover via Upstash Redis, locked Gemini 768d embeddings with PostgreSQL `pgvector`, persona rollbacks, and inline fact extraction.
+Core brain capabilities include Redis cooldown failover, locked Gemini 768d embeddings, gated hybrid retrieval (`needsRag` only), conflict superseding via `supersededById`, and deferred fact extraction in `after()`.
 
 ## Responsibilities
 
-- **Multi-Provider LLM Routing**: Tiered dispatch across Groq, Google Gemini, Mistral, and OpenRouter with silent failover and OpenAI SDK compatibility.
+- **Orchestration**: `orchestrationMode` **auto** runs `graph/workflow.ts` (pre-router, planner, parallel agents, conditional synthesizer); **manual** runs `llm-router.ts` fast/reasoning tiers with per-provider model overrides.
+- **Multi-Provider LLM Routing**: LangChain `createRoutedChatModel()` with `.withFallbacks()` for specialist profiles; manual mode uses the OpenAI SDK cascade in `llm-router.ts`.
 - **Circuit Breaker & Cooldowns**: Redis-backed cooldowns (`cooldown:<provider>:<model>`) handling HTTP 429 (per-minute vs daily quota) and HTTP 503 errors. Calculates exact seconds to midnight in `America/Los_Angeles` for Gemini daily quota resets. Fallback to process-local in-memory map if Redis is unconfigured.
 - **Secret Redaction**: Regex-based redaction of API keys, bearer tokens, passwords, and OTP codes before outbound network dispatch.
-- **Knowledge Memory & Vector Search**: 768-dimensional embeddings locked strictly to `gemini-embedding-2` without fallback. Similarity search via pgvector cosine distance (`<=>`) using Prisma `$queryRaw`.
+- **Adaptive RAG**: Query rewriting, `NeonHybridRetriever` (pgvector + FTS/`pg_trgm` RRF, similarity floor 0.68, 450-token context cap), only when `needsRag` or Brain/Strategy agents run.
+- **Knowledge Memory & Vector Search**: 768-dimensional embeddings locked strictly to `gemini-embedding-2` without fallback. Cosine search via Prisma `$queryRaw`; ingestion dedupes at >0.88 similarity and soft-deactivates superseded rows.
 - **Persona Versioning & Meta-Prompting**: Immutable PersonaConfig version history with atomic rollback and LLM-assisted system prompt revisions with interactive visual diff previews.
 - **Inline Fact Extraction**: Distillation of durable personal facts from test chat turns into vector knowledge memory without background workers.
 
@@ -24,57 +26,89 @@ src/server/jarvis/
 ├── circuit-breaker.ts      # Upstash Redis & local cooldown circuit breaker
 ├── redaction.ts            # Outbound secret & token sanitization filter
 ├── hot-cache.ts            # Upstash Redis MGET hot cache for persona, profile, & decrypted keys
-├── llm-router.ts           # Tiered LLM completion & streaming executor + after() usage telemetry
+├── llm-router.ts           # Manual-mode tiered LLM completion & streaming executor
+├── router/
+│   ├── gemini-hydrogen.ts  # Pinned Gemini 4 (Hydrogen/Argon) & thinking_level mapping
+│   └── model-factory.ts    # LangChain ChatModel .withFallbacks(), IST daily counters & soft RPD caps
+├── rag/
+│   ├── query-rewriter.ts   # Groq 20B standalone query rewriter with Gemini 4 fallback
+│   ├── hybrid-retriever.ts # NeonHybridRetriever (pgvector cosine + pg_trgm/ts_rank RRF, <= 450t)
+│   └── ingest-memory.ts    # after() durable fact extractor & >0.88 cosine supersede via supersededById
+├── graph/
+│   ├── state.ts            # Typed LangGraph Annotation.Root & RouteTrace contract
+│   ├── rolling-summary.ts  # 4-turn ~300-token Redis rolling summary refreshed in after()
+│   ├── tool-slice.ts       # Per-agent scoped LangChain tool bindings over dispatchTool
+│   ├── planner.ts          # 0ms pre-router + Groq 20B structured planner (Send fan-out max 4)
+│   ├── synthesizer.ts      # Multi-agent merger (bypassed on 1-task turns)
+│   ├── workflow.ts         # Compiled StateGraph orchestrator
+│   └── agents/             # Voice, Ops, Finance, Research, Brain & Strategy specialist nodes
+├── voice/
+│   ├── voice-twins.ts      # Murf Falcon 2.1 <-> Edge-TTS neural twin map & quota thresholds
+│   └── tts-router.ts       # Usage-aware Murf monthly quota router (80% amber, 95% Edge failover)
 ├── embedding.ts            # Locked Gemini embedContent REST client (768d)
 ├── memory-repository.ts    # pgvector cosine distance retrieval & memory CRUD
 ├── persona-repository.ts   # Persona versioning, transaction rollbacks, & meta-prompting
-├── fact-extraction.ts      # Inline fact extraction pipeline
+├── fact-extraction.ts      # Deferred fact extraction entrypoint (delegates to rag/ingest-memory.ts)
 ├── money.ts                # Paise conversions & INR formatting
 ├── categories.ts           # Task tags, job statuses, finance entry types, weekdays
 ├── profile-repository.ts   # LifeGoal, HabitDefinition, ScheduleWindow storage
 ├── proposal-repository.ts  # JarvisProposal queue, 24h expiry, deduplication & atomic execution
 ├── tool-definitions.ts     # Dynamic tool schemas including askUser, proposal gates, void/reset, & Firecrawl
-├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser, proposal queueing & mutatedDomains
+├── tool-orchestrator.ts    # Manual bounded tool loop & shared dispatchTool handler
 ├── mcp/firecrawl.ts        # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
-├── voice-service.ts        # Groq Whisper STT + Murf Falcon 2.1 TTS with Edge fallback & cooldowns
-├── voice-settings-repository.ts # Singleton JarvisSettings storage for active voice & call preferences
+├── voice-service.ts        # Groq Whisper STT + quota-routed Murf/Edge TTS & live call audio
+├── voice-settings-repository.ts # Singleton JarvisSettings storage (voice, orchestrationMode, quotas)
 ├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, voice briefings, habit check-ins & reminders
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
 ├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
-├── chat-service.ts         # Chat orchestration, bare-affirmative proposal intercept, & anti-hallucination guard
+├── usage-aggregate.ts      # Usage bucket stats & Auto-vs-Manual token efficiency math
+├── usage-repository.ts     # LlmUsageLog, Redis daily request counts & Murf quota overview
+├── chat-service.ts         # Proposal gate intercept + Auto LangGraph / Manual loop switcher
 ├── types.ts                # TypeScript interfaces and typed error contracts
 └── README.md               # Module architecture & developer documentation
 ```
 
 ## Key Files
 
-| File                    | Purpose                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------- |
-| `router-config.ts`      | Single source of truth for all free model IDs, base URLs, and tiers           |
-| `circuit-breaker.ts`    | Upstash Redis cooldown tracking and LA midnight calculation                   |
-| `llm-router.ts`         | Resilient cascading execution across candidates with usage logging            |
-| `embedding.ts`          | Direct REST client for `gemini-embedding-2` with no fallback                  |
-| `memory-repository.ts`  | Cosine similarity query (`<=>`) and zero-drift memory mutations               |
-| `persona-repository.ts` | Persona history transactions, atomic rollback, and meta-prompt diff synthesis |
-| `chat-service.ts`       | Context assembly with top-5 memory prepend and 10-message window              |
+| File                        | Purpose                                                                 |
+| --------------------------- | ----------------------------------------------------------------------- |
+| `graph/workflow.ts`         | Compiled LangGraph: pre-router, planner fan-out, agents, synthesizer    |
+| `router/model-factory.ts`   | `createRoutedChatModel()` profiles, fallbacks, IST daily usage counters |
+| `router/gemini-hydrogen.ts` | Pinned Gemini 4 id and `thinking_level` mapping                         |
+| `rag/hybrid-retriever.ts`   | Gated hybrid retrieval (vector + lexical RRF)                           |
+| `rag/ingest-memory.ts`      | `after()` fact extraction and >0.88 supersede                           |
+| `voice/tts-router.ts`       | Murf monthly quota, 95% Edge failover, channel-aware routing            |
+| `llm-router.ts`             | **Manual mode only** — fast/reasoning tier cascade                      |
+| `router-config.ts`          | Manual-tier model IDs, base URLs, locked embedding config               |
+| `circuit-breaker.ts`        | Upstash Redis cooldowns and LA midnight for Gemini dailies              |
+| `chat-service.ts`           | Proposal intercept, Auto graph vs Manual tool loop switch               |
+| `tool-orchestrator.ts`      | Manual-mode bounded tool loop and shared `dispatchTool`                 |
+| `embedding.ts`              | Locked `gemini-embedding-2` REST client (768d)                          |
+| `memory-repository.ts`      | Direct cosine CRUD; hybrid path prefers `rag/hybrid-retriever.ts`       |
+| `persona-repository.ts`     | Persona rollbacks and meta-prompt diffs (BrainAgent tool slice)         |
 
 ## Design Decisions
 
-1. **Model ID Corrections (Nov 2026)**:
-   - Fast tier: Groq `openai/gpt-oss-20b` -> Gemini `gemini-3.5-flash-lite` -> Mistral `mistral-small-2603` -> OpenRouter `openrouter/free`.
-   - Reasoning tier: Gemini `gemini-3.8-flash` -> Groq `openai/gpt-oss-120b` -> Mistral `mistral-small-2603` -> OpenRouter `openrouter/free`.
-   - Llama 3.1 8b and Llama 3.3 70b retired on Groq in August 2026. Mistral Small 4 (`mistral-small-2603`) is pinned as fallback 2 on both tiers via Mistral's OpenAI-compatible endpoint (`https://api.mistral.ai/openai/v1`).
-2. **Locked Vector Space**:
-   - Embeddings are strictly generated by `gemini-embedding-2` at 768 dimensions. No fallback is allowed, preventing mixed vector spaces in cosine distance comparisons.
-   - Re-embedding occurs before write; if embedding fails, records are left untouched to prevent content/vector drift.
-3. **Stable System Prompt Prefix**:
-   - Persona system prompt is maintained as a stable prefix message, allowing Gemini to leverage its free tier context caching without fragile secondary SDK objects.
-4. **Zero Portfolio Interference**:
-   - JARVIS actions and mutations never call `revalidateTag` or touch public portfolio data. Admin session authentication is verified on all operations.
+1. **Auto profile matrix (v4)** — Specialist routes in `router/model-factory.ts` (`PROFILE_ROUTES`):
+   - **voice:** Gemini 4 `low` → Groq 20B → Mistral small → OpenRouter Gemma 4 free
+   - **ops:** Groq 20B → Gemini 4 `low` → OpenRouter free
+   - **finance / brain:** Gemini 4 `high` → Groq 120B → Mistral small → OpenRouter
+   - **research:** Gemini 4 `medium` → Groq 120B → OpenRouter
+   - **strategy:** Gemini 4 `xhigh` (maps to `HIGH` on argon) → Groq 120B → Mistral → Nemotron free
+   - **planner:** Groq 20B structured → Gemini 4 `low` if Groq is cooling down
+   - Single planned task skips the synthesizer and streams the specialist reply directly.
+2. **Manual mode (legacy tiers)** — [`router-config.ts`](router-config.ts) `TIER_ROUTES`:
+   - **Fast:** Groq `openai/gpt-oss-20b` → Gemini `gemini-3.5-flash-lite` → Mistral `mistral-small-2603` → OpenRouter `openrouter/free`
+   - **Reasoning:** Gemini `gemini-3.8-flash` → Groq `openai/gpt-oss-120b` → Mistral `mistral-small-2603` → OpenRouter `openrouter/free`
+   - Admin overrides apply per provider via `JarvisSettings.modelPreferences` only in Manual mode.
+3. **Locked vector space** — Embeddings are `gemini-embedding-2` at 768d only. Re-embed before write; failed embeds do not mutate rows.
+4. **Financial safety** — FinanceAgent queues `JarvisProposal` only; ledger writes require `executeProposal` (or the deterministic single-proposal `yes` intercept in `chat-service.ts`).
+5. **Zero portfolio interference** — JARVIS never revalidates public portfolio caches; all routes stay behind admin auth.
 
 ## Dependencies
 
-- `@upstash/redis` - Serverless Redis client for cooldown states
-- `openai` - Official client targeting provider OpenAI-compatible endpoints
-- `pgvector` - PostgreSQL vector extension for similarity search
-- `zod` - Runtime schema validation
+- `langchain`, `@langchain/core`, `@langchain/langgraph`, `@langchain/openai`, `@langchain/google-genai` — Auto orchestration and routed chat models
+- `@upstash/redis` — Cooldowns, rolling summary, Murf character counter, daily provider request counts
+- `openai` — Manual-mode completions and provider-compatible endpoints
+- `pgvector` / `pg_trgm` — Hybrid memory retrieval on Neon
+- `zod` — Planner schemas, settings validation, tool args

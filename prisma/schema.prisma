@@ -95,12 +95,14 @@ model KnowledgeEmbedding {
   embeddingModel String                      @default("gemini-embedding-2")
   dimensions     Int                         @default(768)
   isActive       Boolean                     @default(true)
+  supersededById String?
   embedding      Unsupported("vector(768)")?
   createdAt      DateTime                    @default(now())
   updatedAt      DateTime                    @updatedAt
 
   @@index([isActive, category])
   @@index([embeddingModel])
+  @@index([supersededById])
 }
 
 model JarvisMessage {
@@ -278,6 +280,10 @@ model LlmUsageLog {
   provider         String
   model            String
   tier             String
+  agentName        String?
+  thinkingLevel    String?
+  inputTokens      Int?
+  outputTokens     Int?
   promptTokens     Int      @default(0)
   completionTokens Int      @default(0)
   totalTokens      Int      @default(0)
@@ -288,14 +294,21 @@ model LlmUsageLog {
 
   @@index([provider, model, createdAt])
   @@index([surface, createdAt])
+  @@index([agentName, createdAt])
 }
 
 model JarvisSettings {
-  id                  String   @id @default("default")
-  activeVoiceProvider String   @default("edge")
-  activeVoiceId       String?
-  voiceCallAutoSend   Boolean  @default(true)
-  modelPreferences    Json?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                    String   @id @default("default")
+  activeVoiceProvider   String   @default("edge")
+  activeVoiceId         String?
+  voiceCallAutoSend     Boolean  @default(true)
+  modelPreferences      Json?
+  orchestrationMode     String   @default("auto")
+  maxParallelAgents     Int      @default(4)
+  ragTopK               Int      @default(4)
+  murfMonthlyCharCap    Int      @default(100000)
+  reserveMurfForLiveCall Boolean @default(false)
+  pairedEdgeVoiceId     String   @default("en-US-ChristopherNeural")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 }

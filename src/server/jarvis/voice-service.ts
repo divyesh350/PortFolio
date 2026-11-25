@@ -47,6 +47,15 @@ import {
   type OptionalJarvisSettingsPrismaClient,
   type VoiceProvider,
 } from "./voice-settings-repository";
+import {
+  CURATED_EDGE_TWIN_VOICES,
+  DEFAULT_EDGE_FALLBACK_VOICE_ID,
+  incrementMurfMonthlyUsageInAfter,
+  resolveTtsDispatchPlan,
+  type TtsChannel,
+} from "./voice/tts-router";
+
+export { CURATED_EDGE_TWIN_VOICES };
 
 export const MURF_STREAM_URL = "https://global.api.murf.ai/v1/speech/stream";
 export const MURF_VOICES_URL =
@@ -313,9 +322,12 @@ export async function synthesizeEdgeSpeech(
   });
 }
 
-/** Keyless Edge synthesis using the default Christopher neural voice. */
-export async function synthesizeSpeech(text: string): Promise<Buffer> {
-  return synthesizeEdgeSpeech(text, EDGE_FALLBACK_VOICE_ID);
+/** Keyless Edge synthesis using the specified or default Christopher neural voice. */
+export async function synthesizeSpeech(
+  text: string,
+  voiceId: string = EDGE_FALLBACK_VOICE_ID,
+): Promise<Buffer> {
+  return synthesizeEdgeSpeech(text, voiceId);
 }
 
 function mergeVoiceOptions(fetched: VoiceOption[]): VoiceOption[] {
@@ -434,7 +446,7 @@ export async function invalidateVoicesCache(
 }
 
 function isMurfCooldownTrigger(status: number, bodyText: string): boolean {
-  if (status === 401 || status === 402 || status === 429) {
+  if (status === 401 || status === 402 || status === 429 || status >= 500) {
     return true;
   }
   const lower = bodyText.toLowerCase();
@@ -515,11 +527,21 @@ export interface VoiceSynthesisDeps {
   fetchImpl?: typeof fetch;
   isCoolingDownFn?: typeof isCoolingDown;
   setCooldownFn?: typeof setCooldown;
-  edgeSynthesizeFn?: typeof synthesizeSpeech;
+  edgeSynthesizeFn?: (text: string, voiceId?: string) => Promise<Buffer>;
+  channel?: TtsChannel;
+  getRedisFn?: typeof getUpstashRedisClient;
+  getMonthlyUsageFn?: (opts?: {
+    getRedisFn?: typeof getUpstashRedisClient;
+  }) => Promise<number>;
+  incrementMonthlyUsageFn?: (
+    charCount: number,
+    opts?: { getRedisFn?: typeof getUpstashRedisClient },
+  ) => Promise<number | null>;
+  skipQuotaTracking?: boolean;
 }
 
 /**
- * Synthesizes an MP3 Buffer using the selected voice settings (Murf Falcon 2.1 with Edge fallback).
+ * Synthesizes an MP3 Buffer using the usage-aware Murf/Edge twin router.
  * Shared by Telegram webhook replies and voice briefings.
  */
 export async function synthesizeSelectedSpeech(
@@ -535,46 +557,65 @@ export async function synthesizeSelectedSpeech(
     throw new Error("Cannot synthesize speech from empty text.");
   }
 
-  const edgeFn = deps?.edgeSynthesizeFn ?? synthesizeSpeech;
+  const edgeFn =
+    deps?.edgeSynthesizeFn ??
+    ((edgeText: string, edgeVoiceId?: string) =>
+      synthesizeSpeech(
+        edgeText,
+        edgeVoiceId ?? DEFAULT_EDGE_FALLBACK_VOICE_ID,
+      ));
   const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
   const settings = await getJarvisSettings(deps?.prisma);
 
-  if (settings.activeVoiceProvider === "murf") {
-    const cooling = await checkCooldown("murf", "tts").catch(() => false);
-    const apiKey = cooling
-      ? null
-      : await resolveIntegrationSecret("murf", deps?.prisma);
+  const murfApiKey =
+    settings.activeVoiceProvider === "murf"
+      ? await resolveIntegrationSecret("murf", deps?.prisma)
+      : null;
 
-    if (apiKey) {
-      const voiceId = settings.activeVoiceId || DEFAULT_MURF_VOICE_ID;
-      try {
-        const res = await requestMurfTtsStream({
-          spokenText,
-          voiceId,
-          apiKey,
-          fetchImpl: deps?.fetchImpl,
-          setCooldownFn: deps?.setCooldownFn,
-        });
-        const arrayBuf = await res.arrayBuffer();
-        return {
-          buffer: Buffer.from(arrayBuf),
-          provider: "murf",
-          voiceId,
-        };
-      } catch (err) {
-        console.warn(
-          "[VoiceService] Murf MP3 synthesis failed, falling back to Edge-TTS:",
-          err,
+  const plan = await resolveTtsDispatchPlan({
+    settings,
+    channel: deps?.channel ?? "telegram",
+    hasMurfKey: Boolean(murfApiKey),
+    isCoolingDownFn: checkCooldown,
+    getRedisFn: deps?.getRedisFn,
+    getMonthlyUsageFn: deps?.getMonthlyUsageFn,
+  });
+
+  if (plan.provider === "murf" && murfApiKey) {
+    try {
+      const res = await requestMurfTtsStream({
+        spokenText,
+        voiceId: plan.murfVoiceId,
+        apiKey: murfApiKey,
+        fetchImpl: deps?.fetchImpl,
+        setCooldownFn: deps?.setCooldownFn,
+      });
+      const arrayBuf = await res.arrayBuffer();
+      if (!deps?.skipQuotaTracking) {
+        const incFn =
+          deps?.incrementMonthlyUsageFn ?? incrementMurfMonthlyUsageInAfter;
+        void incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }).catch(
+          () => {},
         );
       }
+      return {
+        buffer: Buffer.from(arrayBuf),
+        provider: "murf",
+        voiceId: plan.murfVoiceId,
+      };
+    } catch (err) {
+      console.warn(
+        "[VoiceService] Murf MP3 synthesis failed, falling back to Edge-TTS twin:",
+        err,
+      );
     }
   }
 
-  const buffer = await edgeFn(spokenText);
+  const buffer = await edgeFn(spokenText, plan.edgeVoiceId);
   return {
     buffer,
     provider: "edge",
-    voiceId: EDGE_FALLBACK_VOICE_ID,
+    voiceId: plan.edgeVoiceId,
   };
 }
 
@@ -595,7 +636,7 @@ export type LiveVoiceSynthesisResult =
 
 /**
  * Synthesizes live-call MP3 audio: pipes Murf Falcon 2.1 `audio/mpeg` stream directly,
- * or returns a full Edge-TTS MP3 buffer on Edge selection, missing key, or Murf 401/429/credit error.
+ * or returns the paired Edge-TTS twin MP3 buffer on Edge selection, >=95% cap, or Murf error.
  */
 export async function synthesizeSelectedLiveAudio(
   text: string,
@@ -606,50 +647,69 @@ export async function synthesizeSelectedLiveAudio(
     throw new Error("Cannot synthesize speech from empty text.");
   }
 
-  const edgeFn = deps?.edgeSynthesizeFn ?? synthesizeSpeech;
+  const edgeFn =
+    deps?.edgeSynthesizeFn ??
+    ((edgeText: string, edgeVoiceId?: string) =>
+      synthesizeSpeech(
+        edgeText,
+        edgeVoiceId ?? DEFAULT_EDGE_FALLBACK_VOICE_ID,
+      ));
   const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
   const settings = await getJarvisSettings(deps?.prisma);
 
-  if (settings.activeVoiceProvider === "murf") {
-    const cooling = await checkCooldown("murf", "tts").catch(() => false);
-    const apiKey = cooling
-      ? null
-      : await resolveIntegrationSecret("murf", deps?.prisma);
+  const murfApiKey =
+    settings.activeVoiceProvider === "murf"
+      ? await resolveIntegrationSecret("murf", deps?.prisma)
+      : null;
 
-    if (apiKey) {
-      const voiceId = settings.activeVoiceId || DEFAULT_MURF_VOICE_ID;
-      try {
-        const res = await requestMurfTtsStream({
-          spokenText,
-          voiceId,
-          apiKey,
-          fetchImpl: deps?.fetchImpl,
-          setCooldownFn: deps?.setCooldownFn,
-        });
-        if (res.body) {
-          return {
-            format: "mp3",
-            sampleRate: MURF_SAMPLE_RATE,
-            stream: res.body,
-            provider: "murf",
-            voiceId,
-          };
+  const plan = await resolveTtsDispatchPlan({
+    settings,
+    channel: deps?.channel ?? "live",
+    hasMurfKey: Boolean(murfApiKey),
+    isCoolingDownFn: checkCooldown,
+    getRedisFn: deps?.getRedisFn,
+    getMonthlyUsageFn: deps?.getMonthlyUsageFn,
+  });
+
+  if (plan.provider === "murf" && murfApiKey) {
+    try {
+      const res = await requestMurfTtsStream({
+        spokenText,
+        voiceId: plan.murfVoiceId,
+        apiKey: murfApiKey,
+        fetchImpl: deps?.fetchImpl,
+        setCooldownFn: deps?.setCooldownFn,
+      });
+      if (res.body) {
+        if (!deps?.skipQuotaTracking) {
+          const incFn =
+            deps?.incrementMonthlyUsageFn ?? incrementMurfMonthlyUsageInAfter;
+          void incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }).catch(
+            () => {},
+          );
         }
-      } catch (err) {
-        console.warn(
-          "[VoiceService] Murf audio stream failed, falling back to Edge-TTS:",
-          err,
-        );
+        return {
+          format: "mp3",
+          sampleRate: MURF_SAMPLE_RATE,
+          stream: res.body,
+          provider: "murf",
+          voiceId: plan.murfVoiceId,
+        };
       }
+    } catch (err) {
+      console.warn(
+        "[VoiceService] Murf audio stream failed, falling back to Edge-TTS twin:",
+        err,
+      );
     }
   }
 
-  const buffer = await edgeFn(spokenText);
+  const buffer = await edgeFn(spokenText, plan.edgeVoiceId);
   return {
     format: "mp3",
     buffer,
     provider: "edge",
-    voiceId: EDGE_FALLBACK_VOICE_ID,
+    voiceId: plan.edgeVoiceId,
   };
 }
 

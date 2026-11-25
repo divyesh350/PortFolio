@@ -1,0 +1,851 @@
+/**
+ * @file model-factory.ts
+ * @description Profile-scoped LangChain chat model factory with Redis cooldown
+ *              pre-filtering, `.withFallbacks()` chaining, Gemini 4 `thinkingConfig`,
+ *              and non-blocking telemetry into `LlmUsageLog` + IST daily Redis counters.
+ *
+ * @responsibilities
+ * - Map specialist agent profiles (`voice`, `ops`, `finance`, `brain`, `research`, `strategy`, `planner`)
+ *   to ordered provider/model fallback cascades.
+ * - Skip missing-key or cooling-down candidates before constructing `.withFallbacks()`.
+ * - Forward `thinkingConfig.thinkingLevel` exclusively on Google Gemini models (never `reasoning_effort`).
+ * - Detect HTTP 429/503 errors, set Redis/local cooldowns, and record usage rows + daily counters.
+ * - Support injectable model builders and cooldown functions for database-free unit tests.
+ *
+ * @dependencies
+ * - @langchain/core: BaseChatModel, BaseMessage, Runnable, RunnableWithFallbacks
+ * - @langchain/google-genai: ChatGoogleGenerativeAI
+ * - @langchain/openai: ChatOpenAI
+ * - zod: Structured output schema typing
+ * - src/server/jarvis/circuit-breaker.ts
+ * - src/server/jarvis/provider-secret-service.ts
+ * - src/server/jarvis/redaction.ts
+ * - src/server/jarvis/router-config.ts
+ * - src/server/jarvis/usage-log.ts
+ * - src/server/jarvis/router/gemini-hydrogen.ts
+ *
+ * @usedBy
+ * - src/server/jarvis/rag/query-rewriter.ts
+ * - src/server/jarvis/rag/ingest-memory.ts
+ * - src/server/jarvis/graph/planner.ts
+ * - src/server/jarvis/graph/synthesizer.ts
+ * - src/server/jarvis/graph/agents/*
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import type { BaseLanguageModelInput } from "@langchain/core/language_models/base";
+import type {
+  BaseChatModel,
+  BindToolsInput,
+} from "@langchain/core/language_models/chat_models";
+import {
+  AIMessage,
+  BaseMessage,
+  ChatMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
+import {
+  Runnable,
+  type RunnableConfig,
+  type RunnableWithFallbacks,
+} from "@langchain/core/runnables";
+import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
+
+type GoogleGenerativeAIThinkingLevel = NonNullable<
+  NonNullable<
+    NonNullable<
+      ConstructorParameters<typeof ChatGoogleGenerativeAI>[0]
+    >["thinkingConfig"]
+  >["thinkingLevel"]
+>;
+import { ChatOpenAI } from "@langchain/openai";
+import type { z } from "zod";
+import {
+  calculateCooldownSeconds,
+  isCoolingDown,
+  setCooldown,
+} from "../circuit-breaker";
+import {
+  type AiProvider,
+  resolveProviderKey,
+} from "../provider-secret-service";
+import { redactSecrets } from "../redaction";
+import { PROVIDER_ENDPOINTS } from "../router-config";
+import { LlmRouterError, type LlmProviderName } from "../types";
+import { recordApiUsage } from "../usage-log";
+import {
+  GEMINI_4_PINNED_MODEL,
+  resolveGeminiThinkingLevel,
+  type ThinkingLevel,
+} from "./gemini-hydrogen";
+
+export type AgentModelProfile =
+  "voice" | "ops" | "finance" | "brain" | "research" | "strategy" | "planner";
+
+export interface RoutedCandidateSpec {
+  provider: LlmProviderName;
+  model: string;
+  baseURL: string;
+  thinkingLevel?: ThinkingLevel;
+}
+
+export interface RoutedInvocationMeta {
+  profile: AgentModelProfile;
+  agentName: string;
+  provider: LlmProviderName;
+  model: string;
+  thinkingLevel?: ThinkingLevel;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+}
+
+/**
+ * Editable free-tier soft daily request caps per provider (IST day).
+ * Providers without a confirmed static RPD ceiling are `null` (cooldown-only).
+ */
+export const PROVIDER_SOFT_DAILY_CAPS: Record<LlmProviderName, number | null> =
+  {
+    groq: 1000, // Groq Free Plan: 1,000 RPD for openai/gpt-oss-20b & 120b
+    gemini: null, // Dynamic project/model quota; handled via 429 cooldowns
+    mistral: null, // Experiment tier uses 1 RPS limit without a published RPD cap
+    openrouter: 50, // Standard :free tier (< $10 lifetime credits): 50 RPD
+  };
+
+const OPENROUTER_GEMMA4_FREE = "google/gemma-4-31b-it:free";
+const OPENROUTER_NEMOTRON_FREE = "nvidia/nemotron-3-ultra-550b-a55b:free";
+const OPENROUTER_AUTO_FREE = "openrouter/free";
+const MISTRAL_SMALL_4 = "mistral-small-2603";
+const GROQ_20B = "openai/gpt-oss-20b";
+const GROQ_120B = "openai/gpt-oss-120b";
+
+export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
+  {
+    voice: [
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "low",
+      },
+      {
+        provider: "groq",
+        model: GROQ_20B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_GEMMA4_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    ops: [
+      {
+        provider: "groq",
+        model: GROQ_20B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "low",
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_GEMMA4_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    finance: [
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "high",
+      },
+      {
+        provider: "groq",
+        model: GROQ_120B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_GEMMA4_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    brain: [
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "high",
+      },
+      {
+        provider: "groq",
+        model: GROQ_120B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_GEMMA4_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    research: [
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "medium",
+      },
+      {
+        provider: "groq",
+        model: GROQ_120B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_GEMMA4_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    strategy: [
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "xhigh",
+      },
+      {
+        provider: "groq",
+        model: GROQ_120B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_NEMOTRON_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+      },
+    ],
+    planner: [
+      {
+        provider: "groq",
+        model: GROQ_20B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
+        provider: "gemini",
+        model: GEMINI_4_PINNED_MODEL,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+        thinkingLevel: "low",
+      },
+    ],
+  };
+
+export function getRoutedProfileCandidates(
+  profile: AgentModelProfile,
+): RoutedCandidateSpec[] {
+  return PROFILE_ROUTES[profile].map((c) => ({ ...c }));
+}
+
+export function extractHttpStatusCode(err: unknown): number {
+  if (!err || typeof err !== "object") return 500;
+  const obj = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    response?: { status?: unknown };
+    cause?: unknown;
+    message?: unknown;
+  };
+  const direct =
+    typeof obj.status === "number"
+      ? obj.status
+      : typeof obj.statusCode === "number"
+        ? obj.statusCode
+        : typeof obj.response?.status === "number"
+          ? obj.response.status
+          : null;
+  if (direct && direct >= 100 && direct <= 599) return direct;
+
+  if (obj.cause && obj.cause !== err) {
+    const nested = extractHttpStatusCode(obj.cause);
+    if (nested !== 500) return nested;
+  }
+
+  const msg = typeof obj.message === "string" ? obj.message : "";
+  if (
+    /\b429\b|rate.?limit|quota|resource_exhausted|too many requests/i.test(msg)
+  ) {
+    return 429;
+  }
+  if (/\b503\b|service unavailable|overloaded/i.test(msg)) {
+    return 503;
+  }
+  if (/\b401\b|unauthorized/i.test(msg)) return 401;
+  if (/\b403\b|forbidden/i.test(msg)) return 403;
+  return 500;
+}
+
+function getSafeErrorSummary(statusCode: number, err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (statusCode === 429) return "HTTP 429: RATE_LIMIT_EXCEEDED";
+  if (statusCode === 503) return "HTTP 503: SERVICE_UNAVAILABLE";
+  if (statusCode === 401) return "HTTP 401: UNAUTHORIZED";
+  if (statusCode === 403) return "HTTP 403: FORBIDDEN";
+  return `HTTP ${statusCode}: ${msg.slice(0, 64)}`;
+}
+
+function redactMessageContent(msg: BaseMessage): BaseMessage {
+  if (typeof msg.content !== "string") {
+    return msg;
+  }
+  const clean = redactSecrets(msg.content);
+  if (clean === msg.content) return msg;
+
+  const type = msg._getType();
+  if (type === "system") return new SystemMessage(clean);
+  if (type === "human") return new HumanMessage(clean);
+  if (type === "ai") {
+    const ai = msg as AIMessage;
+    return new AIMessage({
+      content: clean,
+      tool_calls: ai.tool_calls,
+      additional_kwargs: ai.additional_kwargs,
+      response_metadata: ai.response_metadata,
+    });
+  }
+  if (type === "tool") {
+    const tm = msg as ToolMessage;
+    return new ToolMessage({
+      content: clean,
+      tool_call_id: tm.tool_call_id,
+      name: tm.name,
+    });
+  }
+  return new ChatMessage({ content: clean, role: type });
+}
+
+function redactRunnableInput(
+  input: BaseLanguageModelInput,
+): BaseLanguageModelInput {
+  if (typeof input === "string") {
+    return redactSecrets(input);
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) =>
+      item instanceof BaseMessage ? redactMessageContent(item) : item,
+    ) as BaseLanguageModelInput;
+  }
+  return input;
+}
+
+function extractUsageTokens(output: unknown): {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+} {
+  if (!output || typeof output !== "object") {
+    return { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  }
+
+  const record = output as {
+    usage_metadata?: {
+      input_tokens?: number;
+      output_tokens?: number;
+      total_tokens?: number;
+    };
+    raw?: {
+      usage_metadata?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        total_tokens?: number;
+      };
+    };
+  };
+
+  const meta = record.usage_metadata ?? record.raw?.usage_metadata;
+  const inputTokens = meta?.input_tokens ?? 0;
+  const outputTokens = meta?.output_tokens ?? 0;
+  const totalTokens = meta?.total_tokens ?? inputTokens + outputTokens;
+  return { inputTokens, outputTokens, totalTokens };
+}
+
+function unwrapStructuredOutput<TOutput>(output: unknown): TOutput {
+  if (
+    output &&
+    typeof output === "object" &&
+    "parsed" in output &&
+    "raw" in output
+  ) {
+    return (output as { parsed: TOutput }).parsed;
+  }
+  return output as TOutput;
+}
+
+export interface RoutedChatModelOptions<TStructured = unknown> {
+  resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+  tools?: BindToolsInput[];
+  structuredSchema?: z.ZodType<TStructured>;
+  thinkingLevelOverride?: ThinkingLevel;
+  temperature?: number;
+  maxTokens?: number;
+  agentName?: string;
+  streaming?: boolean;
+  onMeta?: (meta: RoutedInvocationMeta) => void;
+  // Unit-test dependency overrides:
+  isCoolingDownFn?: typeof isCoolingDown;
+  setCooldownFn?: typeof setCooldown;
+  buildCandidateModelFn?: (
+    candidate: RoutedCandidateSpec,
+    apiKey: string,
+    opts: {
+      temperature?: number;
+      maxTokens?: number;
+      streaming?: boolean;
+    },
+  ) => BaseChatModel;
+}
+
+export type RoutedChatRunnable<TOutput = unknown> = Runnable<
+  BaseLanguageModelInput,
+  TOutput
+>;
+
+export interface RoutedChatModelResult<TOutput = unknown> {
+  model:
+    | RunnableWithFallbacks<BaseLanguageModelInput, TOutput>
+    | RoutedChatRunnable<TOutput>;
+  candidates: RoutedCandidateSpec[];
+  primaryCandidate: RoutedCandidateSpec;
+}
+
+class CandidateTelemetryRunnable<TOutput> extends Runnable<
+  BaseLanguageModelInput,
+  TOutput
+> {
+  lc_namespace = ["jarvis", "router", "candidate"];
+
+  constructor(
+    private readonly inner: Runnable<BaseLanguageModelInput, TOutput>,
+    private readonly candidate: RoutedCandidateSpec,
+    private readonly profile: AgentModelProfile,
+    private readonly agentName: string,
+    private readonly isCoolingDownFn: typeof isCoolingDown,
+    private readonly setCooldownFn: typeof setCooldown,
+    private readonly onMeta?: (meta: RoutedInvocationMeta) => void,
+  ) {
+    super();
+    this.name = `${candidate.provider}:${candidate.model}`;
+  }
+
+  private async handleFailure(err: unknown, startTime: number): Promise<never> {
+    const latencyMs = Math.round(performance.now() - startTime);
+    const statusCode = extractHttpStatusCode(err);
+    const cooldownSecs = calculateCooldownSeconds(
+      this.candidate.provider,
+      statusCode,
+      err,
+    );
+    if (cooldownSecs > 0) {
+      await this.setCooldownFn(
+        this.candidate.provider,
+        this.candidate.model,
+        cooldownSecs,
+      );
+    }
+
+    recordApiUsage({
+      surface: "chat",
+      operation: "completion",
+      provider: this.candidate.provider,
+      model: this.candidate.model,
+      tier: this.profile,
+      agentName: this.agentName,
+      thinkingLevel: this.candidate.thinkingLevel,
+      inputTokens: 0,
+      outputTokens: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs,
+      statusCode,
+      errorMessage: getSafeErrorSummary(statusCode, err),
+    });
+
+    throw err;
+  }
+
+  private recordSuccess(output: unknown, startTime: number): void {
+    const latencyMs = Math.round(performance.now() - startTime);
+    const usage = extractUsageTokens(output);
+
+    recordApiUsage({
+      surface: "chat",
+      operation: "completion",
+      provider: this.candidate.provider,
+      model: this.candidate.model,
+      tier: this.profile,
+      agentName: this.agentName,
+      thinkingLevel: this.candidate.thinkingLevel,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      promptTokens: usage.inputTokens,
+      completionTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      latencyMs,
+      statusCode: 200,
+    });
+
+    this.onMeta?.({
+      profile: this.profile,
+      agentName: this.agentName,
+      provider: this.candidate.provider,
+      model: this.candidate.model,
+      thinkingLevel: this.candidate.thinkingLevel,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+      latencyMs,
+    });
+  }
+
+  async invoke(
+    input: BaseLanguageModelInput,
+    options?: Partial<RunnableConfig>,
+  ): Promise<TOutput> {
+    if (
+      await this.isCoolingDownFn(this.candidate.provider, this.candidate.model)
+    ) {
+      throw new Error(
+        `Candidate ${this.candidate.provider}/${this.candidate.model} is cooling down.`,
+      );
+    }
+
+    const sanitized = redactRunnableInput(input);
+    const startTime = performance.now();
+
+    try {
+      const output = await this.inner.invoke(sanitized, options);
+      this.recordSuccess(output, startTime);
+      return unwrapStructuredOutput<TOutput>(output);
+    } catch (err) {
+      return this.handleFailure(err, startTime);
+    }
+  }
+
+  async *_streamIterator(
+    input: BaseLanguageModelInput,
+    options?: Partial<RunnableConfig>,
+  ): AsyncGenerator<TOutput> {
+    if (
+      await this.isCoolingDownFn(this.candidate.provider, this.candidate.model)
+    ) {
+      throw new Error(
+        `Candidate ${this.candidate.provider}/${this.candidate.model} is cooling down.`,
+      );
+    }
+
+    const sanitized = redactRunnableInput(input);
+    const startTime = performance.now();
+
+    let iterator: AsyncIterator<TOutput>;
+    let firstResult: IteratorResult<TOutput>;
+    try {
+      const stream = await this.inner.stream(sanitized, options);
+      iterator = stream[Symbol.asyncIterator]();
+      firstResult = await iterator.next();
+    } catch (err) {
+      await this.handleFailure(err, startTime);
+      return;
+    }
+
+    let lastChunk: unknown = null;
+    let totalInput = 0;
+    let totalOutput = 0;
+    let totalAll = 0;
+
+    try {
+      if (!firstResult.done) {
+        lastChunk = firstResult.value;
+        const u = extractUsageTokens(firstResult.value);
+        if (u.inputTokens > 0) totalInput = u.inputTokens;
+        if (u.outputTokens > 0) totalOutput = u.outputTokens;
+        if (u.totalTokens > 0) totalAll = u.totalTokens;
+        yield firstResult.value;
+      }
+
+      while (true) {
+        const next = await iterator.next();
+        if (next.done) break;
+        lastChunk = next.value;
+        const u = extractUsageTokens(next.value);
+        if (u.inputTokens > 0) totalInput = u.inputTokens;
+        if (u.outputTokens > 0) totalOutput = u.outputTokens;
+        if (u.totalTokens > 0) totalAll = u.totalTokens;
+        yield next.value;
+      }
+
+      this.recordSuccess(
+        totalInput > 0 || totalOutput > 0
+          ? {
+              usage_metadata: {
+                input_tokens: totalInput,
+                output_tokens: totalOutput,
+                total_tokens: totalAll || totalInput + totalOutput,
+              },
+            }
+          : lastChunk,
+        startTime,
+      );
+    } catch (err) {
+      const latencyMs = Math.round(performance.now() - startTime);
+      const statusCode = extractHttpStatusCode(err);
+      const cooldownSecs = calculateCooldownSeconds(
+        this.candidate.provider,
+        statusCode,
+        err,
+      );
+      if (cooldownSecs > 0) {
+        await this.setCooldownFn(
+          this.candidate.provider,
+          this.candidate.model,
+          cooldownSecs,
+        );
+      }
+      recordApiUsage({
+        surface: "chat",
+        operation: "completion",
+        provider: this.candidate.provider,
+        model: this.candidate.model,
+        tier: this.profile,
+        agentName: this.agentName,
+        thinkingLevel: this.candidate.thinkingLevel,
+        latencyMs,
+        statusCode,
+        errorMessage: getSafeErrorSummary(statusCode, err),
+      });
+      throw err;
+    }
+  }
+}
+
+export function buildDefaultLangChainModel(
+  candidate: RoutedCandidateSpec,
+  apiKey: string,
+  opts: {
+    temperature?: number;
+    maxTokens?: number;
+    streaming?: boolean;
+  },
+): BaseChatModel {
+  if (candidate.provider === "gemini") {
+    const level = candidate.thinkingLevel
+      ? resolveGeminiThinkingLevel(candidate.model, candidate.thinkingLevel)
+      : undefined;
+
+    return new ChatGoogleGenerativeAI({
+      model: candidate.model,
+      apiKey,
+      maxRetries: 0,
+      streaming: opts.streaming ?? false,
+      temperature: opts.temperature ?? 0.3,
+      ...(opts.maxTokens !== undefined
+        ? { maxOutputTokens: opts.maxTokens }
+        : {}),
+      // Never set reasoning_effort on Gemini; forward thinkingConfig.thinkingLevel exclusively.
+      ...(level
+        ? {
+            thinkingConfig: {
+              thinkingLevel: level as GoogleGenerativeAIThinkingLevel,
+            },
+          }
+        : {}),
+    });
+  }
+
+  return new ChatOpenAI({
+    model: candidate.model,
+    apiKey,
+    maxRetries: 0,
+    useResponsesApi: false,
+    streaming: opts.streaming ?? false,
+    temperature: opts.temperature ?? 0.3,
+    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    // Mistral rejects stream_options.include_usage with HTTP 422.
+    streamUsage: candidate.provider !== "mistral",
+    configuration: {
+      baseURL: candidate.baseURL,
+    },
+  });
+}
+
+async function resolveKey(
+  provider: AiProvider,
+  resolvedKeys?: Partial<Record<LlmProviderName, string | null>>,
+): Promise<string | null> {
+  if (resolvedKeys && provider in resolvedKeys) {
+    return resolvedKeys[provider] ?? null;
+  }
+  return resolveProviderKey(provider);
+}
+
+/**
+ * Builds a LangChain routed chat runnable (with `.withFallbacks()`) for the requested
+ * specialist profile, filtering out missing-key or cooling-down candidates first.
+ */
+export async function createRoutedChatModel<TOutput = AIMessage>(
+  profile: AgentModelProfile,
+  options?: RoutedChatModelOptions<TOutput>,
+): Promise<RoutedChatModelResult<TOutput>> {
+  const isCoolingDownFn = options?.isCoolingDownFn ?? isCoolingDown;
+  const setCooldownFn = options?.setCooldownFn ?? setCooldown;
+  const buildModelFn =
+    options?.buildCandidateModelFn ?? buildDefaultLangChainModel;
+  const agentName = options?.agentName ?? profile;
+
+  const baseSpecs = getRoutedProfileCandidates(profile).map((spec) =>
+    spec.provider === "gemini" && options?.thinkingLevelOverride
+      ? { ...spec, thinkingLevel: options.thinkingLevelOverride }
+      : spec,
+  );
+
+  const activeSpecs: Array<{ spec: RoutedCandidateSpec; apiKey: string }> = [];
+  let configuredCount = 0;
+  let coolingCount = 0;
+
+  for (const spec of baseSpecs) {
+    const apiKey = await resolveKey(
+      spec.provider as AiProvider,
+      options?.resolvedKeys,
+    );
+    if (!apiKey) continue;
+    configuredCount++;
+
+    const cooling = await isCoolingDownFn(spec.provider, spec.model);
+    if (cooling) {
+      coolingCount++;
+      continue;
+    }
+
+    activeSpecs.push({ spec, apiKey });
+  }
+
+  if (activeSpecs.length === 0) {
+    if (configuredCount === 0) {
+      throw new LlmRouterError(
+        "No AI providers are currently configured. Add keys on /admin/settings.",
+        "NO_PROVIDERS_AVAILABLE",
+      );
+    }
+    throw new LlmRouterError(
+      "All configured AI models are currently cooling down due to rate limits. Please try again shortly.",
+      "ALL_CANDIDATES_FAILED",
+      { coolingCount },
+    );
+  }
+
+  const wrappedRunnables: RoutedChatRunnable<TOutput>[] = activeSpecs.map(
+    ({ spec, apiKey }) => {
+      const baseModel = buildModelFn(spec, apiKey, {
+        temperature: options?.temperature,
+        maxTokens: options?.maxTokens,
+        streaming: options?.streaming,
+      });
+
+      let configured: Runnable<BaseLanguageModelInput, unknown> = baseModel;
+
+      if (options?.structuredSchema) {
+        if (typeof baseModel.withStructuredOutput === "function") {
+          configured = baseModel.withStructuredOutput(
+            options.structuredSchema,
+            {
+              includeRaw: true,
+            },
+          );
+        }
+      } else if (options?.tools && options.tools.length > 0) {
+        if (typeof baseModel.bindTools === "function") {
+          configured = baseModel.bindTools(options.tools);
+        }
+      }
+
+      return new CandidateTelemetryRunnable<TOutput>(
+        configured as Runnable<BaseLanguageModelInput, TOutput>,
+        spec,
+        profile,
+        agentName,
+        isCoolingDownFn,
+        setCooldownFn,
+        options?.onMeta,
+      );
+    },
+  );
+
+  const [primary, ...fallbacks] = wrappedRunnables;
+  const chained =
+    fallbacks.length > 0 ? primary!.withFallbacks({ fallbacks }) : primary!;
+
+  return {
+    model: chained,
+    candidates: activeSpecs.map((a) => a.spec),
+    primaryCandidate: activeSpecs[0]!.spec,
+  };
+}

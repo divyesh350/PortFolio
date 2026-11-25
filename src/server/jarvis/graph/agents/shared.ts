@@ -1,0 +1,385 @@
+/**
+ * @file shared.ts
+ * @description Shared specialist agent execution engine for JARVIS v4 LangGraph nodes.
+ *              Handles adaptive Hybrid RAG (when `needsRag`), scoped tool binding,
+ *              bounded 4-hop tool execution, single-task SSE token streaming,
+ *              and compact telemetry collection.
+ *
+ * @responsibilities
+ * - Execute one `PlannedTask` against its assigned `AgentModelProfile` and `thinkingLevel`.
+ * - Run query rewriting + `NeonHybridRetriever` only when `task.needsRag` is true.
+ * - Stream tokens directly to SSE when `state.tasks.length === 1` (skipping Synthesizer).
+ * - Run up to 4 bounded tool hops using `buildScopedAgentTools` and `dispatchTool`.
+ * - Never leak personal context outside each specialist's scoped slice.
+ *
+ * @dependencies
+ * - @langchain/core/messages: AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+ * - @langchain/core/utils/stream: concat
+ * - src/server/jarvis/rag/hybrid-retriever.ts: NeonHybridRetriever
+ * - src/server/jarvis/rag/query-rewriter.ts: rewriteSubtaskForRag
+ * - src/server/jarvis/router/model-factory.ts: createRoutedChatModel, RoutedInvocationMeta
+ * - src/server/jarvis/tool-orchestrator.ts: ExecutedToolRecord, ToolExecutionContext
+ * - src/server/jarvis/graph/tool-slice.ts: buildScopedAgentTools
+ *
+ * @usedBy
+ * - src/server/jarvis/graph/agents/voice-agent.ts
+ * - src/server/jarvis/graph/agents/ops-agent.ts
+ * - src/server/jarvis/graph/agents/finance-agent.ts
+ * - src/server/jarvis/graph/agents/research-agent.ts
+ * - src/server/jarvis/graph/agents/brain-agent.ts
+ * - src/server/jarvis/graph/agents/strategy-agent.ts
+ *
+ * @author Divyesh
+ * @created 2026-11-25
+ */
+
+import {
+  AIMessage,
+  AIMessageChunk,
+  type BaseMessage,
+  HumanMessage,
+  SystemMessage,
+  ToolMessage,
+} from "@langchain/core/messages";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { concat } from "@langchain/core/utils/stream";
+import { NeonHybridRetriever } from "../../rag/hybrid-retriever";
+import { rewriteSubtaskForRag } from "../../rag/query-rewriter";
+import {
+  type AgentModelProfile,
+  createRoutedChatModel,
+  type RoutedInvocationMeta,
+} from "../../router/model-factory";
+import type { MutatedDomain } from "../../proposal-repository";
+import type {
+  ExecutedToolRecord,
+  ToolExecutionContext,
+} from "../../tool-orchestrator";
+import { buildScopedAgentTools } from "../tool-slice";
+import type {
+  AgentResult,
+  JarvisGraphRuntimeContext,
+  JarvisGraphStateType,
+  JarvisGraphUpdateType,
+  PlannedTask,
+  RagTraceInfo,
+  SpecialistAgentName,
+} from "../state";
+
+const MAX_TOOL_HOPS = 4;
+
+export interface SpecialistAgentConfig {
+  agentName: SpecialistAgentName;
+  profile: AgentModelProfile;
+  allowedTools: readonly string[];
+  defaultTopK?: number;
+  buildSystemPrompt: (ctx: {
+    state: JarvisGraphStateType;
+    task: PlannedTask;
+    runtime: JarvisGraphRuntimeContext;
+    ragBlock: string;
+    domainContext: string;
+  }) => string;
+  loadDomainContext: (
+    state: JarvisGraphStateType,
+    task: PlannedTask,
+    runtime: JarvisGraphRuntimeContext,
+  ) => Promise<string>;
+}
+
+function extractMessageText(msg: unknown): string {
+  if (!msg || typeof msg !== "object") return "";
+  const content = (msg as { content?: unknown }).content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (part && typeof part === "object" && "text" in part) {
+          return String((part as { text?: unknown }).text ?? "");
+        }
+        return "";
+      })
+      .join("");
+  }
+  return "";
+}
+
+function getRuntimeFromConfig(
+  config?: RunnableConfig,
+): JarvisGraphRuntimeContext {
+  const ctx = (config?.configurable as { ctx?: JarvisGraphRuntimeContext })
+    ?.ctx;
+  if (!ctx) {
+    throw new Error("JarvisGraphRuntimeContext is missing in configurable.ctx");
+  }
+  return ctx;
+}
+
+/**
+ * Executes a scoped specialist agent node inside the LangGraph StateGraph.
+ */
+export async function executeSpecialistNode(
+  spec: SpecialistAgentConfig,
+  state: JarvisGraphStateType,
+  config?: RunnableConfig,
+): Promise<JarvisGraphUpdateType> {
+  const runtime = getRuntimeFromConfig(config);
+  const task: PlannedTask = state.activeTask ?? {
+    id: `task_${spec.agentName.toLowerCase()}`,
+    agent: spec.agentName,
+    label: spec.agentName,
+    instruction: state.userInput,
+    thinkingLevel: "low",
+    needsRag:
+      spec.agentName === "BrainAgent" || spec.agentName === "StrategyAgent",
+  };
+
+  const isSingleTask = state.tasks.length <= 1;
+  const startTime = performance.now();
+
+  let ragBlock = "";
+  let ragInfo: RagTraceInfo | null = null;
+
+  if (task.needsRag) {
+    const topK = Math.max(1, spec.defaultTopK ?? runtime.ragTopK ?? 4);
+    try {
+      if (runtime.retrieveRagFn) {
+        const res = await runtime.retrieveRagFn({
+          query: task.instruction,
+          recentSummary: state.recentSummary,
+          topK,
+        });
+        ragBlock = res.compressedBlock;
+        ragInfo = {
+          chunkCount: res.chunkCount,
+          compressedTokens: res.compressedTokens,
+          sqlLatencyMs: res.sqlLatencyMs,
+          query: res.rewrittenQuery,
+        };
+      } else {
+        const rewritten = await rewriteSubtaskForRag(task.instruction, {
+          recentSummary: state.recentSummary,
+          resolvedKeys: runtime.resolvedKeys,
+        });
+        const retriever = new NeonHybridRetriever({
+          topK,
+          category: rewritten.category,
+        });
+        const stats = await retriever.retrieveWithStats(
+          rewritten.standaloneQuery || task.instruction,
+        );
+        ragBlock = stats.compressedBlock;
+        ragInfo = {
+          chunkCount: stats.chunkCount,
+          compressedTokens: stats.compressedTokens,
+          sqlLatencyMs: stats.sqlLatencyMs,
+          query: rewritten.standaloneQuery,
+        };
+      }
+
+      runtime.streamHooks?.onRagRetrieved?.({
+        chunkCount: ragInfo.chunkCount,
+        compressedTokens: ragInfo.compressedTokens,
+        sqlLatencyMs: ragInfo.sqlLatencyMs,
+      });
+    } catch {
+      ragBlock = "";
+    }
+  }
+
+  const domainContext = await spec
+    .loadDomainContext(state, task, runtime)
+    .catch(() => "");
+
+  const toolCtx: ToolExecutionContext = {
+    hasUserAnswer: true,
+    prisma: runtime.prisma,
+    firecrawlApiKey: runtime.firecrawlApiKey,
+    createdProposals: [],
+    pendingQuestion: null,
+    mutatedDomains: new Set<MutatedDomain>(),
+    verifiedApprovalExecuted: false,
+  };
+  const executedTools: ExecutedToolRecord[] = [];
+  const { tools, executeByName } = buildScopedAgentTools(
+    spec.allowedTools,
+    runtime.definedHabitNames,
+    toolCtx,
+    executedTools,
+    runtime.streamHooks,
+  );
+
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let usedProvider = "unknown";
+  let usedModel = "unknown";
+  let ok = true;
+  let reply = "";
+
+  try {
+    const createModel = runtime.createModelFn ?? createRoutedChatModel;
+    const { model, primaryCandidate } = await createModel<AIMessage>(
+      spec.profile,
+      {
+        agentName: spec.agentName,
+        resolvedKeys: runtime.resolvedKeys,
+        tools: tools.length > 0 ? tools : undefined,
+        thinkingLevelOverride: task.thinkingLevel,
+        streaming: isSingleTask,
+        onMeta: (meta: RoutedInvocationMeta) => {
+          usedProvider = meta.provider;
+          usedModel = meta.model;
+          inputTokens += meta.inputTokens;
+          outputTokens += meta.outputTokens;
+        },
+      },
+    );
+
+    usedProvider = primaryCandidate.provider;
+    usedModel = primaryCandidate.model;
+
+    runtime.streamHooks?.onAgentStart?.({
+      id: task.id,
+      agent: spec.agentName,
+      model: usedModel,
+      provider: usedProvider,
+      thinkingLevel: task.thinkingLevel,
+    });
+
+    const systemPrompt = spec.buildSystemPrompt({
+      state,
+      task,
+      runtime,
+      ragBlock,
+      domainContext,
+    });
+
+    const messages: BaseMessage[] = [
+      new SystemMessage(systemPrompt),
+      new HumanMessage(task.instruction),
+    ];
+
+    for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
+      let aiMsg: AIMessage;
+
+      if (isSingleTask) {
+        const stream = await model.stream(messages, { signal: runtime.signal });
+        let mergedChunk: AIMessageChunk | undefined;
+        for await (const chunk of stream) {
+          const asChunk = chunk as unknown as AIMessageChunk;
+          mergedChunk = mergedChunk ? concat(mergedChunk, asChunk) : asChunk;
+          const delta = extractMessageText(asChunk);
+          const hasToolChunks =
+            Array.isArray(asChunk.tool_call_chunks) &&
+            asChunk.tool_call_chunks.length > 0;
+          if (delta && !hasToolChunks) {
+            runtime.streamHooks?.onToken?.(delta);
+          }
+        }
+        aiMsg =
+          mergedChunk ??
+          new AIMessage({
+            content: "",
+          });
+      } else {
+        aiMsg = await model.invoke(messages, { signal: runtime.signal });
+      }
+
+      const toolCalls = aiMsg.tool_calls ?? [];
+      if (toolCalls.length === 0 || tools.length === 0) {
+        reply = extractMessageText(aiMsg).trim();
+        break;
+      }
+
+      messages.push(aiMsg);
+
+      for (let i = 0; i < toolCalls.length; i++) {
+        const tc = toolCalls[i]!;
+        const result = await executeByName(
+          tc.name,
+          (tc.args ?? {}) as Record<string, unknown>,
+        );
+        messages.push(
+          new ToolMessage({
+            content: JSON.stringify(result),
+            tool_call_id: tc.id || `call_${hop}_${i}`,
+            name: tc.name,
+          }),
+        );
+      }
+
+      if (toolCtx.pendingQuestion) {
+        reply =
+          extractMessageText(aiMsg).trim() || toolCtx.pendingQuestion.question;
+        break;
+      }
+
+      // Final hop fallback if tool calls hit the 4-hop cap without a prose wrap-up
+      if (hop === MAX_TOOL_HOPS - 1) {
+        const wrapUp = await model.invoke(messages, { signal: runtime.signal });
+        reply = extractMessageText(wrapUp).trim();
+        if (isSingleTask && reply) {
+          runtime.streamHooks?.onToken?.(reply);
+        }
+      }
+    }
+  } catch (err) {
+    ok = false;
+    reply =
+      err instanceof Error
+        ? `${spec.agentName} error: ${err.message}`
+        : `${spec.agentName} failed to complete.`;
+    if (isSingleTask) {
+      runtime.streamHooks?.onToken?.(reply);
+    }
+  }
+
+  const latencyMs = Math.round(performance.now() - startTime);
+
+  runtime.streamHooks?.onAgentDone?.({
+    id: task.id,
+    agent: spec.agentName,
+    model: usedModel,
+    provider: usedProvider,
+    thinkingLevel: task.thinkingLevel,
+    latencyMs,
+    ok,
+  });
+
+  const agentResult: AgentResult = {
+    taskId: task.id,
+    agent: spec.agentName,
+    provider: usedProvider,
+    model: usedModel,
+    thinkingLevel: task.thinkingLevel,
+    latencyMs,
+    inputTokens,
+    outputTokens,
+    ok,
+    reply,
+    summary: reply.slice(0, 260),
+    ...(executedTools.length > 0 || toolCtx.createdProposals.length > 0
+      ? {
+          data: {
+            tools: executedTools.map((t) => ({
+              name: t.name,
+              result: t.result,
+            })),
+            proposalsCreated: toolCtx.createdProposals.map((p) => p.summary),
+          },
+        }
+      : {}),
+  };
+
+  return {
+    agentResults: [agentResult],
+    executedTools,
+    createdProposals: toolCtx.createdProposals,
+    mutatedDomains: Array.from(toolCtx.mutatedDomains),
+    verifiedApprovalExecuted: toolCtx.verifiedApprovalExecuted,
+    pendingQuestion: toolCtx.pendingQuestion,
+    ...(ragInfo ? { ragInfo } : {}),
+    ...(isSingleTask ? { finalResponse: reply } : {}),
+  };
+}
