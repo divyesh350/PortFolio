@@ -33,12 +33,16 @@ import {
   NeonHybridRetriever,
 } from "../src/server/jarvis/rag/hybrid-retriever";
 import { extractAndIngestMemoryFacts } from "../src/server/jarvis/rag/ingest-memory";
+import { preRouteTurn } from "../src/server/jarvis/graph/planner";
 import { runJarvisGraph } from "../src/server/jarvis/graph/workflow";
 import type {
   JarvisGraphRuntimeContext,
   RouteTrace,
 } from "../src/server/jarvis/graph/state";
-import { handleTestChatSubmission } from "../src/server/jarvis/chat-service";
+import {
+  guardUnverifiedTaskCreateReply,
+  handleTestChatSubmission,
+} from "../src/server/jarvis/chat-service";
 import {
   computeMurfQuotaSnapshot,
   resolveEdgeTwinVoiceId,
@@ -507,6 +511,43 @@ describe("JARVIS v4: Adaptive Hybrid RAG & Supersede", () => {
 });
 
 describe("JARVIS v4: LangGraph Orchestrator, Pre-Router & Modes", () => {
+  it("routes voice create-task utterance to OpsAgent pre_router_ops", () => {
+    const routed = preRouteTurn(
+      "Hello, can you please create a task for me like to test end to end website?",
+      "voice",
+      [],
+    );
+    assert.equal(routed?.entry, "pre_router_ops");
+    assert.equal(routed?.tasks[0]?.agent, "OpsAgent");
+  });
+
+  it("keeps voice chit-chat and task read queries on VoiceAgent", () => {
+    const chat = preRouteTurn("How are you?", "voice", []);
+    assert.equal(chat?.entry, "pre_router_voice");
+    assert.equal(chat?.tasks[0]?.agent, "VoiceAgent");
+
+    const status = preRouteTurn("What tasks do I have?", "voice", []);
+    assert.equal(status?.entry, "pre_router_voice");
+    assert.equal(status?.tasks[0]?.agent, "VoiceAgent");
+  });
+
+  it("replaces unverified task-create claims when createTask did not run", () => {
+    const lie =
+      "Sure, I've added a task to test the end-to-end website. It's now on your task list.";
+    const guarded = guardUnverifiedTaskCreateReply(lie, []);
+    assert.match(guarded, /did not save that task/i);
+    assert.notEqual(guarded, lie);
+
+    const ok = guardUnverifiedTaskCreateReply(lie, [
+      {
+        name: "createTask",
+        args: { title: "Test site" },
+        result: { success: true, task: { id: "t1", title: "Test site" } },
+      },
+    ]);
+    assert.equal(ok, lie);
+  });
+
   it("short-circuits single habit command via pre-router with zero embed calls and skips synthesizer", async () => {
     let ragCalled = 0;
     let synthesizerCalled = 0;

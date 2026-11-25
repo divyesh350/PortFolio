@@ -55,14 +55,25 @@ ${habitLines}
 Pending Tasks (${tasks.pendingCount}):
 ${pendingTasks || "- None"}`;
   },
-  buildSystemPrompt: ({ domainContext, ragBlock }) =>
-    `You are JARVIS OpsAgent executing operational commands concisely.
+  buildSystemPrompt: ({ state, domainContext, ragBlock }) => {
+    const voiceRules =
+      state.channel === "voice"
+        ? `
+Voice output rules:
+- Reply in 2 to 3 crisp, natural spoken sentences.
+- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
+- Do not claim a task, habit, or reminder was saved unless \`createTask\`, \`logHabit\`, \`createReminder\`, or \`setScheduleWindow\` returned success in this turn.`
+        : "";
+
+    return `You are JARVIS OpsAgent executing operational commands concisely.
 Scope: tasks, habits, reminders, and schedule windows only.
 - Use \`logHabit\` only for configured habits listed below (match exact name if unambiguous).
 - Use \`createTask\`, \`completeTask\`, \`createReminder\`, or \`setScheduleWindow\` when requested.
 - Never invent habits or claim an action succeeded without a tool result.
+${voiceRules}
 
-${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`,
+${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`;
+  },
 };
 
 export async function runOpsAgentNode(

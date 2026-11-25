@@ -4,7 +4,8 @@
  *              planner with Gemini 4 low + local splitter fallbacks for LangGraph fan-out.
  *
  * @responsibilities
- * - Route voice channel turns straight to `VoiceAgent` without calling the planner or embedder.
+ * - Route voice chit-chat to `VoiceAgent`; route voice task/habit/reminder writes to `OpsAgent`.
+ * - Let voice finance/research/strategy utterances fall through to the Groq planner.
  * - Route single habit/task commands straight to `OpsAgent` without calling the planner or embedder.
  * - Plan 1..N scoped specialist subtasks with Groq 20B structured output (Gemini 4 low fallback).
  * - Provide a deterministic local clause/keyword splitter if both planner LLMs are unavailable.
@@ -66,6 +67,34 @@ const BRAIN_OR_STRATEGY_RE =
 const SINGLE_OPS_ACTION_RE =
   /^(?:please\s+)?(?:log|mark|complete|finish|done|check|add|create|remind)\b/i;
 const HABIT_SUFFIX_RE = /\b(?:done|completed|logged)\b$/i;
+const VOICE_OPS_READ_RE =
+  /\b(?:what|which|how\s+many|list|show|tell\s+me)\b[\s\S]{0,40}\b(?:tasks?|todos?|habits?|reminders?)\b|\b(?:tasks?|todos?|habits?|reminders?)\b[\s\S]{0,40}\b(?:do\s+i\s+have|are\s+there|pending|left)\b/i;
+
+function isVoiceOpsWrite(clean: string, definedHabitNames: string[]): boolean {
+  if (VOICE_OPS_READ_RE.test(clean)) {
+    return false;
+  }
+
+  const lower = clean.toLowerCase();
+  const matchesHabitName = definedHabitNames.some((h) =>
+    lower.includes(h.toLowerCase()),
+  );
+  const hasOpsNoun =
+    /\b(task|todo|habit|reminder|remind|gym|workout)\b/i.test(clean) ||
+    matchesHabitName;
+  const hasWriteVerb =
+    SINGLE_OPS_ACTION_RE.test(clean) ||
+    /\bremind\s+me\s+to\b/i.test(clean) ||
+    /\b(?:please\s+)?(?:can\s+you\s+)?(?:create|add|make|schedule)\b/i.test(
+      clean,
+    );
+
+  if (!hasWriteVerb || !hasOpsNoun) {
+    return false;
+  }
+
+  return true;
+}
 
 function defaultThinkingLevelForAgent(
   agent: SpecialistAgentName,
@@ -105,6 +134,30 @@ export function preRouteTurn(
   if (!clean) return null;
 
   if (channel === "voice") {
+    if (
+      MONEY_OR_PROPOSAL_RE.test(clean) ||
+      RESEARCH_VERB_RE.test(clean) ||
+      BRAIN_OR_STRATEGY_RE.test(clean)
+    ) {
+      return null;
+    }
+
+    if (isVoiceOpsWrite(clean, definedHabitNames)) {
+      return {
+        entry: "pre_router_ops",
+        tasks: [
+          {
+            id: "task_ops_voice_1",
+            agent: "OpsAgent",
+            label: defaultLabelForTask("OpsAgent", clean),
+            instruction: clean,
+            thinkingLevel: "low",
+            needsRag: false,
+          },
+        ],
+      };
+    }
+
     return {
       entry: "pre_router_voice",
       tasks: [

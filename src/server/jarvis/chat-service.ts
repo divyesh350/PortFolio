@@ -162,6 +162,9 @@ const PENDING_QUEUE_CONTEXT_RE =
 const APPROVAL_CLAIM_RE =
   /✅\s*(approved|done|confirmed|executed|voided|reset)|\b(i(?:'ve| have)|we(?:'ve| have))?\s*(approved|confirmed|executed)\s+(the\s+)?(proposal|request|payment|expense|reset|void|entry|entries|change)|\b(i(?:'ve| have)\s+)?(reset|voided)\s+(all\s+)?(your\s+)?(recorded\s+)?(loan\s+payments?|finance\s+entr(?:y|ies)|ledger)\b|\b(proposal|payment|expense|loan\s+payments?|entries?|ledger)\s+(has\s+been|have\s+been|was|were|is)\s+(approved|confirmed|executed|voided|reset)\b|^\s*(✅\s*)?(approved|confirmed)[.!:\s]/im;
 
+const TASK_CREATE_CLAIM_RE =
+  /\b(i(?:'ve| have)\s+)?added\s+(?:a\s+)?task\b|\b(i(?:'ve| have)\s+)?created\s+(?:a\s+)?task\b|\b(it'?s|it is)\s+now\s+on\s+your\s+task\s+list\b|\b(?:task|added).+\s+on\s+your\s+task\s+list\b/i;
+
 /**
  * Returns true if the message is a bare affirmative ("yes", "approve", "approved", "confirm").
  */
@@ -189,6 +192,50 @@ export function guardUnverifiedApprovalReply(
   if (hasVerifiedApproval) return reply;
   if (!hasUnverifiedApprovalClaim(reply)) return reply;
   return 'No proposal was approved or executed in the database. Use the Approval Queue (or reply "yes" when exactly one proposal is pending) to commit changes.';
+}
+
+/**
+ * Detects whether an LLM reply claims a task was created without tool backing.
+ */
+export function hasUnverifiedTaskCreateClaim(reply: string): boolean {
+  const trimmed = reply.trim();
+  if (!trimmed) return false;
+  return TASK_CREATE_CLAIM_RE.test(trimmed);
+}
+
+function hasVerifiedTaskCreate(executedTools: ExecutedToolRecord[]): boolean {
+  return executedTools.some((t) => {
+    if (t.name !== "createTask") return false;
+    const result = t.result;
+    if (!result || typeof result !== "object") return false;
+    return (result as { success?: boolean }).success === true;
+  });
+}
+
+/**
+ * Replaces unverified task-create claims when createTask did not succeed in the turn.
+ */
+export function guardUnverifiedTaskCreateReply(
+  reply: string,
+  executedTools: ExecutedToolRecord[],
+): string {
+  if (hasVerifiedTaskCreate(executedTools)) return reply;
+  if (!hasUnverifiedTaskCreateClaim(reply)) return reply;
+  return "I did not save that task. Say the task title once more and I will add it.";
+}
+
+function applyOutboundReplyGuards(
+  reply: string,
+  opts: {
+    verifiedApprovalExecuted: boolean;
+    executedTools: ExecutedToolRecord[];
+  },
+): string {
+  const afterApproval = guardUnverifiedApprovalReply(
+    reply,
+    opts.verifiedApprovalExecuted,
+  );
+  return guardUnverifiedTaskCreateReply(afterApproval, opts.executedTools);
 }
 
 function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
@@ -1095,10 +1142,10 @@ async function runAutoModeTurn(
     },
   });
 
-  const replyText = guardUnverifiedApprovalReply(
-    graphResult.reply,
-    graphResult.verifiedApprovalExecuted,
-  );
+  const replyText = applyOutboundReplyGuards(graphResult.reply, {
+    verifiedApprovalExecuted: graphResult.verifiedApprovalExecuted,
+    executedTools: graphResult.executedTools,
+  });
 
   await prepared.prisma.jarvisMessage.create({
     data: { role: "user", content: prepared.cleanInput },
@@ -1162,10 +1209,10 @@ async function persistTurnOutcome(
   prepared: Extract<PreparedChatTurn, { kind: "ready" }>,
   loopResult: Awaited<ReturnType<typeof executeToolLoop>>,
 ): Promise<Omit<ChatCompletionResponse, "extractedFacts">> {
-  const replyText = guardUnverifiedApprovalReply(
-    loopResult.reply,
-    loopResult.verifiedApprovalExecuted,
-  );
+  const replyText = applyOutboundReplyGuards(loopResult.reply, {
+    verifiedApprovalExecuted: loopResult.verifiedApprovalExecuted,
+    executedTools: loopResult.executedTools,
+  });
 
   // Persist user message, then assistant message sequentially for deterministic ordering
   await prepared.prisma.jarvisMessage.create({

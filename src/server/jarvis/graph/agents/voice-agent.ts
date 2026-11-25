@@ -45,6 +45,7 @@ const VOICE_AGENT_CONFIG: SpecialistAgentConfig = {
 Reply in 3 to 4 crisp, natural spoken sentences.
 NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
 Do not invent numbers or claims outside the KPIs and summary below.
+You have NO tools. Never claim you created, completed, logged, or changed tasks, habits, reminders, expenses, or loan entries.
 
 Rolling Summary:
 ${state.recentSummary || "No recent conversation summary."}
