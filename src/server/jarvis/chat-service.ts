@@ -154,7 +154,13 @@ export interface ChatServicePrismaClient extends ProposalPrismaClient {
 }
 
 const BARE_AFFIRMATIVE_RE = /^(yes|approve|approved|confirm)[.!]*$/i;
-const EXPLICIT_APPROVE_WORD_RE = /^(approve|approved|confirm)[.!]*$/i;
+const EXPLICIT_APPROVE_WORD_RE =
+  /^(?:(?:yes|yeah|yep|ok|okay|please)[\s,]+)?(?:approve|approved|confirm|confirmed)(?:[\s,]+(?:it|that|this|the\s+proposal|this\s+proposal|please))?[.!\s]*$/i;
+const PROPOSAL_NEGATION_OR_REJECT_RE =
+  /\b(?:no|nope|nah|not|don'?t|do\s+not|never|skip|reject|cancel|stop|wait|abort|decline)\b/i;
+const PROPOSAL_MULTI_INTENT_RE = /[;+&]|\b(?:and|also|then|but)\b/i;
+const PROPOSAL_APPROVAL_AFFIRMATIVE_RE =
+  /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please|go\s+ahead|do\s+it|approve|approved|confirm|confirmed)(?:[\s,]+(?:please|go\s+ahead|do\s+it|approve|approved|confirm|confirmed|it|that|this|the\s+proposal|this\s+proposal|jarvis)){0,3})[.!\s]*$/i;
 
 const PENDING_QUEUE_CONTEXT_RE =
   /\b(awaiting|pending|queued for|for your|needs?|requires?|before)\s+approval\b|\bno\s+(pending\s+)?proposals?\b|\bnot\s+(yet\s+)?(approved|applied|executed|written|voided|reset)\b|\bnothing\s+(was\s+)?(written|approved|voided|reset|changed)\b/gi;
@@ -185,6 +191,19 @@ const CLAIM_NEGATION_OR_OFFER_RE =
  */
 export function isBareAffirmative(text: string): boolean {
   return BARE_AFFIRMATIVE_RE.test(text.trim());
+}
+
+/**
+ * Returns true when a spoken or typed reply is a clean generic approval affirmative
+ * (e.g. "Yes, approve it.", "Approve that.", "Yeah.", "Sure, go ahead.", "Confirm it.", "Do it.")
+ * while rejecting negations, multi-intent utterances, and specific proposal selectors.
+ */
+export function isProposalApprovalAffirmative(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (PROPOSAL_NEGATION_OR_REJECT_RE.test(trimmed)) return false;
+  if (PROPOSAL_MULTI_INTENT_RE.test(trimmed)) return false;
+  return PROPOSAL_APPROVAL_AFFIRMATIVE_RE.test(trimmed);
 }
 
 /**
@@ -846,6 +865,7 @@ type PreparedChatTurn =
       prisma: ChatServicePrismaClient;
       proposalClient: ChatServicePrismaClient | undefined;
       hotContext: HotJarvisTurnContext | null;
+      pendingProposals: JarvisProposalRecord[];
       recentMessages: Array<{ role: string; content: string }>;
       definedHabitNames: string[];
       resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
@@ -919,7 +939,7 @@ async function prepareChatTurn(
   }
 
   // Shared approval intercept ahead of LLM / LangGraph (skipped when answering an open askUser prompt)
-  if (!hasUnansweredAskUser && isBareAffirmative(cleanInput)) {
+  if (!hasUnansweredAskUser && isProposalApprovalAffirmative(cleanInput)) {
     if (pendingProposals.length === 1) {
       const target = pendingProposals[0]!;
       const resolution = await approveProposal(target.id, {
@@ -1104,6 +1124,7 @@ async function prepareChatTurn(
       prisma,
       proposalClient,
       hotContext,
+      pendingProposals,
       recentMessages: orderedHistory,
       definedHabitNames,
       resolvedKeys,
@@ -1257,6 +1278,7 @@ async function runAutoModeTurn(
     runtimeContext: {
       prisma: prepared.proposalClient,
       hotContext: prepared.hotContext,
+      pendingProposals: prepared.pendingProposals,
       resolvedKeys: prepared.resolvedKeys,
       firecrawlApiKey: prepared.firecrawlApiKey,
       definedHabitNames: prepared.definedHabitNames,
@@ -1437,6 +1459,7 @@ export async function streamChatSubmission(
 
   const loopResult = await executeToolLoop(prepared.outboundMessages, {
     tier: prepared.tier,
+    channel: options?.channel ?? (options?.voiceMode ? "voice" : "web"),
     resolvedKeys: prepared.resolvedKeys,
     firecrawlApiKey: prepared.firecrawlApiKey,
     signal: options?.signal,
@@ -1496,6 +1519,7 @@ export async function handleTestChatSubmission(
 
   const loopResult = await executeToolLoop(prepared.outboundMessages, {
     tier: prepared.tier,
+    channel: options?.channel ?? (options?.voiceMode ? "voice" : "web"),
     resolvedKeys: prepared.resolvedKeys,
     firecrawlApiKey: prepared.firecrawlApiKey,
     signal: options?.signal,

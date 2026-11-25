@@ -35,14 +35,18 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { MessageSquare, Plus, Search, Sparkles, X } from "lucide-react";
 import { PageHeader } from "@/components/admin/page-header";
+import { ADMIN_NOTIFICATIONS_UPDATED_EVENT } from "@/components/admin/notifications/notification-center";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { getUserProfileSnapshotAction } from "@/server/actions/jarvis.actions";
+import { getPendingProposalsAction } from "@/server/actions/jarvis-phase2.actions";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
 import type { PersonaConfigItem } from "@/server/jarvis/persona-repository";
 import type { UserProfileSnapshot } from "@/server/jarvis/profile-repository";
+import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 import {
   buildKnowledgeGraphData,
   KnowledgeGraph,
@@ -103,6 +107,10 @@ export function BrainDashboard({
     useState<KnowledgeMemoryItem[]>(initialMemories);
   const [messages, setMessages] =
     useState<ChatMessageRecord[]>(initialMessages);
+  const [profile, setProfile] = useState<UserProfileSnapshot>(initialProfile);
+  const [pendingProposals, setPendingProposals] = useState<
+    JarvisProposalRecord[]
+  >([]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -112,8 +120,8 @@ export function BrainDashboard({
   const [focusedMemoryId, setFocusedMemoryId] = useState<string | null>(null);
 
   const graphStats = useMemo(
-    () => buildKnowledgeGraphData(memories, initialProfile, searchQuery),
-    [memories, initialProfile, searchQuery],
+    () => buildKnowledgeGraphData(memories, profile, searchQuery),
+    [memories, profile, searchQuery],
   );
 
   const handlePersonaUpdated = (
@@ -222,6 +230,14 @@ export function BrainDashboard({
           <Badge className="border-line bg-surface/80 text-arc font-mono text-xs px-3 py-1">
             {graphStats.totalNodes} Total Nodes
           </Badge>
+          {pendingProposals.length > 0 && (
+            <Link href="/admin/jarvis">
+              <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-xs px-3 py-1 hover:bg-amber/25 transition-colors">
+                {pendingProposals.length} Pending Proposal
+                {pendingProposals.length === 1 ? "" : "s"} →
+              </Badge>
+            </Link>
+          )}
         </div>
 
         <search className="relative w-full lg:w-72">
@@ -266,11 +282,11 @@ export function BrainDashboard({
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
                   <span className="size-2 rounded-full bg-red" />
-                  Goals ({initialProfile.goals.length})
+                  Goals ({profile.goals.length})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
                   <span className="size-2 rounded-full bg-ink" />
-                  Habits ({initialProfile.habits.length})
+                  Habits ({profile.habits.length})
                 </span>
               </div>
               <span className="text-mute">
@@ -282,7 +298,7 @@ export function BrainDashboard({
               <KnowledgeGraph
                 activePersona={activePersona}
                 memories={memories}
-                profile={initialProfile}
+                profile={profile}
                 searchQuery={searchQuery}
                 selectedKey={selectedKey}
                 onSelectNode={handleSelectNode}
@@ -299,22 +315,63 @@ export function BrainDashboard({
                   compact
                   latestAssistantReply={latestAssistantReply}
                   onVoiceTurnComplete={(payload) => {
-                    if (payload.userTranscript && payload.assistantReply) {
-                      setMessages((prev) => [
-                        ...prev,
-                        {
+                    const now = new Date();
+                    setMessages((prev) => {
+                      const next = [...prev];
+                      if (payload.userTranscript) {
+                        next.push({
                           id: `voice_u_${Date.now()}`,
                           role: "user",
                           content: payload.userTranscript,
-                          createdAt: new Date(),
-                        },
-                        {
+                          createdAt: now,
+                        });
+                      }
+                      if (
+                        payload.assistantReply &&
+                        !next.some((m) => m.id === payload.assistantMessageId)
+                      ) {
+                        next.push({
                           id: payload.assistantMessageId,
                           role: "assistant",
                           content: payload.assistantReply,
-                          createdAt: new Date(),
-                        },
-                      ]);
+                          createdAt: now,
+                        });
+                      }
+                      return next;
+                    });
+
+                    if (
+                      payload.mutatedDomains.includes("goals") ||
+                      payload.mutatedDomains.includes("habits")
+                    ) {
+                      getUserProfileSnapshotAction()
+                        .then((res) => {
+                          if (res.success && res.profile) {
+                            setProfile(res.profile);
+                          }
+                        })
+                        .catch(() => {});
+                    }
+
+                    if (payload.proposalsChanged || payload.hasProposals) {
+                      getPendingProposalsAction()
+                        .then((res) => {
+                          if (res.success && res.proposals) {
+                            setPendingProposals(res.proposals);
+                          }
+                        })
+                        .catch(() => {});
+                    }
+
+                    if (
+                      payload.mutatedDomains.some(
+                        (d) =>
+                          d === "reminders" || d === "tasks" || d === "habits",
+                      )
+                    ) {
+                      window.dispatchEvent(
+                        new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT),
+                      );
                     }
                   }}
                 />
@@ -387,9 +444,9 @@ export function BrainDashboard({
               <div className="space-y-4 text-xs font-mono">
                 <div className="space-y-2">
                   <h3 className="font-display text-base font-bold uppercase text-ink">
-                    Stored Goals ({initialProfile.goals.length})
+                    Stored Goals ({profile.goals.length})
                   </h3>
-                  {initialProfile.goals.length === 0 ? (
+                  {profile.goals.length === 0 ? (
                     <p className="text-mute">
                       No life goals saved yet. Set targets in{" "}
                       <Link
@@ -402,7 +459,7 @@ export function BrainDashboard({
                     </p>
                   ) : (
                     <ul className="space-y-2">
-                      {initialProfile.goals.map((goal) => (
+                      {profile.goals.map((goal) => (
                         <li
                           key={goal.id}
                           className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"
@@ -426,13 +483,13 @@ export function BrainDashboard({
 
                 <div className="space-y-2 pt-2 border-t border-line">
                   <h3 className="font-display text-base font-bold uppercase text-ink">
-                    Daily Habits ({initialProfile.habits.length})
+                    Daily Habits ({profile.habits.length})
                   </h3>
-                  {initialProfile.habits.length === 0 ? (
+                  {profile.habits.length === 0 ? (
                     <p className="text-mute">No habits defined yet.</p>
                   ) : (
                     <ul className="space-y-2">
-                      {initialProfile.habits.map((habit) => (
+                      {profile.habits.map((habit) => (
                         <li
                           key={habit.id}
                           className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"

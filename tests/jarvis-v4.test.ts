@@ -50,6 +50,7 @@ import {
   guardUnverifiedReminderCreateReply,
   guardUnverifiedTaskCreateReply,
   handleTestChatSubmission,
+  isProposalApprovalAffirmative,
 } from "../src/server/jarvis/chat-service";
 import { executeCronDispatcher } from "../src/server/jarvis/briefing-dispatcher";
 import {
@@ -1406,6 +1407,401 @@ describe("JARVIS Goal Commands, Guards, Voice Endpointing & Reminder Inbox", () 
       if (origToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = origToken;
       else delete process.env.TELEGRAM_BOT_TOKEN;
     }
+  });
+});
+
+describe("JARVIS v4: Voice Actions, Spoken Approvals & Non-SSE Invoke", () => {
+  it("accepts natural spoken proposal approvals and executes single pending proposal without LLM calls", async () => {
+    for (const phrase of [
+      "Yes, approve it.",
+      "Approve that.",
+      "Yeah.",
+      "Sure, go ahead.",
+      "Please approve.",
+      "Confirm it.",
+      "Do it.",
+    ]) {
+      assert.equal(
+        isProposalApprovalAffirmative(phrase),
+        true,
+        `Expected affirmative match for "${phrase}"`,
+      );
+    }
+
+    for (const negativeOrComplex of [
+      "No, skip that",
+      "Don't approve it",
+      "Cancel that",
+      "Yes, approve it and log gym",
+      "Approve the second one",
+      "Approve the goal proposal",
+    ]) {
+      assert.equal(
+        isProposalApprovalAffirmative(negativeOrComplex),
+        false,
+        `Expected non-match for "${negativeOrComplex}"`,
+      );
+    }
+
+    const fake = makeFakeChatPrisma({ orchestrationMode: "auto" });
+    fake.proposals.push({
+      id: "prop_spoken_1",
+      kind: "create_task",
+      summary: "Review system design notes",
+      payload: {
+        title: "Review system design notes",
+        priority: "high",
+        projectTag: "career",
+      },
+      status: "pending",
+      expiresAt: new Date(Date.now() + 86_400_000),
+      resolvedAt: null,
+      createdAt: new Date(),
+    });
+
+    let createdTaskTitle = "";
+    const extendedClient = {
+      ...fake.client,
+      jarvisTask: {
+        ...fake.client.jarvisTask,
+        create: async ({ data }: { data: Record<string, unknown> }) => {
+          createdTaskTitle = String(data.title ?? "");
+          return {
+            id: "task_approved_1",
+            title: createdTaskTitle,
+            description: null,
+            status: "pending",
+            priority: String(data.priority ?? "high"),
+            projectTag: String(data.projectTag ?? "career"),
+            dueDate: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+        },
+      },
+    };
+
+    let graphCalled = 0;
+    const res = await handleTestChatSubmission("Yes, approve it.", {
+      prisma: extendedClient as never,
+      channel: "voice",
+      forceAutoMode: true,
+      skipFactExtraction: true,
+      runGraphFn: async () => {
+        graphCalled += 1;
+        throw new Error(
+          "Should execute pending proposal directly without invoking LangGraph",
+        );
+      },
+    });
+
+    assert.equal(graphCalled, 0);
+    assert.equal(createdTaskTitle, "Review system design notes");
+    assert.ok(res.mutatedDomains?.includes("tasks"));
+    assert.equal(res.pendingProposals?.length ?? 0, 0);
+    assert.match(res.reply, /Approved/i);
+  });
+
+  it("routes actionable voice commands, offer follow-ups, contextual updates, and specific approvals cleanly", async () => {
+    const voiceToOpsUtterances = [
+      "Complete the deploy portfolio task",
+      "Block out 9pm to 11pm IST daily for Deep Work",
+      "Yes, add a task to review resume",
+      "Remind me at 6pm IST to stretch",
+      "I applied to Stripe for Senior Engineer",
+    ];
+    for (const phrase of voiceToOpsUtterances) {
+      const routed = preRouteTurn(phrase, "voice", []);
+      assert.equal(
+        routed?.entry,
+        "pre_router_ops",
+        `Expected pre_router_ops for "${phrase}"`,
+      );
+      assert.equal(routed?.tasks[0]?.agent, "OpsAgent");
+    }
+
+    const offerFollowUp = preRouteTurn(
+      "Yes, go ahead.",
+      "voice",
+      [],
+      "JARVIS: Should I create a reminder to stretch at 6 PM?",
+    );
+    assert.equal(offerFollowUp?.entry, "pre_router_ops");
+    assert.equal(offerFollowUp?.tasks[0]?.agent, "OpsAgent");
+
+    const negativeQuestion = preRouteTurn(
+      "No, thank you.",
+      "voice",
+      [],
+      "JARVIS: Anything else I can help with?",
+    );
+    assert.equal(negativeQuestion?.entry, "pre_router_voice");
+
+    const contextualTarget = preRouteTurn(
+      "Change it to 60k",
+      "voice",
+      [],
+      "JARVIS: Monthly income target is currently 50000.",
+    );
+    assert.equal(contextualTarget?.entry, "pre_router_ops");
+
+    const pendingGoalApproval = preRouteTurn(
+      "Approve the goal update",
+      "voice",
+      [],
+      "",
+      [
+        {
+          id: "prop_goal_1",
+          kind: "update_goal",
+          source: "ai",
+          summary: "Increase monthly income target to 60000",
+          payload: { targetType: "goal", title: "Income", target: 60000 },
+          payloadHash: "hash_goal_1",
+          status: "pending",
+          expiresAt: new Date(Date.now() + 86_400_000),
+          resolvedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    );
+    assert.equal(pendingGoalApproval?.entry, "pre_router_ops");
+    assert.equal(pendingGoalApproval?.tasks[0]?.agent, "OpsAgent");
+
+    const pendingFinanceApproval = preRouteTurn(
+      "Approve the expense",
+      "voice",
+      [],
+      "",
+      [
+        {
+          id: "prop_fin_1",
+          kind: "log_expense",
+          source: "ai",
+          summary: "Log Rs 250 coffee expense",
+          payload: {
+            amountRupees: 250,
+            category: "food",
+            description: "Coffee",
+          },
+          payloadHash: "hash_fin_1",
+          status: "pending",
+          expiresAt: new Date(Date.now() + 86_400_000),
+          resolvedAt: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    );
+    assert.equal(pendingFinanceApproval?.entry, "planner");
+    assert.equal(pendingFinanceApproval?.tasks[0]?.agent, "FinanceAgent");
+
+    // Verify runJarvisGraph preserves recentMessages speaker lines into summary context
+    let capturedSystemPrompt = "";
+    const fake = makeFakeChatPrisma();
+    const out = await runJarvisGraph({
+      userInput: "Yes",
+      channel: "voice",
+      recentSummary: "Prior compressed memory.",
+      recentMessages: [
+        { role: "user", content: "What about my stretch reminder?" },
+        {
+          role: "assistant",
+          content: "Would you like me to create a reminder to stretch at 6 PM?",
+        },
+      ],
+      runtimeContext: {
+        prisma: fake.client as never,
+        definedHabitNames: ["Gym"],
+        maxParallelAgents: 4,
+        ragTopK: 4,
+        retrieveRagFn: async () => ({
+          compressedBlock: "",
+          chunkCount: 0,
+          compressedTokens: 0,
+          sqlLatencyMs: 0,
+          rewrittenQuery: "",
+        }),
+        createModelFn: async () => {
+          const fakeModel = {
+            invoke: async (msgs: Array<{ content?: unknown }>) => {
+              capturedSystemPrompt = String(msgs[0]?.content ?? "");
+              return new AIMessage({
+                content: "Done, set that up for you.",
+                response_metadata: {
+                  provider: "groq",
+                  model: "openai/gpt-oss-20b",
+                },
+              });
+            },
+            stream: async () => {
+              throw new Error(
+                "Voice non-SSE turn must use invoke(), not stream()",
+              );
+            },
+          };
+          return {
+            model: fakeModel as never,
+            candidates: [
+              { provider: "groq", model: "openai/gpt-oss-20b", baseURL: "" },
+            ],
+            primaryCandidate: {
+              provider: "groq",
+              model: "openai/gpt-oss-20b",
+              baseURL: "",
+            },
+          };
+        },
+      },
+    });
+
+    assert.equal(out.routeTrace.entry, "pre_router_ops");
+    assert.equal(out.routeTrace.agents[0]?.agent, "OpsAgent");
+    assert.match(
+      capturedSystemPrompt,
+      /JARVIS: Would you like me to create a reminder/i,
+    );
+  });
+
+  it("uses model.invoke() without streamHooks.onToken and parses additional_kwargs.tool_calls on stream fallback", async () => {
+    const fake = makeFakeChatPrisma();
+    let invokeCalls = 0;
+    let streamCalls = 0;
+
+    // 1. Non-SSE voice turn -> invokes model.invoke() and executes createTask tool
+    const nonSseOut = await runJarvisGraph({
+      userInput: "Add a task to test voice sync",
+      channel: "voice",
+      recentSummary: "",
+      runtimeContext: {
+        prisma: fake.client as never,
+        definedHabitNames: [],
+        maxParallelAgents: 4,
+        ragTopK: 4,
+        createModelFn: async () => {
+          const fakeModel = {
+            invoke: async () => {
+              invokeCalls += 1;
+              if (invokeCalls === 1) {
+                return new AIMessage({
+                  content: "",
+                  tool_calls: [
+                    {
+                      id: "call_task_1",
+                      name: "createTask",
+                      args: { title: "Test voice sync", priority: "medium" },
+                      type: "tool_call",
+                    },
+                  ],
+                  response_metadata: {
+                    provider: "groq",
+                    model: "openai/gpt-oss-20b",
+                  },
+                });
+              }
+              return new AIMessage({
+                content: "Added task Test voice sync.",
+                response_metadata: {
+                  provider: "groq",
+                  model: "openai/gpt-oss-20b",
+                },
+              });
+            },
+            stream: async () => {
+              streamCalls += 1;
+              throw new Error("Non-SSE turn should never call stream()");
+            },
+          };
+          return {
+            model: fakeModel as never,
+            candidates: [
+              { provider: "groq", model: "openai/gpt-oss-20b", baseURL: "" },
+            ],
+            primaryCandidate: {
+              provider: "groq",
+              model: "openai/gpt-oss-20b",
+              baseURL: "",
+            },
+          };
+        },
+      },
+    });
+
+    assert.equal(invokeCalls, 2);
+    assert.equal(streamCalls, 0);
+    assert.ok(nonSseOut.mutatedDomains.includes("tasks"));
+    assert.equal(nonSseOut.executedTools[0]?.name, "createTask");
+
+    // 2. Streaming SSE turn with legacy OpenAI additional_kwargs.tool_calls fallback
+    let sseStreamCalls = 0;
+    const sseOut = await runJarvisGraph({
+      userInput: "Add a task via streamed tool_calls fallback",
+      channel: "web",
+      recentSummary: "",
+      runtimeContext: {
+        prisma: fake.client as never,
+        definedHabitNames: [],
+        maxParallelAgents: 4,
+        ragTopK: 4,
+        streamHooks: {
+          onToken: () => {},
+        },
+        createModelFn: async () => {
+          const fakeModel = {
+            invoke: async () => {
+              throw new Error("SSE single-task turn should use stream()");
+            },
+            stream: async function* () {
+              sseStreamCalls += 1;
+              if (sseStreamCalls === 1) {
+                yield new AIMessageChunk({
+                  content: "",
+                  additional_kwargs: {
+                    tool_calls: [
+                      {
+                        id: "legacy_call_1",
+                        type: "function",
+                        function: {
+                          name: "createTask",
+                          arguments: JSON.stringify({
+                            title: "Streamed fallback task",
+                            priority: "high",
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                });
+                return;
+              }
+              yield new AIMessageChunk({
+                content: "Saved Streamed fallback task.",
+                response_metadata: {
+                  provider: "groq",
+                  model: "openai/gpt-oss-20b",
+                },
+              });
+            },
+          };
+          return {
+            model: fakeModel as never,
+            candidates: [
+              { provider: "groq", model: "openai/gpt-oss-20b", baseURL: "" },
+            ],
+            primaryCandidate: {
+              provider: "groq",
+              model: "openai/gpt-oss-20b",
+              baseURL: "",
+            },
+          };
+        },
+      },
+    });
+
+    assert.equal(sseStreamCalls, 2);
+    assert.ok(sseOut.mutatedDomains.includes("tasks"));
+    assert.equal(sseOut.executedTools[0]?.name, "createTask");
   });
 });
 

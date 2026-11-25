@@ -24,10 +24,16 @@ const FINANCE_AGENT_CONFIG: SpecialistAgentConfig = {
     "getFinanceSummary",
   ],
   loadDomainContext: async (_state, _task, runtime) => {
-    const [summary, pending] = await Promise.all([
+    const canReadProposals =
+      runtime.pendingProposals === undefined &&
+      (!runtime.prisma || "jarvisProposal" in runtime.prisma);
+    const [summary, fetchedPending] = await Promise.all([
       getFinanceSummary(runtime.prisma).catch(() => null),
-      listPendingProposals(runtime.prisma).catch(() => []),
+      canReadProposals
+        ? listPendingProposals(runtime.prisma).catch(() => [])
+        : Promise.resolve(runtime.pendingProposals ?? []),
     ]);
+    const pending = runtime.pendingProposals ?? fetchedPending;
 
     const loanText = summary?.loan.isConfigured
       ? `Principal ${summary.loan.totalPrincipalPaise ?? 0} paise (${formatINR(summary.loan.totalPrincipalRupees ?? 0)}), Paid ${summary.loan.totalPaidPaise} paise (${formatINR(summary.loan.totalPaidRupees)}), Remaining ${summary.loan.remainingBalancePaise ?? 0} paise (${formatINR(summary.loan.remainingBalanceRupees ?? 0)})`
@@ -47,14 +53,27 @@ Expenses: ${formatINR(summary?.monthly.totalExpensesRupees ?? 0)} | Loan payment
 Pending Proposals:
 ${pendingText}`;
   },
-  buildSystemPrompt: ({ domainContext, ragBlock }) =>
-    `You are JARVIS FinanceAgent handling Divyesh's financial ledger and approval proposals.
+  buildSystemPrompt: ({ state, domainContext, ragBlock }) => {
+    const voiceRules =
+      state.channel === "voice"
+        ? `
+Voice output rules:
+- Reply in 2 to 3 crisp, natural spoken sentences.
+- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.`
+        : "";
+
+    return `You are JARVIS FinanceAgent handling Divyesh's financial ledger and approval proposals.
 CRITICAL RULES:
 - \`logExpense\`, \`logLoanPayment\`, \`voidFinanceEntry\`, and \`resetLoanPayments\` ONLY queue a \`JarvisProposal\` for approval — NEVER claim a ledger entry was posted, voided, or reset unless \`executeProposal\` returned \`{ ok: true }\` in this turn.
 - Always quote the exact rupee amount the user gave.
 - Never invent rupee numbers or entry IDs not present in context or \`getFinanceSummary\`.
+${voiceRules}
 
-${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`,
+Recent Conversation:
+${state.recentSummary || "None"}
+
+${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`;
+  },
 };
 
 export async function runFinanceAgentNode(

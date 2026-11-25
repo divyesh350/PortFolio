@@ -116,6 +116,75 @@ function getRuntimeFromConfig(
   return ctx;
 }
 
+function extractNormalizedToolCalls(aiMsg: AIMessage): Array<{
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
+}> {
+  if (Array.isArray(aiMsg.tool_calls) && aiMsg.tool_calls.length > 0) {
+    return aiMsg.tool_calls.map((tc) => ({
+      id: tc.id,
+      name: tc.name,
+      args: (tc.args ?? {}) as Record<string, unknown>,
+    }));
+  }
+
+  const rawToolCalls = (
+    aiMsg.additional_kwargs as
+      | {
+          tool_calls?: Array<{
+            id?: unknown;
+            name?: unknown;
+            args?: unknown;
+            function?: { name?: unknown; arguments?: unknown };
+          }>;
+        }
+      | undefined
+  )?.tool_calls;
+
+  if (!Array.isArray(rawToolCalls) || rawToolCalls.length === 0) {
+    return [];
+  }
+
+  const normalized: Array<{
+    id?: string;
+    name: string;
+    args: Record<string, unknown>;
+  }> = [];
+
+  for (const raw of rawToolCalls) {
+    const name =
+      typeof raw.function?.name === "string"
+        ? raw.function.name
+        : typeof raw.name === "string"
+          ? raw.name
+          : "";
+    if (!name) continue;
+
+    let args: Record<string, unknown> = {};
+    if (typeof raw.function?.arguments === "string") {
+      try {
+        const parsed = JSON.parse(raw.function.arguments);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        }
+      } catch {
+        args = {};
+      }
+    } else if (raw.args && typeof raw.args === "object") {
+      args = raw.args as Record<string, unknown>;
+    }
+
+    normalized.push({
+      id: typeof raw.id === "string" ? raw.id : undefined,
+      name,
+      args,
+    });
+  }
+
+  return normalized;
+}
+
 /**
  * Executes a scoped specialist agent node inside the LangGraph StateGraph.
  */
@@ -136,6 +205,8 @@ export async function executeSpecialistNode(
   };
 
   const isSingleTask = state.tasks.length <= 1;
+  const shouldStreamTokens =
+    isSingleTask && Boolean(runtime.streamHooks?.onToken);
   const startTime = performance.now();
 
   let ragBlock = "";
@@ -194,6 +265,7 @@ export async function executeSpecialistNode(
 
   const toolCtx: ToolExecutionContext = {
     hasUserAnswer: true,
+    channel: state.channel,
     prisma: runtime.prisma,
     firecrawlApiKey: runtime.firecrawlApiKey,
     createdProposals: [],
@@ -226,7 +298,7 @@ export async function executeSpecialistNode(
         resolvedKeys: runtime.resolvedKeys,
         tools: tools.length > 0 ? tools : undefined,
         thinkingLevelOverride: task.thinkingLevel,
-        streaming: isSingleTask,
+        streaming: shouldStreamTokens,
         onMeta: (meta: RoutedInvocationMeta) => {
           usedProvider = meta.provider;
           usedModel = meta.model;
@@ -263,7 +335,7 @@ export async function executeSpecialistNode(
     for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
       let aiMsg: AIMessage;
 
-      if (isSingleTask) {
+      if (shouldStreamTokens) {
         const stream = await model.stream(messages, { signal: runtime.signal });
         let mergedChunk: AIMessageChunk | undefined;
         for await (const chunk of stream) {
@@ -286,20 +358,31 @@ export async function executeSpecialistNode(
         aiMsg = await model.invoke(messages, { signal: runtime.signal });
       }
 
-      const toolCalls = aiMsg.tool_calls ?? [];
+      const toolCalls = extractNormalizedToolCalls(aiMsg);
       if (toolCalls.length === 0 || tools.length === 0) {
         reply = extractMessageText(aiMsg).trim();
         break;
       }
 
-      messages.push(aiMsg);
+      const normalizedAiMsg =
+        Array.isArray(aiMsg.tool_calls) && aiMsg.tool_calls.length > 0
+          ? aiMsg
+          : new AIMessage({
+              content: aiMsg.content,
+              tool_calls: toolCalls.map((tc, idx) => ({
+                id: tc.id || `call_${hop}_${idx}`,
+                name: tc.name,
+                args: tc.args,
+                type: "tool_call" as const,
+              })),
+              additional_kwargs: aiMsg.additional_kwargs,
+              response_metadata: aiMsg.response_metadata,
+            });
+      messages.push(normalizedAiMsg);
 
       for (let i = 0; i < toolCalls.length; i++) {
         const tc = toolCalls[i]!;
-        const result = await executeByName(
-          tc.name,
-          (tc.args ?? {}) as Record<string, unknown>,
-        );
+        const result = await executeByName(tc.name, tc.args);
         messages.push(
           new ToolMessage({
             content: JSON.stringify(result),
@@ -319,7 +402,7 @@ export async function executeSpecialistNode(
       if (hop === MAX_TOOL_HOPS - 1) {
         const wrapUp = await model.invoke(messages, { signal: runtime.signal });
         reply = extractMessageText(wrapUp).trim();
-        if (isSingleTask && reply) {
+        if (shouldStreamTokens && reply) {
           runtime.streamHooks?.onToken?.(reply);
         }
       }
@@ -330,7 +413,7 @@ export async function executeSpecialistNode(
       err instanceof Error
         ? `${spec.agentName} error: ${err.message}`
         : `${spec.agentName} failed to complete.`;
-    if (isSingleTask) {
+    if (shouldStreamTokens) {
       runtime.streamHooks?.onToken?.(reply);
     }
   }

@@ -58,9 +58,10 @@ function parseSpeechMsField(
 
 export const maxDuration = 60;
 
-function formatTranscriptHeader(text: string): string {
+function formatTranscriptHeader(text: string, maxChars = 300): string {
   const clean = text.replace(/\s+/g, " ").trim();
-  const capped = clean.length > 300 ? `${clean.slice(0, 297)}...` : clean;
+  const capped =
+    clean.length > maxChars ? `${clean.slice(0, maxChars - 3)}...` : clean;
   return encodeURIComponent(capped);
 }
 
@@ -117,6 +118,7 @@ export async function POST(req: NextRequest) {
           : {}),
         "X-Jarvis-Mutated-Domains": "[]",
         "X-Jarvis-Has-Proposals": "false",
+        "X-Jarvis-Proposals-Changed": "false",
       });
 
       if ("stream" in audioResult) {
@@ -239,17 +241,30 @@ export async function POST(req: NextRequest) {
         await Promise.allSettled(tasks);
       };
 
+      const hasCreatedProposals =
+        (chatResult.createdProposals?.length ?? 0) > 0;
+      const executedProposalTool = (chatResult.executedTools ?? []).some(
+        (t) => t.name === "executeProposal",
+      );
+      const proposalsChanged =
+        hasCreatedProposals ||
+        chatResult.pendingProposals !== undefined ||
+        executedProposalTool;
+
       const headers = new Headers({
         "Cache-Control": "no-store",
         "Content-Type": "audio/mpeg",
         "X-Jarvis-User-Transcript": formatTranscriptHeader(transcript),
+        "X-Jarvis-Assistant-Reply": formatTranscriptHeader(
+          chatResult.reply,
+          800,
+        ),
         "X-Jarvis-Assistant-Message-Id": chatResult.assistantMessageId,
         "X-Jarvis-Mutated-Domains": JSON.stringify(
           chatResult.mutatedDomains ?? [],
         ),
-        "X-Jarvis-Has-Proposals": String(
-          (chatResult.createdProposals?.length ?? 0) > 0,
-        ),
+        "X-Jarvis-Has-Proposals": String(hasCreatedProposals),
+        "X-Jarvis-Proposals-Changed": String(proposalsChanged),
         "X-Jarvis-Voice-Provider": audioResult.provider,
         "X-Jarvis-Voice-Id": audioResult.voiceId,
         "X-Jarvis-Audio-Format": audioResult.format,

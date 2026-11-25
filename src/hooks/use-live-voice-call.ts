@@ -48,6 +48,7 @@ export interface VoiceTurnCompletedPayload {
   assistantMessageId: string;
   mutatedDomains: MutatedDomain[];
   hasProposals: boolean;
+  proposalsChanged: boolean;
   voiceProvider: string;
 }
 
@@ -479,13 +480,13 @@ export function useLiveVoiceCall({
   );
 
   const loadPersistedAssistantReply = useCallback(
-    async (messageId: string, signal?: AbortSignal): Promise<string> => {
+    async (messageId: string): Promise<string> => {
       try {
         const res = await fetch(
           `/api/jarvis/messages/${encodeURIComponent(messageId)}`,
           {
             credentials: "include",
-            signal,
+            cache: "no-store",
           },
         );
         if (!res.ok) return "";
@@ -543,15 +544,24 @@ export function useLiveVoiceCall({
         }
 
         const rawUser = res.headers.get("X-Jarvis-User-Transcript");
+        const rawAssistantFallback = res.headers.get(
+          "X-Jarvis-Assistant-Reply",
+        );
         const assistantMessageId =
           res.headers.get("X-Jarvis-Assistant-Message-Id") || "";
         const rawMutated = res.headers.get("X-Jarvis-Mutated-Domains");
         const hasProposals =
           res.headers.get("X-Jarvis-Has-Proposals") === "true";
+        const proposalsChanged =
+          res.headers.get("X-Jarvis-Proposals-Changed") === "true" ||
+          hasProposals;
         const voiceProvider =
           res.headers.get("X-Jarvis-Voice-Provider") || "murf";
 
         const userTranscript = rawUser ? decodeURIComponent(rawUser) : "";
+        const fallbackAssistantReply = rawAssistantFallback
+          ? decodeURIComponent(rawAssistantFallback)
+          : "";
         if (userTranscript) {
           setLastTranscript(userTranscript);
         }
@@ -565,24 +575,48 @@ export function useLiveVoiceCall({
           mutatedDomains = [];
         }
 
+        // Decouple persisted-reply fetch from the audio playback AbortController so
+        // Interrupt / End / Close never drops transcript, proposal, or domain sync.
         const replyFetchPromise = assistantMessageId
-          ? loadPersistedAssistantReply(assistantMessageId, controller.signal)
+          ? loadPersistedAssistantReply(assistantMessageId)
           : Promise.resolve("");
 
-        void replyFetchPromise.then((assistantReply) => {
-          if (userTranscript || assistantReply) {
+        let turnNotified = false;
+        const notifyTurnComplete = (fetchedReply: string) => {
+          if (turnNotified) return;
+          turnNotified = true;
+          const assistantReply = fetchedReply || fallbackAssistantReply;
+          if (
+            userTranscript ||
+            assistantReply ||
+            mutatedDomains.length > 0 ||
+            proposalsChanged
+          ) {
             onVoiceTurnComplete?.({
               userTranscript,
               assistantReply,
               assistantMessageId: assistantMessageId || `voice_${Date.now()}`,
               mutatedDomains,
               hasProposals,
+              proposalsChanged,
               voiceProvider,
             });
           }
-        });
+          if (
+            typeof window !== "undefined" &&
+            mutatedDomains.some(
+              (d) => d === "reminders" || d === "tasks" || d === "habits",
+            )
+          ) {
+            window.dispatchEvent(
+              new CustomEvent("jarvis:notifications-updated"),
+            );
+          }
+        };
 
-        await Promise.all([playResponseAudio(res), replyFetchPromise]);
+        void replyFetchPromise.then(notifyTurnComplete);
+
+        await Promise.allSettled([playResponseAudio(res), replyFetchPromise]);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           updatePhase(isMutedRef.current ? "muted" : "idle");

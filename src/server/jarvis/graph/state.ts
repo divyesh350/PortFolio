@@ -171,6 +171,7 @@ export interface GraphStreamHooks extends ToolLoopStreamHooks {
 export interface JarvisGraphRuntimeContext {
   prisma?: ProposalPrismaClient;
   hotContext?: HotJarvisTurnContext | null;
+  pendingProposals?: JarvisProposalRecord[];
   resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
   firecrawlApiKey?: string | null;
   definedHabitNames: string[];
@@ -187,6 +188,7 @@ export interface JarvisGraphRuntimeContext {
     userInput: string;
     recentSummary: string;
     maxParallelAgents: number;
+    pendingProposals?: JarvisProposalRecord[];
   }) => Promise<PlannedTask[]>;
   retrieveRagFn?: (input: {
     query: string;

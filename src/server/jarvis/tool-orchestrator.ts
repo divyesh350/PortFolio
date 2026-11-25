@@ -65,7 +65,11 @@ import {
   type MutatedDomain,
   type ProposalPrismaClient,
 } from "./proposal-repository";
-import { createReminder } from "./reminder-repository";
+import {
+  cancelOrCompleteReminder,
+  createReminder,
+  listReminders,
+} from "./reminder-repository";
 import {
   completeTask,
   completeTaskByTitle,
@@ -76,6 +80,7 @@ import {
 import {
   addHabitDefinitionArgsSchema,
   askUserArgsSchema,
+  cancelReminderArgsSchema,
   completeTaskArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
@@ -83,6 +88,7 @@ import {
   getHabitStreakArgsSchema,
   getJarvisTools,
   listJobApplicationsArgsSchema,
+  listRemindersArgsSchema,
   listTasksArgsSchema,
   logExpenseArgsSchema,
   logHabitArgsSchema,
@@ -131,6 +137,7 @@ export interface ToolLoopResult {
 
 export interface ToolExecutionContext {
   hasUserAnswer: boolean;
+  channel?: "web" | "voice" | "telegram";
   prisma?: ProposalPrismaClient;
   firecrawlApiKey?: string | null;
   createdProposals: JarvisProposalRecord[];
@@ -577,7 +584,20 @@ export async function dispatchTool(
 
     case "createReminder": {
       const args = createReminderArgsSchema.parse(parsedJson);
-      const reminder = await createReminder(args, ctx.prisma);
+      const source =
+        ctx.channel === "voice"
+          ? "voice"
+          : ctx.channel === "telegram"
+            ? "telegram"
+            : "ai";
+      const reminder = await createReminder(
+        {
+          ...args,
+          source,
+        },
+        ctx.prisma,
+      );
+      ctx.mutatedDomains.add("reminders");
       return {
         success: true,
         reminder: {
@@ -585,7 +605,49 @@ export async function dispatchTool(
           message: reminder.message || reminder.title,
           dueAt: reminder.dueAt.toISOString(),
           recurrence: reminder.recurrence,
+          source: reminder.source ?? source,
+          category: reminder.category ?? args.category ?? "general",
         },
+      };
+    }
+
+    case "listReminders": {
+      const args = listRemindersArgsSchema.parse(parsedJson);
+      const reminders = await listReminders(
+        args.status ?? "pending",
+        ctx.prisma,
+      );
+      return {
+        success: true,
+        count: reminders.length,
+        reminders: reminders.map((r) => ({
+          id: r.id,
+          message: r.message || r.title,
+          dueAt: r.dueAt.toISOString(),
+          recurrence: r.recurrence,
+          isCompleted: r.isCompleted,
+          source: r.source ?? "ai",
+          category: r.category ?? "general",
+        })),
+      };
+    }
+
+    case "cancelReminder": {
+      const args = cancelReminderArgsSchema.parse(parsedJson);
+      const target = args.reminderId || args.query;
+      if (!target) {
+        return {
+          success: false,
+          error: "Either reminderId or query must be provided.",
+        };
+      }
+      const res = await cancelOrCompleteReminder(target, ctx.prisma);
+      if (res.cancelled) {
+        ctx.mutatedDomains.add("reminders");
+      }
+      return {
+        success: res.cancelled,
+        ...res,
       };
     }
 
@@ -622,6 +684,7 @@ export async function executeToolLoop(
   messages: LlmMessage[],
   options?: {
     tier?: LlmTier;
+    channel?: "web" | "voice" | "telegram";
     resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
     firecrawlApiKey?: string | null;
     signal?: AbortSignal;
@@ -643,6 +706,7 @@ export async function executeToolLoop(
   const executedTools: ExecutedToolRecord[] = [];
   const ctx: ToolExecutionContext = {
     hasUserAnswer: options?.hasUserAnswer ?? true,
+    channel: options?.channel,
     prisma: options?.prisma,
     firecrawlApiKey: options?.firecrawlApiKey,
     createdProposals: [],

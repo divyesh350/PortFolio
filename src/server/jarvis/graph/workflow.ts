@@ -64,6 +64,7 @@ async function preRouterNode(
     state.channel,
     ctx.definedHabitNames,
     state.recentSummary,
+    ctx.pendingProposals,
   );
   if (!pre) {
     return {
@@ -232,31 +233,75 @@ export interface RunJarvisGraphOutput {
   routeTrace: RouteTrace;
 }
 
+function appendSpeakerLineIfMissing(
+  lines: string[],
+  label: "User" | "JARVIS",
+  content: string,
+): void {
+  const clean = content.replace(/\s+/g, " ").trim();
+  if (!clean) return;
+  const capped = clean.length > 320 ? `${clean.slice(0, 317)}...` : clean;
+  const snippet = clean.slice(0, 60).toLowerCase();
+  const prefix = `${label.toLowerCase()}:`;
+  const alreadyPresent = lines.some((line) => {
+    const lower = line.trim().toLowerCase();
+    return lower.startsWith(prefix) && lower.includes(snippet);
+  });
+  if (!alreadyPresent) {
+    lines.push(`${label}: ${capped}`);
+  }
+}
+
 function buildEffectiveRecentSummary(
   explicitSummary: string | undefined,
   loadedSummary: string,
   recentMessages?: Array<{ role: string; content: string }>,
 ): string {
-  if (explicitSummary !== undefined) {
-    return explicitSummary;
+  const baseSummary =
+    explicitSummary !== undefined ? explicitSummary : loadedSummary;
+
+  const msgs = (recentMessages ?? []).filter(
+    (m) =>
+      (m.role === "user" || m.role === "assistant") &&
+      m.content.trim().length > 0,
+  );
+  if (msgs.length === 0) {
+    return baseSummary;
   }
 
-  const lastAssistant = [...(recentMessages ?? [])]
-    .reverse()
-    .find((m) => m.role === "assistant" && m.content.trim().length > 0);
-  if (!lastAssistant) {
-    return loadedSummary;
+  let lastUserIdx = -1;
+  let lastAssistantIdx = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (lastUserIdx === -1 && msgs[i]!.role === "user") {
+      lastUserIdx = i;
+    }
+    if (lastAssistantIdx === -1 && msgs[i]!.role === "assistant") {
+      lastAssistantIdx = i;
+    }
+    if (lastUserIdx !== -1 && lastAssistantIdx !== -1) break;
   }
 
-  const cleanAssistant = lastAssistant.content.replace(/\s+/g, " ").trim();
-  const snippet = cleanAssistant.slice(0, 80);
-  if (!loadedSummary) {
-    return `JARVIS: ${cleanAssistant.slice(0, 400)}`;
+  const tailIndices = [lastUserIdx, lastAssistantIdx]
+    .filter((idx) => idx >= 0)
+    .sort((a, b) => a - b);
+
+  const lines = baseSummary
+    ? baseSummary
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+    : [];
+
+  for (const idx of tailIndices) {
+    const msg = msgs[idx]!;
+    appendSpeakerLineIfMissing(
+      lines,
+      msg.role === "user" ? "User" : "JARVIS",
+      msg.content,
+    );
   }
-  if (snippet && loadedSummary.includes(snippet)) {
-    return loadedSummary;
-  }
-  return `${loadedSummary}\nJARVIS: ${cleanAssistant.slice(0, 320)}`.trim();
+
+  return lines.join("\n").trim();
 }
 
 /**

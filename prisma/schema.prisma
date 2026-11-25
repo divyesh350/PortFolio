@@ -234,17 +234,45 @@ model JobApplication {
 }
 
 model Reminder {
-  id          String   @id @default(cuid())
-  title       String
-  message     String?
-  dueAt       DateTime
-  recurrence  String   @default("once")
-  isCompleted Boolean  @default(false)
-  bullmqJobId String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String    @id @default(cuid())
+  title            String
+  message          String?
+  dueAt            DateTime
+  recurrence       String    @default("once")
+  isCompleted      Boolean   @default(false)
+  bullmqJobId      String?
+  source           String    @default("ai")
+  category         String    @default("general")
+  relatedTaskId    String?
+  relatedHabitName String?
+  lastDispatchedAt DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([dueAt, isCompleted])
+}
+
+model JarvisNotification {
+  id             String    @id @default(cuid())
+  dedupeKey      String    @unique
+  kind           String
+  title          String
+  body           String
+  priority       String    @default("normal")
+  actionHref     String?
+  sourceType     String?
+  sourceId       String?
+  aiGenerated    Boolean   @default(false)
+  webReadAt      DateTime?
+  webDismissedAt DateTime?
+  telegramSentAt DateTime?
+  telegramError  String?
+  metadata       Json?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([webDismissedAt, webReadAt, createdAt])
+  @@index([kind, createdAt])
 }
 
 model BriefingDispatch {

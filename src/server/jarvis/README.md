@@ -60,7 +60,9 @@ src/server/jarvis/
 ├── voice-turn-guards.ts    # Pure server speech-duration guards & live-call endpoint state machine
 ├── voice-settings-repository.ts # Singleton JarvisSettings storage (voice, orchestrationMode, quotas)
 ├── web-reminder-inbox.ts   # Redis (`jarvis:web-reminders:v1`) + memory fallback due reminder inbox
-├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, voice briefings, habit check-ins & reminders
+├── notification-repository.ts # Persistent JarvisNotification inbox, unread counts & Telegram delivery ledger
+├── proactive-nudge-service.ts # IST daily-deduped AI nudges for due tasks & unlogged habits
+├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, due reminders & dual-channel Web + Telegram nudges
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
 ├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
 ├── usage-aggregate.ts      # Usage bucket stats & Auto-vs-Manual token efficiency math

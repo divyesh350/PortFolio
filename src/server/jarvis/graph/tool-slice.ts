@@ -33,6 +33,7 @@ import {
 import {
   addHabitDefinitionArgsSchema,
   askUserArgsSchema,
+  cancelReminderArgsSchema,
   completeTaskArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
@@ -40,6 +41,7 @@ import {
   getHabitStreakArgsSchema,
   getJarvisTools,
   listJobApplicationsArgsSchema,
+  listRemindersArgsSchema,
   listTasksArgsSchema,
   logExpenseArgsSchema,
   logJobApplicationArgsSchema,
@@ -123,6 +125,10 @@ function getToolZodSchema(
       return listJobApplicationsArgsSchema;
     case "createReminder":
       return createReminderArgsSchema;
+    case "listReminders":
+      return listRemindersArgsSchema;
+    case "cancelReminder":
+      return cancelReminderArgsSchema;
     case "webSearch":
       return webSearchArgsSchema;
     case "scrapeUrl":

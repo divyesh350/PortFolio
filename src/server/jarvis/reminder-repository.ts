@@ -24,11 +24,18 @@
 import { getPrisma } from "@/server/db/prisma";
 
 export type ReminderRecurrence = "once" | "daily" | "weekly";
+export type ReminderSource = "ai" | "voice" | "telegram" | "admin";
+export type ReminderCategory = "general" | "task" | "habit" | "finance";
 
 export interface CreateReminderInput {
+  title?: string;
   message: string;
   triggerAt: string | Date;
   recurrence?: ReminderRecurrence;
+  source?: ReminderSource | string;
+  category?: ReminderCategory | string;
+  relatedTaskId?: string | null;
+  relatedHabitName?: string | null;
 }
 
 export interface ReminderRecord {
@@ -38,6 +45,11 @@ export interface ReminderRecord {
   dueAt: Date;
   recurrence: string;
   isCompleted: boolean;
+  source?: string;
+  category?: string;
+  relatedTaskId?: string | null;
+  relatedHabitName?: string | null;
+  lastDispatchedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -51,6 +63,7 @@ export interface ReminderPrismaClient {
       where: { id: string };
       data: unknown;
     }): Promise<ReminderRecord>;
+    delete?(args: { where: { id: string } }): Promise<ReminderRecord>;
   };
 }
 
@@ -89,16 +102,26 @@ export async function createReminder(
 
   const dueAt = parseTriggerDate(input.triggerAt);
   const recurrence: ReminderRecurrence = input.recurrence ?? "once";
+  const source = input.source?.trim() || "ai";
+  const category = input.category?.trim() || "general";
+  const relatedTaskId = input.relatedTaskId?.trim() || null;
+  const relatedHabitName = input.relatedHabitName?.trim() || null;
+  const cleanTitle = input.title?.trim() || cleanMessage;
   const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   const reminder = await prisma.reminder.create({
     data: {
-      title: cleanMessage,
+      title: cleanTitle,
       message: cleanMessage,
       dueAt,
       recurrence,
       isCompleted: false,
       bullmqJobId: null,
+      source,
+      category,
+      relatedTaskId,
+      relatedHabitName,
+      lastDispatchedAt: null,
     },
   });
 
@@ -140,13 +163,16 @@ export async function advanceOrCompleteReminder(
     throw new Error(`Reminder with id "${id}" not found.`);
   }
 
+  const dispatchedAt = new Date();
+
   if (reminder.recurrence === "daily") {
     const nextDue = new Date(reminder.dueAt.getTime() + 24 * 60 * 60 * 1000);
     return prisma.reminder.update({
       where: { id },
       data: {
         dueAt: nextDue,
-        updatedAt: new Date(),
+        lastDispatchedAt: dispatchedAt,
+        updatedAt: dispatchedAt,
       },
     });
   }
@@ -159,7 +185,8 @@ export async function advanceOrCompleteReminder(
       where: { id },
       data: {
         dueAt: nextDue,
-        updatedAt: new Date(),
+        lastDispatchedAt: dispatchedAt,
+        updatedAt: dispatchedAt,
       },
     });
   }
@@ -168,7 +195,8 @@ export async function advanceOrCompleteReminder(
     where: { id },
     data: {
       isCompleted: true,
-      updatedAt: new Date(),
+      lastDispatchedAt: dispatchedAt,
+      updatedAt: dispatchedAt,
     },
   });
 }
@@ -185,6 +213,111 @@ export async function listReminders(
   return prisma.reminder.findMany({
     where:
       status === "all" ? undefined : { isCompleted: status === "completed" },
-    orderBy: { dueAt: "asc" },
+    orderBy: status === "completed" ? { updatedAt: "desc" } : { dueAt: "asc" },
   });
+}
+
+/**
+ * Lists upcoming pending reminders sorted chronologically by dueAt.
+ */
+export async function listUpcomingReminders(
+  limit = 20,
+  client?: ReminderPrismaClient,
+): Promise<ReminderRecord[]> {
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
+  return prisma.reminder.findMany({
+    where: { isCompleted: false },
+    orderBy: { dueAt: "asc" },
+    take: limit,
+  });
+}
+
+/**
+ * Marks a reminder completed by ID without advancing recurrence.
+ */
+export async function completeReminder(
+  id: string,
+  client?: ReminderPrismaClient,
+): Promise<ReminderRecord> {
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
+  return prisma.reminder.update({
+    where: { id },
+    data: {
+      isCompleted: true,
+      updatedAt: new Date(),
+    },
+  });
+}
+
+/**
+ * Cancels/completes a pending reminder by exact ID or case-insensitive title/message query.
+ */
+export async function cancelOrCompleteReminder(
+  idOrQuery: string,
+  client?: ReminderPrismaClient,
+): Promise<{ cancelled: boolean; reminder?: ReminderRecord; message: string }> {
+  const clean = idOrQuery.trim();
+  if (!clean) {
+    return {
+      cancelled: false,
+      message: "Provide a reminder ID or search phrase to cancel.",
+    };
+  }
+
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
+  const byId = await prisma.reminder.findUnique({ where: { id: clean } });
+  let target = byId && !byId.isCompleted ? byId : null;
+
+  if (!target) {
+    const pending = await prisma.reminder.findMany({
+      where: { isCompleted: false },
+      orderBy: { dueAt: "asc" },
+    });
+    const lower = clean.toLowerCase();
+    target =
+      pending.find((r) => {
+        const text = `${r.message ?? ""} ${r.title}`.toLowerCase();
+        return text.includes(lower);
+      }) ?? null;
+  }
+
+  if (!target) {
+    return {
+      cancelled: false,
+      message: `No pending reminder found matching "${clean}".`,
+    };
+  }
+
+  const updated = await prisma.reminder.update({
+    where: { id: target.id },
+    data: {
+      isCompleted: true,
+      updatedAt: new Date(),
+    },
+  });
+
+  return {
+    cancelled: true,
+    reminder: updated,
+    message: `Cancelled reminder: "${updated.message || updated.title}"`,
+  };
+}
+
+/**
+ * Deletes a reminder by ID (or marks completed when mock store lacks delete).
+ */
+export async function deleteReminder(
+  id: string,
+  client?: ReminderPrismaClient,
+): Promise<{ deleted: boolean; id: string }> {
+  const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
+  if (typeof prisma.reminder.delete === "function") {
+    await prisma.reminder.delete({ where: { id } });
+    return { deleted: true, id };
+  }
+  await prisma.reminder.update({
+    where: { id },
+    data: { isCompleted: true, updatedAt: new Date() },
+  });
+  return { deleted: true, id };
 }

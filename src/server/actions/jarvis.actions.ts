@@ -378,6 +378,24 @@ export async function sendTestChatMessageAction(input: unknown) {
 }
 
 /**
+ * Reloads only the live UserProfileSnapshot for Brain client state refreshes.
+ */
+export async function getUserProfileSnapshotAction() {
+  await requireAdminSession();
+
+  try {
+    const profile = await getUserProfileSnapshot();
+    return { success: true as const, profile };
+  } catch (error) {
+    return {
+      success: false as const,
+      error:
+        error instanceof Error ? error.message : "Failed to load user profile.",
+    };
+  }
+}
+
+/**
  * Clears the test chat conversation history.
  */
 export async function clearTestChatAction() {

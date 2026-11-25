@@ -38,6 +38,16 @@ import {
   isHabitCompletedOnDate,
 } from "./habit-repository";
 import {
+  buildReminderDedupeKey,
+  markTelegramDispatched,
+  type NotificationPrismaClient,
+  upsertNotification,
+} from "./notification-repository";
+import {
+  evaluateAndDispatchProactiveNudges,
+  type ProactiveNudgePrismaClient,
+} from "./proactive-nudge-service";
+import {
   getScheduleWindowDispatchSlot,
   type HabitDefinitionRecord,
   listHabitDefinitions,
@@ -57,6 +67,10 @@ import {
   advanceOrCompleteReminder,
   getDueReminders,
 } from "./reminder-repository";
+import type {
+  RoutedChatModelOptions,
+  RoutedChatModelResult,
+} from "./router/model-factory";
 import {
   sendTelegramMessage,
   sendTelegramVoice,
@@ -214,9 +228,11 @@ export interface DispatchResult {
   briefingsSkipped: string[];
   proposalsCreated: number;
   remindersProcessed: number;
+  nudgesDispatched: number;
 }
 
-export interface BriefingPrismaClient extends Partial<ProposalPrismaClient> {
+export interface BriefingPrismaClient
+  extends Partial<ProposalPrismaClient>, Partial<NotificationPrismaClient> {
   providerSecret?: ProviderSecretStore;
   briefingDispatch: {
     findUnique(args: {
@@ -240,18 +256,24 @@ export interface BriefingPrismaClient extends Partial<ProposalPrismaClient> {
 /**
  * Master cron dispatcher triggered on a 15-minute cron tick.
  * Loads active ScheduleWindow rows, sends windows whose startTime fell in the last 15 minutes
- * (deduplicated per windowId + Asia/Kolkata date), and processes due reminders.
+ * (deduplicated per windowId + Asia/Kolkata date), processes due reminders, and evaluates
+ * smart daily-deduped task/habit nudges across Website and Telegram.
  */
 export async function executeCronDispatcher(options?: {
   windowId?: string;
   now?: Date;
   prisma?: BriefingPrismaClient;
   skipReminders?: boolean;
+  skipProactiveNudges?: boolean;
   scheduleWindows?: ScheduleWindowRecord[];
   fetchImpl?: typeof fetch;
   synthesizeVoiceFn?: typeof synthesizeSelectedSpeech;
   sendVoiceFn?: typeof sendTelegramVoice;
   publishWebReminderFn?: typeof publishWebReminderNotice;
+  createNudgeModelFn?: <TOutput = unknown>(
+    profile: "ops",
+    opts?: RoutedChatModelOptions<TOutput>,
+  ) => Promise<RoutedChatModelResult<TOutput>>;
 }): Promise<DispatchResult> {
   const now = options?.now || new Date();
   const timeInfo = getKolkataTimeInfo(now);
@@ -292,6 +314,13 @@ export async function executeCronDispatcher(options?: {
   const briefingsDispatched: string[] = [];
   const briefingsSkipped: string[] = [];
   let proposalsCreated = 0;
+  const promptedWindowHabits = new Set<string>();
+  const notifClient =
+    options?.prisma && "jarvisNotification" in options.prisma
+      ? (options.prisma as NotificationPrismaClient)
+      : !options?.prisma
+        ? undefined
+        : null;
 
   let activeHabits: HabitDefinitionRecord[] = [];
   if (dueWindows.length > 0 && myChatId) {
@@ -437,6 +466,49 @@ export async function executeCronDispatcher(options?: {
           },
         });
         briefingsDispatched.push(window.id);
+
+        if (matchingHabitName) {
+          promptedWindowHabits.add(matchingHabitName.toLowerCase());
+        }
+
+        if (notifClient !== null) {
+          try {
+            const { notification } = await upsertNotification(
+              {
+                dedupeKey: `schedule:${window.id}:${dispatchDateStr}`,
+                kind: "schedule_briefing",
+                title: window.name,
+                body:
+                  sanitizeForSpeech(text, 240) ||
+                  `${window.name} (${window.startTime} IST)`,
+                priority: "normal",
+                actionHref: "/admin/jarvis",
+                sourceType: "schedule",
+                sourceId: window.id,
+                aiGenerated: false,
+                metadata: {
+                  windowName: window.name,
+                  weekdays: window.weekdays,
+                  startTime: window.startTime,
+                  endTime: window.endTime,
+                  dispatchDateStr,
+                  ...(matchingHabitName ? { matchingHabitName } : {}),
+                },
+              },
+              notifClient,
+            );
+            await markTelegramDispatched(
+              notification.id,
+              { ok: true },
+              notifClient,
+            );
+          } catch (notifErr) {
+            console.warn(
+              `[Cron Dispatcher] Failed persisting schedule notification ${window.id}:`,
+              notifErr,
+            );
+          }
+        }
       } catch (err: unknown) {
         const code = (err as { code?: string })?.code;
         if (code === "P2002") {
@@ -454,7 +526,7 @@ export async function executeCronDispatcher(options?: {
     }
   }
 
-  // Process Due Reminders (advance only after Telegram accepts)
+  // Process Due Reminders (persist to JarvisNotification + Redis inbox, send Telegram, and advance cleanly)
   let remindersProcessed = 0;
   if (!options?.skipReminders) {
     const reminderClient =
@@ -464,14 +536,15 @@ export async function executeCronDispatcher(options?: {
     const dueReminders = await getDueReminders(now, reminderClient as never);
 
     for (const reminder of dueReminders) {
-      const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${reminder.message || reminder.title}`;
+      const body = (reminder.message || reminder.title).trim();
+      const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${body}`;
       const publishWebFn =
         options?.publishWebReminderFn ?? publishWebReminderNotice;
       try {
         await publishWebFn(
           {
             id: reminder.id,
-            message: reminder.message || reminder.title,
+            message: body,
             dueAt: reminder.dueAt,
             recurrence: reminder.recurrence,
           },
@@ -484,7 +557,43 @@ export async function executeCronDispatcher(options?: {
         );
       }
 
+      let persistedNotifId: string | null = null;
+      if (notifClient !== null) {
+        try {
+          const { notification } = await upsertNotification(
+            {
+              dedupeKey: buildReminderDedupeKey(reminder.id, reminder.dueAt),
+              kind: "reminder",
+              title: "JARVIS Reminder",
+              body,
+              priority: "high",
+              actionHref: "/admin/jarvis",
+              sourceType: "reminder",
+              sourceId: reminder.id,
+              aiGenerated:
+                reminder.source === "ai" ||
+                reminder.source === "voice" ||
+                !reminder.source,
+              metadata: {
+                recurrence: reminder.recurrence,
+                source: reminder.source ?? "ai",
+                category: reminder.category ?? "general",
+                dueAt: reminder.dueAt.toISOString(),
+              },
+            },
+            notifClient,
+          );
+          persistedNotifId = notification.id;
+        } catch (notifErr) {
+          console.warn(
+            `[Cron Dispatcher] Failed persisting notification for reminder ${reminder.id}:`,
+            notifErr,
+          );
+        }
+      }
+
       let reminderSent = false;
+      let telegramErrMsg: string | undefined;
 
       if (myChatId && reminderMsg) {
         try {
@@ -496,6 +605,7 @@ export async function executeCronDispatcher(options?: {
           );
           reminderSent = sendRes.ok === true;
           if (!reminderSent) {
+            telegramErrMsg = sendRes.error ?? "telegram_rejected";
             console.warn(
               `[Cron Dispatcher] Telegram rejected reminder ${reminder.id}:`,
               sendRes.error,
@@ -503,17 +613,52 @@ export async function executeCronDispatcher(options?: {
           }
         } catch (err) {
           reminderSent = false;
+          telegramErrMsg =
+            err instanceof Error ? err.message : "telegram_send_failed";
           console.warn(
             `[Cron Dispatcher] Failed to send reminder ${reminder.id}:`,
             err,
           );
         }
+
+        if (persistedNotifId && notifClient !== null) {
+          await markTelegramDispatched(
+            persistedNotifId,
+            reminderSent ? { ok: true } : { ok: false, error: telegramErrMsg },
+            notifClient,
+          ).catch(() => {});
+        }
       }
 
-      if (reminderSent) {
+      const shouldAdvance = myChatId ? reminderSent : persistedNotifId !== null;
+      if (shouldAdvance) {
         await advanceOrCompleteReminder(reminder.id, reminderClient as never);
         remindersProcessed++;
       }
+    }
+  }
+
+  let nudgesDispatched = 0;
+  if (!options?.skipProactiveNudges) {
+    try {
+      const nudgeRes = await evaluateAndDispatchProactiveNudges({
+        now,
+        clock: {
+          hour: timeInfo.hour,
+          kolkataDateStr: timeInfo.kolkataDateStr,
+        },
+        prisma: options?.prisma as ProactiveNudgePrismaClient | undefined,
+        myChatId,
+        skipHabitNames: promptedWindowHabits,
+        fetchImpl: options?.fetchImpl,
+        createModelFn: options?.createNudgeModelFn,
+      });
+      nudgesDispatched = nudgeRes.notifications.length;
+    } catch (nudgeErr) {
+      console.warn(
+        "[Cron Dispatcher] Proactive nudge evaluation failed:",
+        nudgeErr,
+      );
     }
   }
 
@@ -522,5 +667,6 @@ export async function executeCronDispatcher(options?: {
     briefingsSkipped,
     proposalsCreated,
     remindersProcessed,
+    nudgesDispatched,
   };
 }

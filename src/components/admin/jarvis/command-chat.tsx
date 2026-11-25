@@ -77,6 +77,10 @@ import type {
   SpecialistAgentName,
 } from "@/server/jarvis/graph/state";
 import type { ThinkingLevel } from "@/server/jarvis/router/gemini-hydrogen";
+import {
+  ADMIN_DOMAINS_UPDATED_EVENT,
+  ADMIN_NOTIFICATIONS_UPDATED_EVENT,
+} from "@/components/admin/notifications/notification-center";
 import { LiveCallStage } from "./live-call-drawer";
 import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
 import {
@@ -232,6 +236,7 @@ export function CommandChat({
       if (res.success && Array.isArray(res.notices)) {
         setWebReminders(res.notices);
       }
+      window.dispatchEvent(new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT));
     });
   };
 
@@ -287,11 +292,48 @@ export function CommandChat({
         }),
       );
     }
+    if (mutatedDomains.includes("reminders")) {
+      otherRefreshes.push(
+        getWebReminderNoticesAction().then((remRes) => {
+          if (remRes.success && Array.isArray(remRes.notices)) {
+            setWebReminders(remRes.notices);
+          }
+        }),
+      );
+    }
+
+    if (
+      mutatedDomains.some(
+        (d) => d === "reminders" || d === "tasks" || d === "habits",
+      )
+    ) {
+      window.dispatchEvent(new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT));
+    }
 
     if (otherRefreshes.length > 0) {
       Promise.all(otherRefreshes).catch(() => {});
     }
   };
+
+  useEffect(() => {
+    const handleExternalDomains = (event: Event) => {
+      const custom = event as CustomEvent<{ domains?: MutatedDomain[] }>;
+      const domains = Array.isArray(custom.detail?.domains)
+        ? custom.detail.domains
+        : [];
+      if (domains.length > 0) {
+        syncDomains(domains);
+      }
+    };
+    window.addEventListener(ADMIN_DOMAINS_UPDATED_EVENT, handleExternalDomains);
+    return () => {
+      window.removeEventListener(
+        ADMIN_DOMAINS_UPDATED_EVENT,
+        handleExternalDomains,
+      );
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleVoiceTurnComplete = (payload: VoiceTurnCompletedPayload) => {
     const now = new Date();
@@ -322,7 +364,7 @@ export function CommandChat({
       return next;
     });
 
-    if (payload.hasProposals) {
+    if (payload.proposalsChanged || payload.hasProposals) {
       getPendingProposalsAction()
         .then((res) => {
           if (res.success && res.proposals) {
@@ -347,28 +389,54 @@ export function CommandChat({
       if (res.proposals) {
         onProposalsUpdated?.(res.proposals);
       }
-      if (res.tasksSummary && (!mutated || mutated.includes("tasks"))) {
+      if (res.tasksSummary) {
         onTasksUpdated?.(res.tasksSummary.tasks);
       }
-      if (res.habits && (!mutated || mutated.includes("habits"))) {
+      if (res.habits) {
         onHabitsUpdated?.(res.habits);
       }
-      if (res.finance && (!mutated || mutated.includes("finance"))) {
+      if (res.finance) {
         onFinanceUpdated?.(res.finance);
       }
-      if (
-        res.goals &&
-        res.scheduleWindows &&
-        (!mutated || mutated.includes("goals"))
-      ) {
+      if (res.goals && res.scheduleWindows) {
         onProfileUpdated?.(res.goals, res.scheduleWindows);
+      }
+      if (mutated?.includes("reminders")) {
+        getWebReminderNoticesAction()
+          .then((remRes) => {
+            if (remRes.success && Array.isArray(remRes.notices)) {
+              setWebReminders(remRes.notices);
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (
+        mutated?.some(
+          (d) => d === "reminders" || d === "tasks" || d === "habits",
+        )
+      ) {
+        window.dispatchEvent(
+          new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT),
+        );
       }
 
       if (res.success) {
+        const confirmedText = res.message || `Approved: ${proposal.summary}`;
         setProposalFeedback({
           tone: "emerald",
-          text: res.message || `Approved: ${proposal.summary}`,
+          text: confirmedText,
         });
+        seqRef.current += 1;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `approval_${proposal.id}_${seqRef.current}`,
+            role: "assistant",
+            content: `✅ ${confirmedText}`,
+            createdAt: new Date(),
+          },
+        ]);
       } else {
         setProposalFeedback({
           tone: "danger",
@@ -940,6 +1008,7 @@ export function CommandChat({
         <LiveCallStage
           messages={messages}
           proposals={proposals}
+          proposalFeedback={proposalFeedback}
           onClose={() => setIsLiveCallOpen(false)}
           onVoiceTurnComplete={handleVoiceTurnComplete}
           latestAssistantReply={latestAssistantReply}

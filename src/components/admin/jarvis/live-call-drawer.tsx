@@ -52,6 +52,10 @@ import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 interface LiveCallStageProps {
   messages: ChatMessageRecord[];
   proposals?: JarvisProposalRecord[];
+  proposalFeedback?: {
+    tone: "emerald" | "danger";
+    text: string;
+  } | null;
   onClose: () => void;
   onVoiceTurnComplete?: (payload: VoiceTurnCompletedPayload) => void;
   latestAssistantReply?: string;
@@ -84,6 +88,7 @@ function formatExpiryHint(expiresAt: Date | string): string {
 export function LiveCallStage({
   messages,
   proposals = [],
+  proposalFeedback = null,
   onClose,
   onVoiceTurnComplete,
   latestAssistantReply,
@@ -199,6 +204,22 @@ export function LiveCallStage({
           <X className="size-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">Close</span>
         </Button>
+      </div>
+
+      {/* Proposal resolution announcement inside Live Call */}
+      <div aria-live="polite" className="px-4 shrink-0">
+        {proposalFeedback && (
+          <p
+            role="status"
+            className={
+              proposalFeedback.tone === "emerald"
+                ? "mt-2 rounded border border-emerald/40 bg-emerald/10 px-3 py-1.5 text-xs font-mono text-emerald"
+                : "mt-2 rounded border border-danger/40 bg-danger/10 px-3 py-1.5 text-xs font-mono text-danger"
+            }
+          >
+            {proposalFeedback.text}
+          </p>
+        )}
       </div>
 
       {/* Running Transcript Stage: Assistant centered, User bubble on right */}

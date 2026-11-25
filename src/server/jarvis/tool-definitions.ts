@@ -538,10 +538,15 @@ export function getJarvisTools(
       function: {
         name: "createReminder",
         description:
-          "Creates a reminder alert requested in chat with a message, triggerAt timestamp (ISO 8601), and recurrence (once, daily, weekly).",
+          "Creates a reminder alert requested in chat or voice with a message, triggerAt timestamp (ISO 8601), recurrence (once, daily, weekly), and optional category/task/habit links.",
         parameters: {
           type: "object",
           properties: {
+            title: {
+              type: "string",
+              description:
+                "Optional short label. The message is stored as the title when this is omitted.",
+            },
             message: {
               type: "string",
               description: "What to remind the user about",
@@ -557,8 +562,61 @@ export function getJarvisTools(
               description:
                 "Recurrence pattern: 'once', 'daily', or 'weekly' (default once)",
             },
+            category: {
+              type: "string",
+              enum: ["general", "task", "habit", "finance"],
+              description: "Optional category for the reminder",
+            },
+            relatedTaskId: {
+              type: "string",
+              description: "Optional JarvisTask ID linked to this reminder",
+            },
+            relatedHabitName: {
+              type: "string",
+              description:
+                "Optional HabitDefinition name linked to this reminder",
+            },
           },
           required: ["message", "triggerAt"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "listReminders",
+        description:
+          "Lists scheduled reminders filtered by status (pending, completed, or all).",
+        parameters: {
+          type: "object",
+          properties: {
+            status: {
+              type: "string",
+              enum: ["pending", "completed", "all"],
+              description: "Filter by reminder status (default pending)",
+            },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "cancelReminder",
+        description:
+          "Cancels/completes a pending reminder by reminderId or matching message/title query.",
+        parameters: {
+          type: "object",
+          properties: {
+            reminderId: {
+              type: "string",
+              description: "Unique reminder ID if known",
+            },
+            query: {
+              type: "string",
+              description: "Reminder text keywords to match and cancel",
+            },
+          },
         },
       },
     },
@@ -729,9 +787,22 @@ export const listJobApplicationsArgsSchema = z.object({
 });
 
 export const createReminderArgsSchema = z.object({
+  title: z.string().trim().min(1).optional(),
   message: z.string().min(1),
   triggerAt: z.string().min(1),
   recurrence: z.enum(["once", "daily", "weekly"]).optional(),
+  category: z.enum(["general", "task", "habit", "finance"]).optional(),
+  relatedTaskId: z.string().trim().optional(),
+  relatedHabitName: z.string().trim().optional(),
+});
+
+export const listRemindersArgsSchema = z.object({
+  status: z.enum(["pending", "completed", "all"]).optional(),
+});
+
+export const cancelReminderArgsSchema = z.object({
+  reminderId: z.string().trim().optional(),
+  query: z.string().trim().optional(),
 });
 
 export const webSearchArgsSchema = z.object({

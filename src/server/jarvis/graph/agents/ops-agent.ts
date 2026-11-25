@@ -9,11 +9,28 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { getTodayHabitsOverview } from "../../habit-repository";
 import { listLifeGoals } from "../../profile-repository";
 import {
+  type JarvisProposalRecord,
+  listPendingProposals,
+} from "../../proposal-repository";
+import { listUpcomingReminders } from "../../reminder-repository";
+import {
   formatTaskDueDateIst,
   getTodayTasksSummary,
 } from "../../task-repository";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
+
+function formatReminderDueIst(date: Date | string): string {
+  const parsed = date instanceof Date ? date : new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "unknown";
+  return `${new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(parsed)} IST`;
+}
 
 function formatCurrentIstAndNextMorning(now = new Date()): {
   istNowIso: string;
@@ -77,21 +94,43 @@ const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "addHabitDefinition",
     "createTask",
     "completeTask",
+    "listTasks",
     "logHabit",
+    "getHabitStreak",
+    "logJobApplication",
+    "listJobApplications",
     "createReminder",
+    "listReminders",
+    "cancelReminder",
     "setScheduleWindow",
+    "executeProposal",
   ],
   loadDomainContext: async (_state, _task, runtime) => {
-    const [goals, habits, tasks] = await Promise.all([
-      listLifeGoals(runtime.prisma as never).catch(() => []),
-      getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
-      getTodayTasksSummary(runtime.prisma).catch(() => ({
-        pendingCount: 0,
-        completedCount: 0,
-        tasks: [],
-      })),
-    ]);
+    const canReadReminders = !runtime.prisma || "reminder" in runtime.prisma;
+    const canReadProposals =
+      runtime.pendingProposals === undefined &&
+      (!runtime.prisma || "jarvisProposal" in runtime.prisma);
 
+    const [goals, habits, tasks, reminders, fetchedProposals] =
+      await Promise.all([
+        listLifeGoals(runtime.prisma as never).catch(() => []),
+        getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
+        getTodayTasksSummary(runtime.prisma).catch(() => ({
+          pendingCount: 0,
+          completedCount: 0,
+          tasks: [],
+        })),
+        canReadReminders
+          ? listUpcomingReminders(10, runtime.prisma as never).catch(() => [])
+          : Promise.resolve([]),
+        canReadProposals
+          ? listPendingProposals(runtime.prisma).catch(
+              () => [] as JarvisProposalRecord[],
+            )
+          : Promise.resolve(runtime.pendingProposals ?? []),
+      ]);
+
+    const pendingProposals = runtime.pendingProposals ?? fetchedProposals;
     const { istNowIso, nextMorningIso } = formatCurrentIstAndNextMorning();
 
     const goalLines =
@@ -128,6 +167,23 @@ const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
       })
       .join("\n");
 
+    const reminderLines =
+      reminders.length > 0
+        ? reminders
+            .map(
+              (r) =>
+                `- [${r.id}] ${r.message || r.title} (due=${formatReminderDueIst(r.dueAt)}, ${r.recurrence})`,
+            )
+            .join("\n")
+        : "- None upcoming";
+
+    const proposalLines =
+      pendingProposals.length > 0
+        ? pendingProposals
+            .map((p) => `- [${p.id}] (${p.kind}) ${p.summary}`)
+            .join("\n")
+        : "- None pending";
+
     return `Current IST Timestamp: ${istNowIso}
 Next 08:00 Asia/Kolkata: ${nextMorningIso}
 
@@ -138,7 +194,13 @@ Today's Habits:
 ${habitLines}
 
 Pending Tasks (${tasks.pendingCount}):
-${pendingTasks || "- None"}`;
+${pendingTasks || "- None"}
+
+Upcoming Reminders (${reminders.length}):
+${reminderLines}
+
+Pending Proposals:
+${proposalLines}`;
   },
   buildSystemPrompt: ({ state, domainContext, ragBlock }) => {
     const voiceRules =
@@ -150,7 +212,7 @@ Voice output rules:
         : "";
 
     return `You are JARVIS OpsAgent executing operational commands concisely.
-Scope: stored LifeGoals/targets, habits (create & log), tasks (with due dates), reminders, and schedule windows only.
+Scope: stored LifeGoals/targets, habits (create & log & streak), tasks (create/complete/list with due dates), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals.
 Tool rules:
 - Shorthand money values like "50k", "50 thousand", and "₹50,000" become numeric \`target: 50000\`.
 - Canonical goal kinds for \`saveLifeGoal\`:
@@ -160,13 +222,16 @@ Tool rules:
   * \`family_support\`: title "Family Support", unit "INR/month"
   * \`relocation\`: title "Relocation"
 - Call \`saveLifeGoal\` immediately whenever the user states a target value. Unset kinds write immediately; existing kinds queue an \`update_goal\` proposal instead of overwriting — never overwrite an existing kind without that proposal.
+- When the user asks to approve/confirm an active pending ops proposal (such as \`update_goal\`, \`create_task\`, \`log_habit\`, or \`create_reminder\`), call \`executeProposal\` with its \`proposalId\` from Pending Proposals.
 - When the user asks to create/start/track a new habit (e.g. "create a habit for reading book"), call \`addHabitDefinition\` immediately with that name. Do not offer a task instead.
-- Use \`logHabit\` only for configured habits listed below (match exact name if unambiguous).
-- When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once.
-- Use \`createTask\` when asked to create a task, passing \`dueDate\` (ISO date or date-time) whenever the user mentions a deadline or date.
-- Use \`completeTask\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` when needed.
-- Never claim a goal, habit, task, reminder, or schedule was saved unless its tool returned \`success: true\` or \`proposed: true\` in this turn.
+- Use \`logHabit\` / \`getHabitStreak\` only for configured habits listed below (match exact name if unambiguous).
+- When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once. Use \`listReminders\` or \`cancelReminder\` when asked to check or cancel reminders.
+- Use \`createTask\` (passing \`dueDate\` when a deadline is mentioned), \`completeTask\`, \`listTasks\`, \`logJobApplication\`, \`listJobApplications\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` as needed.
+- Never claim a goal, habit, task, reminder, schedule, or proposal approval succeeded unless its tool returned \`success: true\`, \`proposed: true\`, or \`ok: true\` in this turn.
 ${voiceRules}
+
+Recent Conversation:
+${state.recentSummary || "None"}
 
 ${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`;
   },

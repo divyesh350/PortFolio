@@ -75,7 +75,8 @@ export const PROPOSAL_KINDS = [
 ] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
-export type MutatedDomain = "finance" | "habits" | "tasks" | "goals";
+export type MutatedDomain =
+  "finance" | "habits" | "tasks" | "goals" | "reminders";
 
 /**
  * Maps a resolved proposal kind (and optional payload) to the UI domains it mutates.
@@ -94,6 +95,8 @@ export function mapProposalToDomains(
       return ["habits"];
     case "create_task":
       return ["tasks"];
+    case "create_reminder":
+      return ["reminders"];
     case "update_goal": {
       const targetType = String(payload?.targetType || "goal");
       if (targetType === "habit") return ["goals", "habits"];
@@ -354,6 +357,17 @@ async function executeProposalPayload(
           triggerAt: String(payload.triggerAt || new Date().toISOString()),
           recurrence:
             (payload.recurrence as ReminderRecurrence | undefined) ?? "once",
+          source: typeof payload.source === "string" ? payload.source : "ai",
+          category:
+            typeof payload.category === "string" ? payload.category : "general",
+          relatedTaskId:
+            typeof payload.relatedTaskId === "string"
+              ? payload.relatedTaskId
+              : null,
+          relatedHabitName:
+            typeof payload.relatedHabitName === "string"
+              ? payload.relatedHabitName
+              : null,
         },
         tx,
       );
