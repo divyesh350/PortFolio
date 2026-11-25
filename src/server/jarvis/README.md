@@ -2,7 +2,7 @@
 
 ## Overview
 
-JARVIS is the portfolio admin **operator**: multi-provider LLM routing, Command Deck chat with tools and proposals, tasks/habits/finance/job pipeline, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Vercel Cron. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md).
+JARVIS is the portfolio admin **operator**: multi-provider LLM routing, streaming Command Deck chat, Murf live call with Edge-TTS fallback, tasks/habits/finance/job pipeline, Firecrawl search, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Upstash QStash. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). The root [README](../../../README.md) is the current operator guide.
 
 Core brain capabilities include silent cooldown failover via Upstash Redis, locked Gemini 768d embeddings with PostgreSQL `pgvector`, persona rollbacks, and inline fact extraction.
 
