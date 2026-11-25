@@ -15,6 +15,7 @@ import {
   classifyRedisProbeResult,
   classifyTelegramProbeResult,
 } from "../src/server/jarvis/service-health";
+import { getModelsProbeUrl } from "../src/server/jarvis/router-config";
 
 function row(
   partial: Partial<UsageLogRow> & Pick<UsageLogRow, "id">,
@@ -84,6 +85,15 @@ describe("JARVIS Usage: aggregation", () => {
     assert.ok(groqChat);
     assert.equal(groqChat.callCount, 0);
     assert.equal(groqChat.totalTokens, 0);
+  });
+});
+
+describe("JARVIS Usage: models probe URLs", () => {
+  it("uses native Mistral /v1/models for health checks", () => {
+    assert.equal(
+      getModelsProbeUrl("mistral"),
+      "https://api.mistral.ai/v1/models",
+    );
   });
 });
 

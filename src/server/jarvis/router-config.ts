@@ -41,6 +41,20 @@ export const PROVIDER_ENDPOINTS = {
   },
 } as const;
 
+export type RoutedProvider = keyof typeof PROVIDER_ENDPOINTS;
+
+/**
+ * HTTP URL used for admin Overview live probes (GET /models where supported).
+ * Mistral's OpenAI-compatible base exposes chat but not GET /models — use native API.
+ */
+export function getModelsProbeUrl(provider: RoutedProvider): string {
+  if (provider === "mistral") {
+    return "https://api.mistral.ai/v1/models";
+  }
+  const base = PROVIDER_ENDPOINTS[provider].baseURL.replace(/\/$/, "");
+  return `${base}/models`;
+}
+
 export const TIER_ROUTES: Record<LlmTier, LlmCandidate[]> = {
   /**
    * Fast tier: Used for latency-sensitive tasks, utility prompts, and fast responses.

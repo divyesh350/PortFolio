@@ -48,6 +48,7 @@ import {
   clearUpstashSetting,
   saveUpstashSetting,
 } from "@/server/admin/settings-upstash-mutation";
+import { clearServiceHealthCache } from "@/server/jarvis/service-health";
 import {
   registerTelegramWebhook,
   type WebhookRegistrationResult,
@@ -204,6 +205,9 @@ export async function saveTelegramSecretAction(
       parsed.data.kind === "telegram_webhook"
     ) {
       webhookStatus = await registerTelegramWebhook();
+      if (webhookStatus.registered) {
+        clearServiceHealthCache();
+      }
     }
 
     const { providers, telegram, upstash } = await loadSanitizedSettings();
@@ -229,6 +233,39 @@ export async function saveTelegramSecretAction(
 /**
  * Clears an encrypted database Telegram credential, restoring legacy env fallback if present.
  */
+/**
+ * Calls Telegram setWebhook using stored bot token and webhook secret (no re-paste).
+ */
+export async function registerTelegramWebhookAction(): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const webhookStatus = await registerTelegramWebhook();
+
+    if (webhookStatus.registered) {
+      clearServiceHealthCache();
+    }
+
+    const { providers, telegram, upstash } = await loadSanitizedSettings();
+
+    return {
+      success: true,
+      providers,
+      telegram,
+      upstash,
+      webhookStatus,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to register Telegram webhook.",
+    };
+  }
+}
+
 export async function clearTelegramSecretAction(
   kind: string,
 ): Promise<SettingsActionResult> {

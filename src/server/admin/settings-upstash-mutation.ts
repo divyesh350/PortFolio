@@ -61,10 +61,15 @@ export async function saveUpstashSetting(
   await saveUpstashSecret(parsed.data.kind, parsed.data.value);
 
   let qstashScheduleStatus: QStashScheduleRegistrationResult | undefined;
-  if (parsed.data.kind === "qstash_token") {
-    qstashScheduleStatus = await registerJarvisQStashSchedule({
-      qstashToken: parsed.data.value,
-    });
+  if (
+    parsed.data.kind === "qstash_token" ||
+    parsed.data.kind === "qstash_url"
+  ) {
+    qstashScheduleStatus = await registerJarvisQStashSchedule(
+      parsed.data.kind === "qstash_token"
+        ? { qstashToken: parsed.data.value }
+        : { qstashUrl: parsed.data.value },
+    );
   }
 
   revalidatePath("/admin/settings");

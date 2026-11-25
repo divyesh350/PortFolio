@@ -102,6 +102,7 @@ export type ClearTelegramSecretInput = z.infer<
 export const UPSTASH_SECRET_KINDS = [
   "upstash_redis_url",
   "upstash_redis_token",
+  "qstash_url",
   "qstash_token",
   "qstash_current_signing_key",
   "qstash_next_signing_key",
@@ -115,11 +116,12 @@ export function normalizeUpstashSecretPaste(
   raw: string,
 ): string {
   const trimmed = raw.trim();
-  if (kind === "upstash_redis_url") {
-    const withoutPrefix = trimmed.replace(
-      /^UPSTASH_REDIS_REST_URL\s*=\s*/i,
-      "",
-    );
+  if (kind === "upstash_redis_url" || kind === "qstash_url") {
+    const prefix =
+      kind === "upstash_redis_url"
+        ? /^UPSTASH_REDIS_REST_URL\s*=\s*/i
+        : /^QSTASH_URL\s*=\s*/i;
+    const withoutPrefix = trimmed.replace(prefix, "");
     const unquoted = withoutPrefix.replace(/^["']|["']$/g, "");
     const embedded = unquoted.match(/https:\/\/[^\s"']+/);
     return (embedded ? embedded[0] : unquoted).trim();
@@ -175,6 +177,26 @@ export const saveUpstashSecretSchema = z.discriminatedUnion("kind", [
       .string()
       .transform((v) => normalizeUpstashSecretPaste("upstash_redis_token", v))
       .pipe(upstashTokenValue),
+  }),
+  z.object({
+    kind: z.literal("qstash_url"),
+    value: z
+      .string()
+      .transform((v) => normalizeUpstashSecretPaste("qstash_url", v))
+      .pipe(
+        z
+          .string()
+          .url("QStash URL must be a valid HTTPS URL.")
+          .max(512, "QStash URL exceeds maximum length of 512 characters.")
+          .refine((v) => v.startsWith("https://"), "QStash URL must use HTTPS.")
+          .refine(
+            (v) =>
+              /^https:\/\/qstash(?:-[a-z0-9-]+)?\.upstash\.io\/?$/i.test(
+                v.replace(/\/+$/, ""),
+              ),
+            "QStash URL must be an Upstash QStash regional endpoint (e.g. https://qstash-us-east-1.upstash.io).",
+          ),
+      ),
   }),
   z.object({
     kind: z.literal("qstash_token"),

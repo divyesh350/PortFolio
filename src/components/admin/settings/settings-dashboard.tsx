@@ -50,6 +50,7 @@ import { Input } from "@/components/ui/input";
 import {
   clearProviderSecretAction,
   clearTelegramSecretAction,
+  registerTelegramWebhookAction,
   saveProviderSecretAction,
   saveTelegramSecretAction,
 } from "@/server/actions/settings.actions";
@@ -121,6 +122,7 @@ export function SettingsDashboard({
   >({
     upstash_redis_url: "",
     upstash_redis_token: "",
+    qstash_url: "",
     qstash_token: "",
     qstash_current_signing_key: "",
     qstash_next_signing_key: "",
@@ -266,6 +268,33 @@ export function SettingsDashboard({
     });
   };
 
+  const handleRegisterTelegramWebhook = () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setQstashScheduleStatus(null);
+    setActiveKeyLoading("telegram_register_webhook");
+
+    startTransition(async () => {
+      const res = await registerTelegramWebhookAction();
+      setActiveKeyLoading(null);
+
+      if (res.success) {
+        if (res.telegram) setTelegram(res.telegram);
+        if (res.providers) setProviders(res.providers);
+        if (res.upstash) setUpstash(res.upstash);
+        setWebhookStatus(res.webhookStatus ?? null);
+        if (res.webhookStatus?.registered) {
+          setStatusMessage(res.webhookStatus.message);
+        } else if (res.webhookStatus) {
+          setErrorMessage(res.webhookStatus.message);
+        }
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || "Failed to register Telegram webhook.");
+      }
+    });
+  };
+
   const handleClearTelegram = (kind: TelegramSecretKind, label: string) => {
     setErrorMessage(null);
     setStatusMessage(null);
@@ -381,6 +410,7 @@ export function SettingsDashboard({
   const upstashPlaceholders: Record<UpstashSecretKind, string> = {
     upstash_redis_url: "https://xxxx.upstash.io",
     upstash_redis_token: "Paste Redis REST token...",
+    qstash_url: "https://qstash-us-east-1.upstash.io",
     qstash_token: "Paste QStash token (registers 15-minute schedule)...",
     qstash_current_signing_key: "Paste current signing key...",
     qstash_next_signing_key: "Paste next signing key...",
@@ -391,6 +421,8 @@ export function SettingsDashboard({
       "From Upstash Redis → REST API. HTTPS URL only. Database value overrides env.",
     upstash_redis_token:
       "Paired REST token for LLM rate-limit cooldowns across serverless isolates.",
+    qstash_url:
+      "Regional QStash REST host from the console Quickstart (EU or US). Pair with the token from the same region.",
     qstash_token:
       "From Upstash QStash console. Saving on a public HTTPS site creates the */15 cron for JARVIS.",
     qstash_current_signing_key:
@@ -449,7 +481,8 @@ export function SettingsDashboard({
               qstashScheduleStatus.registered
                 ? "border-arc/40 bg-arc/10 text-arc"
                 : qstashScheduleStatus.reason === "localhost" ||
-                    qstashScheduleStatus.reason === "missing_token"
+                    qstashScheduleStatus.reason === "missing_token" ||
+                    qstashScheduleStatus.reason === "missing_url"
                   ? "border-gold/40 bg-gold/10 text-gold"
                   : "border-red/40 bg-red/10 text-red"
             }`}
@@ -690,7 +723,8 @@ export function SettingsDashboard({
             const inputId = `upstash-input-${kind}`;
             const helpId = `upstash-help-${kind}`;
             const headingId = `upstash-heading-${kind}`;
-            const isUrlField = kind === "upstash_redis_url";
+            const isUrlField =
+              kind === "upstash_redis_url" || kind === "qstash_url";
 
             return (
               <Card
@@ -1005,6 +1039,58 @@ export function SettingsDashboard({
               </Card>
             );
           })}
+
+          <Card className="border-line p-5 space-y-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="font-display text-base font-bold uppercase text-ink">
+                  Register webhook
+                </h3>
+                <p className="text-xs font-mono text-mute">
+                  Calls Telegram setWebhook with stored Bot Token and Webhook
+                  Secret. Does not require re-pasting credentials.
+                </p>
+                {(() => {
+                  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+                  const target = appUrl
+                    ? `${appUrl.replace(/\/+$/, "")}/api/telegram/webhook`
+                    : null;
+                  return target ? (
+                    <p className="text-[10px] font-mono text-gold mt-2 break-all">
+                      Target: {target}
+                    </p>
+                  ) : (
+                    <p className="text-[10px] font-mono text-red mt-2">
+                      Set NEXT_PUBLIC_APP_URL to your public HTTPS site URL.
+                    </p>
+                  );
+                })()}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={
+                  (activeKeyLoading === "telegram_register_webhook" &&
+                    isPending) ||
+                  telegram.botToken.source === "missing" ||
+                  telegram.webhookSecret.source === "missing"
+                }
+                onClick={handleRegisterTelegramWebhook}
+                className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 shrink-0 h-10 gap-1"
+              >
+                {activeKeyLoading === "telegram_register_webhook" &&
+                isPending ? (
+                  <RefreshCw
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <MessageSquare className="size-3.5" aria-hidden="true" />
+                )}
+                Register webhook
+              </Button>
+            </div>
+          </Card>
         </div>
       </section>
     </div>

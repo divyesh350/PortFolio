@@ -21,11 +21,8 @@
  * @created 2026-11-25
  */
 
-import { Client } from "@upstash/qstash";
-import {
-  type OptionalProviderPrismaClient,
-  resolveUpstashSecret,
-} from "./provider-secret-service";
+import { type OptionalProviderPrismaClient } from "./provider-secret-service";
+import { resolveQStashClient } from "./qstash-client";
 import { isPublicWebhookBaseUrl } from "./telegram-service";
 
 export const JARVIS_QSTASH_CRON = "*/15 * * * *";
@@ -33,7 +30,12 @@ export const JARVIS_QSTASH_CRON = "*/15 * * * *";
 export interface QStashScheduleRegistrationResult {
   attempted: boolean;
   registered: boolean;
-  reason?: "localhost" | "missing_token" | "qstash_error" | "network_error";
+  reason?:
+    | "localhost"
+    | "missing_token"
+    | "missing_url"
+    | "qstash_error"
+    | "network_error";
   destinationUrl?: string;
   scheduleId?: string;
   message: string;
@@ -66,6 +68,7 @@ function normalizeDestinationForCompare(url: string): string {
 export async function registerJarvisQStashSchedule(options?: {
   appUrl?: string | null;
   qstashToken?: string | null;
+  qstashUrl?: string | null;
   client?: OptionalProviderPrismaClient;
 }): Promise<QStashScheduleRegistrationResult> {
   const appUrl = options?.appUrl ?? process.env.NEXT_PUBLIC_APP_URL;
@@ -91,23 +94,26 @@ export async function registerJarvisQStashSchedule(options?: {
     };
   }
 
-  let token = options?.qstashToken?.trim() ?? null;
-  if (!token) {
-    token = await resolveUpstashSecret("qstash_token", options?.client);
-  }
+  const resolved = await resolveQStashClient({
+    client: options?.client,
+    qstashToken: options?.qstashToken,
+    qstashUrl: options?.qstashUrl,
+  });
 
-  if (!token) {
+  if (!resolved.ok) {
     return {
       attempted: false,
       registered: false,
-      reason: "missing_token",
+      reason: resolved.reason,
       destinationUrl,
       message:
-        "Credentials saved. Add the QStash token to register the 15-minute JARVIS schedule.",
+        resolved.reason === "missing_url"
+          ? "Credentials saved. Add the regional QStash API URL from the console before registering the schedule."
+          : "Credentials saved. Add the QStash token to register the 15-minute JARVIS schedule.",
     };
   }
 
-  const qstashClient = new Client({ token });
+  const qstashClient = resolved.client;
   const destinationKey = normalizeDestinationForCompare(destinationUrl);
 
   try {

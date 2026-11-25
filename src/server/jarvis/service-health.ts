@@ -4,8 +4,8 @@
  */
 
 import { Redis } from "@upstash/redis";
-import { Client } from "@upstash/qstash";
-import { PROVIDER_ENDPOINTS } from "./router-config";
+import { getModelsProbeUrl } from "./router-config";
+import { resolveQStashClient } from "./qstash-client";
 import {
   type AiProvider,
   AI_PROVIDERS,
@@ -15,7 +15,6 @@ import {
   resolveProviderKey,
   resolveTelegramSecret,
   resolveUpstashRedisRestConfig,
-  resolveUpstashSecret,
 } from "./provider-secret-service";
 import {
   buildJarvisCronDestinationUrl,
@@ -84,9 +83,7 @@ async function probeOpenAiCompatibleModels(
     };
   }
 
-  const base = PROVIDER_ENDPOINTS[provider].baseURL.replace(/\/$/, "");
-  const modelsUrl =
-    provider === "openrouter" ? `${base}/models` : `${base}/models`;
+  const modelsUrl = getModelsProbeUrl(provider);
 
   try {
     const res = await fetchWithTimeout(modelsUrl, {
@@ -177,13 +174,16 @@ async function probeTelegram(): Promise<ServiceHealthRow> {
 
     const registeredUrl = infoData.result?.url?.trim() ?? "";
     if (!infoData.ok || !expectedWebhook || registeredUrl !== expectedWebhook) {
+      const expectedHint = expectedWebhook
+        ? ` Expected ${expectedWebhook}.`
+        : "";
       return {
         id: "telegram",
         name: "Telegram",
         state: "webhook_off",
         detail: registeredUrl
-          ? "Webhook URL does not match this deployment."
-          : "Webhook not registered with Telegram.",
+          ? `Webhook URL does not match this deployment.${expectedHint}`
+          : `Webhook not registered with Telegram.${expectedHint}`,
         lastFour: telegram.botToken.lastFour,
       };
     }
@@ -223,14 +223,20 @@ async function probeQStash(): Promise<ServiceHealthRow> {
     };
   }
 
-  const token = await resolveUpstashSecret("qstash_token");
-  if (!token) {
+  const resolved = await resolveQStashClient();
+  if (!resolved.ok) {
+    const hasToken = upstash.qstash_token.source !== "missing";
     return {
       id: "qstash",
       name: "QStash",
       state: "unconfigured",
-      detail: "Add QStash token in Settings → Upstash.",
-      lastFour: null,
+      detail:
+        resolved.reason === "missing_url"
+          ? hasToken
+            ? "Add regional QStash API URL in Settings → Upstash (token alone hits EU and fails for US tokens)."
+            : "Add QStash API URL and token in Settings → Upstash."
+          : "Add QStash token in Settings → Upstash.",
+      lastFour: upstash.qstash_token.lastFour,
     };
   }
 
@@ -248,8 +254,7 @@ async function probeQStash(): Promise<ServiceHealthRow> {
   const destinationKey = destination.replace(/\/+$/, "");
 
   try {
-    const client = new Client({ token });
-    const schedules = await client.schedules.list();
+    const schedules = await resolved.client.schedules.list();
     const match = schedules.find(
       (row) =>
         row.destination.replace(/\/+$/, "") === destinationKey &&
@@ -369,10 +374,15 @@ export async function getServiceHealth(options?: {
   return snapshot;
 }
 
-/** @internal test hook */
-export function clearServiceHealthCacheForTests(): void {
+/** Clears cached Overview health probes (e.g. after webhook registration). */
+export function clearServiceHealthCache(): void {
   cachedSnapshot = null;
   cachedAt = 0;
+}
+
+/** @internal test hook */
+export function clearServiceHealthCacheForTests(): void {
+  clearServiceHealthCache();
 }
 
 /** @internal pure classification helpers for unit tests */

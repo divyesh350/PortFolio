@@ -52,6 +52,7 @@ export type TelegramSecretKind = (typeof TELEGRAM_SECRET_KINDS)[number];
 export const UPSTASH_SECRET_KINDS = [
   "upstash_redis_url",
   "upstash_redis_token",
+  "qstash_url",
   "qstash_token",
   "qstash_current_signing_key",
   "qstash_next_signing_key",
@@ -77,6 +78,7 @@ export const TELEGRAM_ENV_MAP: Record<TelegramSecretKind, string> = {
 export const UPSTASH_ENV_MAP: Record<UpstashSecretKind, string> = {
   upstash_redis_url: "UPSTASH_REDIS_REST_URL",
   upstash_redis_token: "UPSTASH_REDIS_REST_TOKEN",
+  qstash_url: "QSTASH_URL",
   qstash_token: "QSTASH_TOKEN",
   qstash_current_signing_key: "QSTASH_CURRENT_SIGNING_KEY",
   qstash_next_signing_key: "QSTASH_NEXT_SIGNING_KEY",
@@ -121,6 +123,11 @@ export const UPSTASH_LABELS: Record<
     name: "Redis REST Token",
     description:
       "Bearer token paired with the Redis REST URL. Stored encrypted; masked to last 4 characters.",
+  },
+  qstash_url: {
+    name: "QStash API URL",
+    description:
+      "Regional endpoint from the QStash console Quickstart (e.g. qstash-us-east-1.upstash.io). Required with the token — SDK defaults to EU without it.",
   },
   qstash_token: {
     name: "QStash Token",
