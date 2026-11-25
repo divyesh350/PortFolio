@@ -257,7 +257,7 @@ export function getJarvisTools(
       function: {
         name: "createTask",
         description:
-          "Creates a new task requested in chat with projectTag category (career, mezudion, fresh-pallet, personal) and priority.",
+          "Creates a new task requested in chat with projectTag category (career, mezudion, fresh-pallet, personal), priority, and optional dueDate.",
         parameters: {
           type: "object",
           properties: {
@@ -279,6 +279,11 @@ export function getJarvisTools(
               enum: PROJECT_TAGS,
               description:
                 "Project domain tag (career, mezudion, fresh-pallet, personal)",
+            },
+            dueDate: {
+              type: "string",
+              description:
+                "Optional due date as ISO 8601 date or date-time string (e.g. 2026-11-28 or 2026-11-28T18:00:00+05:30)",
             },
           },
           required: ["title"],
@@ -665,6 +670,7 @@ export const createTaskArgsSchema = z.object({
   description: z.string().optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   projectTag: z.enum(PROJECT_TAGS).optional(),
+  dueDate: z.string().optional(),
 });
 
 export const completeTaskArgsSchema = z.object({

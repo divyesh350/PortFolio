@@ -53,7 +53,11 @@ import {
   type ReminderPrismaClient,
   type ReminderRecurrence,
 } from "./reminder-repository";
-import { createTask, type TaskPrismaClient } from "./task-repository";
+import {
+  createTask,
+  parseTaskDueDate,
+  type TaskPrismaClient,
+} from "./task-repository";
 import type { ProjectTag } from "./categories";
 
 export const PROPOSAL_SOURCES = ["schedule", "chat"] as const;
@@ -318,6 +322,10 @@ async function executeProposalPayload(
             (payload.priority as "low" | "medium" | "high" | "urgent") ||
             "medium",
           projectTag: (payload.projectTag as ProjectTag) || "personal",
+          dueDate:
+            typeof payload.dueDate === "string"
+              ? parseTaskDueDate(payload.dueDate)
+              : undefined,
         },
         tx,
       );

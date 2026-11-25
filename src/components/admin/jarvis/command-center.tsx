@@ -45,6 +45,7 @@ import type {
   TaskRecord,
   TodayTasksSummary,
 } from "@/server/jarvis/task-repository";
+import type { WebReminderNotice } from "@/server/jarvis/web-reminder-inbox";
 import { CommandChat } from "./command-chat";
 import { HabitCard } from "./habit-card";
 import { MetricBars } from "./metric-bars";
@@ -58,6 +59,7 @@ export interface CommandCenterInitialData {
   proposals: JarvisProposalRecord[];
   scheduleWindows: ScheduleWindowRecord[];
   goals: LifeGoalRecord[];
+  webReminders?: WebReminderNotice[];
 }
 
 interface CommandCenterProps {
@@ -130,6 +132,7 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
         <div className="lg:col-span-8 flex flex-col">
           <CommandChat
             initialMessages={initialData.messages}
+            initialWebReminders={initialData.webReminders ?? []}
             proposals={proposals}
             finance={finance}
             habits={habits}

@@ -64,6 +64,7 @@ import {
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
 import { sanitizeForSpeech, synthesizeSelectedSpeech } from "./voice-service";
+import { publishWebReminderNotice } from "./web-reminder-inbox";
 
 export interface KolkataTimeInfo {
   year: string;
@@ -250,6 +251,7 @@ export async function executeCronDispatcher(options?: {
   fetchImpl?: typeof fetch;
   synthesizeVoiceFn?: typeof synthesizeSelectedSpeech;
   sendVoiceFn?: typeof sendTelegramVoice;
+  publishWebReminderFn?: typeof publishWebReminderNotice;
 }): Promise<DispatchResult> {
   const now = options?.now || new Date();
   const timeInfo = getKolkataTimeInfo(now);
@@ -463,6 +465,25 @@ export async function executeCronDispatcher(options?: {
 
     for (const reminder of dueReminders) {
       const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${reminder.message || reminder.title}`;
+      const publishWebFn =
+        options?.publishWebReminderFn ?? publishWebReminderNotice;
+      try {
+        await publishWebFn(
+          {
+            id: reminder.id,
+            message: reminder.message || reminder.title,
+            dueAt: reminder.dueAt,
+            recurrence: reminder.recurrence,
+          },
+          { now },
+        );
+      } catch (webErr) {
+        console.warn(
+          `[Cron Dispatcher] Failed to publish web reminder ${reminder.id}:`,
+          webErr,
+        );
+      }
+
       let reminderSent = false;
 
       if (myChatId && reminderMsg) {

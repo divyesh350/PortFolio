@@ -163,7 +163,22 @@ const APPROVAL_CLAIM_RE =
   /✅\s*(approved|done|confirmed|executed|voided|reset)|\b(i(?:'ve| have)|we(?:'ve| have))?\s*(approved|confirmed|executed)\s+(the\s+)?(proposal|request|payment|expense|reset|void|entry|entries|change)|\b(i(?:'ve| have)\s+)?(reset|voided)\s+(all\s+)?(your\s+)?(recorded\s+)?(loan\s+payments?|finance\s+entr(?:y|ies)|ledger)\b|\b(proposal|payment|expense|loan\s+payments?|entries?|ledger)\s+(has\s+been|have\s+been|was|were|is)\s+(approved|confirmed|executed|voided|reset)\b|^\s*(✅\s*)?(approved|confirmed)[.!:\s]/im;
 
 const TASK_CREATE_CLAIM_RE =
-  /\b(i(?:'ve| have)\s+)?added\s+(?:a\s+)?task\b|\b(i(?:'ve| have)\s+)?created\s+(?:a\s+)?task\b|\b(it'?s|it is)\s+now\s+on\s+your\s+task\s+list\b|\b(?:task|added).+\s+on\s+your\s+task\s+list\b/i;
+  /\b(i(?:'ve| have)\s+)?added\s+(?:a\s+|the\s+|your\s+)?task\b|\b(i(?:'ve| have)\s+)?created\s+(?:a\s+|the\s+|your\s+)?task\b|\b(it'?s|it is)\s+now\s+on\s+your\s+task\s+list\b|\b(?:task|added).+\s+on\s+your\s+task\s+list\b|\btask\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:created|added|saved)\b/i;
+
+const HABIT_CREATE_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:created|added|saved|set\s+up|started)\s+(?:a\s+|the\s+|your\s+|new\s+){0,2}(?:daily\s+)?habb?its?\b|\b(?:new\s+)?habb?it\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:created|added|saved|set\s+up|enabled)\b|\badded\b[^.!?\n]{0,40}\bto\s+your\s+habb?its?\b/i;
+
+const REMINDER_CREATE_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:created|added|saved|set(?:\s+up)?|scheduled)\s+(?:a\s+|the\s+|your\s+|new\s+)?reminders?\b|\breminders?\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was|is)\s+(?:created|added|saved|set(?:\s+up)?|scheduled)\b|\b(?:i(?:'ll| will)|i(?:'ve| have))\s+remind\s+you\b/i;
+
+const GOAL_SAVE_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:set|saved|updated|changed|recorded|created|configured)\s+(?:your\s+|the\s+|new\s+)?(?:monthly\s+)?(?:income|loan\s+principal|monthly\s+loan|family\s+support|relocation)?\s*(?:targets?|goals?|principal)\b|\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:set|saved|updated|changed|recorded)\s+(?:your\s+|the\s+)?(?:monthly\s+income|income\s+target|loan\s+principal|family\s+support|relocation)\b|\b(?:your|the)\s+(?:monthly\s+)?(?:income|loan\s+principal|monthly\s+loan|family\s+support|relocation)?\s*(?:targets?|goals?|principal)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:set|saved|updated|changed|recorded|created)\b/i;
+
+const GENERIC_CREATE_CLAIM_RE =
+  /^(?:ok(?:ay)?|sure|got\s+it|done|alright)[,!\s]+(?:i(?:'ve| have)\s+)?(?:created|saved|added)(?:\s+(?:it|that))?[.!]*$/i;
+
+const CLAIM_NEGATION_OR_OFFER_RE =
+  /\b(?:would\s+you\s+like|want\s+me\s+to|shall\s+i|should\s+i|can\s+i|do\s+you\s+want|did\s+not|didn't|was\s+not|wasn't|has\s+not|hasn't|could\s+not|couldn't|cannot|can't|not\s+(?:created|added|saved|set|scheduled|updated)|no\s+(?:task|habb?it|reminder|target|goal)\s+(?:was|has))\b/i;
 
 /**
  * Returns true if the message is a bare affirmative ("yes", "approve", "approved", "confirm").
@@ -194,22 +209,45 @@ export function guardUnverifiedApprovalReply(
   return 'No proposal was approved or executed in the database. Use the Approval Queue (or reply "yes" when exactly one proposal is pending) to commit changes.';
 }
 
+function hasToolSuccessOrProposal(
+  executedTools: ExecutedToolRecord[],
+  toolNames: readonly string[],
+): boolean {
+  return executedTools.some((t) => {
+    if (!toolNames.includes(t.name)) return false;
+    const result = t.result;
+    if (!result || typeof result !== "object") return false;
+    const rec = result as {
+      success?: unknown;
+      proposed?: unknown;
+      ok?: unknown;
+    };
+    return rec.success === true || rec.proposed === true || rec.ok === true;
+  });
+}
+
+function hasAffirmativeSentenceClaim(reply: string, claimRe: RegExp): boolean {
+  const trimmed = reply.trim();
+  if (!trimmed) return false;
+  const sentences = trimmed
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const sentence of sentences) {
+    if (sentence.endsWith("?")) continue;
+    if (CLAIM_NEGATION_OR_OFFER_RE.test(sentence)) continue;
+    if (claimRe.test(sentence)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Detects whether an LLM reply claims a task was created without tool backing.
  */
 export function hasUnverifiedTaskCreateClaim(reply: string): boolean {
-  const trimmed = reply.trim();
-  if (!trimmed) return false;
-  return TASK_CREATE_CLAIM_RE.test(trimmed);
-}
-
-function hasVerifiedTaskCreate(executedTools: ExecutedToolRecord[]): boolean {
-  return executedTools.some((t) => {
-    if (t.name !== "createTask") return false;
-    const result = t.result;
-    if (!result || typeof result !== "object") return false;
-    return (result as { success?: boolean }).success === true;
-  });
+  return hasAffirmativeSentenceClaim(reply, TASK_CREATE_CLAIM_RE);
 }
 
 /**
@@ -219,23 +257,110 @@ export function guardUnverifiedTaskCreateReply(
   reply: string,
   executedTools: ExecutedToolRecord[],
 ): string {
-  if (hasVerifiedTaskCreate(executedTools)) return reply;
+  if (hasToolSuccessOrProposal(executedTools, ["createTask"])) return reply;
   if (!hasUnverifiedTaskCreateClaim(reply)) return reply;
   return "I did not save that task. Say the task title once more and I will add it.";
 }
 
-function applyOutboundReplyGuards(
+/**
+ * Detects whether an LLM reply claims a habit was created without tool backing.
+ */
+export function hasUnverifiedHabitCreateClaim(reply: string): boolean {
+  return hasAffirmativeSentenceClaim(reply, HABIT_CREATE_CLAIM_RE);
+}
+
+/**
+ * Replaces unverified habit-create claims when addHabitDefinition did not succeed in the turn.
+ */
+export function guardUnverifiedHabitCreateReply(
+  reply: string,
+  executedTools: ExecutedToolRecord[],
+): string {
+  if (hasToolSuccessOrProposal(executedTools, ["addHabitDefinition"])) {
+    return reply;
+  }
+  if (!hasUnverifiedHabitCreateClaim(reply)) return reply;
+  return "I did not create that habit. Say the habit name once more and I will add it.";
+}
+
+/**
+ * Detects whether an LLM reply claims a reminder was created without tool backing.
+ */
+export function hasUnverifiedReminderCreateClaim(reply: string): boolean {
+  return hasAffirmativeSentenceClaim(reply, REMINDER_CREATE_CLAIM_RE);
+}
+
+/**
+ * Replaces unverified reminder-create claims when createReminder did not succeed in the turn.
+ */
+export function guardUnverifiedReminderCreateReply(
+  reply: string,
+  executedTools: ExecutedToolRecord[],
+): string {
+  if (hasToolSuccessOrProposal(executedTools, ["createReminder"])) {
+    return reply;
+  }
+  if (!hasUnverifiedReminderCreateClaim(reply)) return reply;
+  return "I did not schedule that reminder. Tell me the reminder and time once more and I will save it.";
+}
+
+/**
+ * Detects whether an LLM reply claims a target or goal was saved without tool backing.
+ */
+export function hasUnverifiedGoalSaveClaim(reply: string): boolean {
+  return hasAffirmativeSentenceClaim(reply, GOAL_SAVE_CLAIM_RE);
+}
+
+/**
+ * Replaces unverified goal/target save claims when saveLifeGoal / proposeGoalUpdate did not succeed or propose.
+ */
+export function guardUnverifiedGoalSaveReply(
+  reply: string,
+  executedTools: ExecutedToolRecord[],
+): string {
+  if (
+    hasToolSuccessOrProposal(executedTools, [
+      "saveLifeGoal",
+      "proposeGoalUpdate",
+    ])
+  ) {
+    return reply;
+  }
+  if (!hasUnverifiedGoalSaveClaim(reply)) return reply;
+  return "I did not save that target. Tell me the target and amount once more and I will save it.";
+}
+
+export function applyOutboundReplyGuards(
   reply: string,
   opts: {
     verifiedApprovalExecuted: boolean;
     executedTools: ExecutedToolRecord[];
   },
 ): string {
-  const afterApproval = guardUnverifiedApprovalReply(
+  let guarded = guardUnverifiedApprovalReply(
     reply,
     opts.verifiedApprovalExecuted,
   );
-  return guardUnverifiedTaskCreateReply(afterApproval, opts.executedTools);
+  guarded = guardUnverifiedTaskCreateReply(guarded, opts.executedTools);
+  guarded = guardUnverifiedHabitCreateReply(guarded, opts.executedTools);
+  guarded = guardUnverifiedReminderCreateReply(guarded, opts.executedTools);
+  guarded = guardUnverifiedGoalSaveReply(guarded, opts.executedTools);
+
+  if (
+    GENERIC_CREATE_CLAIM_RE.test(guarded.trim()) &&
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "createTask",
+      "addHabitDefinition",
+      "createReminder",
+      "saveLifeGoal",
+      "proposeGoalUpdate",
+      "setScheduleWindow",
+    ])
+  ) {
+    return "I did not save anything to the database in that turn. Repeat the item once more and I will save it.";
+  }
+
+  return guarded;
 }
 
 function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {

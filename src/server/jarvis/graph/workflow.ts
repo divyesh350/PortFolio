@@ -63,6 +63,7 @@ async function preRouterNode(
     state.userInput,
     state.channel,
     ctx.definedHabitNames,
+    state.recentSummary,
   );
   if (!pre) {
     return {
@@ -231,6 +232,33 @@ export interface RunJarvisGraphOutput {
   routeTrace: RouteTrace;
 }
 
+function buildEffectiveRecentSummary(
+  explicitSummary: string | undefined,
+  loadedSummary: string,
+  recentMessages?: Array<{ role: string; content: string }>,
+): string {
+  if (explicitSummary !== undefined) {
+    return explicitSummary;
+  }
+
+  const lastAssistant = [...(recentMessages ?? [])]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.content.trim().length > 0);
+  if (!lastAssistant) {
+    return loadedSummary;
+  }
+
+  const cleanAssistant = lastAssistant.content.replace(/\s+/g, " ").trim();
+  const snippet = cleanAssistant.slice(0, 80);
+  if (!loadedSummary) {
+    return `JARVIS: ${cleanAssistant.slice(0, 400)}`;
+  }
+  if (snippet && loadedSummary.includes(snippet)) {
+    return loadedSummary;
+  }
+  return `${loadedSummary}\nJARVIS: ${cleanAssistant.slice(0, 320)}`.trim();
+}
+
 /**
  * Executes the compiled JARVIS v4 LangGraph orchestrator for a single turn.
  */
@@ -238,10 +266,15 @@ export async function runJarvisGraph(
   input: RunJarvisGraphInput,
 ): Promise<RunJarvisGraphOutput> {
   const startTime = performance.now();
-  const recentSummary =
+  const loadedSummary =
     input.recentSummary !== undefined
       ? input.recentSummary
       : await loadRollingSummary({ recentMessages: input.recentMessages });
+  const recentSummary = buildEffectiveRecentSummary(
+    input.recentSummary,
+    loadedSummary,
+    input.recentMessages,
+  );
 
   const personaPrompt =
     input.runtimeContext.hotContext?.persona.systemPrompt ?? "";

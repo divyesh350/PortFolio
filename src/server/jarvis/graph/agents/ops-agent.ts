@@ -1,20 +1,80 @@
 /**
  * @file ops-agent.ts
  * @description Scoped OpsAgent specialist on Groq 20B (Gemini 4 low fallback).
- *              Handles tasks, habits, reminders, and proposal-gated schedule windows
- *              with today's habits and tasks context only.
+ *              Handles tasks (with dueDate), habits (create & log), reminders,
+ *              stored LifeGoals/targets, and proposal-gated schedule windows.
  */
 
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { getTodayHabitsOverview } from "../../habit-repository";
-import { getTodayTasksSummary } from "../../task-repository";
+import { listLifeGoals } from "../../profile-repository";
+import {
+  formatTaskDueDateIst,
+  getTodayTasksSummary,
+} from "../../task-repository";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
+
+function formatCurrentIstAndNextMorning(now = new Date()): {
+  istNowIso: string;
+  nextMorningIso: string;
+} {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value ?? "00";
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
+  const rawHour = parseInt(get("hour"), 10);
+  const hourNum = rawHour === 24 ? 0 : rawHour;
+  const hour = String(hourNum).padStart(2, "0");
+  const minute = get("minute");
+  const second = get("second");
+  const istNowIso = `${year}-${month}-${day}T${hour}:${minute}:${second}+05:30`;
+
+  const todayEightAm = new Date(`${year}-${month}-${day}T08:00:00+05:30`);
+  if (now.getTime() < todayEightAm.getTime()) {
+    return {
+      istNowIso,
+      nextMorningIso: `${year}-${month}-${day}T08:00:00+05:30`,
+    };
+  }
+
+  const tomorrowBase = new Date(todayEightAm.getTime() + 24 * 60 * 60 * 1000);
+  const tomorrowParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(tomorrowBase);
+  const tYear = tomorrowParts.find((p) => p.type === "year")?.value ?? year;
+  const tMonth = tomorrowParts.find((p) => p.type === "month")?.value ?? month;
+  const tDay = tomorrowParts.find((p) => p.type === "day")?.value ?? day;
+
+  return {
+    istNowIso,
+    nextMorningIso: `${tYear}-${tMonth}-${tDay}T08:00:00+05:30`,
+  };
+}
 
 const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "OpsAgent",
   profile: "ops",
   allowedTools: [
+    "getProfile",
+    "saveLifeGoal",
+    "proposeGoalUpdate",
+    "addHabitDefinition",
     "createTask",
     "completeTask",
     "logHabit",
@@ -22,7 +82,8 @@ const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "setScheduleWindow",
   ],
   loadDomainContext: async (_state, _task, runtime) => {
-    const [habits, tasks] = await Promise.all([
+    const [goals, habits, tasks] = await Promise.all([
+      listLifeGoals(runtime.prisma as never).catch(() => []),
       getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
       getTodayTasksSummary(runtime.prisma).catch(() => ({
         pendingCount: 0,
@@ -30,6 +91,22 @@ const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
         tasks: [],
       })),
     ]);
+
+    const { istNowIso, nextMorningIso } = formatCurrentIstAndNextMorning();
+
+    const goalLines =
+      goals.length > 0
+        ? goals
+            .map((g) => {
+              const vals: string[] = [];
+              if (g.target !== null) vals.push(`target=${g.target}`);
+              if (g.current !== null) vals.push(`current=${g.current}`);
+              if (g.unit) vals.push(`unit=${g.unit}`);
+              if (g.note) vals.push(`note=${g.note}`);
+              return `- [${g.kind}] ${g.title}: ${vals.join(", ") || "configured"}`;
+            })
+            .join("\n")
+        : "- None configured";
 
     const habitLines =
       habits.length > 0
@@ -44,10 +121,18 @@ const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     const pendingTasks = tasks.tasks
       .filter((t) => t.status === "pending")
       .slice(0, 10)
-      .map((t) => `- [${t.id}] (${t.projectTag}/${t.priority}) ${t.title}`)
+      .map((t) => {
+        const dueIst = formatTaskDueDateIst(t.dueDate);
+        const dueLabel = dueIst ? `, due=${dueIst} IST` : "";
+        return `- [${t.id}] (${t.projectTag}/${t.priority}${dueLabel}) ${t.title}`;
+      })
       .join("\n");
 
-    return `Current IST Timestamp: ${new Date().toISOString()}
+    return `Current IST Timestamp: ${istNowIso}
+Next 08:00 Asia/Kolkata: ${nextMorningIso}
+
+Stored LifeGoals:
+${goalLines}
 
 Today's Habits:
 ${habitLines}
@@ -61,15 +146,26 @@ ${pendingTasks || "- None"}`;
         ? `
 Voice output rules:
 - Reply in 2 to 3 crisp, natural spoken sentences.
-- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
-- Do not claim a task, habit, or reminder was saved unless \`createTask\`, \`logHabit\`, \`createReminder\`, or \`setScheduleWindow\` returned success in this turn.`
+- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.`
         : "";
 
     return `You are JARVIS OpsAgent executing operational commands concisely.
-Scope: tasks, habits, reminders, and schedule windows only.
+Scope: stored LifeGoals/targets, habits (create & log), tasks (with due dates), reminders, and schedule windows only.
+Tool rules:
+- Shorthand money values like "50k", "50 thousand", and "₹50,000" become numeric \`target: 50000\`.
+- Canonical goal kinds for \`saveLifeGoal\`:
+  * \`income\`: title "Monthly Income", unit "INR/month"
+  * \`loan_principal\`: title "Loan Principal", unit "INR"
+  * \`monthly_loan_target\`: title "Monthly Loan Target", unit "INR/month"
+  * \`family_support\`: title "Family Support", unit "INR/month"
+  * \`relocation\`: title "Relocation"
+- Call \`saveLifeGoal\` immediately whenever the user states a target value. Unset kinds write immediately; existing kinds queue an \`update_goal\` proposal instead of overwriting — never overwrite an existing kind without that proposal.
+- When the user asks to create/start/track a new habit (e.g. "create a habit for reading book"), call \`addHabitDefinition\` immediately with that name. Do not offer a task instead.
 - Use \`logHabit\` only for configured habits listed below (match exact name if unambiguous).
-- Use \`createTask\`, \`completeTask\`, \`createReminder\`, or \`setScheduleWindow\` when requested.
-- Never invent habits or claim an action succeeded without a tool result.
+- When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once.
+- Use \`createTask\` when asked to create a task, passing \`dueDate\` (ISO date or date-time) whenever the user mentions a deadline or date.
+- Use \`completeTask\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` when needed.
+- Never claim a goal, habit, task, reminder, or schedule was saved unless its tool returned \`success: true\` or \`proposed: true\` in this turn.
 ${voiceRules}
 
 ${domainContext}${ragBlock ? `\n\nRetrieved Memory:\n${ragBlock}` : ""}`;

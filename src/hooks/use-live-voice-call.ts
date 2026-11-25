@@ -28,6 +28,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutatedDomain } from "@/server/jarvis/proposal-repository";
+import {
+  createVoiceEndpointState,
+  MIN_LIVE_CALL_SPEECH_MS,
+  stepVoiceEndpoint,
+} from "@/server/jarvis/voice-turn-guards";
 import type { VoiceOption } from "@/server/jarvis/voice-service";
 import type {
   JarvisSettingsRecord,
@@ -54,10 +59,7 @@ export interface UseLiveVoiceCallOptions {
   continuousCall?: boolean;
 }
 
-const SILENCE_DURATION_MS = 700;
-const MIN_SUSTAINED_SPEECH_MS = 400;
 const POST_PLAYBACK_RESUME_MS = 450;
-const SPEECH_RMS_THRESHOLD = 0.02;
 const DEFAULT_VOICE_ID = "Gordon";
 
 export function useLiveVoiceCall({
@@ -694,16 +696,15 @@ export function useLiveVoiceCall({
       recorder.start(200);
 
       const samples = new Uint8Array(analyser.fftSize);
-      let autoSendEligible = false;
-      let silenceStartedAt: number | null = null;
-      let speechAboveSince: number | null = null;
-      let totalSpeechMs = 0;
+      let endpointState = createVoiceEndpointState(0);
+      let simNowMs = 0;
       let lastFrameAt = performance.now();
 
       const commitRecordingStop = (manualSend: boolean) => {
+        if (recorder.state !== "recording") return;
         micSessionCommitRef.current = true;
         pendingUploadMetaRef.current = {
-          speechMs: totalSpeechMs,
+          speechMs: endpointState.accumulatedSpeechMs,
           manualSend,
         };
         recorder.stop();
@@ -717,8 +718,9 @@ export function useLiveVoiceCall({
           return;
         }
         const now = performance.now();
-        const frameMs = Math.min(now - lastFrameAt, 120);
+        const frameMs = Math.min(Math.max(0, now - lastFrameAt), 120);
         lastFrameAt = now;
+        simNowMs += frameMs;
 
         analyser.getByteTimeDomainData(samples);
         let sumSq = 0;
@@ -729,25 +731,13 @@ export function useLiveVoiceCall({
         const rms = Math.sqrt(sumSq / samples.length);
         setAmplitude(rms * 5);
 
-        if (rms >= SPEECH_RMS_THRESHOLD) {
-          totalSpeechMs += frameMs;
-          if (speechAboveSince === null) {
-            speechAboveSince = now;
-          }
-          if (now - speechAboveSince >= MIN_SUSTAINED_SPEECH_MS) {
-            autoSendEligible = true;
-          }
-          silenceStartedAt = null;
-        } else {
-          speechAboveSince = null;
-          if (autoSendEligible && autoSendRef.current) {
-            if (silenceStartedAt === null) {
-              silenceStartedAt = now;
-            } else if (now - silenceStartedAt >= SILENCE_DURATION_MS) {
-              commitRecordingStop(false);
-              return;
-            }
-          }
+        const step = stepVoiceEndpoint(endpointState, rms, simNowMs, {
+          autoSend: autoSendRef.current,
+        });
+        endpointState = step.state;
+        if (step.shouldCommit) {
+          commitRecordingStop(false);
+          return;
         }
         requestAnimationFrame(checkSilence);
       };
@@ -843,7 +833,7 @@ export function useLiveVoiceCall({
         } else {
           micSessionCommitRef.current = true;
           pendingUploadMetaRef.current = {
-            speechMs: MIN_SUSTAINED_SPEECH_MS,
+            speechMs: MIN_LIVE_CALL_SPEECH_MS,
             manualSend: true,
           };
           mediaRecorderRef.current.stop();

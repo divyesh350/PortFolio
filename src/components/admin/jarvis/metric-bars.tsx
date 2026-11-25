@@ -53,10 +53,12 @@ export function MetricBars({
 
   const currentIncome = finance.income.currentTargetRupees;
   const targetIncome = finance.income.goalTargetRupees;
-  const hasIncomeTargets =
+  const hasBothIncomeValues =
     currentIncome !== null && targetIncome !== null && targetIncome > 0;
-  const incomePercent = hasIncomeTargets
-    ? Math.min(100, Math.round((currentIncome! / targetIncome!) * 100))
+  const hasTargetOnly = currentIncome === null && targetIncome !== null;
+  const hasCurrentOnly = currentIncome !== null && targetIncome === null;
+  const incomePercent = hasBothIncomeValues
+    ? Math.min(100, Math.round((currentIncome / targetIncome) * 100))
     : 0;
 
   return (
@@ -115,7 +117,7 @@ export function MetricBars({
           <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
             Income Target
           </span>
-          {hasIncomeTargets && (
+          {hasBothIncomeValues && (
             <span className="text-[11px] font-mono font-bold text-arc">
               {incomePercent}%
             </span>
@@ -123,14 +125,14 @@ export function MetricBars({
         </div>
 
         <p className="font-display text-3xl font-black text-ink tabular-nums">
-          {hasIncomeTargets
-            ? `${formatINR(targetIncome!)}/mo`
+          {targetIncome !== null
+            ? `${formatINR(targetIncome)}/mo`
             : currentIncome !== null
               ? `${formatINR(currentIncome)}/mo`
               : "Unset"}
         </p>
 
-        {hasIncomeTargets ? (
+        {hasBothIncomeValues ? (
           <>
             <progress
               className="jarvis-progress border border-line"
@@ -142,10 +144,20 @@ export function MetricBars({
               }
             />
             <div className="flex justify-between text-[11px] text-mute font-mono tabular-nums">
-              <span>Current: {formatINR(currentIncome!)}</span>
+              <span>Current: {formatINR(currentIncome)}</span>
               <span>{finance.relocation.label || `${goals.length} goals`}</span>
             </div>
           </>
+        ) : hasTargetOnly ? (
+          <div className="flex justify-between text-[11px] text-mute font-mono tabular-nums">
+            <span>Baseline unset</span>
+            <span>{finance.relocation.label || `${goals.length} goals`}</span>
+          </div>
+        ) : hasCurrentOnly ? (
+          <div className="flex justify-between text-[11px] text-mute font-mono tabular-nums">
+            <span>Current: {formatINR(currentIncome)}</span>
+            <span>Target unset</span>
+          </div>
         ) : (
           <p className="text-[11px] font-mono text-mute">
             Income targets are unset ({goals.length} stored goals total).

@@ -48,6 +48,58 @@ export interface TaskPrismaClient {
   };
 }
 
+/**
+ * Parses an optional ISO date or date-time string into a Date.
+ * Plain YYYY-MM-DD dates anchor to 12:00 IST so Asia/Kolkata calendar dates never drift.
+ */
+/**
+ * Formats a task due date for operator context in Asia/Kolkata (calendar day).
+ */
+export function formatTaskDueDateIst(
+  value: Date | string | null | undefined,
+): string | null {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+export function parseTaskDueDate(
+  input?: string | Date | null,
+): Date | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (input instanceof Date) {
+    if (Number.isNaN(input.getTime())) {
+      throw new Error("Invalid Date object provided for task dueDate.");
+    }
+    return input;
+  }
+
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const anchored = new Date(`${trimmed}T12:00:00+05:30`);
+    if (Number.isNaN(anchored.getTime())) {
+      throw new Error(`Invalid dueDate format: "${input}".`);
+    }
+    return anchored;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error(
+      `Invalid dueDate format: "${input}". Provide an ISO 8601 date or date-time string.`,
+    );
+  }
+  return parsed;
+}
+
 export async function createTask(
   input: {
     title: string;

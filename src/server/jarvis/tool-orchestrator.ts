@@ -71,6 +71,7 @@ import {
   completeTaskByTitle,
   createTask,
   listTasks,
+  parseTaskDueDate,
 } from "./task-repository";
 import {
   addHabitDefinitionArgsSchema,
@@ -354,7 +355,16 @@ export async function dispatchTool(
 
     case "createTask": {
       const args = createTaskArgsSchema.parse(parsedJson);
-      const task = await createTask(args, ctx.prisma);
+      const task = await createTask(
+        {
+          title: args.title,
+          description: args.description,
+          priority: args.priority,
+          projectTag: args.projectTag,
+          dueDate: parseTaskDueDate(args.dueDate),
+        },
+        ctx.prisma,
+      );
       ctx.mutatedDomains.add("tasks");
       return { success: true, task };
     }

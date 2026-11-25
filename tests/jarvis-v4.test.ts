@@ -33,16 +33,40 @@ import {
   NeonHybridRetriever,
 } from "../src/server/jarvis/rag/hybrid-retriever";
 import { extractAndIngestMemoryFacts } from "../src/server/jarvis/rag/ingest-memory";
-import { preRouteTurn } from "../src/server/jarvis/graph/planner";
+import {
+  hasLatestAssistantOffer,
+  preRouteTurn,
+  splitAndPlanLocally,
+} from "../src/server/jarvis/graph/planner";
 import { runJarvisGraph } from "../src/server/jarvis/graph/workflow";
 import type {
   JarvisGraphRuntimeContext,
   RouteTrace,
 } from "../src/server/jarvis/graph/state";
 import {
+  applyOutboundReplyGuards,
+  guardUnverifiedGoalSaveReply,
+  guardUnverifiedHabitCreateReply,
+  guardUnverifiedReminderCreateReply,
   guardUnverifiedTaskCreateReply,
   handleTestChatSubmission,
 } from "../src/server/jarvis/chat-service";
+import { executeCronDispatcher } from "../src/server/jarvis/briefing-dispatcher";
+import {
+  dispatchTool,
+  type ToolExecutionContext,
+} from "../src/server/jarvis/tool-orchestrator";
+import {
+  createVoiceEndpointState,
+  stepVoiceEndpoint,
+} from "../src/server/jarvis/voice-turn-guards";
+import {
+  clearInMemoryWebRemindersForTests,
+  dismissWebReminderNotice,
+  listWebReminderNotices,
+  publishWebReminderNotice,
+  WEB_REMINDERS_INBOX_KEY,
+} from "../src/server/jarvis/web-reminder-inbox";
 import {
   computeMurfQuotaSnapshot,
   resolveEdgeTwinVoiceId,
@@ -969,6 +993,419 @@ describe("JARVIS v4: Murf Quota Router & Efficiency Stats", () => {
     assert.equal(stats.baselineTokens, 5000);
     assert.equal(stats.savingsTokens, 4245);
     assert.equal(stats.savingsPercent, 85);
+  });
+});
+
+describe("JARVIS Goal Commands, Guards, Voice Endpointing & Reminder Inbox", () => {
+  it("pre-routes web and voice income targets to OpsAgent while keeping chit-chat and expenses off the goal route", () => {
+    const webTarget = preRouteTurn(
+      "set the income target to 50k per month",
+      "web",
+      [],
+    );
+    assert.equal(webTarget?.entry, "pre_router_ops");
+    assert.equal(webTarget?.tasks[0]?.agent, "OpsAgent");
+
+    const voiceTarget = preRouteTurn(
+      "set the income target to 50k per month",
+      "voice",
+      [],
+    );
+    assert.equal(voiceTarget?.entry, "pre_router_ops");
+    assert.equal(voiceTarget?.tasks[0]?.agent, "OpsAgent");
+
+    const commaTarget = preRouteTurn(
+      "set the income target to ₹50,000 per month",
+      "web",
+      [],
+    );
+    assert.equal(commaTarget?.entry, "pre_router_ops");
+    assert.equal(commaTarget?.tasks[0]?.agent, "OpsAgent");
+
+    const voiceReadTarget = preRouteTurn(
+      "what's my income target",
+      "voice",
+      [],
+    );
+    assert.equal(voiceReadTarget?.entry, "pre_router_ops");
+    assert.equal(voiceReadTarget?.tasks[0]?.agent, "OpsAgent");
+
+    const chitChat = preRouteTurn("how are you?", "voice", []);
+    assert.equal(chitChat?.entry, "pre_router_voice");
+    assert.equal(chitChat?.tasks[0]?.agent, "VoiceAgent");
+
+    const expenseWeb = preRouteTurn("I spent 200 on food", "web", []);
+    assert.equal(expenseWeb, null);
+    const expenseVoice = preRouteTurn("I spent 200 on food", "voice", []);
+    assert.equal(expenseVoice, null);
+
+    const mixed = preRouteTurn("set income to 50k and log gym", "web", ["Gym"]);
+    assert.equal(mixed, null);
+    const strategy = preRouteTurn("review my career goals", "web", []);
+    assert.equal(strategy, null);
+  });
+
+  it("sends loan-principal target to OpsAgent and expense to FinanceAgent in splitAndPlanLocally", () => {
+    const loanPlan = splitAndPlanLocally("set loan principal to 66000");
+    assert.equal(loanPlan[0]?.agent, "OpsAgent");
+
+    const expensePlan = splitAndPlanLocally("I spent 200 on food");
+    assert.equal(expensePlan[0]?.agent, "FinanceAgent");
+
+    const mixedPlan = splitAndPlanLocally(
+      "set loan principal to 66,000 and I spent 200 on food",
+    );
+    assert.equal(mixedPlan.length, 2);
+    assert.equal(mixedPlan[0]?.agent, "OpsAgent");
+    assert.equal(mixedPlan[1]?.agent, "FinanceAgent");
+  });
+
+  it("pre-routes voice habit-create and reminder writes to OpsAgent while keeping habit reads on VoiceAgent", () => {
+    const habitCreate = preRouteTurn(
+      "create a habit for reading book",
+      "voice",
+      [],
+    );
+    assert.equal(habitCreate?.entry, "pre_router_ops");
+    assert.equal(habitCreate?.tasks[0]?.agent, "OpsAgent");
+
+    const habbitTypo = preRouteTurn(
+      "start a habbit for reading book",
+      "voice",
+      [],
+    );
+    assert.equal(habbitTypo?.entry, "pre_router_ops");
+    assert.equal(habbitTypo?.tasks[0]?.agent, "OpsAgent");
+
+    const reminderCreate = preRouteTurn(
+      "set a reminder to review the budget at 7pm",
+      "voice",
+      [],
+    );
+    assert.equal(reminderCreate?.entry, "pre_router_ops");
+    assert.equal(reminderCreate?.tasks[0]?.agent, "OpsAgent");
+
+    const habitRead = preRouteTurn("What habits do I have?", "voice", []);
+    assert.equal(habitRead?.entry, "pre_router_voice");
+    assert.equal(habitRead?.tasks[0]?.agent, "VoiceAgent");
+  });
+
+  it("binds voice 'yes' with a recent reminder offer to OpsAgent and keeps bare 'yes' without an offer on VoiceAgent", () => {
+    const offerSummary =
+      "User: remind me to stretch\nJARVIS: Want me to set a daily reminder to stretch at 8:00 AM?";
+    const yesOffer = preRouteTurn("yes", "voice", [], offerSummary);
+    assert.equal(yesOffer?.entry, "pre_router_ops");
+    assert.equal(yesOffer?.tasks[0]?.agent, "OpsAgent");
+    assert.ok(
+      yesOffer?.tasks[0]?.instruction.includes(
+        "Want me to set a daily reminder to stretch at 8:00 AM?",
+      ),
+    );
+    assert.match(yesOffer?.tasks[0]?.instruction ?? "", /execute/i);
+
+    const yesNoOffer = preRouteTurn(
+      "yes",
+      "voice",
+      [],
+      "User: How are you?\nJARVIS: Doing great.",
+    );
+    assert.equal(yesNoOffer?.entry, "pre_router_voice");
+    assert.equal(yesNoOffer?.tasks[0]?.agent, "VoiceAgent");
+
+    const staleOfferSummary =
+      "JARVIS: Want me to set a reminder to stretch at 8am?\nUser: thanks\nJARVIS: Doing great. Anything else?";
+    assert.equal(hasLatestAssistantOffer(staleOfferSummary), false);
+    const yesAfterChitChat = preRouteTurn(
+      "yes",
+      "voice",
+      [],
+      staleOfferSummary,
+    );
+    assert.equal(yesAfterChitChat?.entry, "pre_router_voice");
+  });
+
+  it("replaces unverified habit, reminder, and income target creation claims and keeps them when tools succeed", () => {
+    const habitLie = "Okay, I've created a habit for reading book.";
+    assert.notEqual(guardUnverifiedHabitCreateReply(habitLie, []), habitLie);
+    assert.equal(
+      guardUnverifiedHabitCreateReply(habitLie, [
+        {
+          name: "addHabitDefinition",
+          args: { name: "Reading book" },
+          result: { success: true, habit: { id: "h1", name: "Reading book" } },
+        },
+      ]),
+      habitLie,
+    );
+
+    const reminderLie =
+      "Done, I've set a reminder to review the budget at 7pm.";
+    assert.notEqual(
+      guardUnverifiedReminderCreateReply(reminderLie, []),
+      reminderLie,
+    );
+    assert.equal(
+      guardUnverifiedReminderCreateReply(reminderLie, [
+        {
+          name: "createReminder",
+          args: {
+            message: "Review budget",
+            triggerAt: "2026-11-25T19:00:00+05:30",
+          },
+          result: { success: true, reminder: { id: "r1" } },
+        },
+      ]),
+      reminderLie,
+    );
+
+    const goalLie = "I've updated your monthly income target to ₹50,000.";
+    assert.notEqual(guardUnverifiedGoalSaveReply(goalLie, []), goalLie);
+    assert.equal(
+      guardUnverifiedGoalSaveReply(goalLie, [
+        {
+          name: "saveLifeGoal",
+          args: { kind: "income", title: "Monthly Income", target: 50000 },
+          result: { success: true, goal: { id: "g1" } },
+        },
+      ]),
+      goalLie,
+    );
+    assert.equal(
+      guardUnverifiedGoalSaveReply(goalLie, [
+        {
+          name: "saveLifeGoal",
+          args: { kind: "income", title: "Monthly Income", target: 50000 },
+          result: { proposed: true, proposalId: "p1" },
+        },
+      ]),
+      goalLie,
+    );
+
+    const genericLie = "Okay, created.";
+    assert.notEqual(
+      applyOutboundReplyGuards(genericLie, {
+        verifiedApprovalExecuted: false,
+        executedTools: [],
+      }),
+      genericLie,
+    );
+
+    const questionOffer =
+      "Would you like me to set a reminder to review the budget at 7pm?";
+    assert.equal(
+      applyOutboundReplyGuards(questionOffer, {
+        verifiedApprovalExecuted: false,
+        executedTools: [],
+      }),
+      questionOffer,
+    );
+  });
+
+  it("passes dueDate through dispatchTool createTask and marks tasks mutated", async () => {
+    let capturedDueDate: unknown = null;
+    const ctx: ToolExecutionContext = {
+      hasUserAnswer: true,
+      prisma: {
+        jarvisTask: {
+          create: async ({ data }: { data: Record<string, unknown> }) => {
+            capturedDueDate = data.dueDate;
+            return {
+              id: "task_due_1",
+              title: String(data.title),
+              description: (data.description as string | null) ?? null,
+              status: "pending",
+              priority: String(data.priority ?? "medium"),
+              projectTag: String(data.projectTag ?? "personal"),
+              dueDate: (data.dueDate as Date | null) ?? null,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
+          },
+          update: async () => {
+            throw new Error("unused");
+          },
+          findFirst: async () => null,
+          findMany: async () => [],
+        },
+      } as never,
+      createdProposals: [],
+      pendingQuestion: null,
+      mutatedDomains: new Set(),
+      verifiedApprovalExecuted: false,
+    };
+
+    const res = (await dispatchTool(
+      "createTask",
+      JSON.stringify({
+        title: "Ship goal commands",
+        description: "Verify center voice stage and task details",
+        dueDate: "2026-11-28",
+        projectTag: "career",
+        priority: "high",
+      }),
+      ctx,
+    )) as { success: boolean; task: { dueDate: Date } };
+
+    assert.equal(res.success, true);
+    assert.ok(capturedDueDate instanceof Date);
+    assert.equal(ctx.mutatedDomains.has("tasks"), true);
+  });
+
+  it("arms voice endpoint across short gaps, ignores sub-400ms blips, and commits on silence or 8s cap", () => {
+    // 1. Sentence with short (<150ms) gaps arms and commits after 450ms trailing silence
+    let s1 = createVoiceEndpointState(0);
+    s1 = stepVoiceEndpoint(s1, 0.03, 250).state; // 250ms speech
+    assert.equal(s1.armed, false);
+    s1 = stepVoiceEndpoint(s1, 0.005, 350).state; // 100ms pause (<150ms preserved)
+    assert.equal(s1.accumulatedSpeechMs, 250);
+    const midSentence = stepVoiceEndpoint(s1, 0.015, 550);
+    assert.equal(midSentence.state.armed, false);
+    s1 = stepVoiceEndpoint(s1, 0.03, 550).state; // 200ms more speech -> 450ms total -> armed!
+    assert.equal(s1.armed, true);
+    const preSilence = stepVoiceEndpoint(s1, 0.005, 950); // 400ms below hold (<450ms)
+    assert.equal(preSilence.shouldCommit, false);
+    const committed = stepVoiceEndpoint(preSilence.state, 0.005, 1000); // 450ms below hold
+    assert.equal(committed.shouldCommit, true);
+    assert.equal(committed.reason, "silence");
+
+    // 2. Sub-400ms blip does not arm or commit; sub-300ms gaps preserve partial speech
+    let s2 = createVoiceEndpointState(0);
+    s2 = stepVoiceEndpoint(s2, 0.04, 300).state;
+    assert.equal(s2.armed, false);
+    s2 = stepVoiceEndpoint(s2, 0.005, 550).state; // 250ms silence (<300ms pre-arm bridge)
+    assert.equal(s2.accumulatedSpeechMs, 300);
+    s2 = stepVoiceEndpoint(s2, 0.005, 950).state; // +400ms silence clears accumulation
+    assert.equal(s2.accumulatedSpeechMs, 0);
+    const afterBlip = stepVoiceEndpoint(s2, 0.005, 1500);
+    assert.equal(afterBlip.shouldCommit, false);
+
+    // 3. Armed clip hits 8 second cap and force-commits even without trailing silence
+    let s3 = createVoiceEndpointState(0);
+    s3 = stepVoiceEndpoint(s3, 0.03, 500).state;
+    assert.equal(s3.armed, true);
+    const beforeCap = stepVoiceEndpoint(s3, 0.03, 7900);
+    assert.equal(beforeCap.shouldCommit, false);
+    const atCap = stepVoiceEndpoint(beforeCap.state, 0.03, 8000);
+    assert.equal(atCap.shouldCommit, true);
+    assert.equal(atCap.reason, "max_duration");
+  });
+
+  it("deduplicates published reminder notices by id, removes on dismiss, and preserves Telegram retry rule", async () => {
+    clearInMemoryWebRemindersForTests();
+    const store = new Map<string, unknown>();
+    const fakeRedis = {
+      get: async <T>(key: string) => (store.get(key) as T) ?? null,
+      set: async (key: string, value: unknown) => {
+        store.set(key, value);
+        return "OK";
+      },
+      del: async (...keys: string[]) => {
+        for (const k of keys) store.delete(k);
+        return 1;
+      },
+    };
+
+    const now = new Date("2026-11-25T13:30:00.000Z");
+    await publishWebReminderNotice(
+      {
+        id: "rem_1",
+        message: "Review budget at 7pm",
+        dueAt: now,
+        recurrence: "once",
+      },
+      { redis: fakeRedis, now },
+    );
+    await publishWebReminderNotice(
+      {
+        id: "rem_1",
+        message: "Review budget at 7pm",
+        dueAt: now,
+        recurrence: "once",
+      },
+      { redis: fakeRedis, now },
+    );
+
+    const listed = await listWebReminderNotices({ redis: fakeRedis, now });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]?.id, "rem_1");
+    assert.ok(Array.isArray(store.get(WEB_REMINDERS_INBOX_KEY)));
+
+    const afterDismiss = await dismissWebReminderNotice("rem_1", {
+      redis: fakeRedis,
+      now,
+    });
+    assert.equal(afterDismiss.length, 0);
+    assert.equal(
+      (await listWebReminderNotices({ redis: fakeRedis, now })).length,
+      0,
+    );
+
+    // Cron retry: Telegram fails on first tick -> reminder stays uncompleted & web notice is deduped
+    clearInMemoryWebRemindersForTests();
+    let completedCount = 0;
+    const dueReminder = {
+      id: "rem_cron_1",
+      title: "Drink water",
+      message: "Drink water",
+      dueAt: now,
+      recurrence: "once",
+      isCompleted: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const origChat = process.env.MY_TELEGRAM_CHAT_ID;
+    const origToken = process.env.TELEGRAM_BOT_TOKEN;
+    process.env.MY_TELEGRAM_CHAT_ID = "777888999";
+    process.env.TELEGRAM_BOT_TOKEN = "123456:fake-token";
+
+    try {
+      const cronPrisma = {
+        briefingDispatch: {
+          findUnique: async () => null,
+          create: async () => ({}),
+        },
+        reminder: {
+          findMany: async () => [dueReminder],
+          findUnique: async () => dueReminder,
+          update: async () => {
+            completedCount += 1;
+            return { ...dueReminder, isCompleted: true };
+          },
+          create: async () => dueReminder,
+        },
+      };
+
+      const failRun = await executeCronDispatcher({
+        now,
+        scheduleWindows: [],
+        prisma: cronPrisma as never,
+        fetchImpl: (async () =>
+          new Response("telegram down", { status: 500 })) as typeof fetch,
+      });
+      assert.equal(failRun.remindersProcessed, 0);
+      assert.equal(completedCount, 0);
+      assert.equal((await listWebReminderNotices({ now })).length, 1);
+
+      const okRun = await executeCronDispatcher({
+        now,
+        scheduleWindows: [],
+        prisma: cronPrisma as never,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({ ok: true, result: { message_id: 42 } }),
+            { status: 200 },
+          )) as typeof fetch,
+      });
+      assert.equal(okRun.remindersProcessed, 1);
+      assert.equal(completedCount, 1);
+      assert.equal((await listWebReminderNotices({ now })).length, 1);
+    } finally {
+      clearInMemoryWebRemindersForTests();
+      if (origChat !== undefined) process.env.MY_TELEGRAM_CHAT_ID = origChat;
+      else delete process.env.MY_TELEGRAM_CHAT_ID;
+      if (origToken !== undefined) process.env.TELEGRAM_BOT_TOKEN = origToken;
+      else delete process.env.TELEGRAM_BOT_TOKEN;
+    }
   });
 });
 

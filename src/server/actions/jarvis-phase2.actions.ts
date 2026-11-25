@@ -65,7 +65,13 @@ import {
   completeTask,
   createTask,
   getTodayTasksSummary,
+  parseTaskDueDate,
 } from "@/server/jarvis/task-repository";
+import {
+  dismissWebReminderNotice,
+  listWebReminderNotices,
+  syncDueRemindersToWebInbox,
+} from "@/server/jarvis/web-reminder-inbox";
 import {
   logExpenseArgsSchema,
   logLoanPaymentArgsSchema,
@@ -93,6 +99,7 @@ export async function getJarvisCommandCenterDataAction() {
       proposals,
       scheduleWindows,
       goals,
+      webReminders,
     ] = await Promise.all([
       getTodayTasksSummary(),
       getTodayHabitsOverview(),
@@ -101,6 +108,7 @@ export async function getJarvisCommandCenterDataAction() {
       listPendingProposals(),
       listScheduleWindows(),
       listLifeGoals(),
+      listWebReminderNotices().catch(() => []),
     ]);
 
     return {
@@ -113,6 +121,7 @@ export async function getJarvisCommandCenterDataAction() {
         proposals,
         scheduleWindows,
         goals,
+        webReminders,
       },
     };
   } catch (error) {
@@ -330,6 +339,7 @@ export async function createTaskFromUiAction(
   priority?: "low" | "medium" | "high" | "urgent",
   projectTag?: ProjectTag,
   description?: string,
+  dueDate?: string,
 ) {
   await requireAdminSession();
 
@@ -339,6 +349,7 @@ export async function createTaskFromUiAction(
       priority,
       projectTag,
       description,
+      dueDate: parseTaskDueDate(dueDate),
     });
     const tasksSummary = await getTodayTasksSummary();
     return { success: true, tasksSummary };
@@ -346,6 +357,46 @@ export async function createTaskFromUiAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to create task.",
+    };
+  }
+}
+
+/**
+ * Lists active due web reminder notices for Center polling.
+ */
+export async function getWebReminderNoticesAction() {
+  await requireAdminSession();
+
+  try {
+    const notices = await syncDueRemindersToWebInbox();
+    return { success: true, notices };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to load web reminder notices.",
+    };
+  }
+}
+
+/**
+ * Dismisses a web reminder notice from the Center inbox.
+ */
+export async function dismissWebReminderNoticeAction(reminderId: string) {
+  await requireAdminSession();
+
+  try {
+    const notices = await dismissWebReminderNotice(reminderId);
+    return { success: true, notices };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to dismiss reminder notice.",
     };
   }
 }

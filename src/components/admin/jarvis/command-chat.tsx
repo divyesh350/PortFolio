@@ -35,6 +35,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
   AlertTriangle,
+  BellRing,
   Check,
   Clock,
   Loader2,
@@ -49,11 +50,13 @@ import type { VoiceTurnCompletedPayload } from "@/hooks/use-live-voice-call";
 import { clearTestChatAction } from "@/server/actions/jarvis.actions";
 import {
   approveProposalAction,
+  dismissWebReminderNoticeAction,
   getFinanceAndPipelineDataAction,
   getPendingProposalsAction,
   getProfileSnapshotAction,
   getTodayHabitsAction,
   getTodayTasksSummaryAction,
+  getWebReminderNoticesAction,
   rejectProposalAction,
 } from "@/server/actions/jarvis-phase2.actions";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
@@ -68,12 +71,13 @@ import type {
   MutatedDomain,
 } from "@/server/jarvis/proposal-repository";
 import type { TaskRecord } from "@/server/jarvis/task-repository";
+import type { WebReminderNotice } from "@/server/jarvis/web-reminder-inbox";
 import type {
   RouteTrace,
   SpecialistAgentName,
 } from "@/server/jarvis/graph/state";
 import type { ThinkingLevel } from "@/server/jarvis/router/gemini-hydrogen";
-import { LiveCallDrawer } from "./live-call-drawer";
+import { LiveCallStage } from "./live-call-drawer";
 import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
 import {
   LiveStreamingRouteBadges,
@@ -90,6 +94,7 @@ interface LiveToolPill {
 
 interface CommandChatProps {
   initialMessages: ChatMessageRecord[];
+  initialWebReminders?: WebReminderNotice[];
   proposals: JarvisProposalRecord[];
   finance: FinanceSummaryData;
   habits: HabitItemStatus[];
@@ -104,6 +109,18 @@ interface CommandChatProps {
   ) => void;
 }
 
+function formatReminderIstTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date)} IST`;
+}
+
 function formatExpiryHint(expiresAt: Date | string): string {
   const msLeft = new Date(expiresAt).getTime() - Date.now();
   if (msLeft <= 0) return "Expiring";
@@ -113,6 +130,7 @@ function formatExpiryHint(expiresAt: Date | string): string {
 
 export function CommandChat({
   initialMessages,
+  initialWebReminders = [],
   proposals,
   finance,
   habits,
@@ -125,6 +143,8 @@ export function CommandChat({
 }: CommandChatProps) {
   const [messages, setMessages] =
     useState<ChatMessageRecord[]>(initialMessages);
+  const [webReminders, setWebReminders] =
+    useState<WebReminderNotice[]>(initialWebReminders);
   const [inputText, setInputText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingReply, setStreamingReply] = useState("");
@@ -146,6 +166,7 @@ export function CommandChat({
 
   const [isProposalPending, startProposalTransition] = useTransition();
   const [isClearing, startClearing] = useTransition();
+  const [, startReminderTransition] = useTransition();
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const abortStreamRef = useRef<AbortController | null>(null);
@@ -162,6 +183,57 @@ export function CommandChat({
       abortStreamRef.current?.abort();
     };
   }, []);
+
+  // Poll due web reminder notices every ~30s ONLY while tab is visible
+  useEffect(() => {
+    let cancelled = false;
+
+    const refreshReminders = async () => {
+      if (
+        typeof document === "undefined" ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      try {
+        const res = await getWebReminderNoticesAction();
+        if (!cancelled && res.success && Array.isArray(res.notices)) {
+          setWebReminders(res.notices);
+        }
+      } catch {
+        // Non-fatal reminder poll failure
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshReminders();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshReminders();
+      }
+    }, 30_000);
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  const handleDismissReminder = (reminderId: string) => {
+    setWebReminders((prev) => prev.filter((n) => n.id !== reminderId));
+    startReminderTransition(async () => {
+      const res = await dismissWebReminderNoticeAction(reminderId);
+      if (res.success && Array.isArray(res.notices)) {
+        setWebReminders(res.notices);
+      }
+    });
+  };
 
   const syncDomains = (
     mutatedDomains: MutatedDomain[],
@@ -824,310 +896,369 @@ export function CommandChat({
 
   return (
     <Card className="relative rounded-xl border-line bg-surface p-0 flex flex-col h-full min-h-140 overflow-hidden">
-      {/* Minimal Transcript Header */}
-      <div className="flex items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <h2 className="text-xs font-mono uppercase tracking-widest text-ink-soft">
-            Transcript
-          </h2>
-          {proposals.length > 0 && (
-            <Badge className="border-amber/45 bg-amber/10 text-amber text-[10px] font-mono px-2 py-0 tabular-nums">
-              {proposals.length} awaiting approval
-            </Badge>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={handleClear}
-          disabled={isClearing || messages.length === 0}
-          className="text-[11px] font-mono text-mute hover:text-danger h-7 px-2 shrink-0"
-        >
-          {isClearing ? "Clearing..." : "Clear"}
-        </Button>
-      </div>
-
-      {/* Error alert */}
-      {errorMessage && (
+      {/* Due Reminder Banner (visible while tab is open, dismissible per notice) */}
+      {webReminders.length > 0 && (
         <div
-          role="alert"
-          className="bg-danger/10 border-b border-danger/35 px-4 py-2 text-xs text-danger"
+          role="status"
+          aria-live="polite"
+          data-testid="web-reminder-banner"
+          className="border-b border-amber/40 bg-amber/10 px-4 py-2.5 space-y-1.5 shrink-0"
         >
-          {errorMessage}
+          {webReminders.map((notice) => (
+            <div
+              key={notice.id}
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <BellRing
+                  className="size-3.5 text-amber shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="font-medium text-ink truncate">
+                  {notice.message}
+                </span>
+                <span className="text-[10px] font-mono text-amber/90 shrink-0 tabular-nums">
+                  {formatReminderIstTime(notice.dueAt)}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDismissReminder(notice.id)}
+                aria-label={`Dismiss reminder: ${notice.message}`}
+                className="h-6 px-2 text-[10px] font-mono text-mute hover:text-ink shrink-0"
+              >
+                Dismiss
+              </Button>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* Proposal resolution live announcement */}
-      <div aria-live="polite" className="px-4">
-        {proposalFeedback && (
-          <p
-            role="status"
-            className={
-              proposalFeedback.tone === "emerald"
-                ? "mt-2 rounded border border-emerald/40 bg-emerald/10 px-3 py-1.5 text-xs font-mono text-emerald"
-                : "mt-2 rounded border border-danger/40 bg-danger/10 px-3 py-1.5 text-xs font-mono text-danger"
-            }
-          >
-            {proposalFeedback.text}
-          </p>
-        )}
-      </div>
-
-      {/* Conversation Stage */}
-      <div className="relative flex-1 flex flex-col min-h-85">
-        <div
-          ref={chatContainerRef}
-          className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 max-h-135 font-body"
-        >
-          {messages.length === 0 && !isStreaming && proposals.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
-              <p className="font-display text-lg font-bold uppercase text-ink">
-                Ready for commands
-              </p>
-              <p className="max-w-xs text-[11px] leading-relaxed font-mono">
-                Set targets, log tasks or habits, search the web, or start a
-                Live Call below.
-              </p>
-            </div>
-          ) : (
-            <>
-              {messages.map((msg, idx) => {
-                const isLatestBubble = idx === messages.length - 1;
-                const showOptions =
-                  isLatestBubble &&
-                  activeQuestion !== null &&
-                  activeQuestion.options.length > 0;
-                const msgPills = pillsByMessageId[msg.id] ?? [];
-
-                return (
-                  <div
-                    key={msg.id}
-                    className={`flex flex-col ${
-                      msg.role === "user" ? "items-end" : "items-start"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 mb-0.5 px-1">
-                      <span
-                        className={`text-[10px] font-mono font-bold uppercase ${
-                          msg.role === "user" ? "text-amber" : "text-arc"
-                        }`}
-                      >
-                        {msg.role === "user" ? "Divyesh" : "JARVIS"}
-                      </span>
-                      <span className="text-[9px] text-mute font-mono tabular-nums">
-                        {new Date(msg.createdAt).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-
-                    {msg.role === "assistant" && msg.metadata?.route && (
-                      <RouteTraceBadges route={msg.metadata.route} />
-                    )}
-
-                    {msgPills.length > 0 && msg.role === "assistant" && (
-                      <div className="flex flex-wrap gap-1.5 mb-1.5">
-                        {msgPills.map(renderPillBadge)}
-                      </div>
-                    )}
-
-                    <div
-                      className={`rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed ${
-                        msg.role === "user"
-                          ? "bg-surface border border-line text-ink"
-                          : "bg-bg/90 border border-arc/30 text-ink"
-                      }`}
-                    >
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
-                    </div>
-
-                    {showOptions && (
-                      <div
-                        role="group"
-                        aria-label="Question choices"
-                        data-testid="chat-choice-options"
-                        className="flex flex-wrap gap-2 mt-2 max-w-xl"
-                      >
-                        {activeQuestion.options.map((optionLabel) => (
-                          <Button
-                            key={optionLabel}
-                            type="button"
-                            size="sm"
-                            disabled={isStreaming}
-                            onClick={() => void submitMessage(optionLabel)}
-                            className="border-amber/50 bg-amber/10 text-amber hover:bg-amber hover:text-bg font-mono text-xs h-8 px-3 transition-colors"
-                          >
-                            {optionLabel}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-
-              {/* Streaming assistant turn + live SSE tool pills */}
-              {isStreaming && (
-                <div className="flex flex-col items-start">
-                  <div className="flex items-center gap-2 mb-1 px-1">
-                    <span className="text-[10px] font-mono font-bold uppercase text-arc">
-                      JARVIS
-                    </span>
-                    <span className="text-[10px] font-mono text-mute">
-                      streaming
-                    </span>
-                  </div>
-
-                  {streamingRoute && (
-                    <LiveStreamingRouteBadges liveRoute={streamingRoute} />
-                  )}
-
-                  {activePills.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mb-1.5">
-                      {activePills.map(renderPillBadge)}
-                    </div>
-                  )}
-
-                  {streamingReply ? (
-                    <div className="rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed bg-bg/90 border border-arc/35 text-ink">
-                      <p className="whitespace-pre-wrap">{streamingReply}</p>
-                    </div>
-                  ) : (
-                    activePills.length === 0 && (
-                      <div
-                        role="status"
-                        className="flex items-center gap-2 text-xs text-mute font-mono py-1"
-                      >
-                        <Loader2
-                          className="size-3.5 animate-spin text-arc"
-                          aria-hidden="true"
-                        />
-                        <span>Responding...</span>
-                      </div>
-                    )
-                  )}
-                </div>
-              )}
-
-              {/* Pending Proposal Cards rendered inline in transcript */}
+      {isLiveCallOpen ? (
+        <LiveCallStage
+          messages={messages}
+          proposals={proposals}
+          onClose={() => setIsLiveCallOpen(false)}
+          onVoiceTurnComplete={handleVoiceTurnComplete}
+          latestAssistantReply={latestAssistantReply}
+          onApproveProposal={handleApproveProposal}
+          onSkipProposal={handleSkipProposal}
+          isProposalPending={isProposalPending}
+          resolvingProposalId={resolvingProposalId}
+        />
+      ) : (
+        <>
+          {/* Minimal Transcript Header */}
+          <div className="flex items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <h2 className="text-xs font-mono uppercase tracking-widest text-ink-soft">
+                Transcript
+              </h2>
               {proposals.length > 0 && (
-                <div
-                  className="space-y-2.5 pt-2"
-                  data-testid="transcript-proposals"
-                >
-                  {proposals.map((proposal) => {
-                    const isBusy =
-                      isProposalPending && resolvingProposalId === proposal.id;
+                <Badge className="border-amber/45 bg-amber/10 text-amber text-[10px] font-mono px-2 py-0 tabular-nums">
+                  {proposals.length} awaiting approval
+                </Badge>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleClear}
+              disabled={isClearing || messages.length === 0}
+              className="text-[11px] font-mono text-mute hover:text-danger h-7 px-2 shrink-0"
+            >
+              {isClearing ? "Clearing..." : "Clear"}
+            </Button>
+          </div>
+
+          {/* Error alert */}
+          {errorMessage && (
+            <div
+              role="alert"
+              className="bg-danger/10 border-b border-danger/35 px-4 py-2 text-xs text-danger"
+            >
+              {errorMessage}
+            </div>
+          )}
+
+          {/* Proposal resolution live announcement */}
+          <div aria-live="polite" className="px-4">
+            {proposalFeedback && (
+              <p
+                role="status"
+                className={
+                  proposalFeedback.tone === "emerald"
+                    ? "mt-2 rounded border border-emerald/40 bg-emerald/10 px-3 py-1.5 text-xs font-mono text-emerald"
+                    : "mt-2 rounded border border-danger/40 bg-danger/10 px-3 py-1.5 text-xs font-mono text-danger"
+                }
+              >
+                {proposalFeedback.text}
+              </p>
+            )}
+          </div>
+
+          {/* Conversation Stage */}
+          <div className="relative flex-1 flex flex-col min-h-85">
+            <div
+              ref={chatContainerRef}
+              className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 max-h-135 font-body"
+            >
+              {messages.length === 0 &&
+              !isStreaming &&
+              proposals.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
+                  <p className="font-display text-lg font-bold uppercase text-ink">
+                    Ready for commands
+                  </p>
+                  <p className="max-w-xs text-[11px] leading-relaxed font-mono">
+                    Set targets, log tasks or habits, search the web, or start a
+                    Live Call below.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {messages.map((msg, idx) => {
+                    const isLatestBubble = idx === messages.length - 1;
+                    const showOptions =
+                      isLatestBubble &&
+                      activeQuestion !== null &&
+                      activeQuestion.options.length > 0;
+                    const msgPills = pillsByMessageId[msg.id] ?? [];
+
                     return (
                       <div
-                        key={proposal.id}
-                        data-testid="transcript-proposal-card"
-                        className="rounded-xl border border-amber/60 bg-amber/10 p-3.5 space-y-2.5 max-w-xl"
+                        key={msg.id}
+                        className={`flex flex-col ${
+                          msg.role === "user" ? "items-end" : "items-start"
+                        }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-[10px] uppercase">
-                              Pending Approval · {proposal.source}
-                            </Badge>
-                            <span className="text-[10px] font-mono uppercase text-mute">
-                              {proposal.kind.replace(/_/g, " ")}
-                            </span>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-mute tabular-nums">
-                            <Clock className="size-3" aria-hidden="true" />
-                            {formatExpiryHint(proposal.expiresAt)}
+                        <div className="flex items-center gap-2 mb-0.5 px-1">
+                          <span
+                            className={`text-[10px] font-mono font-bold uppercase ${
+                              msg.role === "user" ? "text-amber" : "text-arc"
+                            }`}
+                          >
+                            {msg.role === "user" ? "Divyesh" : "JARVIS"}
+                          </span>
+                          <span className="text-[9px] text-mute font-mono tabular-nums">
+                            {new Date(msg.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
                           </span>
                         </div>
 
-                        <p className="text-xs font-medium text-ink leading-relaxed tabular-nums">
-                          {proposal.summary}
-                        </p>
+                        {msg.role === "assistant" && msg.metadata?.route && (
+                          <RouteTraceBadges route={msg.metadata.route} />
+                        )}
 
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={isBusy}
-                            aria-label={`Approve proposal: ${proposal.summary}`}
-                            onClick={() => handleApproveProposal(proposal)}
-                            className="bg-emerald text-bg hover:bg-emerald/90 font-mono text-xs h-8 px-3 font-bold gap-1 disabled:opacity-50"
-                          >
-                            <Check className="size-3.5" aria-hidden="true" />
-                            {isBusy ? "Approving..." : "Approve"}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="default"
-                            size="sm"
-                            disabled={isBusy}
-                            aria-label={`Skip proposal: ${proposal.summary}`}
-                            onClick={() => handleSkipProposal(proposal)}
-                            className="border-line text-ink-soft hover:border-danger/60 hover:text-danger font-mono text-xs h-8 px-3 gap-1 disabled:opacity-50"
-                          >
-                            <X className="size-3.5" aria-hidden="true" />
-                            {isBusy ? "Skipping..." : "Skip"}
-                          </Button>
+                        {msgPills.length > 0 && msg.role === "assistant" && (
+                          <div className="flex flex-wrap gap-1.5 mb-1.5">
+                            {msgPills.map(renderPillBadge)}
+                          </div>
+                        )}
+
+                        <div
+                          className={`rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed ${
+                            msg.role === "user"
+                              ? "bg-surface border border-line text-ink"
+                              : "bg-bg/90 border border-arc/30 text-ink"
+                          }`}
+                        >
+                          <p className="whitespace-pre-wrap">{msg.content}</p>
                         </div>
+
+                        {showOptions && (
+                          <div
+                            role="group"
+                            aria-label="Question choices"
+                            data-testid="chat-choice-options"
+                            className="flex flex-wrap gap-2 mt-2 max-w-xl"
+                          >
+                            {activeQuestion.options.map((optionLabel) => (
+                              <Button
+                                key={optionLabel}
+                                type="button"
+                                size="sm"
+                                disabled={isStreaming}
+                                onClick={() => void submitMessage(optionLabel)}
+                                className="border-amber/50 bg-amber/10 text-amber hover:bg-amber hover:text-bg font-mono text-xs h-8 px-3 transition-colors"
+                              >
+                                {optionLabel}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
-                </div>
+
+                  {/* Streaming assistant turn + live SSE tool pills */}
+                  {isStreaming && (
+                    <div className="flex flex-col items-start">
+                      <div className="flex items-center gap-2 mb-1 px-1">
+                        <span className="text-[10px] font-mono font-bold uppercase text-arc">
+                          JARVIS
+                        </span>
+                        <span className="text-[10px] font-mono text-mute">
+                          streaming
+                        </span>
+                      </div>
+
+                      {streamingRoute && (
+                        <LiveStreamingRouteBadges liveRoute={streamingRoute} />
+                      )}
+
+                      {activePills.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mb-1.5">
+                          {activePills.map(renderPillBadge)}
+                        </div>
+                      )}
+
+                      {streamingReply ? (
+                        <div className="rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed bg-bg/90 border border-arc/35 text-ink">
+                          <p className="whitespace-pre-wrap">
+                            {streamingReply}
+                          </p>
+                        </div>
+                      ) : (
+                        activePills.length === 0 && (
+                          <div
+                            role="status"
+                            className="flex items-center gap-2 text-xs text-mute font-mono py-1"
+                          >
+                            <Loader2
+                              className="size-3.5 animate-spin text-arc"
+                              aria-hidden="true"
+                            />
+                            <span>Responding...</span>
+                          </div>
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  {/* Pending Proposal Cards rendered inline in transcript */}
+                  {proposals.length > 0 && (
+                    <div
+                      className="space-y-2.5 pt-2"
+                      data-testid="transcript-proposals"
+                    >
+                      {proposals.map((proposal) => {
+                        const isBusy =
+                          isProposalPending &&
+                          resolvingProposalId === proposal.id;
+                        return (
+                          <div
+                            key={proposal.id}
+                            data-testid="transcript-proposal-card"
+                            className="rounded-xl border border-amber/60 bg-amber/10 p-3.5 space-y-2.5 max-w-xl"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-[10px] uppercase">
+                                  Pending Approval · {proposal.source}
+                                </Badge>
+                                <span className="text-[10px] font-mono uppercase text-mute">
+                                  {proposal.kind.replace(/_/g, " ")}
+                                </span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-mute tabular-nums">
+                                <Clock className="size-3" aria-hidden="true" />
+                                {formatExpiryHint(proposal.expiresAt)}
+                              </span>
+                            </div>
+
+                            <p className="text-xs font-medium text-ink leading-relaxed tabular-nums">
+                              {proposal.summary}
+                            </p>
+
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={isBusy}
+                                aria-label={`Approve proposal: ${proposal.summary}`}
+                                onClick={() => handleApproveProposal(proposal)}
+                                className="bg-emerald text-bg hover:bg-emerald/90 font-mono text-xs h-8 px-3 font-bold gap-1 disabled:opacity-50"
+                              >
+                                <Check
+                                  className="size-3.5"
+                                  aria-hidden="true"
+                                />
+                                {isBusy ? "Approving..." : "Approve"}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                disabled={isBusy}
+                                aria-label={`Skip proposal: ${proposal.summary}`}
+                                onClick={() => handleSkipProposal(proposal)}
+                                className="border-line text-ink-soft hover:border-danger/60 hover:text-danger font-mono text-xs h-8 px-3 gap-1 disabled:opacity-50"
+                              >
+                                <X className="size-3.5" aria-hidden="true" />
+                                {isBusy ? "Skipping..." : "Skip"}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
-            </>
-          )}
-        </div>
-      </div>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Horizontal telemetry strip on <lg right above composer */}
       <MobileTelemetryStrip finance={finance} habits={habits} tasks={tasks} />
 
-      {/* Bottom Anchored Composer + Live Call Drawer Trigger */}
-      <form
-        onSubmit={handleSend}
-        className="border-t border-line bg-surface p-3 flex gap-2 items-end shrink-0"
-      >
-        <label htmlFor="center-chat-input" className="sr-only">
-          Message JARVIS
-        </label>
-        <Textarea
-          id="center-chat-input"
-          name="message"
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Message JARVIS or type yes to approve a single pending proposal..."
-          rows={2}
-          className="text-xs resize-none min-h-12 rounded-lg"
-          disabled={isStreaming}
-        />
-        <Button
-          type="button"
-          variant="default"
-          onClick={() => setIsLiveCallOpen(true)}
-          data-testid="live-call-trigger"
-          aria-label="Open Live Call drawer"
-          className="rounded-lg border-arc/50 bg-arc/10 text-arc hover:bg-arc/20 font-mono font-bold shrink-0 h-10 px-3 text-xs gap-1.5"
+      {/* Bottom Anchored Composer (hidden while Live Call voice stage is open) */}
+      {!isLiveCallOpen && (
+        <form
+          onSubmit={handleSend}
+          className="border-t border-line bg-surface p-3 flex gap-2 items-end shrink-0"
         >
-          <PhoneCall className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Live Call</span>
-        </Button>
-        <Button
-          type="submit"
-          disabled={isStreaming || !inputText.trim()}
-          className="rounded-lg bg-amber text-bg font-mono font-bold hover:bg-amber/90 shrink-0 h-10 px-4 text-xs"
-        >
-          {isStreaming ? "Streaming..." : "Send"}
-        </Button>
-      </form>
-
-      <LiveCallDrawer
-        open={isLiveCallOpen}
-        onOpenChange={setIsLiveCallOpen}
-        onVoiceTurnComplete={handleVoiceTurnComplete}
-        latestAssistantReply={latestAssistantReply}
-      />
+          <label htmlFor="center-chat-input" className="sr-only">
+            Message JARVIS
+          </label>
+          <Textarea
+            id="center-chat-input"
+            name="message"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Message JARVIS or type yes to approve a single pending proposal..."
+            rows={2}
+            className="text-xs resize-none min-h-12 rounded-lg"
+            disabled={isStreaming}
+          />
+          <Button
+            type="button"
+            variant="default"
+            onClick={() => setIsLiveCallOpen(true)}
+            data-testid="live-call-trigger"
+            aria-label="Open Live Call stage"
+            className="rounded-lg border-arc/50 bg-arc/10 text-arc hover:bg-arc/20 font-mono font-bold shrink-0 h-10 px-3 text-xs gap-1.5"
+          >
+            <PhoneCall className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Live Call</span>
+          </Button>
+          <Button
+            type="submit"
+            disabled={isStreaming || !inputText.trim()}
+            className="rounded-lg bg-amber text-bg font-mono font-bold hover:bg-amber/90 shrink-0 h-10 px-4 text-xs"
+          >
+            {isStreaming ? "Streaming..." : "Send"}
+          </Button>
+        </form>
+      )}
     </Card>
   );
 }

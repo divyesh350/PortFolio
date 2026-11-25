@@ -57,7 +57,7 @@ export const plannerOutputSchema = z.object({
   tasks: z.array(plannedTaskSchema).min(1).max(4),
 });
 
-const MULTI_CLAUSE_RE = /\b(and|also|then)\b|[,;+&]/i;
+const MULTI_CLAUSE_RE = /\b(and|also|then)\b|(?<!\d),(?!\d)|[;+&]/i;
 const MONEY_OR_PROPOSAL_RE =
   /[₹$]|\b(rs|inr|rupees?|expense|spent|paid|loan|emi|budget|cost|price|void|reset|approve|confirm|finance|balance|summary)\b/i;
 const RESEARCH_VERB_RE =
@@ -65,12 +65,78 @@ const RESEARCH_VERB_RE =
 const BRAIN_OR_STRATEGY_RE =
   /\b(strategy|review|career|interview|remember|memory|persona|brain|goal|roadmap|system\s+design|why|history|compare|advice|what\s+did\s+we)\b/i;
 const SINGLE_OPS_ACTION_RE =
-  /^(?:please\s+)?(?:log|mark|complete|finish|done|check|add|create|remind)\b/i;
+  /^(?:please\s+)?(?:log|mark|complete|finish|done|check|add|create|remind|set|start|track)\b/i;
 const HABIT_SUFFIX_RE = /\b(?:done|completed|logged)\b$/i;
 const VOICE_OPS_READ_RE =
-  /\b(?:what|which|how\s+many|list|show|tell\s+me)\b[\s\S]{0,40}\b(?:tasks?|todos?|habits?|reminders?)\b|\b(?:tasks?|todos?|habits?|reminders?)\b[\s\S]{0,40}\b(?:do\s+i\s+have|are\s+there|pending|left)\b/i;
+  /\b(?:what|which|how\s+many|list|show|tell\s+me)\b[\s\S]{0,40}\b(?:tasks?|todos?|habb?its?|reminders?)\b|\b(?:tasks?|todos?|habb?its?|reminders?)\b[\s\S]{0,40}\b(?:do\s+i\s+have|are\s+there|pending|left)\b/i;
+const SHORT_CONFIRMATION_RE = /^(?:yes|yeah|yep|sure|ok|okay|do\s+it)[.!\s]*$/i;
+const RECENT_OFFER_TOPIC_RE = /\b(habb?its?|reminders?|targets?|goals?)\b/i;
+const STRATEGY_OR_MEMORY_TARGET_EXCLUSION_RE =
+  /\b(strategy|career|interview|roadmap|system\s+design|remember|memory|what\s+did\s+we|history|advice)\b/i;
+const TARGET_SLOT_RE =
+  /\b(?:income\s+(?:target|goal)|monthly\s+income|loan\s+principal|monthly\s+loan\s+target|loan\s+(?:target|goal)|family\s+support|relocation)\b|\b(?:set|change|update|save)\b[\s\S]{0,30}\b(?:my\s+|the\s+)?(?:targets?|goals?|income)\b|\b(?:what(?:'s|\s+is)|show|check|tell\s+me)\b[\s\S]{0,30}\b(?:my\s+|the\s+)?(?:income\s+target|monthly\s+income|loan\s+principal|monthly\s+loan\s+target|loan\s+target|family\s+support|relocation|target)\b/i;
 
-function isVoiceOpsWrite(clean: string, definedHabitNames: string[]): boolean {
+function stripNumericCommas(text: string): string {
+  return text.replace(/(\d),(?=\d)/g, "$1");
+}
+
+function stripConversationalCommaFillers(text: string): string {
+  return text
+    .replace(
+      /^(?:(?:hi|hello|hey|ok|okay|alright|sure|well|so|jarvis|please)(?:\s+jarvis)?)\s*,\s+/i,
+      "",
+    )
+    .replace(/,\s*(?:please|thanks|thank\s+you|jarvis)([.!?]*)$/i, "$1");
+}
+
+function isMultiClause(clean: string): boolean {
+  return MULTI_CLAUSE_RE.test(
+    stripConversationalCommaFillers(stripNumericCommas(clean)),
+  );
+}
+
+function matchesTargetSlot(clean: string): boolean {
+  if (STRATEGY_OR_MEMORY_TARGET_EXCLUSION_RE.test(clean)) {
+    return false;
+  }
+  return TARGET_SLOT_RE.test(clean);
+}
+
+/**
+ * True when the latest assistant line in the rolling summary is an actionable offer.
+ */
+export function hasLatestAssistantOffer(recentSummary: string): boolean {
+  const lines = recentSummary
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!/^(?:jarvis|assistant):/i.test(line)) continue;
+    return RECENT_OFFER_TOPIC_RE.test(line);
+  }
+  return false;
+}
+
+function extractOfferQuote(recentSummary: string): string {
+  const lines = recentSummary
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!/^(?:jarvis|assistant):/i.test(line)) continue;
+    if (!RECENT_OFFER_TOPIC_RE.test(line)) continue;
+    const stripped = line.replace(/^(?:jarvis|assistant):\s*/i, "").trim();
+    return stripped.length > 320 ? `${stripped.slice(0, 317)}...` : stripped;
+  }
+  return "";
+}
+
+function isOpsWriteCommand(
+  clean: string,
+  definedHabitNames: string[],
+): boolean {
   if (VOICE_OPS_READ_RE.test(clean)) {
     return false;
   }
@@ -80,12 +146,13 @@ function isVoiceOpsWrite(clean: string, definedHabitNames: string[]): boolean {
     lower.includes(h.toLowerCase()),
   );
   const hasOpsNoun =
-    /\b(task|todo|habit|reminder|remind|gym|workout)\b/i.test(clean) ||
-    matchesHabitName;
+    /\b(tasks?|todos?|habb?its?|reminders?|remind|gym|workout)\b/i.test(
+      clean,
+    ) || matchesHabitName;
   const hasWriteVerb =
     SINGLE_OPS_ACTION_RE.test(clean) ||
     /\bremind\s+me\s+to\b/i.test(clean) ||
-    /\b(?:please\s+)?(?:can\s+you\s+)?(?:create|add|make|schedule)\b/i.test(
+    /\b(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:create|add|make|schedule|set|start|track|log|mark|complete|finish)\b/i.test(
       clean,
     );
 
@@ -129,25 +196,103 @@ export function preRouteTurn(
   userInput: string,
   channel: JarvisChannel,
   definedHabitNames: string[] = [],
+  recentSummary = "",
 ): { entry: RouteEntryMode; tasks: PlannedTask[] } | null {
   const clean = userInput.trim();
   if (!clean) return null;
 
-  if (channel === "voice") {
-    if (
-      MONEY_OR_PROPOSAL_RE.test(clean) ||
-      RESEARCH_VERB_RE.test(clean) ||
-      BRAIN_OR_STRATEGY_RE.test(clean)
-    ) {
+  const multiClause = isMultiClause(clean);
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  const taskId = channel === "voice" ? "task_ops_voice_1" : "task_ops_1";
+
+  // Mixed clauses stay on the planner so multi-domain turns split properly.
+  if (multiClause) {
+    if (channel === "voice") {
+      const hasDomainSignal =
+        matchesTargetSlot(clean) ||
+        isOpsWriteCommand(clean, definedHabitNames) ||
+        MONEY_OR_PROPOSAL_RE.test(clean) ||
+        RESEARCH_VERB_RE.test(clean) ||
+        BRAIN_OR_STRATEGY_RE.test(clean);
+      if (hasDomainSignal) {
+        return null;
+      }
+      return {
+        entry: "pre_router_voice",
+        tasks: [
+          {
+            id: "task_voice_1",
+            agent: "VoiceAgent",
+            label: "Voice reply",
+            instruction: clean,
+            thinkingLevel: "low",
+            needsRag: false,
+          },
+        ],
+      };
+    }
+    return null;
+  }
+
+  // Short confirmation following only the latest assistant offer line (not older summary context).
+  if (
+    SHORT_CONFIRMATION_RE.test(clean) &&
+    hasLatestAssistantOffer(recentSummary)
+  ) {
+    const quotedOffer = extractOfferQuote(recentSummary);
+    if (!quotedOffer) {
+      if (channel === "voice") {
+        return {
+          entry: "pre_router_voice",
+          tasks: [
+            {
+              id: "task_voice_1",
+              agent: "VoiceAgent",
+              label: "Voice reply",
+              instruction: clean,
+              thinkingLevel: "low",
+              needsRag: false,
+            },
+          ],
+        };
+      }
       return null;
     }
+    const instruction = `The user confirmed "${clean}" in response to your previous offer: "${quotedOffer}". Execute that action now with the matching tool (saveLifeGoal, addHabitDefinition, createReminder, or createTask) instead of asking again.`;
+    return {
+      entry: "pre_router_ops",
+      tasks: [
+        {
+          id: taskId,
+          agent: "OpsAgent",
+          label: defaultLabelForTask("OpsAgent", quotedOffer),
+          instruction,
+          thinkingLevel: "low",
+          needsRag: false,
+        },
+      ],
+    };
+  }
 
-    if (isVoiceOpsWrite(clean, definedHabitNames)) {
+  // Single-clause targets, habit writes, task writes, and reminder writes route directly to OpsAgent.
+  const lower = clean.toLowerCase();
+  const matchesHabitName = definedHabitNames.some((h) =>
+    lower.includes(h.toLowerCase()),
+  );
+  const isShortDefinedHabitPing =
+    matchesHabitName && (wordCount <= 5 || HABIT_SUFFIX_RE.test(clean));
+
+  if (
+    matchesTargetSlot(clean) ||
+    isOpsWriteCommand(clean, definedHabitNames) ||
+    isShortDefinedHabitPing
+  ) {
+    if (channel === "voice" || wordCount <= 20) {
       return {
         entry: "pre_router_ops",
         tasks: [
           {
-            id: "task_ops_voice_1",
+            id: taskId,
             agent: "OpsAgent",
             label: defaultLabelForTask("OpsAgent", clean),
             instruction: clean,
@@ -156,6 +301,16 @@ export function preRouteTurn(
           },
         ],
       };
+    }
+  }
+
+  if (channel === "voice") {
+    if (
+      MONEY_OR_PROPOSAL_RE.test(clean) ||
+      RESEARCH_VERB_RE.test(clean) ||
+      BRAIN_OR_STRATEGY_RE.test(clean)
+    ) {
+      return null;
     }
 
     return {
@@ -174,7 +329,6 @@ export function preRouteTurn(
   }
 
   if (
-    MULTI_CLAUSE_RE.test(clean) ||
     MONEY_OR_PROPOSAL_RE.test(clean) ||
     RESEARCH_VERB_RE.test(clean) ||
     BRAIN_OR_STRATEGY_RE.test(clean)
@@ -182,17 +336,10 @@ export function preRouteTurn(
     return null;
   }
 
-  const wordCount = clean.split(/\s+/).filter(Boolean).length;
-  const lower = clean.toLowerCase();
-  const matchesHabitName = definedHabitNames.some((h) =>
-    lower.includes(h.toLowerCase()),
-  );
-  const looksLikeOpsCommand =
-    SINGLE_OPS_ACTION_RE.test(clean) ||
-    (matchesHabitName && (wordCount <= 5 || HABIT_SUFFIX_RE.test(clean))) ||
-    /\b(task|todo|habit|reminder|remind|gym|workout)\b/i.test(clean);
-
-  if (looksLikeOpsCommand && wordCount <= 12) {
+  if (
+    wordCount <= 12 &&
+    /\b(tasks?|todos?|habb?its?|reminders?|remind|gym|workout)\b/i.test(clean)
+  ) {
     return {
       entry: "pre_router_ops",
       tasks: [
@@ -220,7 +367,7 @@ export function splitAndPlanLocally(
 ): PlannedTask[] {
   const cap = Math.max(1, Math.min(4, maxParallelAgents));
   const rawClauses = userInput
-    .split(/\s*(?:,|;|\band\b|\bthen\b)\s*/i)
+    .split(/\s*(?:(?<!\d),(?!\d)|;|\band\b|\bthen\b)\s*/i)
     .map((c) => c.trim())
     .filter((c) => c.length > 0);
 
@@ -228,7 +375,9 @@ export function splitAndPlanLocally(
 
   const tasks: PlannedTask[] = clauses.slice(0, cap).map((clause, idx) => {
     let agent: SpecialistAgentName = "OpsAgent";
-    if (MONEY_OR_PROPOSAL_RE.test(clause)) {
+    if (matchesTargetSlot(clause) || isOpsWriteCommand(clause, [])) {
+      agent = "OpsAgent";
+    } else if (MONEY_OR_PROPOSAL_RE.test(clause)) {
       agent = "FinanceAgent";
     } else if (RESEARCH_VERB_RE.test(clause)) {
       agent = "ResearchAgent";
@@ -302,7 +451,12 @@ export async function planTurnTasks(
   recentSummary: string,
   ctx: JarvisGraphRuntimeContext,
 ): Promise<{ entry: RouteEntryMode; tasks: PlannedTask[] }> {
-  const pre = preRouteTurn(userInput, "web", ctx.definedHabitNames);
+  const pre = preRouteTurn(
+    userInput,
+    "web",
+    ctx.definedHabitNames,
+    recentSummary,
+  );
   if (pre) {
     return pre;
   }
@@ -323,15 +477,16 @@ export async function planTurnTasks(
 
   const systemPrompt = `You are the JARVIS task planner. Decompose the user's message into 1 to ${maxParallel} independent specialist subtasks.
 Available specialists:
-- OpsAgent (thinkingLevel: "low"): habits (configured: ${ctx.definedHabitNames.join(", ") || "none"}), tasks, reminders, schedule windows.
-- FinanceAgent (thinkingLevel: "high"): expenses, loan payments, finance summary, voiding, resetting, approving proposals.
+- OpsAgent (thinkingLevel: "low"): stored targets and goals (income target, monthly income, loan principal, monthly loan target, family support, relocation), creating or logging habits (configured: ${ctx.definedHabitNames.join(", ") || "none"}), tasks, reminders, and schedule windows.
+- FinanceAgent (thinkingLevel: "high"): ledger writes and queries (expenses, loan payments, finance summary, voiding, resetting, approving ledger proposals).
 - ResearchAgent (thinkingLevel: "medium"): live web search, documentation lookup, scraping URLs. NEVER needsRag.
 - BrainAgent (thinkingLevel: "high"): personal memories, historical facts, persona config or revisions. ALWAYS needsRag: true.
 - StrategyAgent (thinkingLevel: "xhigh"): Sunday review, career prep, Mezudion strategy, system design, multi-domain advice. ALWAYS needsRag: true.
 
 Rules:
-- Split independent domains into parallel tasks (e.g. habit + expense + web search -> 3 tasks).
-- Set needsRag: false for transactional tasks, expenses, habits, and pure web search.
+- Stored targets, new habits, and reminders belong to OpsAgent. Ledger writes stay on FinanceAgent.
+- Split independent domains into parallel tasks (e.g. set target + log habit + expense -> separate tasks).
+- Set needsRag: false for transactional tasks, targets, expenses, habits, and pure web search.
 - Set needsRag: true ONLY when historical memory or personal background is needed.`;
 
   try {

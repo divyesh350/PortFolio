@@ -57,7 +57,9 @@ src/server/jarvis/
 ├── tool-orchestrator.ts    # Manual bounded tool loop & shared dispatchTool handler
 ├── mcp/firecrawl.ts        # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
 ├── voice-service.ts        # Groq Whisper STT + quota-routed Murf/Edge TTS & live call audio
+├── voice-turn-guards.ts    # Pure server speech-duration guards & live-call endpoint state machine
 ├── voice-settings-repository.ts # Singleton JarvisSettings storage (voice, orchestrationMode, quotas)
+├── web-reminder-inbox.ts   # Redis (`jarvis:web-reminders:v1`) + memory fallback due reminder inbox
 ├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, voice briefings, habit check-ins & reminders
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
 ├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
