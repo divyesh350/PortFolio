@@ -29,7 +29,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createReminderArgsSchema } from "../src/server/jarvis/tool-definitions";
 import { parseTriggerDate } from "../src/server/jarvis/reminder-repository";
-import { sanitizeForSpeech } from "../src/server/jarvis/voice-service";
+import {
+  sanitizeForSpeech,
+  toWhisperUploadName,
+} from "../src/server/jarvis/voice-service";
 import {
   buildScheduleWindowMessage,
   executeCronDispatcher,
@@ -115,6 +118,16 @@ describe("JARVIS Phase 3: Voice Sanitizer & TTS Capping", () => {
   it("handles empty or short text without modification", () => {
     assert.strictEqual(sanitizeForSpeech(""), "");
     assert.strictEqual(sanitizeForSpeech("Online."), "Online.");
+  });
+
+  it("renames Telegram .oga voice notes to the .ogg extension Groq accepts", () => {
+    assert.strictEqual(toWhisperUploadName("voice_note.oga"), "voice_note.ogg");
+    assert.strictEqual(
+      toWhisperUploadName("voice/file_123.opus"),
+      "file_123.ogg",
+    );
+    assert.strictEqual(toWhisperUploadName("clip.mp3"), "clip.mp3");
+    assert.strictEqual(toWhisperUploadName("note"), "voice_note.ogg");
   });
 });
 

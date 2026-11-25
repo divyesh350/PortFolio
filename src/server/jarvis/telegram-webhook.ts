@@ -193,8 +193,8 @@ export async function handleTelegramWebhookRequest(
       chat?: { id: number | string };
       from?: { id: number | string; first_name?: string };
       text?: string;
-      voice?: { file_id: string; duration?: number };
-      audio?: { file_id: string };
+      voice?: { file_id: string; duration?: number; mime_type?: string };
+      audio?: { file_id: string; mime_type?: string; file_name?: string };
     };
     callback_query?: {
       id: string;
@@ -410,7 +410,11 @@ export async function handleTelegramWebhookRequest(
 
     try {
       const audioBuffer = await downloadTelegramFile(fileId!, options?.prisma);
-      userText = await transcribeAudio(audioBuffer, "voice_note.oga");
+      const sourceName = message.voice
+        ? "voice_note.ogg"
+        : (message.audio?.file_name ?? "audio_note.mp3");
+      const mimeType = message.voice?.mime_type ?? message.audio?.mime_type;
+      userText = await transcribeAudio(audioBuffer, sourceName, mimeType);
     } catch (err) {
       console.error("[Telegram Webhook] Voice transcription error:", err);
       await sendTelegramMessage(

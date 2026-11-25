@@ -139,6 +139,38 @@ export function sanitizeForSpeech(fullText: string, maxChars = 350): string {
   return truncated.trim() + "...";
 }
 
+const WHISPER_UPLOAD_EXTENSIONS = new Set([
+  "flac",
+  "mp3",
+  "mp4",
+  "mpeg",
+  "mpga",
+  "m4a",
+  "ogg",
+  "wav",
+  "webm",
+]);
+
+/**
+ * Groq Whisper accepts `ogg` and rejects Telegram's `.oga` voice-note extension
+ * even when the bytes are Ogg Opus. Map those names before upload.
+ */
+export function toWhisperUploadName(filename: string): string {
+  const trimmed = filename.trim() || "voice_note.ogg";
+  const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const base = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
+  const dot = base.lastIndexOf(".");
+  const ext = dot >= 0 ? base.slice(dot + 1).toLowerCase() : "";
+
+  if (ext === "oga" || ext === "opus") {
+    return `${base.slice(0, dot)}.ogg`;
+  }
+  if (!WHISPER_UPLOAD_EXTENSIONS.has(ext)) {
+    return "voice_note.ogg";
+  }
+  return base;
+}
+
 function inferAudioMimeType(filename: string, explicitMime?: string): string {
   if (explicitMime && explicitMime.trim()) {
     return explicitMime.split(";")[0]!.trim();
@@ -147,7 +179,8 @@ function inferAudioMimeType(filename: string, explicitMime?: string): string {
   if (lower.endsWith(".webm")) return "audio/webm";
   if (lower.endsWith(".mp3")) return "audio/mpeg";
   if (lower.endsWith(".wav")) return "audio/wav";
-  if (lower.endsWith(".m4a")) return "audio/mp4";
+  if (lower.endsWith(".m4a") || lower.endsWith(".mp4")) return "audio/mp4";
+  if (lower.endsWith(".flac")) return "audio/flac";
   return "audio/ogg";
 }
 
@@ -156,7 +189,7 @@ function inferAudioMimeType(filename: string, explicitMime?: string): string {
  */
 export async function transcribeAudio(
   audioBuffer: Buffer,
-  filename = "voice_note.oga",
+  filename = "voice_note.ogg",
   mimeType?: string,
 ): Promise<string> {
   const apiKey = await resolveProviderKey("groq");
@@ -176,11 +209,12 @@ export async function transcribeAudio(
   }
 
   const startTime = performance.now();
+  const uploadName = toWhisperUploadName(filename);
   const formData = new FormData();
-  const blob = new Blob([new Uint8Array(audioBuffer)], {
-    type: inferAudioMimeType(filename, mimeType),
+  const file = new File([new Uint8Array(audioBuffer)], uploadName, {
+    type: inferAudioMimeType(uploadName, mimeType),
   });
-  formData.append("file", blob, filename);
+  formData.append("file", file);
   formData.append("model", "whisper-large-v3-turbo");
 
   const response = await fetch(
@@ -205,7 +239,7 @@ export async function transcribeAudio(
       model: "whisper-large-v3-turbo",
       latencyMs,
       statusCode: response.status,
-      errorMessage: `HTTP ${response.status}`,
+      errorMessage: `HTTP ${response.status}: ${errText.slice(0, 120)}`,
     });
     throw new Error(
       `Groq Whisper transcription failed (${response.status}): ${errText.slice(0, 200)}`,
