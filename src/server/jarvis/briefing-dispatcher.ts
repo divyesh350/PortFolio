@@ -59,9 +59,11 @@ import {
 } from "./reminder-repository";
 import {
   sendTelegramMessage,
+  sendTelegramVoice,
   type TelegramReplyMarkup,
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
+import { sanitizeForSpeech, synthesizeSelectedSpeech } from "./voice-service";
 
 export interface KolkataTimeInfo {
   year: string;
@@ -246,6 +248,8 @@ export async function executeCronDispatcher(options?: {
   skipReminders?: boolean;
   scheduleWindows?: ScheduleWindowRecord[];
   fetchImpl?: typeof fetch;
+  synthesizeVoiceFn?: typeof synthesizeSelectedSpeech;
+  sendVoiceFn?: typeof sendTelegramVoice;
 }): Promise<DispatchResult> {
   const now = options?.now || new Date();
   const timeInfo = getKolkataTimeInfo(now);
@@ -397,6 +401,30 @@ export async function executeCronDispatcher(options?: {
     }
 
     if (sendSuccess) {
+      if (window.voiceBriefing) {
+        try {
+          const synthesizeFn =
+            options?.synthesizeVoiceFn ?? synthesizeSelectedSpeech;
+          const sendVoiceFn = options?.sendVoiceFn ?? sendTelegramVoice;
+          const synthesized = await synthesizeFn(text, {
+            prisma: options?.prisma,
+            fetchImpl: options?.fetchImpl,
+          });
+          const caption = sanitizeForSpeech(text, 180) || window.name;
+          await sendVoiceFn(
+            myChatId,
+            synthesized.buffer,
+            caption,
+            options?.prisma,
+          );
+        } catch (voiceErr) {
+          console.warn(
+            `[Cron Dispatcher] Voice briefing synthesis failed for ${window.id}:`,
+            voiceErr,
+          );
+        }
+      }
+
       try {
         await prisma.briefingDispatch.create({
           data: {

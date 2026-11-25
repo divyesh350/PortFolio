@@ -54,7 +54,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (pathname.startsWith("/api/admin")) {
+  if (pathname.startsWith("/api/admin") || pathname.startsWith("/api/jarvis")) {
     const isPublicAuthRoute =
       pathname === "/api/admin/auth/login" ||
       pathname.startsWith("/api/admin/auth/login");
@@ -68,5 +68,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/api/admin/:path*"],
+  matcher: ["/admin/:path*", "/api/admin/:path*", "/api/jarvis/:path*"],
 };

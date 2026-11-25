@@ -26,7 +26,19 @@ import {
   executeCronDispatcher,
 } from "../src/server/jarvis/briefing-dispatcher";
 import { resolveActiveAdminNavHref } from "../src/components/admin/admin-nav";
+import {
+  type ChatServicePrismaClient,
+  guardUnverifiedApprovalReply,
+  handleTestChatSubmission,
+  hasUnverifiedApprovalClaim,
+} from "../src/server/jarvis/chat-service";
 import { getFinanceSummary } from "../src/server/jarvis/finance-repository";
+import {
+  buildFirecrawlCacheKey,
+  scrapeUrlViaFirecrawl,
+  searchWebViaFirecrawl,
+  truncateFirecrawlMarkdown,
+} from "../src/server/jarvis/mcp/firecrawl";
 import type {
   HabitDefinitionRecord,
   LifeGoalRecord,
@@ -36,11 +48,20 @@ import {
   approveProposal,
   createProposal,
   type JarvisProposalRecord,
-  type ProposalPrismaClient,
   rejectProposal,
 } from "../src/server/jarvis/proposal-repository";
+import {
+  AI_PROVIDERS,
+  getProviderKeyStatus,
+} from "../src/server/jarvis/provider-secret-service";
 import { handleTelegramWebhookRequest } from "../src/server/jarvis/telegram-webhook";
 import { executeToolLoop } from "../src/server/jarvis/tool-orchestrator";
+import {
+  listAvailableVoices,
+  synthesizeSelectedLiveAudio,
+  synthesizeSelectedSpeech,
+} from "../src/server/jarvis/voice-service";
+import type { JarvisSettingsRecord } from "../src/server/jarvis/voice-settings-repository";
 import type { TaskRecord } from "../src/server/jarvis/task-repository";
 import type { HabitLogRecord } from "../src/server/jarvis/habit-repository";
 import type { ReminderRecord } from "../src/server/jarvis/reminder-repository";
@@ -70,6 +91,14 @@ function createFakeOperatorPrisma(seed?: {
   const scheduleWindows: ScheduleWindowRecord[] = [
     ...(seed?.scheduleWindows ?? []),
   ];
+  const messages: Array<{
+    id: string;
+    role: string;
+    content: string;
+    metadata?: unknown;
+    createdAt: Date;
+  }> = [];
+  let jarvisSettingsRow: JarvisSettingsRecord | null = null;
   const dispatches: Array<{
     windowId: string;
     dispatchDate: Date;
@@ -79,7 +108,17 @@ function createFakeOperatorPrisma(seed?: {
     (seed?.secrets ?? []).map((s) => [s.provider, s]),
   );
 
-  const client: ProposalPrismaClient & {
+  const client: ChatServicePrismaClient & {
+    jarvisSettings: {
+      findUnique(args: {
+        where: { id: string };
+      }): Promise<JarvisSettingsRecord | null>;
+      upsert(args: {
+        where: { id: string };
+        update: unknown;
+        create: unknown;
+      }): Promise<JarvisSettingsRecord>;
+    };
     providerSecret: {
       findUnique(args: {
         where: { provider: string };
@@ -103,6 +142,52 @@ function createFakeOperatorPrisma(seed?: {
       }): Promise<unknown>;
     };
   } = {
+    jarvisSettings: {
+      findUnique: async ({ where }) =>
+        jarvisSettingsRow && jarvisSettingsRow.id === where.id
+          ? jarvisSettingsRow
+          : null,
+      upsert: async ({ create, update }) => {
+        if (jarvisSettingsRow) {
+          Object.assign(jarvisSettingsRow, update);
+          return jarvisSettingsRow;
+        }
+        jarvisSettingsRow = {
+          ...(create as JarvisSettingsRecord),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        return jarvisSettingsRow;
+      },
+    },
+    jarvisMessage: {
+      findFirst: async () =>
+        messages.length > 0 ? messages[messages.length - 1]! : null,
+      findMany: async (args) => {
+        const take = (args as { take?: number })?.take ?? 10;
+        return [...messages].reverse().slice(0, take);
+      },
+      findUnique: async ({ where }) =>
+        messages.find((m) => m.id === where.id) ?? null,
+      create: async ({ data }) => {
+        const d = data as { role: string; content: string; metadata?: unknown };
+        const row = {
+          id: `msg_${seq++}`,
+          role: d.role,
+          content: d.content,
+          metadata: d.metadata ?? null,
+          createdAt: new Date(),
+        };
+        messages.push(row);
+        return row;
+      },
+      update: async ({ where, data }) => {
+        const row = messages.find((m) => m.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data);
+        return row;
+      },
+    },
     providerSecret: {
       findUnique: async ({ where }) => {
         const row = secretStore.get(where.provider);
@@ -201,6 +286,8 @@ function createFakeOperatorPrisma(seed?: {
         const d = data as Omit<FinanceEntryRecord, "id">;
         const row: FinanceEntryRecord = {
           id: `fin_${seq++}`,
+          voidedAt: null,
+          voidReason: null,
           ...d,
         };
         financeEntries.push(row);
@@ -211,11 +298,50 @@ function createFakeOperatorPrisma(seed?: {
           {}) as Record<string, unknown>;
         return financeEntries.filter((e) => {
           if (w.type && e.type !== w.type) return false;
+          if ("voidedAt" in w && w.voidedAt === null && e.voidedAt != null) {
+            return false;
+          }
           const dr = w.date as { gte?: Date; lt?: Date } | undefined;
           if (dr?.gte && e.date < dr.gte) return false;
           if (dr?.lt && e.date >= dr.lt) return false;
           return true;
         });
+      },
+      findFirst: async (args) => {
+        const w = ((args as { where?: Record<string, unknown> })?.where ??
+          {}) as Record<string, unknown>;
+        return (
+          financeEntries.find((e) => {
+            if (w.id && e.id !== w.id) return false;
+            if ("voidedAt" in w && w.voidedAt === null && e.voidedAt != null) {
+              return false;
+            }
+            return true;
+          }) ?? null
+        );
+      },
+      findUnique: async ({ where }) =>
+        financeEntries.find((e) => e.id === where.id) ?? null,
+      update: async ({ where, data }) => {
+        const row = financeEntries.find((e) => e.id === where.id);
+        if (!row) throw new Error("Not found");
+        Object.assign(row, data);
+        return row;
+      },
+      updateMany: async ({ where, data }) => {
+        const w = where as Record<string, unknown>;
+        const d = data as Record<string, unknown>;
+        let count = 0;
+        for (const e of financeEntries) {
+          if (w.id && e.id !== w.id) continue;
+          if (w.type && e.type !== w.type) continue;
+          if ("voidedAt" in w && w.voidedAt === null && e.voidedAt != null) {
+            continue;
+          }
+          Object.assign(e, d);
+          count++;
+        }
+        return { count };
       },
     },
     habitLog: {
@@ -407,7 +533,11 @@ function createFakeOperatorPrisma(seed?: {
     goals,
     habitDefinitions,
     scheduleWindows,
+    messages,
     dispatches,
+    setVoiceSettings: (next: JarvisSettingsRecord) => {
+      jarvisSettingsRow = next;
+    },
   };
 }
 
@@ -1500,5 +1630,544 @@ describe("JARVIS Operator: Empty Profile Onboarding via askUser", () => {
       prisma: fake.client,
     });
     assert.strictEqual(fake.goals[0].target, 45000);
+  });
+});
+
+describe("JARVIS v2 Phase 1: Void Exclusion, Approval Intercept & Anti-Hallucination Guard", () => {
+  const defaultPersonaStub = async () => ({
+    id: "p1",
+    version: 1,
+    systemPrompt: "Test JARVIS persona",
+    changeSummary: "Test",
+    isActive: true,
+    createdAt: new Date(),
+  });
+
+  it("excludes voided FinanceEntry rows from totals and resets loan payments inside transaction", async () => {
+    const fake = createFakeOperatorPrisma({
+      goals: [
+        {
+          id: "g_loan",
+          title: "Loan Principal",
+          kind: "loan_principal",
+          target: 50000,
+          current: null,
+          unit: "INR",
+          note: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+
+    const e1 = await fake.client.financeEntry.create({
+      data: {
+        type: "loan_payment",
+        amount: 0,
+        amountPaise: 1000000,
+        category: "loan",
+        description: "Payment 1",
+        date: new Date(),
+      },
+    });
+    await fake.client.financeEntry.create({
+      data: {
+        type: "loan_payment",
+        amount: 0,
+        amountPaise: 500000,
+        category: "loan",
+        description: "Payment 2",
+        date: new Date(),
+      },
+    });
+
+    const beforeVoid = await getFinanceSummary(fake.client);
+    assert.strictEqual(beforeVoid.loan.totalPaidRupees, 15000);
+    assert.strictEqual(beforeVoid.loan.remainingBalanceRupees, 35000);
+
+    // Queue and approve void_finance_entry for e1
+    const voidProp = await createProposal(
+      {
+        source: "chat",
+        kind: "void_finance_entry",
+        summary: "Void duplicate ₹10,000 payment",
+        payload: { entryId: e1.id, reason: "Duplicate entry" },
+      },
+      fake.client,
+    );
+    const voidRes = await approveProposal(voidProp.proposal.id, {
+      prisma: fake.client,
+    });
+    assert.strictEqual(voidRes.ok, true);
+    assert.strictEqual(
+      fake.financeEntries.length,
+      2,
+      "Must soft-void without negative compensating rows",
+    );
+    assert.ok(fake.financeEntries[0]!.voidedAt instanceof Date);
+
+    const afterSingleVoid = await getFinanceSummary(fake.client);
+    assert.strictEqual(afterSingleVoid.loan.totalPaidRupees, 5000);
+    assert.strictEqual(afterSingleVoid.loan.remainingBalanceRupees, 45000);
+    assert.strictEqual(afterSingleVoid.recentEntries.length, 1);
+
+    // Queue and approve reset_loan_payments
+    const resetProp = await createProposal(
+      {
+        source: "chat",
+        kind: "reset_loan_payments",
+        summary: "Reset all recorded loan payments",
+        payload: { reason: "Fresh start" },
+      },
+      fake.client,
+    );
+    const resetRes = await approveProposal(resetProp.proposal.id, {
+      prisma: fake.client,
+    });
+    assert.strictEqual(resetRes.ok, true);
+    assert.strictEqual(resetRes.updatedTotals?.paidPaise, 0);
+    assert.strictEqual(resetRes.updatedTotals?.remainingPaise, 5000000);
+
+    const afterReset = await getFinanceSummary(fake.client);
+    assert.strictEqual(afterReset.loan.totalPaidRupees, 0);
+    assert.strictEqual(afterReset.loan.remainingBalanceRupees, 50000);
+  });
+
+  it("intercepts single pending proposal on 'yes', skips LLM, and returns finance mutatedDomain + summary", async () => {
+    const fake = createFakeOperatorPrisma({
+      goals: [
+        {
+          id: "g_loan",
+          title: "Loan Principal",
+          kind: "loan_principal",
+          target: 60000,
+          current: null,
+          unit: "INR",
+          note: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    });
+    await fake.client.financeEntry.create({
+      data: {
+        type: "loan_payment",
+        amount: 0,
+        amountPaise: 1500000,
+        category: "loan",
+        description: "Initial payment",
+        date: new Date(),
+      },
+    });
+    await createProposal(
+      {
+        source: "chat",
+        kind: "reset_loan_payments",
+        summary: "Reset recorded loan payments",
+        payload: { reason: "Wrong baseline" },
+      },
+      fake.client,
+    );
+
+    let llmCalled = false;
+    const chatRes = await handleTestChatSubmission("yes", {
+      prisma: fake.client,
+      getActivePersonaFn: defaultPersonaStub,
+      searchSimilarMemoryFn: async () => [],
+      skipFactExtraction: true,
+      completionFn: async () => {
+        llmCalled = true;
+        throw new Error("LLM must be skipped for single-proposal intercept");
+      },
+    });
+
+    assert.strictEqual(llmCalled, false);
+    assert.strictEqual(chatRes.provider, "system");
+    assert.deepStrictEqual(chatRes.mutatedDomains, ["finance"]);
+    assert.strictEqual(chatRes.financeSummary?.loan.totalPaidRupees, 0);
+    assert.strictEqual(
+      chatRes.financeSummary?.loan.remainingBalanceRupees,
+      60000,
+    );
+    assert.ok(chatRes.reply.includes("₹0"));
+  });
+
+  it("refuses auto-approval when multiple proposals are pending and lists them", async () => {
+    const fake = createFakeOperatorPrisma();
+    await createProposal(
+      {
+        source: "chat",
+        kind: "log_expense",
+        summary: "Log ₹200 coffee",
+        payload: { amountRupees: 200, category: "food", description: "coffee" },
+      },
+      fake.client,
+    );
+    await createProposal(
+      {
+        source: "chat",
+        kind: "log_loan_payment",
+        summary: "Log ₹3,000 loan payment",
+        payload: { amountRupees: 3000 },
+      },
+      fake.client,
+    );
+
+    const res = await handleTestChatSubmission("Approve", {
+      prisma: fake.client,
+      getActivePersonaFn: defaultPersonaStub,
+      searchSimilarMemoryFn: async () => [],
+      skipFactExtraction: true,
+      completionFn: async () => {
+        throw new Error("LLM must not run on multi-proposal refusal");
+      },
+    });
+
+    assert.strictEqual(fake.financeEntries.length, 0);
+    assert.deepStrictEqual(res.mutatedDomains, []);
+    assert.ok(res.reply.includes("Log ₹200 coffee"));
+    assert.ok(res.reply.includes("Log ₹3,000 loan payment"));
+    assert.strictEqual(
+      fake.proposals.every((p) => p.status === "pending"),
+      true,
+    );
+  });
+
+  it("treats 'yes' as askUser answer rather than proposal approval when an open question exists", async () => {
+    const fake = createFakeOperatorPrisma();
+    await createProposal(
+      {
+        source: "chat",
+        kind: "log_expense",
+        summary: "Log ₹500 lunch",
+        payload: { amountRupees: 500, category: "food", description: "lunch" },
+      },
+      fake.client,
+    );
+    await fake.client.jarvisMessage.create({
+      data: {
+        role: "assistant",
+        content: "Do you want to track a Gym habit?",
+        metadata: {
+          question: {
+            text: "Do you want to track a Gym habit?",
+            options: ["Yes", "Not now"],
+            topic: "habits",
+          },
+        },
+      },
+    });
+
+    let llmCalled = false;
+    const res = await handleTestChatSubmission("yes", {
+      prisma: fake.client,
+      getActivePersonaFn: defaultPersonaStub,
+      searchSimilarMemoryFn: async () => [],
+      skipFactExtraction: true,
+      completionFn: async () => {
+        llmCalled = true;
+        return {
+          content: "Got it, we can add Gym when you are ready.",
+          provider: "groq",
+          model: "test",
+          tier: "reasoning",
+          promptTokens: 5,
+          completionTokens: 5,
+          totalTokens: 10,
+          latencyMs: 5,
+        };
+      },
+    });
+
+    assert.strictEqual(llmCalled, true);
+    assert.strictEqual(fake.financeEntries.length, 0);
+    assert.strictEqual(fake.proposals[0]!.status, "pending");
+    assert.ok(res.reply.includes("Got it"));
+  });
+
+  it("strips unverified approval claims when model hallucinates approval without executeProposal", async () => {
+    assert.strictEqual(
+      hasUnverifiedApprovalClaim("✅ Approved! Loan payments reset to ₹0."),
+      true,
+    );
+    assert.strictEqual(
+      hasUnverifiedApprovalClaim(
+        "I queued a loan payment proposal for your approval. Nothing reset yet.",
+      ),
+      false,
+    );
+    assert.strictEqual(
+      guardUnverifiedApprovalReply("✅ Approved!", false).includes(
+        "No proposal was approved",
+      ),
+      true,
+    );
+
+    const fake = createFakeOperatorPrisma();
+    const res = await handleTestChatSubmission("Mark my loan reset done", {
+      prisma: fake.client,
+      getActivePersonaFn: defaultPersonaStub,
+      searchSimilarMemoryFn: async () => [],
+      skipFactExtraction: true,
+      completionFn: async () => ({
+        content: "✅ Approved! Your loan payments have been reset to ₹0.",
+        provider: "groq",
+        model: "test",
+        tier: "reasoning",
+        promptTokens: 5,
+        completionTokens: 5,
+        totalTokens: 10,
+        latencyMs: 5,
+      }),
+    });
+
+    assert.strictEqual(res.reply.includes("✅ Approved"), false);
+    assert.ok(res.reply.includes("No proposal was approved"));
+  });
+});
+
+describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
+  it("caches Firecrawl search in Redis for 15m, truncates markdown to 6,000 chars, and surfaces keyless errors cleanly", async () => {
+    const truncated = truncateFirecrawlMarkdown("a".repeat(8000));
+    assert.strictEqual(truncated.truncated, true);
+    assert.ok(truncated.text.length <= 6000);
+
+    const store = new Map<string, { value: string; ex?: number }>();
+    const fakeRedis = {
+      get: async <T>(key: string) => (store.get(key)?.value as T) ?? null,
+      set: async (key: string, value: string, opts?: { ex?: number }) => {
+        store.set(key, { value, ex: opts?.ex });
+        return "OK";
+      },
+    };
+
+    let remoteCalls = 0;
+    const first = await searchWebViaFirecrawl("Next.js 16 proxy", 3, {
+      resolveApiKey: async () => null,
+      getRedis: async () => fakeRedis as never,
+      callRemoteTool: async () => {
+        remoteCalls++;
+        return { isError: false, text: "Result 1" };
+      },
+    });
+    assert.strictEqual(first.ok, true);
+    assert.strictEqual(first.cached, false);
+    assert.strictEqual(remoteCalls, 1);
+
+    const expectedKey = buildFirecrawlCacheKey("firecrawl_search", {
+      query: "Next.js 16 proxy",
+      limit: 3,
+    });
+    assert.strictEqual(store.get(expectedKey)?.ex, 900);
+
+    const second = await searchWebViaFirecrawl("Next.js 16 proxy", 3, {
+      resolveApiKey: async () => null,
+      getRedis: async () => fakeRedis as never,
+      callRemoteTool: async () => {
+        remoteCalls++;
+        return { isError: false, text: "Should not run" };
+      },
+    });
+    assert.strictEqual(second.ok, true);
+    assert.strictEqual(second.cached, true);
+    assert.strictEqual(remoteCalls, 1);
+
+    // Rate-limit / auth failure surfaces as { ok: false, error }, never throws
+    const rateLimited = await scrapeUrlViaFirecrawl("https://example.com", {
+      resolveApiKey: async () => null,
+      getRedis: async () => null,
+      callRemoteTool: async () => {
+        throw new Error("HTTP 429 rate limit exceeded");
+      },
+    });
+    assert.strictEqual(rateLimited.ok, false);
+    assert.ok(rateLimited.error?.includes("429"));
+  });
+
+  it("keeps elevenlabs & firecrawl outside AI_PROVIDERS, merges voice list, and falls back to Edge on 401/429", async () => {
+    assert.strictEqual(AI_PROVIDERS.includes("elevenlabs" as never), false);
+    assert.strictEqual(AI_PROVIDERS.includes("firecrawl" as never), false);
+
+    const origAuth = process.env.AUTH_SECRET;
+    const testSecret = "test-secret-at-least-32-chars-long-for-aes-256-gcm";
+    process.env.AUTH_SECRET = testSecret;
+    const encEl = encryptSecret("el_test_key_1234", testSecret);
+    const encBot = encryptSecret("123456:fake-bot-token", testSecret);
+    const encChat = encryptSecret("777888999", testSecret);
+    const encWh = encryptSecret("wh_sec_test_1234", testSecret);
+
+    const fake = createFakeOperatorPrisma({
+      secrets: [
+        { provider: "elevenlabs", ...encEl },
+        { provider: "telegram_bot", ...encBot },
+        { provider: "telegram_chat", ...encChat },
+        { provider: "telegram_webhook", ...encWh },
+      ],
+    });
+    fake.setVoiceSettings({
+      id: "default",
+      activeVoiceProvider: "elevenlabs",
+      elevenLabsVoiceId: "JBFqnCBsd6RMkjVDRZzb",
+      voiceCallAutoSend: true,
+    });
+
+    try {
+      const statuses = await getProviderKeyStatus(fake.client);
+      assert.strictEqual(statuses.length, 4);
+
+      const voices = await listAvailableVoices({
+        prisma: fake.client,
+        getRedis: async () => null,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              voices: [{ voice_id: "custom_1", name: "Jarvis Custom" }],
+            }),
+            { status: 200 },
+          )) as typeof fetch,
+      });
+      assert.ok(voices.some((v) => v.name === "Jarvis Custom"));
+      assert.ok(voices.some((v) => v.name === "George"));
+      assert.ok(voices.some((v) => v.provider === "edge"));
+
+      // ElevenLabs returns 429 -> sets cooldown:elevenlabs:tts and falls back to Edge MP3
+      let cooldownRecorded = false;
+      const mp3Res = await synthesizeSelectedSpeech("System online.", {
+        prisma: fake.client,
+        isCoolingDownFn: async () => false,
+        setCooldownFn: async (provider, model) => {
+          if (provider === "elevenlabs" && model === "tts") {
+            cooldownRecorded = true;
+          }
+        },
+        fetchImpl: (async () =>
+          new Response("rate limited", { status: 429 })) as typeof fetch,
+        edgeSynthesizeFn: async () => Buffer.from("EDGE_MP3_BYTES"),
+      });
+      assert.strictEqual(cooldownRecorded, true);
+      assert.strictEqual(mp3Res.provider, "edge");
+      assert.strictEqual(mp3Res.buffer.toString(), "EDGE_MP3_BYTES");
+
+      // Live call PCM stream works when ElevenLabs succeeds
+      const pcmRes = await synthesizeSelectedLiveAudio("System online.", {
+        prisma: fake.client,
+        isCoolingDownFn: async () => false,
+        fetchImpl: (async () =>
+          new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+          })) as typeof fetch,
+        edgeSynthesizeFn: async () => Buffer.from("EDGE_MP3_BYTES"),
+      });
+      assert.strictEqual(pcmRes.provider, "elevenlabs");
+      assert.strictEqual(pcmRes.format, "pcm_24000");
+
+      // Telegram "reply in voice" routes through selected voice + passes short caption
+      let sentCaption: string | undefined;
+      let sentAudioText = "";
+      const tgReq = new Request("http://localhost:3000/api/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "wh_sec_test_1234",
+        },
+        body: JSON.stringify({
+          message: {
+            chat: { id: 777888999 },
+            text: "Brief status reply in voice please",
+          },
+        }),
+      });
+      await handleTelegramWebhookRequest(tgReq, {
+        prisma: fake.client,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({ ok: true, result: { message_id: 1 } }),
+            {
+              status: 200,
+            },
+          )) as typeof fetch,
+        submitChatFn: async () => ({
+          reply: "All systems nominal today.",
+          assistantMessageId: "msg_tg_1",
+          provider: "groq",
+          model: "test",
+          latencyMs: 5,
+          extractedFacts: [],
+          retrievedMemories: [],
+        }),
+        synthesizeVoiceFn: async () => ({
+          buffer: Buffer.from("SELECTED_VOICE_MP3"),
+          provider: "elevenlabs",
+          voiceId: "JBFqnCBsd6RMkjVDRZzb",
+        }),
+        sendVoiceFn: async (_chatId, buf, caption) => {
+          sentAudioText = buf.toString();
+          sentCaption = caption;
+          return { ok: true, messageId: 2 };
+        },
+      });
+      assert.strictEqual(sentAudioText, "SELECTED_VOICE_MP3");
+      assert.strictEqual(sentCaption, "All systems nominal today.");
+
+      // ScheduleWindow.voiceBriefing sends audio ONLY when flag is true
+      let briefingVoiceCalls = 0;
+      const cronFake = createFakeOperatorPrisma({
+        scheduleWindows: [
+          {
+            id: "win_text_only",
+            name: "Standup",
+            kind: "custom",
+            weekdays: ["Wednesday"],
+            startTime: "19:15",
+            endTime: null,
+            voiceBriefing: false,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+          {
+            id: "win_voice_briefing",
+            name: "Evening Audio",
+            kind: "custom",
+            weekdays: ["Wednesday"],
+            startTime: "19:15",
+            endTime: null,
+            voiceBriefing: true,
+            isActive: true,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        ],
+        secrets: [
+          { provider: "telegram_bot", ...encBot },
+          { provider: "telegram_chat", ...encChat },
+        ],
+      });
+      await executeCronDispatcher({
+        now: new Date("2026-11-25T13:45:00.000Z"),
+        prisma: cronFake.client,
+        skipReminders: true,
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({ ok: true, result: { message_id: 9 } }),
+            {
+              status: 200,
+            },
+          )) as typeof fetch,
+        synthesizeVoiceFn: async () => ({
+          buffer: Buffer.from("BRIEFING_VOICE"),
+          provider: "elevenlabs",
+          voiceId: "JBFqnCBsd6RMkjVDRZzb",
+        }),
+        sendVoiceFn: async () => {
+          briefingVoiceCalls++;
+          return { ok: true, messageId: 10 };
+        },
+      });
+      assert.strictEqual(briefingVoiceCalls, 1);
+    } finally {
+      if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
+      else delete process.env.AUTH_SECRET;
+    }
   });
 });

@@ -232,3 +232,26 @@ export const clearUpstashSecretSchema = z.object({
 });
 
 export type ClearUpstashSecretInput = z.infer<typeof clearUpstashSecretSchema>;
+
+export const INTEGRATION_SECRET_KINDS = ["elevenlabs", "firecrawl"] as const;
+
+export const integrationSecretKindEnum = z.enum(INTEGRATION_SECRET_KINDS);
+
+export const saveIntegrationSecretSchema = z.object({
+  kind: integrationSecretKindEnum,
+  apiKey: z
+    .string()
+    .trim()
+    .min(1, "API key cannot be empty.")
+    .max(500, "API key exceeds maximum length of 500 characters."),
+});
+
+export const clearIntegrationSecretSchema = z.object({
+  kind: integrationSecretKindEnum,
+});
+
+export const updateJarvisVoiceSettingsSchema = z.object({
+  activeVoiceProvider: z.enum(["elevenlabs", "edge"]),
+  elevenLabsVoiceId: z.string().trim().max(128).nullable().optional(),
+  voiceCallAutoSend: z.boolean().optional(),
+});

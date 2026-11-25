@@ -416,10 +416,69 @@ export function getJarvisTools(
       function: {
         name: "getFinanceSummary",
         description:
-          "Returns financial overview using stored goals and recorded transactions, showing unset for unconfigured targets.",
+          "Returns financial overview using stored goals and recorded live (non-voided) transactions, including recent entry IDs, showing unset for unconfigured targets.",
         parameters: {
           type: "object",
           properties: {},
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "voidFinanceEntry",
+        description:
+          "Queues a proposal to soft-void an existing finance entry by entryId. Does NOT void the ledger entry until approved.",
+        parameters: {
+          type: "object",
+          properties: {
+            entryId: {
+              type: "string",
+              description: "ID of the live FinanceEntry from getFinanceSummary",
+            },
+            reason: {
+              type: "string",
+              description: "Reason for voiding the entry",
+            },
+          },
+          required: ["entryId", "reason"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "resetLoanPayments",
+        description:
+          "Queues a proposal to void all live loan_payment rows so paid resets to ₹0. Does NOT reset the ledger until approved.",
+        parameters: {
+          type: "object",
+          properties: {
+            reason: {
+              type: "string",
+              description: "Reason for resetting recorded loan payments",
+            },
+          },
+          required: ["reason"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "executeProposal",
+        description:
+          "Executes a pending JarvisProposal by proposalId inside an atomic database transaction. Only call when the user explicitly confirms approving that proposal. Returns { ok, updatedTotals } only when committed.",
+        parameters: {
+          type: "object",
+          properties: {
+            proposalId: {
+              type: "string",
+              description:
+                "ID of the pending JarvisProposal to approve and execute",
+            },
+          },
+          required: ["proposalId"],
         },
       },
     },
@@ -495,6 +554,47 @@ export function getJarvisTools(
             },
           },
           required: ["message", "triggerAt"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "webSearch",
+        description:
+          "Searches the live web for up-to-date facts, documentation, news, or job listings via Firecrawl MCP.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: {
+              type: "string",
+              description: "Web search query",
+            },
+            limit: {
+              type: "number",
+              description:
+                "Maximum search results to return (1 to 10, default 5)",
+            },
+          },
+          required: ["query"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "scrapeUrl",
+        description:
+          "Fetches and converts a webpage URL into clean markdown (capped at 6,000 chars) via Firecrawl MCP.",
+        parameters: {
+          type: "object",
+          properties: {
+            url: {
+              type: "string",
+              description: "Full http/https URL to scrape",
+            },
+          },
+          required: ["url"],
         },
       },
     },
@@ -598,6 +698,19 @@ export const logLoanPaymentArgsSchema = z.object({
   notes: z.string().optional(),
 });
 
+export const voidFinanceEntryArgsSchema = z.object({
+  entryId: z.string().trim().min(1, "entryId is required."),
+  reason: z.string().trim().min(2, "Reason is required."),
+});
+
+export const resetLoanPaymentsArgsSchema = z.object({
+  reason: z.string().trim().min(2, "Reason is required."),
+});
+
+export const executeProposalArgsSchema = z.object({
+  proposalId: z.string().trim().min(1, "proposalId is required."),
+});
+
 export const logJobApplicationArgsSchema = z.object({
   company: z.string().min(1),
   role: z.string().min(1),
@@ -613,4 +726,20 @@ export const createReminderArgsSchema = z.object({
   message: z.string().min(1),
   triggerAt: z.string().min(1),
   recurrence: z.enum(["once", "daily", "weekly"]).optional(),
+});
+
+export const webSearchArgsSchema = z.object({
+  query: z.string().trim().min(2, "Search query cannot be empty."),
+  limit: z.number().int().min(1).max(10).optional(),
+});
+
+export const scrapeUrlArgsSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url("Provide a valid http/https URL.")
+    .refine(
+      (value) => value.startsWith("http://") || value.startsWith("https://"),
+      "URL must start with http:// or https://.",
+    ),
 });

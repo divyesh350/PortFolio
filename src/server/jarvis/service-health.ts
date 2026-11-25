@@ -8,10 +8,11 @@ import { getModelsProbeUrl } from "./router-config";
 import { resolveQStashClient } from "./qstash-client";
 import {
   type AiProvider,
-  AI_PROVIDERS,
+  getIntegrationSettingsStatus,
   getProviderKeyStatus,
   getTelegramSettingsStatus,
   getUpstashSettingsStatus,
+  resolveIntegrationSecret,
   resolveProviderKey,
   resolveTelegramSecret,
   resolveUpstashRedisRestConfig,
@@ -336,6 +337,62 @@ function edgeTtsRow(): ServiceHealthRow {
   };
 }
 
+async function probeElevenLabs(): Promise<ServiceHealthRow> {
+  const integrations = await getIntegrationSettingsStatus();
+  const meta = integrations.elevenlabs;
+  const key = await resolveIntegrationSecret("elevenlabs");
+
+  if (!key) {
+    return {
+      id: "elevenlabs",
+      name: "ElevenLabs",
+      state: "unconfigured",
+      detail: "No API key (using Edge-TTS fallback).",
+      lastFour: null,
+    };
+  }
+
+  try {
+    const res = await fetchWithTimeout("https://api.elevenlabs.io/v1/voices", {
+      headers: { "xi-api-key": key },
+    });
+    return {
+      id: "elevenlabs",
+      name: "ElevenLabs",
+      state: res.ok ? "live" : "down",
+      detail: res.ok
+        ? `Voices endpoint OK · …${meta.lastFour ?? ""}`
+        : `ElevenLabs probe HTTP ${res.status}`,
+      lastFour: meta.lastFour,
+    };
+  } catch (err) {
+    return {
+      id: "elevenlabs",
+      name: "ElevenLabs",
+      state: "down",
+      detail:
+        err instanceof Error ? err.message.slice(0, 120) : "Probe timed out",
+      lastFour: meta.lastFour,
+    };
+  }
+}
+
+async function probeFirecrawl(): Promise<ServiceHealthRow> {
+  const integrations = await getIntegrationSettingsStatus();
+  const meta = integrations.firecrawl;
+  const key = await resolveIntegrationSecret("firecrawl");
+
+  return {
+    id: "firecrawl",
+    name: "Firecrawl MCP",
+    state: key ? "live" : "keyless",
+    detail: key
+      ? `API key configured · …${meta.lastFour ?? ""}`
+      : "Keyless MCP mode (rate-limited without key).",
+    lastFour: meta.lastFour,
+  };
+}
+
 export async function getServiceHealth(options?: {
   force?: boolean;
 }): Promise<ServiceHealthSnapshot> {
@@ -344,16 +401,27 @@ export async function getServiceHealth(options?: {
     return cachedSnapshot;
   }
 
-  const [groq, gemini, mistral, openrouter, telegram, qstash, redis] =
-    await Promise.all([
-      probeOpenAiCompatibleModels("groq"),
-      probeOpenAiCompatibleModels("gemini"),
-      probeOpenAiCompatibleModels("mistral"),
-      probeOpenAiCompatibleModels("openrouter"),
-      probeTelegram(),
-      probeQStash(),
-      probeRedis(),
-    ]);
+  const [
+    groq,
+    gemini,
+    mistral,
+    openrouter,
+    telegram,
+    qstash,
+    redis,
+    elevenlabs,
+    firecrawl,
+  ] = await Promise.all([
+    probeOpenAiCompatibleModels("groq"),
+    probeOpenAiCompatibleModels("gemini"),
+    probeOpenAiCompatibleModels("mistral"),
+    probeOpenAiCompatibleModels("openrouter"),
+    probeTelegram(),
+    probeQStash(),
+    probeRedis(),
+    probeElevenLabs(),
+    probeFirecrawl(),
+  ]);
 
   const snapshot: ServiceHealthSnapshot = {
     checkedAt: new Date(),
@@ -365,6 +433,8 @@ export async function getServiceHealth(options?: {
       telegram,
       qstash,
       redis,
+      elevenlabs,
+      firecrawl,
       edgeTtsRow(),
     ],
   };

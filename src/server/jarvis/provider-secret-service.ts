@@ -59,8 +59,11 @@ export const UPSTASH_SECRET_KINDS = [
 ] as const;
 export type UpstashSecretKind = (typeof UPSTASH_SECRET_KINDS)[number];
 
+export const INTEGRATION_SECRET_KINDS = ["elevenlabs", "firecrawl"] as const;
+export type IntegrationSecretKind = (typeof INTEGRATION_SECRET_KINDS)[number];
+
 export type StoredSecretKey =
-  AiProvider | TelegramSecretKind | UpstashSecretKind;
+  AiProvider | TelegramSecretKind | UpstashSecretKind | IntegrationSecretKind;
 
 export const PROVIDER_ENV_MAP: Record<AiProvider, string> = {
   groq: "GROQ_API_KEY",
@@ -82,6 +85,27 @@ export const UPSTASH_ENV_MAP: Record<UpstashSecretKind, string> = {
   qstash_token: "QSTASH_TOKEN",
   qstash_current_signing_key: "QSTASH_CURRENT_SIGNING_KEY",
   qstash_next_signing_key: "QSTASH_NEXT_SIGNING_KEY",
+};
+
+export const INTEGRATION_ENV_MAP: Record<IntegrationSecretKind, string> = {
+  elevenlabs: "ELEVENLABS_API_KEY",
+  firecrawl: "FIRECRAWL_API_KEY",
+};
+
+export const INTEGRATION_LABELS: Record<
+  IntegrationSecretKind,
+  { name: string; description: string }
+> = {
+  elevenlabs: {
+    name: "ElevenLabs",
+    description:
+      "Flash v2.5 voice synthesis for live calls and Telegram voice notes (Edge-TTS fallback on quota/cooldown).",
+  },
+  firecrawl: {
+    name: "Firecrawl",
+    description:
+      "Hosted Streamable HTTP MCP web search and page scraping (falls back to keyless rate-limited calls when unset).",
+  },
 };
 
 export const PROVIDER_LABELS: Record<
@@ -236,6 +260,20 @@ export interface UpstashSecretStatus {
 export type UpstashSettingsStatus = Record<
   UpstashSecretKind,
   UpstashSecretStatus
+>;
+
+export interface IntegrationSecretStatus {
+  kind: IntegrationSecretKind;
+  name: string;
+  description: string;
+  source: KeySource;
+  lastFour: string | null;
+  updatedAt: Date | null;
+}
+
+export type IntegrationSettingsStatus = Record<
+  IntegrationSecretKind,
+  IntegrationSecretStatus
 >;
 
 function getLastFour(value: string): string {
@@ -675,5 +713,93 @@ export async function saveUpstashSecret(
 export async function clearUpstashSecret(
   kind: UpstashSecretKind,
 ): Promise<{ success: boolean; provider: UpstashSecretKind }> {
+  return clearEncryptedSecret(kind);
+}
+
+/**
+ * Resolves an integration API key (ElevenLabs or Firecrawl) from database first, then env fallback.
+ */
+export async function resolveIntegrationSecret(
+  kind: IntegrationSecretKind,
+  client?: OptionalProviderPrismaClient,
+): Promise<string | null> {
+  const resolved = await resolveStoredSecret(
+    kind,
+    INTEGRATION_ENV_MAP[kind],
+    client,
+  );
+  return resolved.value;
+}
+
+/**
+ * Returns sanitized status for ElevenLabs and Firecrawl keys (never exposes ciphertext or raw keys).
+ */
+export async function getIntegrationSettingsStatus(
+  client?: ProviderPrismaClient,
+): Promise<IntegrationSettingsStatus> {
+  const prisma = client ?? getPrisma();
+
+  const rows = await prisma.providerSecret.findMany({
+    select: {
+      provider: true,
+      lastFour: true,
+      updatedAt: true,
+    },
+  });
+
+  const rowMap = new Map(rows.map((r) => [r.provider, r]));
+  const status = {} as IntegrationSettingsStatus;
+
+  for (const kind of INTEGRATION_SECRET_KINDS) {
+    const dbRow = rowMap.get(kind);
+    const envVal = process.env[INTEGRATION_ENV_MAP[kind]]?.trim();
+
+    let source: KeySource = "missing";
+    let lastFour: string | null = null;
+    let updatedAt: Date | null = null;
+
+    if (dbRow && dbRow.lastFour) {
+      source = "database";
+      lastFour = dbRow.lastFour;
+      updatedAt = dbRow.updatedAt;
+    } else if (envVal) {
+      source = "environment";
+      lastFour = getLastFour(envVal);
+      updatedAt = null;
+    }
+
+    status[kind] = {
+      kind,
+      name: INTEGRATION_LABELS[kind].name,
+      description: INTEGRATION_LABELS[kind].description,
+      source,
+      lastFour,
+      updatedAt,
+    };
+  }
+
+  return status;
+}
+
+/**
+ * Encrypts and saves or replaces an integration API key (ElevenLabs or Firecrawl).
+ */
+export async function saveIntegrationSecret(
+  kind: IntegrationSecretKind,
+  apiKey: string,
+): Promise<{
+  success: boolean;
+  provider: IntegrationSecretKind;
+  lastFour: string;
+}> {
+  return saveEncryptedSecret(kind, apiKey);
+}
+
+/**
+ * Removes a stored database integration key, restoring environment fallback when present.
+ */
+export async function clearIntegrationSecret(
+  kind: IntegrationSecretKind,
+): Promise<{ success: boolean; provider: IntegrationSecretKind }> {
   return clearEncryptedSecret(kind);
 }

@@ -29,6 +29,7 @@
 "use client";
 
 import { useRef, useState, useTransition } from "react";
+import dynamic from "next/dynamic";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,6 +40,7 @@ import {
 } from "@/server/actions/jarvis.actions";
 import {
   getFinanceAndPipelineDataAction,
+  getPendingProposalsAction,
   getProfileSnapshotAction,
   getTodayHabitsAction,
   getTodayTasksSummaryAction,
@@ -50,9 +52,17 @@ import type {
   LifeGoalRecord,
   ScheduleWindowRecord,
 } from "@/server/jarvis/profile-repository";
-import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
+import type {
+  JarvisProposalRecord,
+  MutatedDomain,
+} from "@/server/jarvis/proposal-repository";
 import type { TaskRecord } from "@/server/jarvis/task-repository";
 import type { ExecutedToolRecord } from "@/server/jarvis/tool-orchestrator";
+import type { VoiceTurnCompletedPayload } from "./voice-orb";
+
+const VoiceOrb = dynamic(() => import("./voice-orb").then((m) => m.VoiceOrb), {
+  ssr: false,
+});
 
 interface CommandChatProps {
   initialMessages: ChatMessageRecord[];
@@ -87,6 +97,108 @@ export function CommandChat({
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const tempMsgSeqRef = useRef(0);
+
+  const syncDomains = (
+    mutatedDomains: MutatedDomain[],
+    returnedFinance?: FinanceSummaryData,
+  ) => {
+    if (mutatedDomains.length === 0) return;
+
+    if (mutatedDomains.includes("finance")) {
+      if (returnedFinance) {
+        onFinanceUpdated?.(returnedFinance);
+      } else {
+        getFinanceAndPipelineDataAction()
+          .then((financeRes) => {
+            if (financeRes.success && financeRes.data) {
+              onFinanceUpdated?.(financeRes.data.finance);
+            }
+          })
+          .catch(() => {});
+      }
+    }
+
+    const otherRefreshes: Promise<void>[] = [];
+    if (mutatedDomains.includes("tasks")) {
+      otherRefreshes.push(
+        getTodayTasksSummaryAction().then((tasksRes) => {
+          if (tasksRes.success && tasksRes.tasksSummary) {
+            onTasksUpdated?.(tasksRes.tasksSummary.tasks);
+          }
+        }),
+      );
+    }
+    if (mutatedDomains.includes("habits")) {
+      otherRefreshes.push(
+        getTodayHabitsAction().then((habitsRes) => {
+          if (habitsRes.success && habitsRes.habits) {
+            onHabitsUpdated?.(habitsRes.habits);
+          }
+        }),
+      );
+    }
+    if (mutatedDomains.includes("goals")) {
+      otherRefreshes.push(
+        getProfileSnapshotAction().then((profileRes) => {
+          if (
+            profileRes.success &&
+            profileRes.goals &&
+            profileRes.scheduleWindows
+          ) {
+            onProfileUpdated?.(profileRes.goals, profileRes.scheduleWindows);
+          }
+        }),
+      );
+    }
+
+    if (otherRefreshes.length > 0) {
+      Promise.all(otherRefreshes).catch(() => {
+        // Non-blocking background sync
+      });
+    }
+  };
+
+  const handleVoiceTurnComplete = (payload: VoiceTurnCompletedPayload) => {
+    const now = new Date();
+    tempMsgSeqRef.current += 1;
+    const seq = tempMsgSeqRef.current;
+
+    setMessages((prev) => [
+      ...prev,
+      ...(payload.userTranscript
+        ? [
+            {
+              id: `voice_u_${seq}`,
+              role: "user",
+              content: payload.userTranscript,
+              createdAt: now,
+            },
+          ]
+        : []),
+      ...(payload.assistantReply
+        ? [
+            {
+              id: payload.assistantMessageId,
+              role: "assistant",
+              content: payload.assistantReply,
+              createdAt: now,
+            },
+          ]
+        : []),
+    ]);
+
+    if (payload.hasProposals) {
+      getPendingProposalsAction()
+        .then((res) => {
+          if (res.success && res.proposals) {
+            onProposalsUpdated?.(res.proposals);
+          }
+        })
+        .catch(() => {});
+    }
+
+    syncDomains(payload.mutatedDomains);
+  };
 
   const submitMessage = (rawQuery: string) => {
     const query = rawQuery.trim();
@@ -124,36 +236,7 @@ export function CommandChat({
         onProposalsUpdated?.(res.proposals);
       }
 
-      if (executed.length > 0) {
-        try {
-          const [tasksRes, habitsRes, financeRes, profileRes] =
-            await Promise.all([
-              getTodayTasksSummaryAction(),
-              getTodayHabitsAction(),
-              getFinanceAndPipelineDataAction(),
-              getProfileSnapshotAction(),
-            ]);
-
-          if (tasksRes.success && tasksRes.tasksSummary) {
-            onTasksUpdated?.(tasksRes.tasksSummary.tasks);
-          }
-          if (habitsRes.success && habitsRes.habits) {
-            onHabitsUpdated?.(habitsRes.habits);
-          }
-          if (financeRes.success && financeRes.data) {
-            onFinanceUpdated?.(financeRes.data.finance);
-          }
-          if (
-            profileRes.success &&
-            profileRes.goals &&
-            profileRes.scheduleWindows
-          ) {
-            onProfileUpdated?.(profileRes.goals, profileRes.scheduleWindows);
-          }
-        } catch {
-          // Non-blocking background sync
-        }
-      }
+      syncDomains(res.result.mutatedDomains ?? [], res.result.financeSummary);
     });
   };
 
@@ -195,17 +278,29 @@ export function CommandChat({
       ? latestMessage.metadata.question
       : null;
 
+  const latestAssistantReply =
+    [...messages].reverse().find((m) => m.role === "assistant")?.content ?? "";
+
   return (
-    <Card className="border-line p-0 flex flex-col h-full min-h-[540px]">
-      {/* Chat Header */}
-      <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-3 shrink-0">
+    <Card className="relative rounded-xl border-line bg-surface/80 p-0 flex flex-col h-full min-h-[560px] overflow-hidden">
+      {/* Minimal Transcript Header */}
+      <div className="flex items-center justify-between border-b border-line/70 px-4 py-2.5 shrink-0">
         <div className="flex items-center gap-2">
-          <h3 className="font-display text-lg font-bold uppercase text-ink">
-            JARVIS Executive Co-Pilot
-          </h3>
-          <span className="text-[11px] font-mono text-arc font-medium">
-            (Operator Mode)
-          </span>
+          <h2 className="text-xs font-mono uppercase tracking-widest text-ink-soft">
+            Transcript
+          </h2>
+          {lastExecutedTools.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {lastExecutedTools.map((t, idx) => (
+                <Badge
+                  key={idx}
+                  className="border-arc/40 bg-arc/10 text-arc text-[10px] font-mono px-1.5 py-0"
+                >
+                  {t.name}()
+                </Badge>
+              ))}
+            </div>
+          )}
         </div>
         <Button
           type="button"
@@ -213,28 +308,11 @@ export function CommandChat({
           size="sm"
           onClick={handleClear}
           disabled={isClearing || messages.length === 0}
-          className="text-xs text-mute hover:text-red h-7 px-2.5"
+          className="text-[11px] font-mono text-mute hover:text-red h-7 px-2"
         >
-          {isClearing ? "Clearing..." : "Clear History"}
+          {isClearing ? "Clearing..." : "Clear"}
         </Button>
       </div>
-
-      {/* Tool Execution Notification Pill */}
-      {lastExecutedTools.length > 0 && (
-        <div className="bg-arc/10 border-b border-arc/30 px-4 py-2 flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-arc font-bold font-mono">
-            ⚡ EXECUTED TOOLS:
-          </span>
-          {lastExecutedTools.map((t, idx) => (
-            <Badge
-              key={idx}
-              className="border-arc/50 bg-arc/20 text-ink text-[11px] font-mono"
-            >
-              {t.name}()
-            </Badge>
-          ))}
-        </div>
-      )}
 
       {/* Error alert */}
       {errorMessage && (
@@ -246,104 +324,116 @@ export function CommandChat({
         </div>
       )}
 
-      {/* Conversation History */}
-      <div
-        ref={chatContainerRef}
-        className="flex-1 overflow-y-auto p-4 space-y-3 bg-bg/50 min-h-[380px] max-h-[520px]"
-      >
-        {messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
-            <span className="text-2xl">⚡</span>
-            <p className="font-bold text-ink">Command Center Co-Pilot Ready</p>
-            <p className="max-w-xs text-[11px] leading-relaxed">
-              Share your targets, habits, or schedule, create tasks, or propose
-              expenses and loan payments for approval.
-            </p>
-          </div>
-        ) : (
-          messages.map((msg, idx) => {
-            const isLatestBubble = idx === messages.length - 1;
-            const showOptions =
-              isLatestBubble &&
-              activeQuestion !== null &&
-              activeQuestion.options.length > 0;
+      {/* Conversation Stage + Docked Bottom-Right Voice Orb */}
+      <div className="relative flex-1 flex flex-col min-h-[380px]">
+        <div
+          ref={chatContainerRef}
+          className="flex-1 overflow-y-auto p-4 sm:pb-32 space-y-3 bg-bg/40 max-h-[520px]"
+        >
+          {messages.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-xs space-y-2">
+              <p className="font-display text-lg font-bold uppercase text-ink">
+                Ready for commands
+              </p>
+              <p className="max-w-xs text-[11px] leading-relaxed font-mono">
+                Set targets, log tasks or habits, search the web, or tap the
+                voice orb to speak.
+              </p>
+            </div>
+          ) : (
+            messages.map((msg, idx) => {
+              const isLatestBubble = idx === messages.length - 1;
+              const showOptions =
+                isLatestBubble &&
+                activeQuestion !== null &&
+                activeQuestion.options.length > 0;
 
-            return (
-              <div
-                key={msg.id}
-                className={`flex flex-col ${
-                  msg.role === "user" ? "items-end" : "items-start"
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-0.5 px-1">
-                  <span
-                    className={`text-[10px] font-mono font-bold uppercase ${
-                      msg.role === "user" ? "text-gold" : "text-arc"
-                    }`}
-                  >
-                    {msg.role === "user" ? "Divyesh" : "JARVIS"}
-                  </span>
-                  <span className="text-[9px] text-mute font-mono">
-                    {new Date(msg.createdAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                </div>
-
+              return (
                 <div
-                  className={`rounded-lg px-3.5 py-2 max-w-xl text-xs leading-relaxed ${
-                    msg.role === "user"
-                      ? "bg-surface border border-line text-ink"
-                      : "bg-surface/90 border border-arc/20 text-ink shadow-sm"
+                  key={msg.id}
+                  className={`flex flex-col ${
+                    msg.role === "user" ? "items-end" : "items-start"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{msg.content}</p>
-                </div>
-
-                {showOptions && (
-                  <div
-                    role="group"
-                    aria-label="Question choices"
-                    data-testid="chat-choice-options"
-                    className="flex flex-wrap gap-2 mt-2 max-w-xl"
-                  >
-                    {activeQuestion.options.map((optionLabel) => (
-                      <Button
-                        key={optionLabel}
-                        type="button"
-                        size="sm"
-                        disabled={isSending}
-                        onClick={() => submitMessage(optionLabel)}
-                        className="border-gold/50 bg-gold/10 text-gold hover:bg-gold hover:text-bg font-mono text-xs h-8 px-3 transition-colors"
-                      >
-                        {optionLabel}
-                      </Button>
-                    ))}
+                  <div className="flex items-center gap-2 mb-0.5 px-1">
+                    <span
+                      className={`text-[10px] font-mono font-bold uppercase ${
+                        msg.role === "user" ? "text-gold" : "text-arc"
+                      }`}
+                    >
+                      {msg.role === "user" ? "Divyesh" : "JARVIS"}
+                    </span>
+                    <span className="text-[9px] text-mute font-mono">
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
                   </div>
-                )}
-              </div>
-            );
-          })
-        )}
 
-        {isSending && (
-          <div
-            role="status"
-            className="flex items-center gap-2 text-xs text-mute font-mono py-1"
-          >
-            <span className="inline-block animate-spin" aria-hidden="true">
-              ⟳
-            </span>
-            <span>Reasoning and executing tool actions...</span>
-          </div>
-        )}
+                  <div
+                    className={`rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed ${
+                      msg.role === "user"
+                        ? "bg-surface border border-line text-ink"
+                        : "bg-bg/85 border border-arc/25 text-ink"
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+
+                  {showOptions && (
+                    <div
+                      role="group"
+                      aria-label="Question choices"
+                      data-testid="chat-choice-options"
+                      className="flex flex-wrap gap-2 mt-2 max-w-xl"
+                    >
+                      {activeQuestion.options.map((optionLabel) => (
+                        <Button
+                          key={optionLabel}
+                          type="button"
+                          size="sm"
+                          disabled={isSending}
+                          onClick={() => submitMessage(optionLabel)}
+                          className="border-gold/50 bg-gold/10 text-gold hover:bg-gold hover:text-bg font-mono text-xs h-8 px-3 transition-colors"
+                        >
+                          {optionLabel}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+
+          {isSending && (
+            <div
+              role="status"
+              className="flex items-center gap-2 text-xs text-mute font-mono py-1"
+            >
+              <span className="inline-block animate-spin" aria-hidden="true">
+                ⟳
+              </span>
+              <span>Reasoning and executing tools...</span>
+            </div>
+          )}
+        </div>
+
+        {/* Docked Particle Voice Orb (bottom-right of Center chat) */}
+        <div className="px-4 pb-3 sm:p-0 sm:absolute sm:bottom-3 sm:right-3 z-20 flex justify-end">
+          <VoiceOrb
+            compact
+            latestAssistantReply={latestAssistantReply}
+            onVoiceTurnComplete={handleVoiceTurnComplete}
+          />
+        </div>
       </div>
 
       {/* Chat Input */}
       <form
         onSubmit={handleSend}
-        className="border-t border-line bg-surface p-2.5 flex gap-2 items-end shrink-0"
+        className="border-t border-line/70 bg-surface/90 p-3 flex gap-2 items-end shrink-0"
       >
         <label htmlFor="center-chat-input" className="sr-only">
           Message JARVIS
@@ -354,17 +444,17 @@ export function CommandChat({
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Reply to JARVIS or type an expense, loan payment, task, or goal..."
+          placeholder="Message JARVIS or type yes to approve a single pending proposal..."
           rows={2}
-          className="text-xs resize-none min-h-14"
+          className="text-xs resize-none min-h-13 rounded-lg"
           disabled={isSending}
         />
         <Button
           type="submit"
           disabled={isSending || !inputText.trim()}
-          className="bg-gold text-bg font-bold hover:bg-gold/90 shrink-0 h-10 px-4 text-xs"
+          className="rounded-lg bg-gold text-bg font-mono font-bold hover:bg-gold/90 shrink-0 h-10 px-4 text-xs"
         >
-          {isSending ? "Executing..." : "Send"}
+          {isSending ? "Running..." : "Send"}
         </Button>
       </form>
     </Card>

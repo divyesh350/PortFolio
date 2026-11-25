@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   aggregateUsageRows,
+  computeMedianLatencyMs,
   filterRowsByRange,
   type UsageLogRow,
 } from "../src/server/jarvis/usage-aggregate";
@@ -85,6 +86,50 @@ describe("JARVIS Usage: aggregation", () => {
     assert.ok(groqChat);
     assert.equal(groqChat.callCount, 0);
     assert.equal(groqChat.totalTokens, 0);
+  });
+
+  it("computes median latency across recent usage events", () => {
+    const now = new Date();
+    const events = [
+      {
+        id: "1",
+        createdAt: now,
+        surface: "chat",
+        provider: "groq",
+        model: "m",
+        operation: "completion",
+        totalTokens: 10,
+        latencyMs: 120,
+        statusCode: 200,
+        errorMessage: null,
+      },
+      {
+        id: "2",
+        createdAt: now,
+        surface: "chat",
+        provider: "groq",
+        model: "m",
+        operation: "completion",
+        totalTokens: 10,
+        latencyMs: 400,
+        statusCode: 200,
+        errorMessage: null,
+      },
+      {
+        id: "3",
+        createdAt: now,
+        surface: "chat",
+        provider: "groq",
+        model: "m",
+        operation: "completion",
+        totalTokens: 10,
+        latencyMs: 220,
+        statusCode: 200,
+        errorMessage: null,
+      },
+    ];
+    assert.equal(computeMedianLatencyMs(events), 220);
+    assert.equal(computeMedianLatencyMs([]), null);
   });
 });
 

@@ -125,21 +125,24 @@ export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {
   const pendingTasks = filteredTasks.filter((t) => t.status === "pending");
 
   return (
-    <Card className="border-line p-4 space-y-3">
-      <div className="flex items-center justify-between border-b border-line pb-2.5">
+    <Card className="rounded-xl border-line bg-surface/80 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="font-display text-lg font-bold uppercase text-ink">
-            Active Tasks & Sprints
-          </h3>
-          <p className="text-[11px] text-mute">
-            {pendingTasks.length} pending execution
+          <span className="block text-[11px] font-mono uppercase tracking-wider text-mute">
+            Tasks
+          </span>
+          <p className="font-display text-2xl font-black text-ink">
+            {pendingTasks.length}{" "}
+            <span className="text-xs font-mono font-normal text-mute">
+              open
+            </span>
           </p>
         </div>
         <Button
           type="button"
           size="sm"
           onClick={() => setIsAdding(!isAdding)}
-          className="bg-gold text-bg font-bold hover:bg-gold/90 text-xs h-7 px-3"
+          className="rounded-lg bg-gold text-bg font-mono font-bold hover:bg-gold/90 text-xs h-7 px-3"
         >
           {isAdding ? "Close" : "+ New Task"}
         </Button>

@@ -510,6 +510,39 @@ progress.jarvis-progress::-moz-progress-bar {
   transition: inline-size 0.3s ease;
 }
 
+@supports (appearance: base-select) {
+  select.jarvis-select,
+  select.jarvis-select::picker(select) {
+    appearance: base-select;
+  }
+
+  select.jarvis-select::picker(select) {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    padding: 0.25rem;
+  }
+
+  select.jarvis-select::picker-icon {
+    color: var(--color-gold);
+  }
+
+  select.jarvis-select option {
+    padding: 0.375rem 0.5rem;
+    border-radius: 0.375rem;
+    color: var(--color-ink);
+  }
+
+  select.jarvis-select option:hover {
+    background-color: rgba(185, 154, 91, 0.14);
+  }
+
+  select.jarvis-select option::checkmark {
+    color: var(--color-gold);
+  }
+}
+
 @media (max-width: 767px) {
   :root {
     --gutter-x: clamp(16px, 5vw, 24px);

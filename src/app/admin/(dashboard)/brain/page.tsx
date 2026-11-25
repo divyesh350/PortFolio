@@ -42,7 +42,8 @@ export default async function AdminBrainPage() {
     );
   }
 
-  const { activePersona, personaHistory, memories, messages } = result.data;
+  const { activePersona, personaHistory, memories, messages, profile } =
+    result.data;
 
   return (
     <BrainDashboard
@@ -50,6 +51,7 @@ export default async function AdminBrainPage() {
       initialPersonaHistory={personaHistory}
       initialMemories={memories}
       initialMessages={messages}
+      initialProfile={profile}
     />
   );
 }

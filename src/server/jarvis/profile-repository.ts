@@ -88,6 +88,7 @@ export interface ScheduleWindowRecord {
   startTime: string;
   endTime: string | null;
   isActive: boolean;
+  voiceBriefing?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

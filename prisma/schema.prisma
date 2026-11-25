@@ -158,15 +158,16 @@ model HabitDefinition {
 }
 
 model ScheduleWindow {
-  id        String   @id @default(cuid())
-  name      String   @unique
-  kind      String
-  weekdays  String[]
-  startTime String
-  endTime   String?
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(cuid())
+  name          String   @unique
+  kind          String
+  weekdays      String[]
+  startTime     String
+  endTime       String?
+  isActive      Boolean  @default(true)
+  voiceBriefing Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@index([kind, isActive])
 }
@@ -201,17 +202,20 @@ model HabitLog {
 }
 
 model FinanceEntry {
-  id          String   @id @default(cuid())
-  amount      Float    @default(0)
-  amountPaise Int      @default(0)
+  id          String    @id @default(cuid())
+  amount      Float     @default(0)
+  amountPaise Int       @default(0)
   type        String
   category    String
   description String
-  date        DateTime @default(now())
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  date        DateTime  @default(now())
+  voidedAt    DateTime?
+  voidReason  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([type, category, date])
+  @@index([type, voidedAt, date])
 }
 
 model JobApplication {
@@ -284,4 +288,13 @@ model LlmUsageLog {
 
   @@index([provider, model, createdAt])
   @@index([surface, createdAt])
+}
+
+model JarvisSettings {
+  id                  String   @id @default("default")
+  activeVoiceProvider String   @default("edge")
+  elevenLabsVoiceId   String?
+  voiceCallAutoSend   Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 }

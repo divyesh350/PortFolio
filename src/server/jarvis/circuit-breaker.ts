@@ -32,7 +32,7 @@ let redisClient: Redis | null = null;
 let redisClientCacheKey: string | null = null;
 let loggedMissingUpstash = false;
 
-async function getRedisClient(): Promise<Redis | null> {
+export async function getUpstashRedisClient(): Promise<Redis | null> {
   const { url, token } = await resolveUpstashRedisRestConfig();
 
   if (url && token) {
@@ -57,6 +57,8 @@ async function getRedisClient(): Promise<Redis | null> {
 
   return null;
 }
+
+const getRedisClient = getUpstashRedisClient;
 
 /**
  * Calculates remaining seconds until the next 00:00:00 midnight in America/Los_Angeles.
@@ -274,5 +276,25 @@ export async function setCooldown(
       statusCode: 200,
       errorMessage: "memory_fallback",
     });
+  }
+}
+
+/**
+ * Clears an active cooldown key from both the local map and Upstash Redis.
+ */
+export async function clearCooldown(
+  provider: string,
+  model: string,
+): Promise<void> {
+  const key = getCooldownKey(provider, model);
+  localCooldownMap.delete(key);
+
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      await redis.del(key);
+    } catch {
+      // Non-fatal if Redis cleanup fails
+    }
   }
 }

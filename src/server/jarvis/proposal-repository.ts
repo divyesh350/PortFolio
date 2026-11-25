@@ -33,9 +33,13 @@
 import crypto from "node:crypto";
 import { getPrisma } from "@/server/db/prisma";
 import {
+  computeLoanTotalsInTx,
   logExpenseEntry,
   logLoanPaymentEntry,
+  resetLoanPaymentsInTx,
+  voidFinanceEntryInTx,
   type FinancePrismaClient,
+  type LoanTotalsSnapshot,
 } from "./finance-repository";
 import { logHabitEntry, type HabitPrismaClient } from "./habit-repository";
 import {
@@ -61,9 +65,41 @@ export const PROPOSAL_KINDS = [
   "create_reminder",
   "log_expense",
   "log_loan_payment",
+  "void_finance_entry",
+  "reset_loan_payments",
   "update_goal",
 ] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
+
+export type MutatedDomain = "finance" | "habits" | "tasks" | "goals";
+
+/**
+ * Maps a resolved proposal kind (and optional payload) to the UI domains it mutates.
+ */
+export function mapProposalToDomains(
+  kind: string,
+  payload?: Record<string, unknown> | null,
+): MutatedDomain[] {
+  switch (kind) {
+    case "log_expense":
+    case "log_loan_payment":
+    case "void_finance_entry":
+    case "reset_loan_payments":
+      return ["finance"];
+    case "log_habit":
+      return ["habits"];
+    case "create_task":
+      return ["tasks"];
+    case "update_goal": {
+      const targetType = String(payload?.targetType || "goal");
+      if (targetType === "habit") return ["goals", "habits"];
+      if (targetType === "goal") return ["goals", "finance"];
+      return ["goals"];
+    }
+    default:
+      return [];
+  }
+}
 
 export const PROPOSAL_STATUSES = [
   "pending",
@@ -336,6 +372,21 @@ async function executeProposalPayload(
       );
     }
 
+    case "void_finance_entry": {
+      return voidFinanceEntryInTx(
+        tx,
+        String(payload.entryId || ""),
+        typeof payload.reason === "string" ? payload.reason : proposal.summary,
+      );
+    }
+
+    case "reset_loan_payments": {
+      return resetLoanPaymentsInTx(
+        tx,
+        typeof payload.reason === "string" ? payload.reason : proposal.summary,
+      );
+    }
+
     case "update_goal": {
       const targetType = String(payload.targetType || "goal");
       if (targetType === "habit") {
@@ -405,6 +456,7 @@ export interface ProposalResolutionResult {
   status: ProposalStatus | "not_found" | "already_resolved";
   proposal?: JarvisProposalRecord;
   executionResult?: unknown;
+  updatedTotals?: LoanTotalsSnapshot | null;
   message: string;
 }
 
@@ -483,6 +535,14 @@ export async function approveProposal(
     }
 
     const executionResult = await executeProposalPayload(existing, tx);
+    const affectedDomains = mapProposalToDomains(
+      existing.kind,
+      (existing.payload ?? null) as Record<string, unknown> | null,
+    );
+    const updatedTotals = affectedDomains.includes("finance")
+      ? await computeLoanTotalsInTx(tx)
+      : null;
+
     const updated = (await tx.jarvisProposal.findUnique({
       where: { id: proposalId },
     })) ?? {
@@ -496,6 +556,7 @@ export async function approveProposal(
       status: "approved",
       proposal: updated,
       executionResult,
+      updatedTotals,
       message: `Approved: ${existing.summary}`,
     };
   };

@@ -38,6 +38,8 @@ export interface FinanceEntryRecord {
   category: string;
   description: string;
   date: Date;
+  voidedAt?: Date | null;
+  voidReason?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -46,7 +48,30 @@ export interface FinancePrismaClient extends ProfilePrismaClient {
   financeEntry: {
     create(args: { data: unknown }): Promise<FinanceEntryRecord>;
     findMany(args?: unknown): Promise<FinanceEntryRecord[]>;
+    findFirst?(args?: unknown): Promise<FinanceEntryRecord | null>;
+    findUnique?(args: {
+      where: { id: string };
+    }): Promise<FinanceEntryRecord | null>;
+    update?(args: {
+      where: { id: string };
+      data: unknown;
+    }): Promise<FinanceEntryRecord>;
+    updateMany?(args: {
+      where: unknown;
+      data: unknown;
+    }): Promise<{ count: number }>;
   };
+}
+
+export interface LoanTotalsSnapshot {
+  isConfigured: boolean;
+  totalPrincipalPaise: number | null;
+  paidPaise: number;
+  remainingPaise: number | null;
+  totalPrincipalRupees: number | null;
+  paidRupees: number;
+  remainingRupees: number | null;
+  percentPaid: number | null;
 }
 
 export interface FinanceSummaryData {
@@ -163,6 +188,188 @@ export async function logIncomeEntry(
   });
 }
 
+/**
+ * Computes live loan totals inside an active Prisma client or transaction.
+ * Excludes soft-voided entries (`voidedAt: null`).
+ */
+export async function computeLoanTotalsInTx(
+  tx: FinancePrismaClient,
+): Promise<LoanTotalsSnapshot> {
+  const [loanPayments, goals] = await Promise.all([
+    tx.financeEntry.findMany({
+      where: { type: "loan_payment", voidedAt: null },
+      select: { amountPaise: true, amount: true },
+    }),
+    listLifeGoals(tx),
+  ]);
+
+  const loanGoal = goals.find((g) => g.kind === "loan_principal");
+  const paidPaise = loanPayments.reduce(
+    (acc, cur) => acc + (cur.amountPaise || Math.round(cur.amount * 100)),
+    0,
+  );
+
+  const hasLoanPrincipal =
+    loanGoal !== undefined &&
+    loanGoal.target !== null &&
+    Number.isFinite(loanGoal.target) &&
+    loanGoal.target >= 0;
+
+  const totalPrincipalPaise = hasLoanPrincipal
+    ? Math.round(loanGoal!.target! * 100)
+    : null;
+  const remainingPaise =
+    totalPrincipalPaise !== null
+      ? Math.max(0, totalPrincipalPaise - paidPaise)
+      : null;
+  const percentPaid =
+    totalPrincipalPaise !== null
+      ? totalPrincipalPaise === 0
+        ? 100
+        : Math.min(100, Math.round((paidPaise / totalPrincipalPaise) * 100))
+      : null;
+
+  return {
+    isConfigured: hasLoanPrincipal,
+    totalPrincipalPaise,
+    paidPaise,
+    remainingPaise,
+    totalPrincipalRupees:
+      totalPrincipalPaise !== null ? paiseToRupees(totalPrincipalPaise) : null,
+    paidRupees: paiseToRupees(paidPaise),
+    remainingRupees:
+      remainingPaise !== null ? paiseToRupees(remainingPaise) : null,
+    percentPaid,
+  };
+}
+
+/**
+ * Soft-voids a single live FinanceEntry inside a transaction without inserting compensating negative rows.
+ */
+export async function voidFinanceEntryInTx(
+  tx: FinancePrismaClient,
+  entryId: string,
+  reason: string,
+): Promise<{
+  voidedEntryId: string;
+  reason: string;
+  paidPaise: number;
+  remainingPaise: number | null;
+}> {
+  const cleanId = entryId.trim();
+  if (!cleanId) {
+    throw new Error("entryId is required to void a finance entry.");
+  }
+  const cleanReason = reason.trim() || "Voided via approved proposal";
+  const now = new Date();
+
+  let existing: FinanceEntryRecord | null = null;
+  if (typeof tx.financeEntry.findUnique === "function") {
+    existing = await tx.financeEntry.findUnique({ where: { id: cleanId } });
+  } else if (typeof tx.financeEntry.findFirst === "function") {
+    existing = await tx.financeEntry.findFirst({ where: { id: cleanId } });
+  } else {
+    const all = await tx.financeEntry.findMany({ where: { voidedAt: null } });
+    existing = all.find((row) => row.id === cleanId) ?? null;
+  }
+
+  if (!existing || existing.voidedAt) {
+    throw new Error(
+      `Finance entry "${cleanId}" was not found or has already been voided.`,
+    );
+  }
+
+  if (typeof tx.financeEntry.update === "function") {
+    await tx.financeEntry.update({
+      where: { id: cleanId },
+      data: {
+        voidedAt: now,
+        voidReason: cleanReason,
+        updatedAt: now,
+      },
+    });
+  } else if (typeof tx.financeEntry.updateMany === "function") {
+    const res = await tx.financeEntry.updateMany({
+      where: { id: cleanId, voidedAt: null },
+      data: {
+        voidedAt: now,
+        voidReason: cleanReason,
+        updatedAt: now,
+      },
+    });
+    if (res.count !== 1) {
+      throw new Error(
+        `Finance entry "${cleanId}" could not be voided (already voided).`,
+      );
+    }
+  } else {
+    throw new Error("FinanceEntry update operation is unavailable.");
+  }
+
+  const totals = await computeLoanTotalsInTx(tx);
+  return {
+    voidedEntryId: cleanId,
+    reason: cleanReason,
+    paidPaise: totals.paidPaise,
+    remainingPaise: totals.remainingPaise,
+  };
+}
+
+/**
+ * Soft-voids every live loan_payment entry inside a transaction and returns recomputed paise totals.
+ */
+export async function resetLoanPaymentsInTx(
+  tx: FinancePrismaClient,
+  reason: string,
+): Promise<{
+  voidedCount: number;
+  reason: string;
+  paidPaise: number;
+  remainingPaise: number | null;
+}> {
+  const cleanReason =
+    reason.trim() || "Loan payments reset via approved proposal";
+  const now = new Date();
+  let voidedCount = 0;
+
+  if (typeof tx.financeEntry.updateMany === "function") {
+    const res = await tx.financeEntry.updateMany({
+      where: { type: "loan_payment", voidedAt: null },
+      data: {
+        voidedAt: now,
+        voidReason: cleanReason,
+        updatedAt: now,
+      },
+    });
+    voidedCount = res.count;
+  } else if (typeof tx.financeEntry.update === "function") {
+    const live = await tx.financeEntry.findMany({
+      where: { type: "loan_payment", voidedAt: null },
+    });
+    for (const row of live) {
+      await tx.financeEntry.update({
+        where: { id: row.id },
+        data: {
+          voidedAt: now,
+          voidReason: cleanReason,
+          updatedAt: now,
+        },
+      });
+      voidedCount++;
+    }
+  } else {
+    throw new Error("FinanceEntry updateMany operation is unavailable.");
+  }
+
+  const totals = await computeLoanTotalsInTx(tx);
+  return {
+    voidedCount,
+    reason: cleanReason,
+    paidPaise: totals.paidPaise,
+    remainingPaise: totals.remainingPaise,
+  };
+}
+
 export async function getFinanceSummary(
   client?: FinancePrismaClient,
 ): Promise<FinanceSummaryData> {
@@ -170,7 +377,7 @@ export async function getFinanceSummary(
 
   const [loanPayments, goals] = await Promise.all([
     prisma.financeEntry.findMany({
-      where: { type: "loan_payment" },
+      where: { type: "loan_payment", voidedAt: null },
       select: { amountPaise: true, amount: true },
     }),
     listLifeGoals(prisma),
@@ -241,6 +448,7 @@ export async function getFinanceSummary(
 
   const monthEntries = await prisma.financeEntry.findMany({
     where: {
+      voidedAt: null,
       date: {
         gte: startOfMonth,
         lt: startOfNextMonth,
@@ -283,6 +491,7 @@ export async function getFinanceSummary(
       : null;
 
   const recentRaw = await prisma.financeEntry.findMany({
+    where: { voidedAt: null },
     orderBy: { date: "desc" },
     take: 20,
   });

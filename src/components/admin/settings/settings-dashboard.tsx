@@ -34,9 +34,11 @@ import { useRouter } from "next/navigation";
 import {
   Check,
   Clock,
+  Globe,
   Key,
   Lock,
   MessageSquare,
+  Mic,
   RefreshCw,
   Shield,
   Trash2,
@@ -48,13 +50,18 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import {
+  clearIntegrationSecretAction,
   clearProviderSecretAction,
   clearTelegramSecretAction,
   registerTelegramWebhookAction,
+  saveIntegrationSecretAction,
   saveProviderSecretAction,
   saveTelegramSecretAction,
+  updateJarvisVoiceSettingsAction,
 } from "@/server/actions/settings.actions";
 import type {
+  IntegrationSecretKind,
+  IntegrationSettingsStatus,
   KeySource,
   ProviderKeyStatus,
   TelegramSecretKind,
@@ -62,14 +69,25 @@ import type {
   UpstashSecretKind,
   UpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
-import { UPSTASH_SECRET_KINDS } from "@/server/validators/provider-secret.schema";
+import {
+  INTEGRATION_SECRET_KINDS,
+  UPSTASH_SECRET_KINDS,
+} from "@/server/validators/provider-secret.schema";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
+import type { VoiceOption } from "@/server/jarvis/voice-service";
+import type {
+  JarvisSettingsRecord,
+  VoiceProvider,
+} from "@/server/jarvis/voice-settings-repository";
 
 interface SettingsDashboardProps {
   initialProviders: ProviderKeyStatus[];
   initialTelegram: TelegramSettingsStatus;
   initialUpstash: UpstashSettingsStatus;
+  initialIntegrations: IntegrationSettingsStatus;
+  initialVoiceSettings: JarvisSettingsRecord;
+  initialVoices: VoiceOption[];
 }
 
 function getSourceBadge(source: KeySource) {
@@ -99,6 +117,9 @@ export function SettingsDashboard({
   initialProviders,
   initialTelegram,
   initialUpstash,
+  initialIntegrations,
+  initialVoiceSettings,
+  initialVoices,
 }: SettingsDashboardProps) {
   const router = useRouter();
   const [providers, setProviders] =
@@ -106,10 +127,21 @@ export function SettingsDashboard({
   const [telegram, setTelegram] =
     useState<TelegramSettingsStatus>(initialTelegram);
   const [upstash, setUpstash] = useState<UpstashSettingsStatus>(initialUpstash);
+  const [integrations, setIntegrations] =
+    useState<IntegrationSettingsStatus>(initialIntegrations);
+  const [voiceSettings, setVoiceSettings] =
+    useState<JarvisSettingsRecord>(initialVoiceSettings);
+  const [voices, setVoices] = useState<VoiceOption[]>(initialVoices);
 
   const [inputKeys, setInputKeys] = useState<Record<string, string>>(() =>
     Object.fromEntries(initialProviders.map((p) => [p.provider, ""])),
   );
+  const [integrationInputs, setIntegrationInputs] = useState<
+    Record<IntegrationSecretKind, string>
+  >({
+    elevenlabs: "",
+    firecrawl: "",
+  });
   const [telegramInputs, setTelegramInputs] = useState<
     Record<TelegramSecretKind, string>
   >({
@@ -160,6 +192,107 @@ export function SettingsDashboard({
 
   const handleUpstashInputChange = (kind: UpstashSecretKind, value: string) => {
     setUpstashInputs((prev) => ({ ...prev, [kind]: value }));
+  };
+
+  const handleIntegrationInputChange = (
+    kind: IntegrationSecretKind,
+    value: string,
+  ) => {
+    setIntegrationInputs((prev) => ({ ...prev, [kind]: value }));
+  };
+
+  const handleSaveIntegration = (
+    kind: IntegrationSecretKind,
+    label: string,
+  ) => {
+    const val = integrationInputs[kind]?.trim() || "";
+    if (!val) {
+      setErrorMessage(`Please enter an API key for ${label}.`);
+      focusField(`integration-input-${kind}`);
+      return;
+    }
+
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setWebhookStatus(null);
+    setQstashScheduleStatus(null);
+    setActiveKeyLoading(kind);
+
+    startTransition(async () => {
+      const res = await saveIntegrationSecretAction(kind, val);
+      setActiveKeyLoading(null);
+
+      if (res.success) {
+        if (res.integrations) setIntegrations(res.integrations);
+        if (res.voices) setVoices(res.voices);
+        if (res.voiceSettings) setVoiceSettings(res.voiceSettings);
+        setIntegrationInputs((prev) => ({ ...prev, [kind]: "" }));
+        setStatusMessage(
+          `Successfully encrypted and saved ${label} API key in database.`,
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || `Failed to save ${label} API key.`);
+      }
+    });
+  };
+
+  const handleClearIntegration = (
+    kind: IntegrationSecretKind,
+    label: string,
+  ) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setWebhookStatus(null);
+    setQstashScheduleStatus(null);
+    setActiveKeyLoading(kind);
+
+    startTransition(async () => {
+      const res = await clearIntegrationSecretAction(kind);
+      setActiveKeyLoading(null);
+
+      if (res.success) {
+        if (res.integrations) setIntegrations(res.integrations);
+        if (res.voices) setVoices(res.voices);
+        if (res.voiceSettings) setVoiceSettings(res.voiceSettings);
+        setStatusMessage(
+          `Removed database secret for ${label}. Runtime will fall back to environment variables if configured.`,
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || `Failed to clear ${label} API key.`);
+      }
+    });
+  };
+
+  const handleVoicePreferenceSave = (
+    nextProvider: VoiceProvider,
+    nextVoiceId: string | null,
+    nextAutoSend: boolean,
+  ) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setActiveKeyLoading("voice_preferences");
+
+    startTransition(async () => {
+      const res = await updateJarvisVoiceSettingsAction({
+        activeVoiceProvider: nextProvider,
+        elevenLabsVoiceId: nextVoiceId,
+        voiceCallAutoSend: nextAutoSend,
+      });
+      setActiveKeyLoading(null);
+
+      if (res.success && res.voiceSettings) {
+        setVoiceSettings(res.voiceSettings);
+        if (res.voices) setVoices(res.voices);
+        setStatusMessage(
+          `Saved active voice provider (${res.voiceSettings.activeVoiceProvider === "elevenlabs" ? "ElevenLabs Flash v2.5" : "Edge-TTS Christopher"}).`,
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || "Failed to save voice settings.");
+      }
+    });
   };
 
   const notifyRailKeyCount = (nextProviders: ProviderKeyStatus[]) => {
@@ -693,7 +826,269 @@ export function SettingsDashboard({
         </div>
       </section>
 
-      {/* Section 2: Upstash Redis & QStash */}
+      {/* Section 2: Voice Synthesis & Web Search Keys */}
+      <section aria-labelledby="voice-search-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div>
+            <h2
+              id="voice-search-heading"
+              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+            >
+              Voice &amp; Web Search
+            </h2>
+            <p className="text-xs font-mono text-mute">
+              ElevenLabs Flash v2.5 TTS (Edge fallback) and Firecrawl MCP
+              search. Database secrets override env.
+            </p>
+          </div>
+          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
+            <Mic className="size-3" aria-hidden="true" />{" "}
+            {voiceSettings.activeVoiceProvider === "elevenlabs"
+              ? "ElevenLabs"
+              : "Edge-TTS"}
+          </Badge>
+        </div>
+
+        <div className="space-y-4">
+          {INTEGRATION_SECRET_KINDS.map((kind) => {
+            const meta = integrations[kind];
+            const isLoading = activeKeyLoading === kind && isPending;
+            const isConfigured = meta.source !== "missing";
+            const currentInput = integrationInputs[kind] || "";
+            const inputId = `integration-input-${kind}`;
+            const headingId = `integration-heading-${kind}`;
+            const isElevenLabs = kind === "elevenlabs";
+
+            return (
+              <Card
+                key={kind}
+                className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                      {isElevenLabs ? (
+                        <Mic className="size-4 text-gold" aria-hidden="true" />
+                      ) : (
+                        <Globe className="size-4 text-arc" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div>
+                      <h3
+                        id={headingId}
+                        className="font-display text-base font-bold uppercase text-ink"
+                      >
+                        {meta.name}
+                      </h3>
+                      <p className="text-xs text-mute font-mono">
+                        {meta.description}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    {getSourceBadge(meta.source)}
+                    {meta.updatedAt && (
+                      <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        Saved{" "}
+                        {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <span className="text-mute">Current Resolution:</span>
+                  <span className="font-bold text-ink">
+                    {isConfigured ? (
+                      <span className="text-gold">
+                        •••• •••• •••• {meta.lastFour}
+                      </span>
+                    ) : (
+                      <span className="text-mute">
+                        {isElevenLabs
+                          ? "Not configured (Edge-TTS active fallback)"
+                          : "Not configured (keyless MCP mode)"}
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                <form
+                  aria-labelledby={headingId}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveIntegration(kind, meta.name);
+                  }}
+                  className="space-y-2 pt-1"
+                >
+                  <label
+                    htmlFor={inputId}
+                    className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                  >
+                    {meta.name} API Key
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      id={inputId}
+                      name={`integration_${kind}`}
+                      type="password"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder={`Paste new ${meta.name} API key...`}
+                      value={currentInput}
+                      onChange={(e) => {
+                        handleIntegrationInputChange(kind, e.target.value);
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                      disabled={isLoading}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={isLoading}
+                      className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                    >
+                      {isLoading ? (
+                        <RefreshCw
+                          className="size-3.5 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Lock className="size-3.5" aria-hidden="true" />
+                      )}
+                      {isConfigured ? "Replace Key" : "Save Key"}{" "}
+                      <span className="sr-only">{meta.name}</span>
+                    </Button>
+
+                    {meta.source === "database" && (
+                      <ConfirmDialog
+                        trigger={
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={isLoading}
+                            className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            Clear DB Key{" "}
+                            <span className="sr-only">{meta.name}</span>
+                          </Button>
+                        }
+                        title={`Clear ${meta.name} DB Key?`}
+                        description={`Remove the stored database secret for ${meta.name}? Runtime will fall back to environment variables if configured.`}
+                        onConfirm={() =>
+                          handleClearIntegration(kind, meta.name)
+                        }
+                      />
+                    )}
+                  </div>
+                </form>
+
+                {isElevenLabs && (
+                  <div className="border-t border-line pt-4 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="jarvis-voice-select"
+                          className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                        >
+                          Active Voice (Live Call &amp; Telegram)
+                        </label>
+                        <select
+                          id="jarvis-voice-select"
+                          name="activeVoice"
+                          value={
+                            voiceSettings.activeVoiceProvider === "edge"
+                              ? "edge:en-US-ChristopherNeural"
+                              : `elevenlabs:${voiceSettings.elevenLabsVoiceId || voices.find((v) => v.provider === "elevenlabs")?.id || "JBFqnCBsd6RMkjVDRZzb"}`
+                          }
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw.startsWith("edge:")) {
+                              setVoiceSettings((prev) => ({
+                                ...prev,
+                                activeVoiceProvider: "edge",
+                              }));
+                            } else {
+                              const id = raw.replace("elevenlabs:", "");
+                              setVoiceSettings((prev) => ({
+                                ...prev,
+                                activeVoiceProvider: "elevenlabs",
+                                elevenLabsVoiceId: id,
+                              }));
+                            }
+                          }}
+                          className="jarvis-select h-10 w-full rounded-md border border-line bg-bg px-3 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+                        >
+                          {voices.map((v) => (
+                            <option
+                              key={`${v.provider}:${v.id}`}
+                              value={`${v.provider}:${v.id}`}
+                            >
+                              {v.name} (
+                              {v.provider === "elevenlabs"
+                                ? "ElevenLabs"
+                                : "Edge-TTS"}
+                              )
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-end justify-between gap-3">
+                        <label
+                          htmlFor="voice-call-autosend"
+                          className="flex items-center gap-2.5 text-xs font-mono text-ink cursor-pointer py-2"
+                        >
+                          <input
+                            id="voice-call-autosend"
+                            type="checkbox"
+                            checked={voiceSettings.voiceCallAutoSend}
+                            onChange={(e) =>
+                              setVoiceSettings((prev) => ({
+                                ...prev,
+                                voiceCallAutoSend: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 rounded border-line accent-gold cursor-pointer"
+                          />
+                          <span>Auto-send on silence (live call)</span>
+                        </label>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={
+                            activeKeyLoading === "voice_preferences" &&
+                            isPending
+                          }
+                          onClick={() =>
+                            handleVoicePreferenceSave(
+                              voiceSettings.activeVoiceProvider,
+                              voiceSettings.elevenLabsVoiceId,
+                              voiceSettings.voiceCallAutoSend,
+                            )
+                          }
+                          className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 h-10 px-4 shrink-0"
+                        >
+                          Save Voice
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 3: Upstash Redis & QStash */}
       <section aria-labelledby="upstash-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
           <div>

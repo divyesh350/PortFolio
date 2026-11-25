@@ -58,30 +58,30 @@ export function HabitCard({ habits, onHabitsUpdated }: HabitCardProps) {
   const allCompleted = habits.length > 0 && completedCount === habits.length;
 
   return (
-    <Card className="border-line p-4 space-y-3">
-      <div className="flex items-center justify-between border-b border-line pb-2.5">
+    <Card className="rounded-xl border-line bg-surface/80 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <h3 className="font-display text-lg font-bold uppercase text-ink">
-            Daily Habits
-          </h3>
-          <p className="text-[11px] text-mute">
+          <span className="block text-[11px] font-mono uppercase tracking-wider text-mute">
+            Habits
+          </span>
+          <p className="font-display text-2xl font-black text-ink">
             {habits.length === 0
-              ? "No habits configured yet"
-              : `${completedCount} of ${habits.length} completed today`}
+              ? "Unset"
+              : `${completedCount}/${habits.length}`}
           </p>
         </div>
         <Badge
           className={
             allCompleted
-              ? "border-arc/60 bg-arc/10 text-arc font-bold"
-              : "border-line text-mute font-mono text-[11px]"
+              ? "border-arc/60 bg-arc/10 text-arc font-mono text-[10px]"
+              : "border-line text-mute font-mono text-[10px]"
           }
         >
           {habits.length === 0
             ? "Unset"
             : allCompleted
-              ? "ALL COMPLETE"
-              : `${completedCount}/${habits.length}`}
+              ? "All done"
+              : `${completedCount} today`}
         </Badge>
       </div>
 

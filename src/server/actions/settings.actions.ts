@@ -32,12 +32,17 @@
 import { requireAdminSession } from "@/server/auth/session";
 import {
   type AiProvider,
+  clearIntegrationSecret,
   clearProviderSecret,
   clearTelegramSecret,
+  getIntegrationSettingsStatus,
   getProviderKeyStatus,
   getTelegramSettingsStatus,
   getUpstashSettingsStatus,
+  type IntegrationSecretKind,
+  type IntegrationSettingsStatus,
   type ProviderKeyStatus,
+  saveIntegrationSecret,
   saveProviderSecret,
   saveTelegramSecret,
   type TelegramSecretKind,
@@ -48,6 +53,7 @@ import {
   clearUpstashSetting,
   saveUpstashSetting,
 } from "@/server/admin/settings-upstash-mutation";
+import { clearCooldown } from "@/server/jarvis/circuit-breaker";
 import { clearServiceHealthCache } from "@/server/jarvis/service-health";
 import {
   registerTelegramWebhook,
@@ -55,12 +61,25 @@ import {
 } from "@/server/jarvis/telegram-service";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import {
+  invalidateVoicesCache,
+  listAvailableVoices,
+  type VoiceOption,
+} from "@/server/jarvis/voice-service";
+import {
+  getJarvisSettings,
+  type JarvisSettingsRecord,
+  updateJarvisSettings,
+} from "@/server/jarvis/voice-settings-repository";
+import {
+  clearIntegrationSecretSchema,
   clearProviderSecretSchema,
   clearTelegramSecretSchema,
   clearUpstashSecretSchema,
+  saveIntegrationSecretSchema,
   saveProviderSecretSchema,
   saveTelegramSecretSchema,
   saveUpstashSecretSchema,
+  updateJarvisVoiceSettingsSchema,
 } from "@/server/validators/provider-secret.schema";
 
 export interface SettingsActionResult {
@@ -69,17 +88,24 @@ export interface SettingsActionResult {
   providers?: ProviderKeyStatus[];
   telegram?: TelegramSettingsStatus;
   upstash?: UpstashSettingsStatus;
+  integrations?: IntegrationSettingsStatus;
+  voiceSettings?: JarvisSettingsRecord;
+  voices?: VoiceOption[];
   webhookStatus?: WebhookRegistrationResult;
   qstashScheduleStatus?: QStashScheduleRegistrationResult;
 }
 
 async function loadSanitizedSettings() {
-  const [providers, telegram, upstash] = await Promise.all([
-    getProviderKeyStatus(),
-    getTelegramSettingsStatus(),
-    getUpstashSettingsStatus(),
-  ]);
-  return { providers, telegram, upstash };
+  const [providers, telegram, upstash, integrations, voiceSettings, voices] =
+    await Promise.all([
+      getProviderKeyStatus(),
+      getTelegramSettingsStatus(),
+      getUpstashSettingsStatus(),
+      getIntegrationSettingsStatus(),
+      getJarvisSettings(),
+      listAvailableVoices().catch(() => [] as VoiceOption[]),
+    ]);
+  return { providers, telegram, upstash, integrations, voiceSettings, voices };
 }
 
 /**
@@ -393,6 +419,129 @@ export async function clearUpstashSecretAction(
         message === "UNAUTHORIZED"
           ? "Session expired. Sign in again and retry."
           : message,
+    };
+  }
+}
+
+/**
+ * Encrypts and saves an ElevenLabs or Firecrawl API key.
+ */
+export async function saveIntegrationSecretAction(
+  kind: string,
+  apiKey: string,
+): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = saveIntegrationSecretSchema.safeParse({ kind, apiKey });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid integration API key.",
+      };
+    }
+
+    await saveIntegrationSecret(parsed.data.kind, parsed.data.apiKey);
+
+    if (parsed.data.kind === "elevenlabs") {
+      await Promise.all([
+        clearCooldown("elevenlabs", "tts"),
+        invalidateVoicesCache(),
+      ]);
+    }
+    clearServiceHealthCache();
+
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save integration API key.",
+    };
+  }
+}
+
+/**
+ * Clears a database secret for ElevenLabs or Firecrawl, restoring environment fallback if present.
+ */
+export async function clearIntegrationSecretAction(
+  kind: string,
+): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = clearIntegrationSecretSchema.safeParse({ kind });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid integration key type.",
+      };
+    }
+
+    await clearIntegrationSecret(parsed.data.kind as IntegrationSecretKind);
+
+    if (parsed.data.kind === "elevenlabs") {
+      await Promise.all([
+        clearCooldown("elevenlabs", "tts"),
+        invalidateVoicesCache(),
+      ]);
+    }
+    clearServiceHealthCache();
+
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to clear integration API key.",
+    };
+  }
+}
+
+/**
+ * Updates active voice provider (elevenlabs | edge), selected ElevenLabs voiceId, and live-call auto-send.
+ */
+export async function updateJarvisVoiceSettingsAction(input: {
+  activeVoiceProvider: string;
+  elevenLabsVoiceId?: string | null;
+  voiceCallAutoSend?: boolean;
+}): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = updateJarvisVoiceSettingsSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid voice settings.",
+      };
+    }
+
+    await updateJarvisSettings(parsed.data);
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error ? err.message : "Failed to save voice settings.",
     };
   }
 }

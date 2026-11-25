@@ -32,12 +32,15 @@ src/server/jarvis/
 ├── categories.ts           # Task tags, job statuses, finance entry types, weekdays
 ├── profile-repository.ts   # LifeGoal, HabitDefinition, ScheduleWindow storage
 ├── proposal-repository.ts  # JarvisProposal queue, 24h expiry, deduplication & atomic execution
-├── tool-definitions.ts     # Dynamic tool schemas including askUser & proposal gates
-├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser & proposal queueing
-├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, habit check-in proposals & reminders
+├── tool-definitions.ts     # Dynamic tool schemas including askUser, proposal gates, void/reset, & Firecrawl
+├── tool-orchestrator.ts    # Bounded 4-hop tool loop with askUser, proposal queueing & mutatedDomains
+├── mcp/firecrawl.ts        # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
+├── voice-service.ts        # Groq Whisper STT + ElevenLabs Flash v2.5 TTS with Edge fallback & cooldowns
+├── voice-settings-repository.ts # Singleton JarvisSettings storage for active voice & call preferences
+├── briefing-dispatcher.ts  # 15m IST ScheduleWindow tick, voice briefings, habit check-ins & reminders
 ├── telegram-service.ts     # Bot API client with inline keyboards & callback answers
 ├── telegram-webhook.ts     # Inbound message, voice, and callback_query handler
-├── chat-service.ts         # Chat orchestration, empty-profile onboarding, & choice persistence
+├── chat-service.ts         # Chat orchestration, bare-affirmative proposal intercept, & anti-hallucination guard
 ├── types.ts                # TypeScript interfaces and typed error contracts
 └── README.md               # Module architecture & developer documentation
 ```

@@ -55,7 +55,11 @@ import {
   sendTelegramVoice,
   type TelegramReplyMarkup,
 } from "./telegram-service";
-import { synthesizeSpeech, transcribeAudio } from "./voice-service";
+import {
+  sanitizeForSpeech,
+  synthesizeSelectedSpeech,
+  transcribeAudio,
+} from "./voice-service";
 
 export function isMatchingSecret(
   provided: string | null,
@@ -109,6 +113,8 @@ async function dispatchChatResponseToTelegram(
     prisma?: OptionalProviderPrismaClient;
     fetchImpl?: typeof fetch;
     wantsVoiceReply?: boolean;
+    synthesizeVoiceFn?: typeof synthesizeSelectedSpeech;
+    sendVoiceFn?: typeof sendTelegramVoice;
   },
 ): Promise<void> {
   const replyMarkup = result.pendingQuestion
@@ -139,8 +145,15 @@ async function dispatchChatResponseToTelegram(
 
   if (options?.wantsVoiceReply) {
     try {
-      const audioBuffer = await synthesizeSpeech(result.reply);
-      await sendTelegramVoice(chatId, audioBuffer, undefined, options?.prisma);
+      const synthesizeFn =
+        options.synthesizeVoiceFn ?? synthesizeSelectedSpeech;
+      const sendVoiceFn = options.sendVoiceFn ?? sendTelegramVoice;
+      const synthesized = await synthesizeFn(result.reply, {
+        prisma: options.prisma,
+        fetchImpl: options.fetchImpl,
+      });
+      const caption = sanitizeForSpeech(result.reply, 180) || undefined;
+      await sendVoiceFn(chatId, synthesized.buffer, caption, options?.prisma);
     } catch (voiceErr) {
       console.warn("[Telegram Webhook] Voice synthesis failed:", voiceErr);
     }
@@ -155,6 +168,8 @@ export interface TelegramWebhookOptions {
   markAnsweredFn?: typeof markQuestionMessageAnswered;
   approveProposalFn?: typeof approveProposal;
   rejectProposalFn?: typeof rejectProposal;
+  synthesizeVoiceFn?: typeof synthesizeSelectedSpeech;
+  sendVoiceFn?: typeof sendTelegramVoice;
 }
 
 export async function handleTelegramWebhookRequest(
@@ -414,7 +429,7 @@ export async function handleTelegramWebhookRequest(
 
   const wantsVoiceReply =
     isInboundVoice ||
-    /\b(voice reply|speak to me|send voice|voice note|reply with voice|send audio)\b/i.test(
+    /\b(voice reply|speak to me|send voice|voice note|reply (?:with|in) voice|send audio)\b/i.test(
       userText,
     );
 
@@ -425,6 +440,8 @@ export async function handleTelegramWebhookRequest(
       prisma: options?.prisma,
       fetchImpl: options?.fetchImpl,
       wantsVoiceReply,
+      synthesizeVoiceFn: options?.synthesizeVoiceFn,
+      sendVoiceFn: options?.sendVoiceFn,
     });
 
     return NextResponse.json({ ok: true });

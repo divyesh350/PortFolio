@@ -83,19 +83,24 @@ export function ProposalQueue({
       const res = await approveProposalAction(proposal.id);
       setResolvingId(null);
 
+      const mutated = res.mutatedDomains;
       if (res.proposals) {
         onProposalsUpdated(res.proposals);
       }
-      if (res.tasksSummary) {
+      if (res.tasksSummary && (!mutated || mutated.includes("tasks"))) {
         onTasksUpdated?.(res.tasksSummary.tasks);
       }
-      if (res.habits) {
+      if (res.habits && (!mutated || mutated.includes("habits"))) {
         onHabitsUpdated?.(res.habits);
       }
-      if (res.finance) {
+      if (res.finance && (!mutated || mutated.includes("finance"))) {
         onFinanceUpdated?.(res.finance);
       }
-      if (res.goals && res.scheduleWindows) {
+      if (
+        res.goals &&
+        res.scheduleWindows &&
+        (!mutated || mutated.includes("goals"))
+      ) {
         onProfileUpdated?.(res.goals, res.scheduleWindows);
       }
 
@@ -132,7 +137,7 @@ export function ProposalQueue({
 
   return (
     <Card
-      className="border-line p-4 space-y-3"
+      className="rounded-xl border-line bg-surface/80 p-4 space-y-3"
       aria-labelledby="proposal-queue-heading"
     >
       <div className="flex items-center justify-between border-b border-line pb-2.5">

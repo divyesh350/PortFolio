@@ -57,7 +57,9 @@ import {
 import {
   approveProposal,
   listPendingProposals,
+  mapProposalToDomains,
   rejectProposal,
+  type MutatedDomain,
 } from "@/server/jarvis/proposal-repository";
 import {
   completeTask,
@@ -149,6 +151,16 @@ export async function approveProposalAction(proposalId: string) {
 
   try {
     const resolution = await approveProposal(proposalId);
+    const mutatedDomains: MutatedDomain[] =
+      resolution.ok && resolution.proposal
+        ? mapProposalToDomains(
+            resolution.proposal.kind,
+            (resolution.proposal.payload ?? null) as Record<
+              string,
+              unknown
+            > | null,
+          )
+        : [];
     const [proposals, tasksSummary, habits, finance, scheduleWindows, goals] =
       await Promise.all([
         listPendingProposals(),
@@ -162,6 +174,7 @@ export async function approveProposalAction(proposalId: string) {
     return {
       success: resolution.ok,
       message: resolution.message,
+      mutatedDomains,
       proposals,
       tasksSummary,
       habits,

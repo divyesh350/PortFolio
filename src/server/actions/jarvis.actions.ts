@@ -47,6 +47,7 @@ import {
   rollbackPersonaVersion,
   saveNewPersonaVersion,
 } from "@/server/jarvis/persona-repository";
+import { getUserProfileSnapshot } from "@/server/jarvis/profile-repository";
 import { redactSecrets } from "@/server/jarvis/redaction";
 import { listPendingProposals } from "@/server/jarvis/proposal-repository";
 import {
@@ -66,12 +67,13 @@ export async function getBrainInitialDataAction() {
   await requireAdminSession();
 
   try {
-    const [activePersona, personaHistory, memories, messages] =
+    const [activePersona, personaHistory, memories, messages, profile] =
       await Promise.all([
         getActivePersona(),
         getPersonaHistory(),
         listMemoryEntries(),
         getRecentChatMessages(10),
+        getUserProfileSnapshot(),
       ]);
 
     return {
@@ -81,6 +83,7 @@ export async function getBrainInitialDataAction() {
         personaHistory,
         memories,
         messages,
+        profile,
       },
     };
   } catch (error) {
@@ -338,7 +341,7 @@ export async function sendTestChatMessageAction(input: unknown) {
   const parsed = sendChatMessageSchema.safeParse(input);
   if (!parsed.success) {
     return {
-      success: false,
+      success: false as const,
       error: parsed.error.issues[0]?.message ?? "Invalid message content.",
     };
   }
@@ -355,15 +358,17 @@ export async function sendTestChatMessageAction(input: unknown) {
       ]);
 
     return {
-      success: true,
+      success: true as const,
       result,
       messages: updatedMessages,
       memories: updatedMemories,
       proposals: updatedProposals,
+      mutatedDomains: result.mutatedDomains ?? [],
+      ...(result.financeSummary ? { finance: result.financeSummary } : {}),
     };
   } catch (error) {
     return {
-      success: false,
+      success: false as const,
       error:
         error instanceof Error
           ? error.message

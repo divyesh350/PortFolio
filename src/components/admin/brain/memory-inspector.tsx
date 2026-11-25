@@ -44,6 +44,9 @@ import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
 interface MemoryInspectorProps {
   initialMemories: KnowledgeMemoryItem[];
   onMemoriesUpdated?: (memories: KnowledgeMemoryItem[]) => void;
+  initialCategory?: string;
+  initialSearch?: string;
+  focusedMemoryId?: string | null;
 }
 
 const CATEGORIES = ["all", "career", "finance", "habit", "venture", "personal"];
@@ -51,11 +54,14 @@ const CATEGORIES = ["all", "career", "finance", "habit", "venture", "personal"];
 export function MemoryInspector({
   initialMemories,
   onMemoriesUpdated,
+  initialCategory = "all",
+  initialSearch = "",
+  focusedMemoryId = null,
 }: MemoryInspectorProps) {
   const [memories, setMemories] =
     useState<KnowledgeMemoryItem[]>(initialMemories);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
 
   const [isAdding, setIsAdding] = useState(false);
   const [newContent, setNewContent] = useState("");
@@ -343,101 +349,121 @@ export function MemoryInspector({
             above or run test chat to trigger inline extraction.
           </Card>
         ) : (
-          memories.map((mem) => (
-            <Card
-              key={mem.id}
-              className="border-line hover:border-line/90 transition-colors p-4 space-y-3"
-            >
-              {editingId === mem.id ? (
-                /* Edit Mode */
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <select
-                      value={editCategory}
-                      onChange={(e) => setEditCategory(e.target.value)}
-                      className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
-                    >
-                      <option value="career">Career</option>
-                      <option value="finance">Finance</option>
-                      <option value="habit">Habit</option>
-                      <option value="venture">Venture</option>
-                      <option value="personal">Personal</option>
-                    </select>
-                    <span className="text-xs text-mute font-mono">
-                      Re-embedding will occur automatically before write.
-                    </span>
-                  </div>
-                  <Textarea
-                    value={editContent}
-                    onChange={(e) => setEditContent(e.target.value)}
-                    rows={2}
-                  />
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setEditingId(null)}
-                      disabled={isPending}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => handleSaveEdit(mem.id)}
-                      disabled={isPending}
-                      className="bg-arc text-bg font-bold hover:bg-arc/90"
-                    >
-                      {isPending ? "Re-embedding..." : "Save Changes"}
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                /* View Mode */
-                <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Badge className={getCategoryColor(mem.category)}>
-                        {mem.category.toUpperCase()}
-                      </Badge>
-                      <span className="text-[11px] font-mono text-mute">
-                        {mem.embeddingModel} • {mem.dimensions}d
-                      </span>
-                      <span className="text-[11px] text-mute font-mono">
-                        {new Date(mem.createdAt).toLocaleDateString()}
+          memories
+            .filter((mem) => {
+              if (
+                selectedCategory !== "all" &&
+                mem.category.toLowerCase() !== selectedCategory.toLowerCase()
+              ) {
+                return false;
+              }
+              if (
+                searchQuery.trim() &&
+                !mem.content
+                  .toLowerCase()
+                  .includes(searchQuery.trim().toLowerCase())
+              ) {
+                return false;
+              }
+              return true;
+            })
+            .map((mem) => (
+              <Card
+                key={mem.id}
+                className={`border-line hover:border-line/90 transition-colors p-4 space-y-3 ${
+                  focusedMemoryId === mem.id ? "border-gold/80 bg-gold/5" : ""
+                }`}
+              >
+                {editingId === mem.id ? (
+                  /* Edit Mode */
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3">
+                      <select
+                        value={editCategory}
+                        onChange={(e) => setEditCategory(e.target.value)}
+                        className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                      >
+                        <option value="career">Career</option>
+                        <option value="finance">Finance</option>
+                        <option value="habit">Habit</option>
+                        <option value="venture">Venture</option>
+                        <option value="personal">Personal</option>
+                      </select>
+                      <span className="text-xs text-mute font-mono">
+                        Re-embedding will occur automatically before write.
                       </span>
                     </div>
-                    <p className="text-sm text-ink/90 leading-relaxed">
-                      {mem.content}
-                    </p>
+                    <Textarea
+                      value={editContent}
+                      onChange={(e) => setEditContent(e.target.value)}
+                      rows={2}
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setEditingId(null)}
+                        disabled={isPending}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => handleSaveEdit(mem.id)}
+                        disabled={isPending}
+                        className="bg-arc text-bg font-bold hover:bg-arc/90"
+                      >
+                        {isPending ? "Re-embedding..." : "Save Changes"}
+                      </Button>
+                    </div>
                   </div>
+                ) : (
+                  /* View Mode */
+                  <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
+                    <div className="space-y-1.5 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Badge className={getCategoryColor(mem.category)}>
+                          {mem.category.toUpperCase()}
+                        </Badge>
+                        <span className="text-[11px] font-mono text-mute">
+                          {mem.embeddingModel} • {mem.dimensions}d
+                        </span>
+                        <span className="text-[11px] text-mute font-mono">
+                          {new Date(mem.createdAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <p className="text-sm text-ink/90 leading-relaxed">
+                        {mem.content}
+                      </p>
+                    </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleStartEdit(mem)}
-                      className="text-xs text-mute hover:text-ink"
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleDelete(mem.id)}
-                      disabled={isPending}
-                      className="text-xs text-mute hover:text-red"
-                    >
-                      Delete
-                    </Button>
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleStartEdit(mem)}
+                        className="text-xs text-mute hover:text-ink"
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDelete(mem.id)}
+                        disabled={isPending}
+                        className="text-xs text-mute hover:text-red"
+                      >
+                        Delete
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </Card>
-          ))
+                )}
+              </Card>
+            ))
         )}
       </div>
     </div>

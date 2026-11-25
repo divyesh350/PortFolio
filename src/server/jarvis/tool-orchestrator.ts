@@ -44,6 +44,7 @@ import {
   logJobApplicationEntry,
 } from "./job-repository";
 import { executeLlmCompletion } from "./llm-router";
+import { scrapeUrlViaFirecrawl, searchWebViaFirecrawl } from "./mcp/firecrawl";
 import { formatINR } from "./money";
 import {
   CANONICAL_GOAL_KINDS,
@@ -57,8 +58,11 @@ import {
   upsertScheduleWindow,
 } from "./profile-repository";
 import {
+  approveProposal,
   createProposal,
+  mapProposalToDomains,
   type JarvisProposalRecord,
+  type MutatedDomain,
   type ProposalPrismaClient,
 } from "./proposal-repository";
 import { createReminder } from "./reminder-repository";
@@ -74,6 +78,7 @@ import {
   completeTaskArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
+  executeProposalArgsSchema,
   getHabitStreakArgsSchema,
   getJarvisTools,
   listJobApplicationsArgsSchema,
@@ -83,8 +88,12 @@ import {
   logJobApplicationArgsSchema,
   logLoanPaymentArgsSchema,
   proposeGoalUpdateArgsSchema,
+  resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
+  scrapeUrlArgsSchema,
   setScheduleWindowArgsSchema,
+  voidFinanceEntryArgsSchema,
+  webSearchArgsSchema,
 } from "./tool-definitions";
 import type { LlmMessage } from "./types";
 
@@ -105,6 +114,8 @@ export interface ToolLoopResult {
   executedTools: ExecutedToolRecord[];
   createdProposals: JarvisProposalRecord[];
   pendingQuestion: PendingQuestionPrompt | null;
+  mutatedDomains: MutatedDomain[];
+  verifiedApprovalExecuted: boolean;
   provider: string;
   model: string;
   latencyMs: number;
@@ -115,6 +126,8 @@ export interface ToolExecutionContext {
   prisma?: ProposalPrismaClient;
   createdProposals: JarvisProposalRecord[];
   pendingQuestion: PendingQuestionPrompt | null;
+  mutatedDomains: Set<MutatedDomain>;
+  verifiedApprovalExecuted: boolean;
 }
 
 /**
@@ -220,6 +233,8 @@ async function dispatchTool(
         },
         ctx.prisma,
       );
+      ctx.mutatedDomains.add("goals");
+      ctx.mutatedDomains.add("finance");
       return { success: true, goal };
     }
 
@@ -240,6 +255,8 @@ async function dispatchTool(
         };
       }
       const habit = await upsertHabitDefinition(args, ctx.prisma);
+      ctx.mutatedDomains.add("goals");
+      ctx.mutatedDomains.add("habits");
       return { success: true, habit };
     }
 
@@ -288,6 +305,7 @@ async function dispatchTool(
       }
 
       const scheduleWindow = await upsertScheduleWindow(args, ctx.prisma);
+      ctx.mutatedDomains.add("goals");
       return { success: true, scheduleWindow };
     }
 
@@ -329,6 +347,7 @@ async function dispatchTool(
     case "createTask": {
       const args = createTaskArgsSchema.parse(parsedJson);
       const task = await createTask(args, ctx.prisma);
+      ctx.mutatedDomains.add("tasks");
       return { success: true, task };
     }
 
@@ -336,10 +355,15 @@ async function dispatchTool(
       const args = completeTaskArgsSchema.parse(parsedJson);
       if (args.taskId) {
         const task = await completeTask(args.taskId, ctx.prisma);
+        ctx.mutatedDomains.add("tasks");
         return { success: true, task };
       }
       if (args.query) {
-        return completeTaskByTitle(args.query, ctx.prisma);
+        const res = await completeTaskByTitle(args.query, ctx.prisma);
+        if (res.completed) {
+          ctx.mutatedDomains.add("tasks");
+        }
+        return res;
       }
       return {
         success: false,
@@ -357,6 +381,7 @@ async function dispatchTool(
       const args = logHabitArgsSchema.parse(parsedJson);
       const habit = await logHabitEntry(args, ctx.prisma);
       const streak = await getHabitStreak(habit.habitName, ctx.prisma);
+      ctx.mutatedDomains.add("habits");
       return {
         success: true,
         habitName: habit.habitName,
@@ -434,6 +459,84 @@ async function dispatchTool(
         family: summary.family,
         relocation: summary.relocation,
         monthly: summary.monthly,
+        recentEntries: summary.recentEntries.slice(0, 10),
+      };
+    }
+
+    case "voidFinanceEntry": {
+      const args = voidFinanceEntryArgsSchema.parse(parsedJson);
+      const summary = `Void finance entry ${args.entryId}: ${args.reason}`;
+      const { proposal } = await createProposal(
+        {
+          source: "chat",
+          kind: "void_finance_entry",
+          summary,
+          payload: {
+            entryId: args.entryId,
+            reason: args.reason,
+          },
+        },
+        ctx.prisma,
+      );
+      ctx.createdProposals.push(proposal);
+      return {
+        proposed: true,
+        proposalId: proposal.id,
+        summary: proposal.summary,
+        message:
+          "Finance entry void queued as a proposal awaiting approval. Nothing voided yet.",
+      };
+    }
+
+    case "resetLoanPayments": {
+      const args = resetLoanPaymentsArgsSchema.parse(parsedJson);
+      const summary = `Reset all recorded loan payments: ${args.reason}`;
+      const { proposal } = await createProposal(
+        {
+          source: "chat",
+          kind: "reset_loan_payments",
+          summary,
+          payload: {
+            reason: args.reason,
+          },
+        },
+        ctx.prisma,
+      );
+      ctx.createdProposals.push(proposal);
+      return {
+        proposed: true,
+        proposalId: proposal.id,
+        summary: proposal.summary,
+        message:
+          "Loan payment reset queued as a proposal awaiting approval. Nothing reset yet.",
+      };
+    }
+
+    case "executeProposal": {
+      const args = executeProposalArgsSchema.parse(parsedJson);
+      const resolution = await approveProposal(args.proposalId, {
+        prisma: ctx.prisma,
+      });
+      if (resolution.ok && resolution.proposal) {
+        ctx.verifiedApprovalExecuted = true;
+        const domains = mapProposalToDomains(
+          resolution.proposal.kind,
+          (resolution.proposal.payload ?? null) as Record<
+            string,
+            unknown
+          > | null,
+        );
+        for (const domain of domains) {
+          ctx.mutatedDomains.add(domain);
+        }
+      }
+      return {
+        ok: resolution.ok,
+        status: resolution.status,
+        proposalId: args.proposalId,
+        summary: resolution.proposal?.summary ?? null,
+        message: resolution.message,
+        updatedTotals: resolution.updatedTotals ?? null,
       };
     }
 
@@ -468,6 +571,16 @@ async function dispatchTool(
       };
     }
 
+    case "webSearch": {
+      const args = webSearchArgsSchema.parse(parsedJson);
+      return searchWebViaFirecrawl(args.query, args.limit ?? 5);
+    }
+
+    case "scrapeUrl": {
+      const args = scrapeUrlArgsSchema.parse(parsedJson);
+      return scrapeUrlViaFirecrawl(args.url);
+    }
+
     default:
       return { error: `Unrecognized tool function: "${name}".` };
   }
@@ -493,6 +606,8 @@ export async function executeToolLoop(
     prisma: options?.prisma,
     createdProposals: [],
     pendingQuestion: null,
+    mutatedDomains: new Set<MutatedDomain>(),
+    verifiedApprovalExecuted: false,
   };
 
   let definedHabitNames = options?.definedHabitNames;
@@ -531,6 +646,8 @@ export async function executeToolLoop(
         executedTools,
         createdProposals: ctx.createdProposals,
         pendingQuestion: ctx.pendingQuestion,
+        mutatedDomains: Array.from(ctx.mutatedDomains),
+        verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,
         provider: lastProvider,
         model: lastModel,
         latencyMs: totalLatencyMs,
@@ -589,6 +706,8 @@ export async function executeToolLoop(
         executedTools,
         createdProposals: ctx.createdProposals,
         pendingQuestion: ctx.pendingQuestion,
+        mutatedDomains: Array.from(ctx.mutatedDomains),
+        verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,
         provider: lastProvider,
         model: lastModel,
         latencyMs: totalLatencyMs,
@@ -612,6 +731,8 @@ export async function executeToolLoop(
     executedTools,
     createdProposals: ctx.createdProposals,
     pendingQuestion: ctx.pendingQuestion,
+    mutatedDomains: Array.from(ctx.mutatedDomains),
+    verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,
     provider: finalCompletion.provider,
     model: finalCompletion.model,
     latencyMs: totalLatencyMs,

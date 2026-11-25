@@ -95,14 +95,14 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
       <PageHeader
         eyebrow="SYSTEMS"
         title="Center"
-        description="Autonomous co-pilot orchestrating tasks, user-defined habits, gated financial actions, and stored life targets."
+        description="Live transcript, approval queue, and active operational metrics."
         actions={
           <div className="flex items-center gap-2">
             <Link href="/admin/jarvis/finance">
               <Button
                 variant="default"
                 size="sm"
-                className="border-line hover:border-gold/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+                className="rounded-lg border-line hover:border-gold/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
               >
                 <CreditCard className="size-3.5 text-gold" aria-hidden="true" />
                 Finance & Pipeline
@@ -113,7 +113,7 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
               <Button
                 variant="default"
                 size="sm"
-                className="border-line hover:border-arc/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
+                className="rounded-lg border-line hover:border-arc/50 text-xs font-mono gap-1.5 focus-visible:outline-2 focus-visible:outline-gold"
               >
                 <Brain className="size-3.5 text-arc" aria-hidden="true" />
                 Brain & Memory
@@ -124,9 +124,9 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
         }
       />
 
-      {/* Main Grid: Chat + Approval Queue as primary column, narrow instrument column on right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 flex flex-col space-y-5">
+      {/* Main Grid: Transcript + Approval Queue on left, compact Metric Cards on right */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div className="lg:col-span-8 flex flex-col space-y-4">
           <CommandChat
             initialMessages={initialData.messages}
             onHabitsUpdated={setHabits}
@@ -146,8 +146,8 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
           />
         </div>
 
-        {/* Right: Narrow Instrument Column (4 cols on desktop) */}
-        <div className="lg:col-span-4 space-y-6">
+        {/* Right: Compact Metric Cards (4 cols on desktop) */}
+        <div className="lg:col-span-4 space-y-3.5">
           <MetricBars
             finance={finance}
             scheduleWindows={scheduleWindows}

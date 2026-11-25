@@ -34,7 +34,10 @@
 
 import { getPrisma } from "@/server/db/prisma";
 import { extractAndSaveFactsInline } from "./fact-extraction";
-import { getFinanceSummary } from "./finance-repository";
+import {
+  getFinanceSummary,
+  type FinanceSummaryData,
+} from "./finance-repository";
 import { searchSimilarMemory } from "./memory-repository";
 import { formatINR } from "./money";
 import { getActivePersona } from "./persona-repository";
@@ -43,8 +46,12 @@ import {
   type UserProfileSnapshot,
 } from "./profile-repository";
 import {
-  type JarvisProposalRecord,
+  approveProposal,
   listPendingProposals,
+  mapProposalToDomains,
+  type JarvisProposalRecord,
+  type MutatedDomain,
+  type ProposalPrismaClient,
 } from "./proposal-repository";
 import {
   executeToolLoop,
@@ -83,6 +90,82 @@ export interface ChatCompletionResponse {
   executedTools?: ExecutedToolRecord[];
   createdProposals?: JarvisProposalRecord[];
   pendingQuestion?: (PendingQuestionPrompt & { messageId: string }) | null;
+  mutatedDomains?: MutatedDomain[];
+  financeSummary?: FinanceSummaryData;
+}
+
+export interface ChatServicePrismaClient extends ProposalPrismaClient {
+  jarvisMessage: {
+    findFirst(args?: unknown): Promise<{
+      id: string;
+      role: string;
+      content: string;
+      metadata?: unknown;
+      createdAt: Date;
+    } | null>;
+    findMany(args?: unknown): Promise<
+      Array<{
+        id: string;
+        role: string;
+        content: string;
+        metadata?: unknown;
+        createdAt: Date;
+      }>
+    >;
+    findUnique(args: { where: { id: string } }): Promise<{
+      id: string;
+      role: string;
+      content: string;
+      metadata?: unknown;
+      createdAt: Date;
+    } | null>;
+    create(args: { data: unknown }): Promise<{
+      id: string;
+      role: string;
+      content: string;
+      metadata?: unknown;
+      createdAt: Date;
+    }>;
+    update(args: { where: { id: string }; data: unknown }): Promise<unknown>;
+  };
+}
+
+const BARE_AFFIRMATIVE_RE = /^(yes|approve|approved|confirm)[.!]*$/i;
+const EXPLICIT_APPROVE_WORD_RE = /^(approve|approved|confirm)[.!]*$/i;
+
+const PENDING_QUEUE_CONTEXT_RE =
+  /\b(awaiting|pending|queued for|for your|needs?|requires?|before)\s+approval\b|\bno\s+(pending\s+)?proposals?\b|\bnot\s+(yet\s+)?(approved|applied|executed|written|voided|reset)\b|\bnothing\s+(was\s+)?(written|approved|voided|reset|changed)\b/gi;
+
+const APPROVAL_CLAIM_RE =
+  /✅\s*(approved|done|confirmed|executed|voided|reset)|\b(i(?:'ve| have)|we(?:'ve| have))?\s*(approved|confirmed|executed)\s+(the\s+)?(proposal|request|payment|expense|reset|void|entry|entries|change)|\b(i(?:'ve| have)\s+)?(reset|voided)\s+(all\s+)?(your\s+)?(recorded\s+)?(loan\s+payments?|finance\s+entr(?:y|ies)|ledger)\b|\b(proposal|payment|expense|loan\s+payments?|entries?|ledger)\s+(has\s+been|have\s+been|was|were|is)\s+(approved|confirmed|executed|voided|reset)\b|^\s*(✅\s*)?(approved|confirmed)[.!:\s]/im;
+
+/**
+ * Returns true if the message is a bare affirmative ("yes", "approve", "approved", "confirm").
+ */
+export function isBareAffirmative(text: string): boolean {
+  return BARE_AFFIRMATIVE_RE.test(text.trim());
+}
+
+/**
+ * Detects whether an LLM reply claims an approval, void, or loan reset succeeded.
+ */
+export function hasUnverifiedApprovalClaim(reply: string): boolean {
+  const trimmed = reply.trim();
+  if (!trimmed) return false;
+  const stripped = trimmed.replace(PENDING_QUEUE_CONTEXT_RE, "");
+  return APPROVAL_CLAIM_RE.test(stripped);
+}
+
+/**
+ * Replaces unverified approval claims when no proposal transaction committed during the turn.
+ */
+export function guardUnverifiedApprovalReply(
+  reply: string,
+  hasVerifiedApproval: boolean,
+): string {
+  if (hasVerifiedApproval) return reply;
+  if (!hasUnverifiedApprovalClaim(reply)) return reply;
+  return 'No proposal was approved or executed in the database. Use the Approval Queue (or reply "yes" when exactly one proposal is pending) to commit changes.';
 }
 
 function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
@@ -115,11 +198,12 @@ function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
  */
 export async function buildProfileSystemContext(
   snapshot?: UserProfileSnapshot,
+  client?: ProposalPrismaClient,
 ): Promise<{ content: string; profile: UserProfileSnapshot }> {
-  const profile = snapshot ?? (await getUserProfileSnapshot());
+  const profile = snapshot ?? (await getUserProfileSnapshot(client));
   const [finance, pendingProposals] = await Promise.all([
-    getFinanceSummary().catch(() => null),
-    listPendingProposals().catch(() => []),
+    getFinanceSummary(client).catch(() => null),
+    listPendingProposals(client).catch(() => []),
   ]);
 
   const goalsText =
@@ -165,7 +249,9 @@ export async function buildProfileSystemContext(
 
   const proposalsText =
     pendingProposals.length > 0
-      ? pendingProposals.map((p) => `- [${p.kind}] ${p.summary}`).join("\n")
+      ? pendingProposals
+          .map((p) => `- [${p.id}] [${p.kind}] ${p.summary}`)
+          .join("\n")
       : "- None pending";
 
   const content = `[LIVE USER PROFILE & PROPOSAL QUEUE]
@@ -189,7 +275,8 @@ ${proposalsText}
 RULES:
 - Never guess or invent numbers, habits, or schedules not listed above.
 - If a needed fact is missing or ambiguous, call \`askUser\` with one question and 2-5 concise options.
-- \`logExpense\` and \`logLoanPayment\` only queue proposals; always quote the exact rupee amount the user gave.`;
+- \`logExpense\`, \`logLoanPayment\`, \`voidFinanceEntry\`, and \`resetLoanPayments\` only queue proposals; nothing is written, voided, or reset until approved. Always quote the exact rupee amount the user gave.
+- You may ONLY claim a proposal was approved, voided, or reset if \`executeProposal\` returned \`{ ok: true }\` in this turn. Never print "✅ approved" or say a ledger write succeeded without a committed transaction result.`;
 
   return { content, profile };
 }
@@ -236,8 +323,11 @@ export async function getChatMessageById(
 /**
  * Marks a question message as answered so repeated Telegram callbacks cannot re-submit it.
  */
-export async function markQuestionMessageAnswered(id: string): Promise<void> {
-  const prisma = getPrisma();
+export async function markQuestionMessageAnswered(
+  id: string,
+  client?: ChatServicePrismaClient,
+): Promise<void> {
+  const prisma = client ?? (getPrisma() as unknown as ChatServicePrismaClient);
   const msg = await prisma.jarvisMessage.findUnique({ where: { id } });
   if (!msg) return;
   const meta = parseMessageMetadata(msg.metadata);
@@ -355,36 +445,220 @@ export async function ensureInitialOnboardingQuestion(options?: {
   };
 }
 
+export interface ChatSubmissionOptions {
+  voiceMode?: boolean;
+  prisma?: ChatServicePrismaClient;
+  completionFn?: Parameters<typeof executeToolLoop>[1] extends infer T
+    ? T extends { completionFn?: infer C }
+      ? C
+      : never
+    : never;
+  getActivePersonaFn?: typeof getActivePersona;
+  searchSimilarMemoryFn?: typeof searchSimilarMemory;
+  extractFactsFn?: typeof extractAndSaveFactsInline;
+  skipFactExtraction?: boolean;
+}
+
+function buildApprovedProposalReply(
+  resolutionMessage: string,
+  financeSummary: FinanceSummaryData | undefined,
+  updatedTotals: {
+    paidRupees: number;
+    remainingRupees: number | null;
+    isConfigured: boolean;
+  } | null,
+  voiceMode?: boolean,
+): string {
+  const base = voiceMode
+    ? resolutionMessage.replace(/^✅\s*/, "")
+    : `✅ ${resolutionMessage}`;
+  const paid =
+    financeSummary?.loan.totalPaidRupees ?? updatedTotals?.paidRupees ?? null;
+  const remaining =
+    financeSummary?.loan.remainingBalanceRupees ??
+    updatedTotals?.remainingRupees ??
+    null;
+  const configured =
+    financeSummary?.loan.isConfigured ?? updatedTotals?.isConfigured ?? false;
+
+  if (paid === null) {
+    return base;
+  }
+
+  if (configured && remaining !== null) {
+    return `${base}. Loan paid is now ${formatINR(paid)}, with ${formatINR(remaining)} remaining.`;
+  }
+
+  return `${base}. Total loan paid is now ${formatINR(paid)}.`;
+}
+
 /**
  * Sends a chat message through the JARVIS brain pipeline.
  */
 export async function handleTestChatSubmission(
   userText: string,
+  options?: ChatSubmissionOptions,
 ): Promise<ChatCompletionResponse> {
   const cleanInput = userText.trim();
   if (!cleanInput) {
     throw new Error("Message cannot be empty.");
   }
 
-  const prisma = getPrisma();
+  const startTime = performance.now();
+  const prisma =
+    options?.prisma ?? (getPrisma() as unknown as ChatServicePrismaClient);
+  const proposalClient = options?.prisma;
 
-  // Mark any previously open question message as answered
+  // Check if the latest assistant message still has an unanswered askUser question BEFORE marking it answered
   const latestMsg = await prisma.jarvisMessage.findFirst({
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
   });
-  if (latestMsg && latestMsg.role === "assistant") {
-    const latestMeta = parseMessageMetadata(latestMsg.metadata);
-    if (latestMeta?.question && !latestMeta.question.answeredAt) {
-      await markQuestionMessageAnswered(latestMsg.id);
+  const latestMeta =
+    latestMsg && latestMsg.role === "assistant"
+      ? parseMessageMetadata(latestMsg.metadata)
+      : null;
+  const hasUnansweredAskUser = Boolean(
+    latestMeta?.question && !latestMeta.question.answeredAt,
+  );
+
+  if (latestMsg && hasUnansweredAskUser) {
+    await markQuestionMessageAnswered(latestMsg.id, prisma);
+  }
+
+  // Shared approval intercept for Center and Telegram (skipped when replying to an open askUser question)
+  if (!hasUnansweredAskUser && isBareAffirmative(cleanInput)) {
+    const pendingProposals = await listPendingProposals(proposalClient);
+
+    if (pendingProposals.length === 1) {
+      const target = pendingProposals[0]!;
+      const resolution = await approveProposal(target.id, {
+        prisma: proposalClient,
+      });
+
+      const mutatedDomains: MutatedDomain[] =
+        resolution.ok && resolution.proposal
+          ? mapProposalToDomains(
+              resolution.proposal.kind,
+              (resolution.proposal.payload ?? null) as Record<
+                string,
+                unknown
+              > | null,
+            )
+          : [];
+
+      const financeSummary = mutatedDomains.includes("finance")
+        ? await getFinanceSummary(proposalClient)
+        : undefined;
+
+      const replyText = resolution.ok
+        ? buildApprovedProposalReply(
+            resolution.message,
+            financeSummary,
+            resolution.updatedTotals ?? null,
+            options?.voiceMode,
+          )
+        : resolution.message;
+
+      await prisma.jarvisMessage.create({
+        data: { role: "user", content: cleanInput },
+      });
+      const savedAssistant = await prisma.jarvisMessage.create({
+        data: { role: "assistant", content: replyText },
+      });
+
+      return {
+        reply: replyText,
+        assistantMessageId: savedAssistant.id,
+        provider: "system",
+        model: "proposal-gate",
+        latencyMs: Math.round(performance.now() - startTime),
+        extractedFacts: [],
+        retrievedMemories: [],
+        executedTools: [
+          {
+            name: "executeProposal",
+            args: { proposalId: target.id },
+            result: {
+              ok: resolution.ok,
+              status: resolution.status,
+              updatedTotals: resolution.updatedTotals ?? null,
+            },
+          },
+        ],
+        createdProposals: [],
+        pendingQuestion: null,
+        mutatedDomains,
+        ...(financeSummary ? { financeSummary } : {}),
+      };
+    }
+
+    if (pendingProposals.length > 1) {
+      const replyText = options?.voiceMode
+        ? `You have ${pendingProposals.length} pending proposals, so I did not approve any automatically. Please confirm which one you want from the Approval Queue.`
+        : `Multiple proposals are pending, so nothing was approved automatically:\n${pendingProposals
+            .map((p, idx) => `${idx + 1}. ${p.summary}`)
+            .join(
+              "\n",
+            )}\n\nUse the Approval Queue buttons or specify which proposal to execute.`;
+
+      await prisma.jarvisMessage.create({
+        data: { role: "user", content: cleanInput },
+      });
+      const savedAssistant = await prisma.jarvisMessage.create({
+        data: { role: "assistant", content: replyText },
+      });
+
+      return {
+        reply: replyText,
+        assistantMessageId: savedAssistant.id,
+        provider: "system",
+        model: "proposal-gate",
+        latencyMs: Math.round(performance.now() - startTime),
+        extractedFacts: [],
+        retrievedMemories: [],
+        executedTools: [],
+        createdProposals: [],
+        pendingQuestion: null,
+        mutatedDomains: [],
+      };
+    }
+
+    if (EXPLICIT_APPROVE_WORD_RE.test(cleanInput)) {
+      const replyText =
+        "There are no pending proposals to approve right now. Nothing was changed in the ledger.";
+
+      await prisma.jarvisMessage.create({
+        data: { role: "user", content: cleanInput },
+      });
+      const savedAssistant = await prisma.jarvisMessage.create({
+        data: { role: "assistant", content: replyText },
+      });
+
+      return {
+        reply: replyText,
+        assistantMessageId: savedAssistant.id,
+        provider: "system",
+        model: "proposal-gate",
+        latencyMs: Math.round(performance.now() - startTime),
+        extractedFacts: [],
+        retrievedMemories: [],
+        executedTools: [],
+        createdProposals: [],
+        pendingQuestion: null,
+        mutatedDomains: [],
+      };
     }
   }
+
+  const getPersonaFn = options?.getActivePersonaFn ?? getActivePersona;
+  const searchMemoryFn = options?.searchSimilarMemoryFn ?? searchSimilarMemory;
 
   // 1. Get active persona + live profile context + top-5 memories + recent history
   const [activePersona, profileInfo, retrievedMemories, recentHistory] =
     await Promise.all([
-      getActivePersona(),
-      buildProfileSystemContext(),
-      searchSimilarMemory(cleanInput, 5).catch((err) => {
+      getPersonaFn(),
+      buildProfileSystemContext(undefined, proposalClient),
+      searchMemoryFn(cleanInput, 5).catch((err) => {
         console.warn(
           "[JARVIS ChatService] Semantic memory retrieval failed:",
           err,
@@ -410,6 +684,14 @@ export async function handleTestChatSubmission(
       content: profileInfo.content,
     },
   ];
+
+  if (options?.voiceMode) {
+    outboundMessages.push({
+      role: "system",
+      content:
+        "[VOICE MODE] You are speaking aloud on a live voice call. Respond conversationally in at most 3 to 4 crisp spoken sentences. Never use raw markdown, bullet lists, tables, code blocks, or emojis.",
+    });
+  }
 
   if (retrievedMemories.length > 0) {
     const memoryContext = retrievedMemories
@@ -439,9 +721,14 @@ export async function handleTestChatSubmission(
   // 3. Execute reasoning tier completion with bounded 4-hop tool loop
   const loopResult = await executeToolLoop(outboundMessages, {
     hasUserAnswer: true,
+    prisma: proposalClient,
+    completionFn: options?.completionFn,
     definedHabitNames: profileInfo.profile.habits.map((h) => h.name),
   });
-  const replyText = loopResult.reply;
+  const replyText = guardUnverifiedApprovalReply(
+    loopResult.reply,
+    loopResult.verifiedApprovalExecuted,
+  );
 
   // 4. Persist user message, then assistant message sequentially for deterministic ordering
   await prisma.jarvisMessage.create({
@@ -468,16 +755,24 @@ export async function handleTestChatSubmission(
     },
   });
 
+  const mutatedDomains = loopResult.mutatedDomains ?? [];
+  const financeSummary = mutatedDomains.includes("finance")
+    ? await getFinanceSummary(proposalClient)
+    : undefined;
+
   // 5. Inline fact extraction before returning
   let extractedFacts: string[] = [];
-  try {
-    extractedFacts = await extractAndSaveFactsInline(
-      cleanInput,
-      replyText,
-      retrievedMemories,
-    );
-  } catch (err) {
-    console.warn("[JARVIS ChatService] Inline fact extraction error:", err);
+  if (!options?.skipFactExtraction) {
+    const extractFn = options?.extractFactsFn ?? extractAndSaveFactsInline;
+    try {
+      extractedFacts = await extractFn(
+        cleanInput,
+        replyText,
+        retrievedMemories,
+      );
+    } catch (err) {
+      console.warn("[JARVIS ChatService] Inline fact extraction error:", err);
+    }
   }
 
   return {
@@ -496,5 +791,7 @@ export async function handleTestChatSubmission(
           messageId: savedAssistant.id,
         }
       : null,
+    mutatedDomains,
+    ...(financeSummary ? { financeSummary } : {}),
   };
 }

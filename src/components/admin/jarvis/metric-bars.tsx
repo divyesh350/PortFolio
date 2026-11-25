@@ -1,17 +1,17 @@
 /**
  * @file metric-bars.tsx
- * @description Visual progress bars and schedule indicators driven strictly by stored
- *              LifeGoal and ScheduleWindow records. Renders "Unset" when personal targets
- *              have not been answered and saved yet.
+ * @description Compact metric cards for Debt Liquidation and Income Target driven strictly
+ *              by stored LifeGoal and ScheduleWindow records. Renders "Unset" when personal
+ *              targets have not been answered and saved yet.
  *
  * @responsibilities
- * - Render loan liquidation progress bar when a loan principal LifeGoal exists.
- * - Render income scaling progress bar when current and target income LifeGoals exist.
- * - Highlight active stored ScheduleWindows for today without any hardcoded clock times.
+ * - Render compact Loan metric card with large display numeral, paid/remaining caption, and thin progress bar.
+ * - Render compact Income metric card with baseline/target progression.
+ * - Highlight active stored ScheduleWindows for today.
  *
  * @dependencies
- * - src/components/ui/card.tsx
  * - src/components/ui/badge.tsx
+ * - src/components/ui/card.tsx
  * - src/server/jarvis/money.ts
  * - src/server/jarvis/profile-repository.ts
  *
@@ -60,59 +60,29 @@ export function MetricBars({
     : 0;
 
   return (
-    <Card className="border-line p-4 space-y-4">
-      {/* Stored Schedule Windows */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {scheduleWindows.length === 0 ? (
-            <Badge className="border-line text-mute font-mono text-[11px]">
-              Schedule: Unset
-            </Badge>
-          ) : todaysWindows.length === 0 ? (
-            <Badge className="border-line text-mute font-mono text-[11px]">
-              No blocks scheduled today
-            </Badge>
-          ) : (
-            todaysWindows.map((w) => (
-              <Badge
-                key={w.id}
-                className="border-arc/60 bg-arc/10 text-arc font-mono text-[11px]"
-              >
-                {w.name}: {w.startTime}
-                {w.endTime ? `–${w.endTime}` : ""} IST
-              </Badge>
-            ))
-          )}
-        </div>
-
-        {finance.relocation.label && (
-          <span className="text-[11px] font-mono text-gold font-medium">
-            {finance.relocation.label}
-          </span>
-        )}
-      </div>
-
-      {/* Loan Payoff Liquidation Bar */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs gap-2">
-          <span className="font-display uppercase font-bold tracking-wider text-ink">
+    <div className="space-y-3.5">
+      {/* Compact Loan Metric Card */}
+      <Card className="rounded-xl border-line bg-surface/80 p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
             Debt Liquidation
           </span>
-          {loan.isConfigured &&
-          loan.totalPrincipalRupees !== null &&
-          loan.remainingBalanceRupees !== null ? (
-            <span className="font-mono text-mute">
-              {formatINR(loan.totalPaidRupees)} paid /{" "}
-              <strong className="text-red font-bold">
-                {formatINR(loan.remainingBalanceRupees)} left
-              </strong>
+          {loan.percentPaid !== null && (
+            <span className="text-[11px] font-mono font-bold text-gold">
+              {loan.percentPaid}% Cleared
             </span>
-          ) : (
-            <span className="font-mono text-mute">Unset</span>
           )}
         </div>
 
-        {loan.isConfigured && loan.percentPaid !== null ? (
+        <p className="font-display text-3xl font-black text-ink">
+          {loan.isConfigured && loan.remainingBalanceRupees !== null
+            ? formatINR(loan.remainingBalanceRupees)
+            : "Unset"}
+        </p>
+
+        {loan.isConfigured &&
+        loan.percentPaid !== null &&
+        loan.remainingBalanceRupees !== null ? (
           <>
             <progress
               className="jarvis-progress border border-line"
@@ -123,13 +93,13 @@ export function MetricBars({
                 { "--progress-bar-fill": "var(--color-gold)" } as CSSProperties
               }
             />
-            <div className="flex justify-between text-[10px] text-mute font-mono">
+            <div className="flex justify-between text-[11px] text-mute font-mono">
+              <span>{formatINR(loan.totalPaidRupees)} paid</span>
               <span>
-                {loan.monthlyTargetRupees !== null
-                  ? `Monthly target: ${formatINR(loan.monthlyTargetRupees)}/mo`
-                  : "Monthly target: Unset"}
+                {loan.totalPrincipalRupees !== null
+                  ? `${formatINR(loan.totalPrincipalRupees)} principal`
+                  : "Principal unset"}
               </span>
-              <span>{loan.percentPaid}% Cleared</span>
             </div>
           </>
         ) : (
@@ -137,25 +107,28 @@ export function MetricBars({
             Loan principal is unset. Answer JARVIS in chat to track payoff.
           </p>
         )}
-      </div>
+      </Card>
 
-      {/* Income Scaling Bar */}
-      <div className="space-y-1.5 pt-1">
-        <div className="flex items-center justify-between text-xs gap-2">
-          <span className="font-display uppercase font-bold tracking-wider text-ink">
+      {/* Compact Income Metric Card */}
+      <Card className="rounded-xl border-line bg-surface/80 p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
             Income Target
           </span>
-          {hasIncomeTargets ? (
-            <span className="font-mono text-mute">
-              {formatINR(currentIncome!)} &rarr;{" "}
-              <strong className="text-arc font-bold">
-                {formatINR(targetIncome!)}/mo
-              </strong>
+          {hasIncomeTargets && (
+            <span className="text-[11px] font-mono font-bold text-arc">
+              {incomePercent}%
             </span>
-          ) : (
-            <span className="font-mono text-mute">Unset</span>
           )}
         </div>
+
+        <p className="font-display text-3xl font-black text-ink">
+          {hasIncomeTargets
+            ? `${formatINR(targetIncome!)}/mo`
+            : currentIncome !== null
+              ? `${formatINR(currentIncome)}/mo`
+              : "Unset"}
+        </p>
 
         {hasIncomeTargets ? (
           <>
@@ -168,9 +141,9 @@ export function MetricBars({
                 { "--progress-bar-fill": "var(--color-arc)" } as CSSProperties
               }
             />
-            <div className="flex justify-between text-[10px] text-mute font-mono">
+            <div className="flex justify-between text-[11px] text-mute font-mono">
               <span>Current: {formatINR(currentIncome!)}</span>
-              <span>Goal ({incomePercent}%)</span>
+              <span>{finance.relocation.label || `${goals.length} goals`}</span>
             </div>
           </>
         ) : (
@@ -178,7 +151,29 @@ export function MetricBars({
             Income targets are unset ({goals.length} stored goals total).
           </p>
         )}
-      </div>
-    </Card>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-line/50">
+          {scheduleWindows.length === 0 ? (
+            <Badge className="border-line text-mute font-mono text-[10px]">
+              Schedule: Unset
+            </Badge>
+          ) : todaysWindows.length === 0 ? (
+            <Badge className="border-line text-mute font-mono text-[10px]">
+              No blocks today
+            </Badge>
+          ) : (
+            todaysWindows.map((w) => (
+              <Badge
+                key={w.id}
+                className="border-arc/50 bg-arc/10 text-arc font-mono text-[10px]"
+              >
+                {w.name}: {w.startTime}
+                {w.endTime ? `–${w.endTime}` : ""} IST
+              </Badge>
+            ))
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }

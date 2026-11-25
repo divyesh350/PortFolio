@@ -125,11 +125,35 @@ export const USAGE_BUCKET_TEMPLATES: Array<UsageBucketKey & { label: string }> =
     },
     {
       surface: "tts",
+      provider: "elevenlabs",
+      model: "eleven_flash_v2_5",
+      operation: "synthesize",
+      backend: "provider",
+      label: "ElevenLabs · TTS",
+    },
+    {
+      surface: "tts",
       provider: "edge-tts",
       model: "en-US-ChristopherNeural",
       operation: "synthesize",
       backend: "provider",
       label: "Edge-TTS",
+    },
+    {
+      surface: "search",
+      provider: "firecrawl",
+      model: "firecrawl_search",
+      operation: "web_search",
+      backend: "provider",
+      label: "Firecrawl · search",
+    },
+    {
+      surface: "search",
+      provider: "firecrawl",
+      model: "firecrawl_scrape",
+      operation: "scrape_url",
+      backend: "provider",
+      label: "Firecrawl · scrape",
     },
     {
       surface: "telegram",
@@ -223,6 +247,21 @@ function getIstDayBounds(now: Date): { start: Date; end: Date } {
   const start = new Date(`${y}-${m}-${d}T00:00:00+05:30`);
   const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
   return { start, end };
+}
+
+export function computeMedianLatencyMs(
+  rows: UsageRecentEvent[],
+): number | null {
+  const latencies = rows
+    .map((r) => r.latencyMs)
+    .filter((ms) => Number.isFinite(ms) && ms > 0)
+    .sort((a, b) => a - b);
+  if (latencies.length === 0) return null;
+  const mid = Math.floor(latencies.length / 2);
+  if (latencies.length % 2 === 1) {
+    return latencies[mid]!;
+  }
+  return Math.round((latencies[mid - 1]! + latencies[mid]!) / 2);
 }
 
 export function resolveUsageRangeStart(

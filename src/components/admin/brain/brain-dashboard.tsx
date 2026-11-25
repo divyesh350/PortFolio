@@ -1,18 +1,25 @@
 /**
  * @file brain-dashboard.tsx
- * @description Main client container for /admin/brain, orchestrating the Persona Manager,
- *              Knowledge Memory Inspector, and Live Brain Test Chat panels.
+ * @description Main client container for /admin/brain ("Everything your agent knows").
+ *              Opens directly on an inline SVG radial knowledge graph with a corner
+ *              client-only GLTF particle globe, search filtering, legend, and an
+ *              on-demand inspector side panel for Persona, Memory CRUD, Profile Goals/Habits,
+ *              and Live Test Chat, plus the docked VoiceOrb.
  *
  * @responsibilities
- * - Host Radix-based Tabs for seamless navigation between Brain subsystems.
- * - Synchronize state across tabs (e.g. facts extracted during chat reflect immediately in Memory Inspector).
- * - Maintain layout styling adhering strictly to admin design tokens.
+ * - Render header chips (knowledge docs, persona versions, total graph nodes) and search bar.
+ * - Render the radial SVG KnowledgeGraph centered on active PersonaConfig.
+ * - Mount the client-only ParticleGlobe (loads /models/particles-globe.gltf via next/dynamic ssr: false).
+ * - Open an accessible inspector panel when a graph node is clicked (Persona, Memory, Goals, Habits, or Test Chat).
+ * - Sync activePersona and memories live across graph and inspector mutations.
  *
  * @dependencies
- * - src/components/ui/tabs.tsx: Radix tabs primitive
- * - src/components/admin/brain/persona-manager.tsx: Persona revision & rollback
- * - src/components/admin/brain/memory-inspector.tsx: Semantic memory CRUD
- * - src/components/admin/brain/test-chat.tsx: Live chat test sandbox
+ * - next/dynamic: Client-only loading for ParticleGlobe and VoiceOrb
+ * - src/components/admin/page-header.tsx
+ * - src/components/admin/brain/knowledge-graph.tsx
+ * - src/components/admin/brain/persona-manager.tsx
+ * - src/components/admin/brain/memory-inspector.tsx
+ * - src/components/admin/brain/test-chat.tsx
  *
  * @usedBy
  * - src/app/admin/(dashboard)/brain/page.tsx
@@ -23,28 +30,69 @@
 
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { MessageSquare, Plus, Search, Sparkles, X } from "lucide-react";
 import { PageHeader } from "@/components/admin/page-header";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
 import type { PersonaConfigItem } from "@/server/jarvis/persona-repository";
+import type { UserProfileSnapshot } from "@/server/jarvis/profile-repository";
+import {
+  buildKnowledgeGraphData,
+  KnowledgeGraph,
+  type SelectedGraphNode,
+} from "./knowledge-graph";
 import { MemoryInspector } from "./memory-inspector";
 import { PersonaManager } from "./persona-manager";
 import { TestChat } from "./test-chat";
+
+const ParticleGlobe = dynamic(
+  () => import("./particle-globe").then((m) => m.ParticleGlobe),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-full flex items-center justify-center text-[10px] font-mono text-mute">
+        Loading globe...
+      </div>
+    ),
+  },
+);
+
+const VoiceOrb = dynamic(
+  () => import("../jarvis/voice-orb").then((m) => m.VoiceOrb),
+  { ssr: false },
+);
 
 interface BrainDashboardProps {
   initialActivePersona: PersonaConfigItem;
   initialPersonaHistory: PersonaConfigItem[];
   initialMemories: KnowledgeMemoryItem[];
   initialMessages: ChatMessageRecord[];
+  initialProfile?: UserProfileSnapshot;
 }
+
+type InspectorTab = "persona" | "memory" | "profile" | "chat";
+
+const EMPTY_PROFILE: UserProfileSnapshot = {
+  goals: [],
+  habits: [],
+  scheduleWindows: [],
+  isEmpty: true,
+  missingSlots: [],
+};
 
 export function BrainDashboard({
   initialActivePersona,
   initialPersonaHistory,
   initialMemories,
   initialMessages,
+  initialProfile = EMPTY_PROFILE,
 }: BrainDashboardProps) {
   const [activePersona, setActivePersona] =
     useState<PersonaConfigItem>(initialActivePersona);
@@ -53,6 +101,20 @@ export function BrainDashboard({
   );
   const [memories, setMemories] =
     useState<KnowledgeMemoryItem[]>(initialMemories);
+  const [messages, setMessages] =
+    useState<ChatMessageRecord[]>(initialMessages);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
+  const [inspectorCategory, setInspectorCategory] = useState("all");
+  const [focusedMemoryId, setFocusedMemoryId] = useState<string | null>(null);
+
+  const graphStats = useMemo(
+    () => buildKnowledgeGraphData(memories, initialProfile, searchQuery),
+    [memories, initialProfile, searchQuery],
+  );
 
   const handlePersonaUpdated = (
     updatedActive: PersonaConfigItem,
@@ -66,58 +128,345 @@ export function BrainDashboard({
     setMemories(updatedMemories);
   };
 
+  const handleSelectNode = (key: string, target: SelectedGraphNode) => {
+    setSelectedKey(key);
+    setInspectorOpen(true);
+
+    switch (target.kind) {
+      case "persona":
+        setInspectorTab("persona");
+        setFocusedMemoryId(null);
+        break;
+      case "category":
+        setInspectorTab("memory");
+        setInspectorCategory(target.category);
+        setFocusedMemoryId(null);
+        break;
+      case "memory":
+        setInspectorTab("memory");
+        setInspectorCategory(target.memory.category);
+        setFocusedMemoryId(target.memory.id);
+        break;
+      case "goals":
+      case "habits":
+        setInspectorTab("profile");
+        setFocusedMemoryId(null);
+        break;
+    }
+  };
+
+  const latestAssistantReply =
+    [...messages].reverse().find((m) => m.role === "assistant")?.content ?? "";
+
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="SYSTEMS"
         title="Brain"
-        description="Persona version history, 768-dim semantic knowledge memory, and cognitive reflection."
+        description="Everything your agent knows — active persona, semantic memories, goals, and habits."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setSelectedKey("persona");
+                setInspectorTab("persona");
+                setInspectorOpen(true);
+              }}
+              className="rounded-lg border-line bg-surface text-xs font-mono hover:border-gold/60"
+            >
+              <Sparkles className="size-3.5 text-gold" aria-hidden="true" />
+              Persona v{activePersona.version}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setSelectedKey(null);
+                setInspectorCategory("all");
+                setFocusedMemoryId(null);
+                setInspectorTab("memory");
+                setInspectorOpen(true);
+              }}
+              className="rounded-lg border-line bg-surface text-xs font-mono hover:border-arc/60"
+            >
+              <Plus className="size-3.5 text-arc" aria-hidden="true" />
+              Memories
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setInspectorTab("chat");
+                setInspectorOpen(true);
+              }}
+              className="rounded-lg bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+            >
+              <MessageSquare className="size-3.5" aria-hidden="true" />
+              Test Chat
+            </Button>
+          </div>
+        }
       />
 
-      <Tabs defaultValue="persona" className="space-y-6">
-        <TabsList className="bg-surface/80 border border-line">
-          <TabsTrigger
-            value="persona"
-            className="text-xs uppercase font-mono font-semibold"
-          >
-            Persona & System Prompt
-          </TabsTrigger>
-          <TabsTrigger
-            value="memory"
-            className="text-xs uppercase font-mono font-semibold"
-          >
-            Knowledge Memory ({memories.length})
-          </TabsTrigger>
-          <TabsTrigger
-            value="chat"
-            className="text-xs uppercase font-mono font-semibold"
-          >
-            Live Test Chat
-          </TabsTrigger>
-        </TabsList>
+      {/* Top Metadata Chips + Search + Legend */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge className="border-line bg-surface/80 text-ink font-mono text-xs px-3 py-1">
+            {memories.length} Knowledge Docs
+          </Badge>
+          <Badge className="border-line bg-surface/80 text-gold font-mono text-xs px-3 py-1">
+            {personaHistory.length} Persona Versions
+          </Badge>
+          <Badge className="border-line bg-surface/80 text-arc font-mono text-xs px-3 py-1">
+            {graphStats.totalNodes} Total Nodes
+          </Badge>
+        </div>
 
-        <TabsContent value="persona">
-          <PersonaManager
-            activePersona={activePersona}
-            personaHistory={personaHistory}
-            onPersonaUpdated={handlePersonaUpdated}
+        <search className="relative w-full lg:w-72">
+          <label htmlFor="brain-graph-search" className="sr-only">
+            Filter knowledge graph nodes
+          </label>
+          <Search
+            className="size-3.5 text-mute absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
           />
-        </TabsContent>
+          <Input
+            id="brain-graph-search"
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter nodes by topic or keyword..."
+            className="pl-8 h-9 text-xs font-mono rounded-lg border-line bg-surface/80"
+          />
+        </search>
+      </div>
 
-        <TabsContent value="memory">
-          <MemoryInspector
-            initialMemories={memories}
-            onMemoriesUpdated={handleMemoriesUpdated}
-          />
-        </TabsContent>
+      {/* Main Graph + Corner Particle Globe + Optional Side Inspector */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div
+          className={
+            inspectorOpen
+              ? "xl:col-span-7 space-y-4"
+              : "xl:col-span-12 space-y-4"
+          }
+        >
+          <Card className="rounded-xl border-line bg-surface/75 p-4 space-y-3 relative">
+            {/* Legend Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-arc" />
+                  Knowledge
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-gold" />
+                  Prompts
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-red" />
+                  Goals ({initialProfile.goals.length})
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-ink" />
+                  Habits ({initialProfile.habits.length})
+                </span>
+              </div>
+              <span className="text-mute">
+                Click any node to inspect or edit
+              </span>
+            </div>
 
-        <TabsContent value="chat">
-          <TestChat
-            initialMessages={initialMessages}
-            onMemoriesUpdated={handleMemoriesUpdated}
-          />
-        </TabsContent>
-      </Tabs>
+            <div className="relative">
+              <KnowledgeGraph
+                activePersona={activePersona}
+                memories={memories}
+                profile={initialProfile}
+                searchQuery={searchQuery}
+                selectedKey={selectedKey}
+                onSelectNode={handleSelectNode}
+              />
+
+              {/* Client-only Corner GLTF Particle Globe (text mesh hidden) */}
+              <div className="hidden sm:block absolute bottom-3 left-3 w-40 h-40 rounded-xl border border-line/70 bg-bg/75 backdrop-blur-sm overflow-hidden">
+                <ParticleGlobe className="w-full h-full" />
+              </div>
+
+              {/* VoiceOrb docked on Brain corner */}
+              <div className="mt-3 sm:mt-0 sm:absolute sm:bottom-3 sm:right-3">
+                <VoiceOrb
+                  compact
+                  latestAssistantReply={latestAssistantReply}
+                  onVoiceTurnComplete={(payload) => {
+                    if (payload.userTranscript && payload.assistantReply) {
+                      setMessages((prev) => [
+                        ...prev,
+                        {
+                          id: `voice_u_${Date.now()}`,
+                          role: "user",
+                          content: payload.userTranscript,
+                          createdAt: new Date(),
+                        },
+                        {
+                          id: payload.assistantMessageId,
+                          role: "assistant",
+                          content: payload.assistantReply,
+                          createdAt: new Date(),
+                        },
+                      ]);
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </Card>
+        </div>
+
+        {/* Node Inspector Side Panel */}
+        {inspectorOpen && (
+          <aside
+            aria-label="Brain node inspector"
+            className="xl:col-span-5 rounded-xl border border-line bg-surface/90 p-4 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "persona", label: "Persona" },
+                    { id: "memory", label: "Memory" },
+                    { id: "profile", label: "Goals & Habits" },
+                    { id: "chat", label: "Test Chat" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInspectorTab(tab.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors cursor-pointer ${
+                      inspectorTab === tab.id
+                        ? "bg-gold/15 text-gold border border-gold/40 font-bold"
+                        : "text-mute hover:text-ink border border-transparent"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="Close inspector"
+                onClick={() => setInspectorOpen(false)}
+                className="h-7 px-2 text-mute hover:text-ink"
+              >
+                <X className="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+
+            {inspectorTab === "persona" && (
+              <PersonaManager
+                activePersona={activePersona}
+                personaHistory={personaHistory}
+                onPersonaUpdated={handlePersonaUpdated}
+              />
+            )}
+
+            {inspectorTab === "memory" && (
+              <MemoryInspector
+                key={`${inspectorCategory}:${focusedMemoryId ?? "all"}`}
+                initialMemories={memories}
+                initialCategory={inspectorCategory}
+                focusedMemoryId={focusedMemoryId}
+                onMemoriesUpdated={handleMemoriesUpdated}
+              />
+            )}
+
+            {inspectorTab === "profile" && (
+              <div className="space-y-4 text-xs font-mono">
+                <div className="space-y-2">
+                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                    Stored Goals ({initialProfile.goals.length})
+                  </h3>
+                  {initialProfile.goals.length === 0 ? (
+                    <p className="text-mute">
+                      No life goals saved yet. Set targets in{" "}
+                      <Link
+                        href="/admin/jarvis"
+                        className="text-gold underline"
+                      >
+                        Center
+                      </Link>
+                      .
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {initialProfile.goals.map((goal) => (
+                        <li
+                          key={goal.id}
+                          className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <p className="text-ink font-semibold">
+                              {goal.title}
+                            </p>
+                            <p className="text-[10px] text-mute">{goal.kind}</p>
+                          </div>
+                          <span className="text-gold font-bold">
+                            {goal.target !== null
+                              ? `${goal.target}${goal.unit ? ` ${goal.unit}` : ""}`
+                              : goal.note || "Set"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-line">
+                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                    Daily Habits ({initialProfile.habits.length})
+                  </h3>
+                  {initialProfile.habits.length === 0 ? (
+                    <p className="text-mute">No habits defined yet.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {initialProfile.habits.map((habit) => (
+                        <li
+                          key={habit.id}
+                          className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"
+                        >
+                          <div>
+                            <p className="text-ink font-semibold">
+                              {habit.name}
+                            </p>
+                            {habit.description && (
+                              <p className="text-[10px] text-mute">
+                                {habit.description}
+                              </p>
+                            )}
+                          </div>
+                          <span className="text-arc font-bold">
+                            {habit.targetDays}d/wk
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {inspectorTab === "chat" && (
+              <TestChat
+                initialMessages={messages}
+                onMemoriesUpdated={handleMemoriesUpdated}
+              />
+            )}
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
