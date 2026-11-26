@@ -117,6 +117,7 @@ Return { "facts": [] } when nothing durable was introduced.`,
     agentName: "fact_extractor",
     structuredSchema: extractedFactsSchema,
     resolvedKeys,
+    maxTokens: 600,
     temperature: 0.1,
   });
 

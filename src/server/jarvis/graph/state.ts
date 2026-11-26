@@ -177,6 +177,8 @@ export interface JarvisGraphRuntimeContext {
   definedHabitNames: string[];
   maxParallelAgents: number;
   ragTopK: number;
+  /** Compact phonetic candidates hint when Web Speech confidence < 0.90. */
+  asrAlternativesHint?: string;
   signal?: AbortSignal;
   streamHooks?: GraphStreamHooks;
   // Injectable overrides for database/network-free unit tests

@@ -1,15 +1,19 @@
 /**
  * @file use-live-voice-call.ts
  * @description Reusable client hook powering Murf Falcon 2.1 live voice turns,
- *              Edge-TTS fallback playback, sustained-speech gate (~400ms) + silence send (~700ms),
- *              AnalyserNode volume output, and /api/jarvis/messages/[id] reply loading.
+ *              Edge-TTS fallback playback, dual-track browser Web Speech + Groq Whisper STT,
+ *              hysteresis RMS VAD endpoint detection, AnalyserNode volume output,
+ *              and truncated-only /api/jarvis/messages/[id] reply loading.
  *
  * @responsibilities
  * - Load Murf Falcon 2.1 + Edge voice dropdown options and persist selection via /api/jarvis/voices.
- * - Capture microphone turns with an AnalyserNode RMS silence gate.
+ * - Run browser SpeechRecognition (`en-IN`, `maxAlternatives: 3`, interim results) alongside
+ *   MediaRecorder + AnalyserNode RMS hysteresis VAD, routing passing transcripts via fast JSON
+ *   and automatically rescuing uncertain/unsupported/empty turns via Groq Whisper audio upload.
  * - Stream `audio/mpeg` replies through MediaSource when supported (falling back cleanly to decodeAudioData).
- * - Fetch persisted full assistant replies from /api/jarvis/messages/[id] instead of overflowing headers.
- * - Support Mute, Interrupt, End, Past replay, and continuous live-call amplitude telemetry.
+ * - Read up to 1,200 chars directly from `X-Jarvis-Assistant-Reply`, fetching /api/jarvis/messages/[id]
+ *   only when `X-Jarvis-Reply-Truncated: 1`.
+ * - Support Mute, Interrupt, End, Past replay, interim transcript display, and timing telemetry.
  *
  * @dependencies
  * - /api/jarvis/voice-turn
@@ -30,6 +34,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutatedDomain } from "@/server/jarvis/proposal-repository";
 import {
   createVoiceEndpointState,
+  evaluateWebSpeechTranscript,
   MIN_LIVE_CALL_SPEECH_MS,
   stepVoiceEndpoint,
 } from "@/server/jarvis/voice-turn-guards";
@@ -83,6 +88,71 @@ function mergeUint8Arrays(chunks: Uint8Array[]): ArrayBuffer {
 
 const POST_PLAYBACK_RESUME_MS = 450;
 const DEFAULT_VOICE_ID = "Gordon";
+const SPEECH_FINALIZE_GRACE_MS = 120;
+
+interface BrowserSpeechAlternative {
+  transcript: string;
+  confidence: number;
+}
+
+interface BrowserSpeechResult {
+  isFinal: boolean;
+  length: number;
+  [index: number]: BrowserSpeechAlternative | undefined;
+}
+
+interface BrowserSpeechResultEvent {
+  results: {
+    length: number;
+    [index: number]: BrowserSpeechResult | undefined;
+  };
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechResultEvent) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+interface SpeechCaptureSnapshot {
+  supported: boolean;
+  hadError: boolean;
+  finalTranscript: string;
+  interimTranscript: string;
+  confidence: number;
+  alternatives: string[];
+  ended: boolean;
+}
+
+function getSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
+function createEmptySpeechSnapshot(supported: boolean): SpeechCaptureSnapshot {
+  return {
+    supported,
+    hadError: false,
+    finalTranscript: "",
+    interimTranscript: "",
+    confidence: 0,
+    alternatives: [],
+    ended: !supported,
+  };
+}
 
 export function useLiveVoiceCall({
   onVoiceTurnComplete,
@@ -109,6 +179,7 @@ export function useLiveVoiceCall({
   });
   const [hasCachedReplay, setHasCachedReplay] = useState(false);
   const [lastTranscript, setLastTranscript] = useState<string>("");
+  const [interimTranscript, setInterimTranscript] = useState<string>("");
   const [lastTurnTiming, setLastTurnTiming] =
     useState<LiveCallTurnTimingSummary | null>(null);
 
@@ -119,6 +190,11 @@ export function useLiveVoiceCall({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const speechRecognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const speechCaptureRef = useRef<SpeechCaptureSnapshot>(
+    createEmptySpeechSnapshot(false),
+  );
+  const speechEndResolversRef = useRef<Array<() => void>>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const activeAudioElRef = useRef<HTMLAudioElement | null>(null);
@@ -234,11 +310,44 @@ export function useLiveVoiceCall({
     setAmplitude(0);
   }, [setAmplitude]);
 
+  const resolveSpeechEndWaiters = useCallback(() => {
+    const waiters = speechEndResolversRef.current.splice(0);
+    for (const resolve of waiters) {
+      resolve();
+    }
+  }, []);
+
+  const stopSpeechCapture = useCallback(
+    (abortRecognition = true) => {
+      const recognition = speechRecognitionRef.current;
+      if (recognition) {
+        speechRecognitionRef.current = null;
+        try {
+          recognition.onresult = null;
+          recognition.onerror = null;
+          recognition.onend = null;
+          if (abortRecognition) {
+            recognition.abort();
+          } else {
+            recognition.stop();
+          }
+        } catch {
+          // Ignore browser SpeechRecognition state errors during teardown
+        }
+      }
+      speechCaptureRef.current.ended = true;
+      resolveSpeechEndWaiters();
+    },
+    [resolveSpeechEndWaiters],
+  );
+
   const stopMicCapture = useCallback(() => {
     micCaptureEpochRef.current += 1;
     micSessionCommitRef.current = false;
     pendingUploadMetaRef.current = null;
     micCommitStopRef.current = null;
+    stopSpeechCapture(true);
+    setInterimTranscript("");
     if (
       mediaRecorderRef.current &&
       mediaRecorderRef.current.state !== "inactive"
@@ -256,7 +365,7 @@ export function useLiveVoiceCall({
       }
       mediaStreamRef.current = null;
     }
-  }, []);
+  }, [stopSpeechCapture]);
 
   const ensureAudioContext = useCallback(async (): Promise<AudioContext> => {
     if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
@@ -636,9 +745,19 @@ export function useLiveVoiceCall({
         speechMs: number;
         manualSend: boolean;
         stoppedTalkingAtMs: number;
+        speechSnapshot: SpeechCaptureSnapshot;
       },
     ) => {
-      if (audioBlob.size === 0) {
+      const gateDecision = evaluateWebSpeechTranscript({
+        transcript: meta.speechSnapshot.finalTranscript,
+        confidence: meta.speechSnapshot.confidence,
+        alternatives: meta.speechSnapshot.alternatives,
+        speechSupported: meta.speechSnapshot.supported,
+        hadSpeechError: meta.speechSnapshot.hadError,
+      });
+
+      if (!gateDecision.useFastPath && audioBlob.size === 0) {
+        setInterimTranscript("");
         updatePhase(isMutedRef.current ? "muted" : "idle");
         if (!isMutedRef.current) {
           scheduleContinuousResumeRef.current();
@@ -650,28 +769,49 @@ export function useLiveVoiceCall({
       abortControllerRef.current = controller;
       updatePhase("thinking");
       setErrorMessage(null);
+      if (gateDecision.useFastPath) {
+        setLastTranscript(gateDecision.normalizedTranscript);
+      }
+      setInterimTranscript("");
 
       try {
-        const formData = new FormData();
-        formData.append("audio", audioBlob, "voice-turn.webm");
-        formData.append("speechMs", String(Math.round(meta.speechMs)));
-        if (meta.manualSend) {
-          formData.append("manualSend", "true");
-        }
-
         const fetchStartedAt = performance.now();
         const vadMs = Math.max(
           0,
           Math.round(fetchStartedAt - meta.stoppedTalkingAtMs),
         );
-        formData.append("vadMs", String(vadMs));
 
-        const res = await fetch("/api/jarvis/voice-turn", {
-          method: "POST",
-          credentials: "include",
-          body: formData,
-          signal: controller.signal,
-        });
+        let res: Response;
+        if (gateDecision.useFastPath) {
+          res = await fetch("/api/jarvis/voice-turn", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              transcript: gateDecision.normalizedTranscript,
+              alternatives: meta.speechSnapshot.alternatives,
+              confidence: gateDecision.confidence,
+              sttSource: "webspeech",
+              vadMs,
+            }),
+            signal: controller.signal,
+          });
+        } else {
+          const formData = new FormData();
+          formData.append("audio", audioBlob, "voice-turn.webm");
+          formData.append("speechMs", String(Math.round(meta.speechMs)));
+          if (meta.manualSend) {
+            formData.append("manualSend", "true");
+          }
+          formData.append("vadMs", String(vadMs));
+
+          res = await fetch("/api/jarvis/voice-turn", {
+            method: "POST",
+            credentials: "include",
+            body: formData,
+            signal: controller.signal,
+          });
+        }
 
         const resHeadersAt = performance.now();
         const httpTtfbMs = Math.max(
@@ -694,6 +834,8 @@ export function useLiveVoiceCall({
         const rawAssistantFallback = res.headers.get(
           "X-Jarvis-Assistant-Reply",
         );
+        const isReplyTruncated =
+          res.headers.get("X-Jarvis-Reply-Truncated") === "1";
         const assistantMessageId =
           res.headers.get("X-Jarvis-Assistant-Message-Id") || "";
         const rawMutated = res.headers.get("X-Jarvis-Mutated-Domains");
@@ -705,7 +847,11 @@ export function useLiveVoiceCall({
         const voiceProvider =
           res.headers.get("X-Jarvis-Voice-Provider") || "murf";
 
-        const userTranscript = rawUser ? decodeURIComponent(rawUser) : "";
+        const userTranscript = rawUser
+          ? decodeURIComponent(rawUser)
+          : gateDecision.useFastPath
+            ? gateDecision.normalizedTranscript
+            : "";
         const fallbackAssistantReply = rawAssistantFallback
           ? decodeURIComponent(rawAssistantFallback)
           : "";
@@ -722,11 +868,12 @@ export function useLiveVoiceCall({
           mutatedDomains = [];
         }
 
-        // Decouple persisted-reply fetch from the audio playback AbortController so
-        // Interrupt / End / Close never drops transcript, proposal, or domain sync.
-        const replyFetchPromise = assistantMessageId
-          ? loadPersistedAssistantReply(assistantMessageId)
-          : Promise.resolve("");
+        // Only query /api/jarvis/messages/[id] when X-Jarvis-Reply-Truncated: 1 (reply > 1,200 chars),
+        // skipping the DB read completely for normal voice replies and eliminating after() race conditions.
+        const replyFetchPromise =
+          isReplyTruncated && assistantMessageId
+            ? loadPersistedAssistantReply(assistantMessageId)
+            : Promise.resolve("");
 
         let turnNotified = false;
         const notifyTurnComplete = (fetchedReply: string) => {
@@ -852,6 +999,7 @@ export function useLiveVoiceCall({
   const startListeningTurn = useCallback(async () => {
     clearResumeListenTimer();
     setErrorMessage(null);
+    setInterimTranscript("");
 
     if (isMutedRef.current) {
       updatePhase("muted");
@@ -886,6 +1034,128 @@ export function useLiveVoiceCall({
       const chunks: Blob[] = [];
       const sessionEpoch = micCaptureEpochRef.current;
 
+      // Track 1: Parallel browser Web Speech API (en-IN, maxAlternatives: 3)
+      const SpeechRecognitionCtor = getSpeechRecognitionCtor();
+      speechCaptureRef.current = createEmptySpeechSnapshot(
+        Boolean(SpeechRecognitionCtor),
+      );
+      if (SpeechRecognitionCtor) {
+        try {
+          const recognition = new SpeechRecognitionCtor();
+          recognition.lang = "en-IN";
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 3;
+
+          recognition.onresult = (event) => {
+            if (sessionEpoch !== micCaptureEpochRef.current) return;
+            const finalSegments: string[] = [];
+            const interimSegments: string[] = [];
+            let latestConfidence = 0;
+            let lastFinalAlternatives: string[] = [];
+
+            for (let i = 0; i < event.results.length; i++) {
+              const result = event.results[i];
+              if (!result || result.length === 0) continue;
+              const primaryText = (result[0]?.transcript ?? "")
+                .replace(/\s+/g, " ")
+                .trim();
+              if (!primaryText) continue;
+
+              if (result.isFinal) {
+                const prefixSegments = [...finalSegments];
+                finalSegments.push(primaryText);
+                const conf = result[0]?.confidence;
+                if (typeof conf === "number" && Number.isFinite(conf)) {
+                  latestConfidence = conf;
+                }
+                const alts: string[] = [];
+                for (let j = 0; j < Math.min(result.length, 3); j++) {
+                  const altText = (result[j]?.transcript ?? "")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                  if (!altText) continue;
+                  const fullCandidate = [...prefixSegments, altText]
+                    .join(" ")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                  if (fullCandidate && !alts.includes(fullCandidate)) {
+                    alts.push(fullCandidate);
+                  }
+                }
+                lastFinalAlternatives = alts;
+              } else {
+                interimSegments.push(primaryText);
+              }
+            }
+
+            const finalText = finalSegments
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            const interimOnly = interimSegments
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            const combinedDisplay = [finalText, interimOnly]
+              .filter(Boolean)
+              .join(" ");
+
+            speechCaptureRef.current = {
+              ...speechCaptureRef.current,
+              finalTranscript: finalText,
+              interimTranscript: interimOnly,
+              confidence: latestConfidence,
+              alternatives: lastFinalAlternatives,
+            };
+            setInterimTranscript(combinedDisplay);
+          };
+
+          recognition.onerror = (event) => {
+            if (sessionEpoch !== micCaptureEpochRef.current) return;
+            if (event.error !== "aborted") {
+              speechCaptureRef.current.hadError = true;
+            }
+          };
+
+          recognition.onend = () => {
+            if (sessionEpoch !== micCaptureEpochRef.current) return;
+            speechCaptureRef.current.ended = true;
+            resolveSpeechEndWaiters();
+          };
+
+          speechRecognitionRef.current = recognition;
+          recognition.start();
+        } catch {
+          speechCaptureRef.current.supported = false;
+          speechCaptureRef.current.hadError = true;
+          speechCaptureRef.current.ended = true;
+        }
+      }
+
+      const waitForSpeechFinalization =
+        async (): Promise<SpeechCaptureSnapshot> => {
+          const snap = speechCaptureRef.current;
+          if (
+            !snap.supported ||
+            snap.hadError ||
+            snap.ended ||
+            snap.finalTranscript.length >= 2 ||
+            !snap.interimTranscript
+          ) {
+            return { ...snap };
+          }
+          await Promise.race([
+            new Promise<void>((resolve) => {
+              speechEndResolversRef.current.push(resolve);
+            }),
+            new Promise<void>((resolve) => {
+              setTimeout(resolve, SPEECH_FINALIZE_GRACE_MS);
+            }),
+          ]);
+          return { ...speechCaptureRef.current };
+        };
+
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) {
           chunks.push(event.data);
@@ -913,14 +1183,25 @@ export function useLiveVoiceCall({
           const blob = new Blob(chunks, {
             type: mimeType || "audio/webm",
           });
-          void sendRecordedTurn(blob, uploadMeta);
-        } else if (
-          phaseRef.current === "listening" &&
-          sessionEpoch === micCaptureEpochRef.current
-        ) {
-          updatePhase(isMutedRef.current ? "muted" : "idle");
-          if (!isMutedRef.current) {
-            scheduleContinuousResumeRef.current();
+          void (async () => {
+            const speechSnapshot = await waitForSpeechFinalization();
+            stopSpeechCapture(true);
+            await sendRecordedTurn(blob, {
+              ...uploadMeta,
+              speechSnapshot,
+            });
+          })();
+        } else {
+          stopSpeechCapture(true);
+          setInterimTranscript("");
+          if (
+            phaseRef.current === "listening" &&
+            sessionEpoch === micCaptureEpochRef.current
+          ) {
+            updatePhase(isMutedRef.current ? "muted" : "idle");
+            if (!isMutedRef.current) {
+              scheduleContinuousResumeRef.current();
+            }
           }
         }
       };
@@ -942,6 +1223,13 @@ export function useLiveVoiceCall({
 
       const commitRecordingStop = (manualSend: boolean) => {
         if (recorder.state !== "recording") return;
+        if (speechRecognitionRef.current) {
+          try {
+            speechRecognitionRef.current.stop();
+          } catch {
+            // Ignore stop errors
+          }
+        }
         micSessionCommitRef.current = true;
         pendingUploadMetaRef.current = {
           speechMs: endpointState.accumulatedSpeechMs,
@@ -995,10 +1283,12 @@ export function useLiveVoiceCall({
     }
   }, [
     ensureAudioContext,
+    resolveSpeechEndWaiters,
     sendRecordedTurn,
     setAmplitude,
     clearResumeListenTimer,
     stopMicCapture,
+    stopSpeechCapture,
     updatePhase,
   ]);
 
@@ -1206,6 +1496,7 @@ export function useLiveVoiceCall({
     selectedDropdownValue,
     canReplayPast,
     lastTranscript,
+    interimTranscript,
     lastTurnTiming,
     amplitudeRef,
     startListeningTurn,

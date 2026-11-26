@@ -144,6 +144,47 @@ export async function logHabitEntry(
 /**
  * Calculates current consecutive completion streak (in days) for a defined habit.
  */
+export function computeConsecutiveHabitStreak(
+  completedDates: Date[],
+  referenceNow: Date = new Date(),
+): number {
+  if (completedDates.length === 0) return 0;
+
+  const uniqueDayTimes = Array.from(
+    new Set(completedDates.map((d) => normalizeDateToDay(d).getTime())),
+  ).sort((a, b) => b - a);
+
+  const today = normalizeDateToDay(referenceNow);
+  const yesterday = new Date(today);
+  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+
+  const mostRecentTime = uniqueDayTimes[0]!;
+  if (
+    mostRecentTime !== today.getTime() &&
+    mostRecentTime !== yesterday.getTime()
+  ) {
+    return 0;
+  }
+
+  let streak = 0;
+  let checkDate = new Date(mostRecentTime);
+
+  for (const logTime of uniqueDayTimes) {
+    if (logTime === checkDate.getTime()) {
+      streak++;
+      checkDate = new Date(checkDate);
+      checkDate.setUTCDate(checkDate.getUTCDate() - 1);
+    } else {
+      break;
+    }
+  }
+
+  return streak;
+}
+
+/**
+ * Calculates current consecutive completion streak (in days) for a defined habit.
+ */
 export async function getHabitStreak(
   rawHabitName: string,
   client?: HabitPrismaClient,
@@ -160,37 +201,10 @@ export async function getHabitStreak(
     take: 60,
   });
 
-  if (logs.length === 0) return 0;
-
-  const today = normalizeDateToDay(new Date());
-  const yesterday = new Date(today);
-  yesterday.setUTCDate(yesterday.getUTCDate() - 1);
-
-  const mostRecent = normalizeDateToDay(logs[0].logDate);
-  const mostRecentTime = mostRecent.getTime();
-
-  if (
-    mostRecentTime !== today.getTime() &&
-    mostRecentTime !== yesterday.getTime()
-  ) {
-    return 0;
-  }
-
-  let streak = 0;
-  let checkDate = mostRecent;
-
-  for (const log of logs) {
-    const logDay = normalizeDateToDay(log.logDate);
-    if (logDay.getTime() === checkDate.getTime()) {
-      streak++;
-      checkDate = new Date(checkDate);
-      checkDate.setUTCDate(checkDate.getUTCDate() - 1);
-    } else {
-      break;
-    }
-  }
-
-  return streak;
+  const matching = logs.filter(
+    (l) => l.habitName === habitName && l.completed === true,
+  );
+  return computeConsecutiveHabitStreak(matching.map((l) => l.logDate));
 }
 
 /**
@@ -214,7 +228,8 @@ export async function isHabitCompletedOnDate(
 }
 
 /**
- * Retrieves today's completion status and streaks for all active user-defined habits.
+ * Retrieves today's completion status and streaks for all active user-defined habits
+ * using a single batched 60-day query (eliminating per-habit N+1 streak queries).
  * Returns [] if the user has not defined any habits yet.
  */
 export async function getTodayHabitsOverview(
@@ -227,29 +242,70 @@ export async function getTodayHabitsOverview(
     return [];
   }
 
-  const today = normalizeDateToDay(new Date());
-  const todayLogs = await prisma.habitLog.findMany({
-    where: { logDate: today },
+  const now = new Date();
+  const today = normalizeDateToDay(now);
+  const todayTime = today.getTime();
+  const sixtyDaysAgoUtc = new Date(today);
+  sixtyDaysAgoUtc.setUTCDate(sixtyDaysAgoUtc.getUTCDate() - 60);
+  const cutoffTime = sixtyDaysAgoUtc.getTime();
+  const activeNames = definitions.map((d) => d.name);
+  const activeSet = new Set(activeNames);
+
+  const logs = await prisma.habitLog.findMany({
+    where: {
+      habitName: { in: activeNames },
+      logDate: { gte: sixtyDaysAgoUtc },
+    },
+    orderBy: { logDate: "desc" },
+    select: {
+      habitName: true,
+      logDate: true,
+      completed: true,
+      notes: true,
+    },
   });
 
-  const todayLogMap = new Map(todayLogs.map((l) => [l.habitName, l]));
-  const results: HabitItemStatus[] = [];
+  const todayLogMap = new Map<
+    string,
+    { completed: boolean; notes: string | null }
+  >();
+  const completedDatesByHabit = new Map<string, Date[]>();
 
-  for (const def of definitions) {
-    const log = todayLogMap.get(def.name);
-    const streak = await getHabitStreak(def.name, prisma);
+  for (const log of logs) {
+    if (!activeSet.has(log.habitName)) continue;
+    const day = normalizeDateToDay(log.logDate);
+    const dayTime = day.getTime();
+    if (dayTime < cutoffTime) continue;
 
-    results.push({
+    if (dayTime === todayTime && !todayLogMap.has(log.habitName)) {
+      todayLogMap.set(log.habitName, {
+        completed: Boolean(log.completed),
+        notes: log.notes ?? null,
+      });
+    }
+
+    if (log.completed) {
+      const bucket = completedDatesByHabit.get(log.habitName);
+      if (bucket) {
+        bucket.push(day);
+      } else {
+        completedDatesByHabit.set(log.habitName, [day]);
+      }
+    }
+  }
+
+  return definitions.map((def) => {
+    const todayLog = todayLogMap.get(def.name);
+    const completedDates = completedDatesByHabit.get(def.name) ?? [];
+    return {
       name: def.name,
       description: def.description,
       targetDays: def.targetDays,
-      completedToday: log?.completed ?? false,
-      streak,
-      notes: log?.notes ?? null,
-    });
-  }
-
-  return results;
+      completedToday: todayLog?.completed ?? false,
+      streak: computeConsecutiveHabitStreak(completedDates, now),
+      notes: todayLog?.notes ?? null,
+    };
+  });
 }
 
 /**

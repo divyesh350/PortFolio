@@ -709,6 +709,7 @@ Rules:
       agentName: "planner",
       structuredSchema: plannerOutputSchema,
       resolvedKeys: ctx.resolvedKeys,
+      cooldownMap: ctx.hotContext?.cooldownMap,
       temperature: 0,
     });
 

@@ -222,6 +222,18 @@ function scheduleUsagePromise(promise: Promise<void>): void {
 }
 
 /**
+ * Registers arbitrary background work (e.g. Murf Redis INCRBY, deferred DB writes)
+ * with Next.js `after()` or the active request collector so Vercel keeps the isolate alive.
+ */
+export function scheduleBackgroundTask(promise: Promise<unknown>): void {
+  scheduleUsagePromise(
+    Promise.resolve(promise)
+      .then(() => undefined)
+      .catch(() => {}),
+  );
+}
+
+/**
  * Persists a usage row without blocking the caller, registering with Next.js `after()`
  * or the active request collector so serverless functions stay alive until the write finishes.
  */

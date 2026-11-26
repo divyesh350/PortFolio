@@ -43,16 +43,19 @@ Default **`orchestrationMode` = `auto`** (`JarvisSettings` in Postgres, edited o
 
 1. **Pre-router (0 tokens)** — single pending proposal + `yes`/`approve` commits in DB; voice channel → `VoiceAgent`; simple habit/task regex → `OpsAgent`.
 2. **Planner** — Groq `openai/gpt-oss-20b` structured output decomposes into 1..**4** tasks (`maxParallelAgents`, clamped in Preferences); LangGraph `Send()` runs specialists in parallel.
-3. **Specialists** — `VoiceAgent`, `OpsAgent`, `FinanceAgent`, `ResearchAgent`, `BrainAgent`, `StrategyAgent` with scoped tools only. Models and `thinking_level` come from [`router/model-factory.ts`](../src/server/jarvis/router/model-factory.ts) (`gemini-4-hydrogen` pinned; `xhigh` → `HIGH` on argon).
-4. **Synthesizer** — skipped when `tasks.length === 1`; otherwise merges compact JSON agent outputs.
+
+- **Specialists** — `VoiceAgent` (non-reasoning Groq `qwen/qwen3.8-27b` with `reasoning_effort: "none"` → `llama-3.1-8b-instant` → Gemini 4 `low`, 0 Neon queries on hot-cache hit), `OpsAgent`, `FinanceAgent`, `ResearchAgent`, `BrainAgent`, `StrategyAgent` with scoped tools only. `openai/gpt-oss-*` models clamp `reasoning_effort: "low"` and `reasoning_format: "hidden"`; per-profile `maxTokens` caps (`voice: 180`, `planner: 260`, `ops: 320`, `synthesizer: 350`) and `3500ms` failover timeouts on `voice`/`planner` prevent multi-second hangs (`router/model-factory.ts`).
+- **Low-Latency Hot Context & Deferred Writes** — [`hot-cache.ts`](../src/server/jarvis/hot-cache.ts) loads persona, extended profile (including batched 60-day `getTodayHabitsOverview()` + task counts + loan KPI), keys, `JarvisSettings` (`jarvis:hot:settings:v1`), `jarvis:rolling:summary:v1`, Murf monthly usage/cooldown, and all routed model cooldowns in one Singapore Redis `MGET` (with `cooldown_check` DB log spam removed). `/api/jarvis/voice-turn` passes `hotContext` straight into TTS, defers `JarvisMessage` inserts + Murf Redis `INCRBY` to `after()`, and encodes up to 1,200 chars in `X-Jarvis-Assistant-Reply` (fetching `[id]` only when `X-Jarvis-Reply-Truncated: 1`).
+
+4. **Synthesizer** — skipped when `tasks.length === 1`; otherwise merges compact JSON agent outputs (`maxTokens: 350`).
 5. **RAG** — runs only when planner sets `needsRag` or Brain/Strategy agents run: query rewriter → `NeonHybridRetriever` (pgvector + FTS/`pg_trgm` RRF, floor 0.68, `ragTopK` chunks, 450-token cap) → ingestion in `after()` with >0.88 supersede (`supersededById`).
 6. **SSE** — `plan_created`, `agent_start`, `agent_done`, `rag_retrieved`, existing `tool_*`, `mutated_domains`, `done` with `routeTrace` on [`/api/jarvis/chat`](../src/app/api/jarvis/chat/route.ts).
 
-**Voice TTS (v4):** Murf Falcon 2.1 primary; `voice/tts-router.ts` tracks `voice:usage:murf:YYYY-MM` in Redis; 80% amber on Overview/Preferences; 95% or Murf 401/429/5xx → paired Edge-TTS twin (`voice-twins.ts`). `reserveMurfForLiveCall` sends Telegram/QStash briefings to Edge while Live Call keeps Murf until quota/cooldown.
+**Voice STT & TTS (v4):** Dual-track capture in [`use-live-voice-call.ts`](../src/hooks/use-live-voice-call.ts) pairs browser Web Speech (`en-IN`, `maxAlternatives: 3`, confidence >= `0.80` / >= `0.88` high-stakes fast JSON path with `[ASR alternatives]` phonetic hints) with background `MediaRecorder` rescue to Groq `whisper-large-v3-turbo` (with domain vocabulary prompt). `VoiceAgent` & `OpsAgent` enforce the Transcript Integrity Rule alongside `JarvisProposal` gating. Outbound audio uses Murf Falcon 2.1 primary (`MURF_STREAM_URL` optional regional override); `voice/tts-router.ts` tracks `voice:usage:murf:YYYY-MM` in Redis; 80% amber on Overview/Preferences; 95% or Murf 401/429/5xx → paired Edge-TTS twin (`voice-twins.ts`). `reserveMurfForLiveCall` sends Telegram/QStash briefings to Edge while Live Call keeps Murf until quota/cooldown.
 
 **Preferences-only settings (not env vars):** `orchestrationMode`, `maxParallelAgents` (1–4), `ragTopK`, `murfMonthlyCharCap`, `reserveMurfForLiveCall`, `pairedEdgeVoiceId`, plus existing voice provider/id and Manual-mode `modelPreferences`.
 
-**Tests:** [`tests/jarvis-v4.test.ts`](../tests/jarvis-v4.test.ts) (failover, RAG gate, graph fan-out, Murf quota, efficiency math).
+**Tests:** [`tests/jarvis-v4.test.ts`](../tests/jarvis-v4.test.ts), [`tests/jarvis-voice-turn-guards.test.ts`](../tests/jarvis-voice-turn-guards.test.ts), [`tests/jarvis-voice-timing.test.ts`](../tests/jarvis-voice-timing.test.ts), [`tests/jarvis-operator.test.ts`](../tests/jarvis-operator.test.ts) (failover, `gpt-oss` clamping, Web Speech gate, Whisper prompt, single-MGET hot cache, batched habits query, deferred persistence, RAG gate, graph fan-out, Murf quota, efficiency math).
 
 ## Route order — Manual mode only
 

@@ -32,9 +32,9 @@ import type { LlmProviderName } from "../types";
 
 export const JARVIS_ROLLING_SUMMARY_KEY = "jarvis:rolling:summary:v1";
 const ROLLING_SUMMARY_TTL_SECONDS = 7 * 24 * 60 * 60;
-const MAX_SUMMARY_CHARS = 1200; // ~300 tokens
+export const MAX_ROLLING_SUMMARY_CHARS = 1200; // ~300 tokens
 
-function buildCompactFallbackSummary(
+export function buildCompactFallbackSummary(
   turns: Array<{ role: string; content: string }>,
 ): string {
   const lines = turns.slice(-4).map((t) => {
@@ -43,8 +43,8 @@ function buildCompactFallbackSummary(
     return `${t.role === "user" ? "User" : "JARVIS"}: ${capped}`;
   });
   const combined = lines.join("\n");
-  return combined.length > MAX_SUMMARY_CHARS
-    ? combined.slice(-MAX_SUMMARY_CHARS)
+  return combined.length > MAX_ROLLING_SUMMARY_CHARS
+    ? combined.slice(-MAX_ROLLING_SUMMARY_CHARS)
     : combined;
 }
 
@@ -53,17 +53,21 @@ function buildCompactFallbackSummary(
  */
 export async function loadRollingSummary(options?: {
   recentMessages?: Array<{ role: string; content: string }>;
+  /** Set true when the turn's single Redis MGET already queried `jarvis:rolling:summary:v1`. */
+  skipRedis?: boolean;
 }): Promise<string> {
-  try {
-    const redis = await getUpstashRedisClient();
-    if (redis) {
-      const cached = await redis.get<string>(JARVIS_ROLLING_SUMMARY_KEY);
-      if (typeof cached === "string" && cached.trim().length > 0) {
-        return cached.trim().slice(0, MAX_SUMMARY_CHARS);
+  if (!options?.skipRedis) {
+    try {
+      const redis = await getUpstashRedisClient();
+      if (redis) {
+        const cached = await redis.get<string>(JARVIS_ROLLING_SUMMARY_KEY);
+        if (typeof cached === "string" && cached.trim().length > 0) {
+          return cached.trim().slice(0, MAX_ROLLING_SUMMARY_CHARS);
+        }
       }
+    } catch {
+      // Non-fatal fallback to DB turns
     }
-  } catch {
-    // Non-fatal fallback to DB turns
   }
 
   if (options?.recentMessages && options.recentMessages.length > 0) {
@@ -121,7 +125,7 @@ export async function refreshRollingSummaryInAfter(
       ]);
       const rawContent =
         typeof res.content === "string" ? res.content.trim() : "";
-      nextSummary = rawContent.slice(0, MAX_SUMMARY_CHARS);
+      nextSummary = rawContent.slice(0, MAX_ROLLING_SUMMARY_CHARS);
     } catch {
       nextSummary = buildCompactFallbackSummary([
         ...(prior ? [{ role: "assistant", content: prior }] : []),

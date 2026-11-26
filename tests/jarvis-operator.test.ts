@@ -38,8 +38,13 @@ import {
   invalidateKeysHotCache,
   invalidatePersonaHotCache,
   invalidateProfileHotCache,
+  invalidateSettingsHotCache,
+  JARVIS_HOT_SETTINGS_KEY,
   loadJarvisTurnHotContext,
 } from "../src/server/jarvis/hot-cache";
+import { JARVIS_ROLLING_SUMMARY_KEY } from "../src/server/jarvis/graph/rolling-summary";
+import { getAllRoutedCandidateCooldownKeys } from "../src/server/jarvis/router/model-factory";
+import { getMurfMonthlyUsageRedisKey } from "../src/server/jarvis/voice/tts-router";
 import { executeLlmStream } from "../src/server/jarvis/llm-router";
 import {
   buildFirecrawlCacheKey,
@@ -69,9 +74,16 @@ import {
   synthesizeSelectedLiveAudio,
   synthesizeSelectedSpeech,
 } from "../src/server/jarvis/voice-service";
-import type { JarvisSettingsRecord } from "../src/server/jarvis/voice-settings-repository";
+import {
+  DEFAULT_JARVIS_SETTINGS,
+  type JarvisSettingsRecord,
+} from "../src/server/jarvis/voice-settings-repository";
 import type { TaskRecord } from "../src/server/jarvis/task-repository";
-import type { HabitLogRecord } from "../src/server/jarvis/habit-repository";
+import {
+  getTodayHabitsOverview,
+  type HabitLogRecord,
+  normalizeDateToDay,
+} from "../src/server/jarvis/habit-repository";
 import type { ReminderRecord } from "../src/server/jarvis/reminder-repository";
 import type { FinanceEntryRecord } from "../src/server/jarvis/finance-repository";
 import { encryptSecret } from "../src/server/crypto/provider-encryption";
@@ -376,7 +388,13 @@ function createFakeOperatorPrisma(seed?: {
         const w = ((args as { where?: Record<string, unknown> })?.where ??
           {}) as Record<string, unknown>;
         return habitLogs.filter((l) => {
-          if (w.habitName && l.habitName !== w.habitName) return false;
+          if (typeof w.habitName === "string" && l.habitName !== w.habitName) {
+            return false;
+          }
+          const inList = (w.habitName as { in?: string[] } | undefined)?.in;
+          if (Array.isArray(inList) && !inList.includes(l.habitName)) {
+            return false;
+          }
           if (w.completed !== undefined && l.completed !== w.completed) {
             return false;
           }
@@ -2567,5 +2585,196 @@ describe("JARVIS v2 Phase 2 & 3: Firecrawl MCP & Voice Fallback", () => {
     assert.strictEqual(finished[0]!.ok, true);
     assert.strictEqual(typeof finished[0]!.latencyMs, "number");
     assert.strictEqual(typeof loopRes.executedTools[0]?.latencyMs, "number");
+  });
+
+  it("hydrates settings, rolling summary, Murf usage/cooldown, and model cooldownMap in one MGET", async () => {
+    const store = new Map<string, unknown>();
+    let requestedKeys: string[] = [];
+    let settingsLoads = 0;
+
+    store.set(
+      JARVIS_ROLLING_SUMMARY_KEY,
+      "User: Checked gym\nJARVIS: Logged Gym.",
+    );
+    store.set(getMurfMonthlyUsageRedisKey(), 14250);
+    store.set("cooldown:murf:tts", "1");
+    store.set("cooldown:groq:qwen/qwen3.8-27b", "1");
+
+    const fakeRedis = {
+      mget: async <T extends unknown[]>(...keys: string[]) => {
+        requestedKeys = keys;
+        return keys.map((k) => store.get(k) ?? null) as T;
+      },
+      set: async (key: string, value: unknown) => {
+        store.set(key, JSON.stringify(value));
+        return "OK";
+      },
+      del: async (...keys: string[]) => {
+        let count = 0;
+        for (const k of keys) {
+          if (store.delete(k)) count++;
+        }
+        return count;
+      },
+    };
+
+    const hotOpts = {
+      redis: fakeRedis,
+      loadPersona: async () => ({
+        id: "persona_1",
+        version: 1,
+        systemPrompt: "You are JARVIS.",
+        changeSummary: "Initial",
+        isActive: true,
+        createdAt: new Date("2026-11-25T00:00:00Z"),
+      }),
+      loadProfile: async () => ({
+        goals: [],
+        habits: [],
+        scheduleWindows: [],
+        isEmpty: false,
+        missingSlots: [],
+        debtPaidPaise: 0,
+        debtRemainingPaise: null,
+        debtPrincipalPaise: null,
+        percentPaid: null,
+        loanConfigured: false,
+      }),
+      loadKeys: async () => ({
+        groq: "gsk_test",
+        gemini: null,
+        mistral: null,
+        openrouter: null,
+        murf: "murf_test",
+        firecrawl: null,
+      }),
+      loadSettings: async () => {
+        settingsLoads++;
+        return {
+          ...DEFAULT_JARVIS_SETTINGS,
+          activeVoiceProvider: "murf" as const,
+          activeVoiceId: "Gordon",
+        };
+      },
+    };
+
+    const first = await loadJarvisTurnHotContext(hotOpts);
+    assert.strictEqual(settingsLoads, 1);
+    assert.ok(requestedKeys.includes(JARVIS_HOT_SETTINGS_KEY));
+    assert.ok(requestedKeys.includes(JARVIS_ROLLING_SUMMARY_KEY));
+    for (const cooldownKey of getAllRoutedCandidateCooldownKeys()) {
+      assert.ok(requestedKeys.includes(cooldownKey));
+    }
+    assert.strictEqual(first.settings.activeVoiceProvider, "murf");
+    assert.strictEqual(
+      first.rollingSummary,
+      "User: Checked gym\nJARVIS: Logged Gym.",
+    );
+    assert.strictEqual(first.murfUsageChars, 14250);
+    assert.strictEqual(first.murfCoolingDown, true);
+    assert.strictEqual(
+      first.cooldownMap?.["cooldown:groq:qwen/qwen3.8-27b"],
+      true,
+    );
+
+    const second = await loadJarvisTurnHotContext(hotOpts);
+    assert.strictEqual(second.cacheStatus, "hit");
+    assert.strictEqual(settingsLoads, 1);
+
+    await invalidateSettingsHotCache(fakeRedis);
+    const third = await loadJarvisTurnHotContext(hotOpts);
+    assert.strictEqual(third.cacheStatus, "partial");
+    assert.strictEqual(settingsLoads, 2);
+  });
+
+  it("batches getTodayHabitsOverview into a single habitLog.findMany query without N+1 loops", async () => {
+    const today = normalizeDateToDay(new Date());
+    const yesterday = new Date(today);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const twoDaysAgo = new Date(today);
+    twoDaysAgo.setUTCDate(twoDaysAgo.getUTCDate() - 2);
+
+    let habitLogFindManyCalls = 0;
+    const fake = createFakeOperatorPrisma({
+      habits: [
+        {
+          id: "h1",
+          name: "Gym",
+          description: null,
+          targetDays: 6,
+          isActive: true,
+          sortOrder: 0,
+          createdAt: today,
+          updatedAt: today,
+        },
+        {
+          id: "h2",
+          name: "Reading",
+          description: null,
+          targetDays: 7,
+          isActive: true,
+          sortOrder: 1,
+          createdAt: today,
+          updatedAt: today,
+        },
+      ],
+    });
+    const baseFindMany = fake.client.habitLog.findMany;
+    fake.habitLogs.push(
+      {
+        id: "hl_1",
+        habitName: "Gym",
+        logDate: today,
+        date: today,
+        completed: true,
+        notes: "Legs",
+      },
+      {
+        id: "hl_2",
+        habitName: "Gym",
+        logDate: yesterday,
+        date: yesterday,
+        completed: true,
+        notes: null,
+      },
+      {
+        id: "hl_3",
+        habitName: "Reading",
+        logDate: yesterday,
+        date: yesterday,
+        completed: true,
+        notes: null,
+      },
+      {
+        id: "hl_4",
+        habitName: "Reading",
+        logDate: twoDaysAgo,
+        date: twoDaysAgo,
+        completed: true,
+        notes: null,
+      },
+    );
+
+    const countingPrisma = {
+      ...fake.client,
+      habitLog: {
+        ...fake.client.habitLog,
+        findMany: async (args?: unknown) => {
+          habitLogFindManyCalls++;
+          return baseFindMany(args);
+        },
+      },
+    };
+
+    const overview = await getTodayHabitsOverview(countingPrisma as never);
+    assert.strictEqual(habitLogFindManyCalls, 1);
+    assert.strictEqual(overview.length, 2);
+    const gym = overview.find((h) => h.name === "Gym");
+    const reading = overview.find((h) => h.name === "Reading");
+    assert.strictEqual(gym?.completedToday, true);
+    assert.strictEqual(gym?.streak, 2);
+    assert.strictEqual(gym?.notes, "Legs");
+    assert.strictEqual(reading?.completedToday, false);
+    assert.strictEqual(reading?.streak, 2);
   });
 });

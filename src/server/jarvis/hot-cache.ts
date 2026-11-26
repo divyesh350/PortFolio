@@ -1,26 +1,36 @@
 /**
  * @file hot-cache.ts
  * @description Upstash Redis hot cache for JARVIS turn startup context.
- *              Fetches active persona, compact user profile (habits, goals,
- *              schedules, debt paise), and decrypted provider keys in one MGET
- *              and invalidates affected keys on mutations.
+ *              Fetches active persona, compact user profile (habits, today habit overview,
+ *              pending task counts, goals, schedules, debt paise), decrypted provider keys,
+ *              singleton JarvisSettings, rolling summary, Murf usage/cooldown, and all routed
+ *              model cooldown keys in a single Redis MGET, invalidating on mutations.
  *
  * @responsibilities
- * - Load persona, compact profile JSON, and decrypted provider keys in one MGET.
- * - Backfill only missing slots with a 10-minute TTL without logging secret values.
- * - Provide targeted invalidation helpers for persona, profile, and provider keys.
+ * - Load persona, extended compact profile JSON, provider keys, settings, rolling summary,
+ *   Murf monthly usage/cooldown, and model cooldown keys in one Redis MGET.
+ * - Backfill only missing core slots with a 10-minute TTL without logging secret values.
+ * - Provide targeted invalidation helpers for persona, profile, keys, and settings.
  * - Support Redis and loader overrides for database-free unit testing.
  *
  * @dependencies
  * - src/server/db/prisma.ts: Prisma client for batch ProviderSecret lookup
  * - src/server/crypto/provider-encryption.ts: AES-256-GCM decryption
- * - src/server/jarvis/circuit-breaker.ts: Shared Upstash Redis client
+ * - src/server/jarvis/circuit-breaker.ts: Shared Upstash Redis client + getCooldownKey
  * - src/server/jarvis/persona-repository.ts: Active persona fallback
  * - src/server/jarvis/profile-repository.ts: User profile snapshot fallback
  * - src/server/jarvis/finance-repository.ts: Live loan paise computation
+ * - src/server/jarvis/habit-repository.ts: Batched today habits overview
+ * - src/server/jarvis/task-repository.ts: Pending/completed task summary
+ * - src/server/jarvis/voice-settings-repository.ts: JarvisSettings fallback & parser
+ * - src/server/jarvis/graph/rolling-summary.ts: Rolling summary Redis key & cap
+ * - src/server/jarvis/voice/tts-router.ts: Murf monthly usage Redis key
+ * - src/server/jarvis/router/model-factory.ts: Active routed cooldown key list
+ * - src/server/jarvis/usage-log.ts: getIstDateKey
  *
  * @usedBy
  * - src/server/jarvis/chat-service.ts
+ * - src/server/jarvis/voice-settings-repository.ts
  * - src/server/jarvis/persona-repository.ts
  * - src/server/jarvis/profile-repository.ts
  * - src/server/jarvis/finance-repository.ts
@@ -37,12 +47,20 @@
 
 import { decryptSecret } from "@/server/crypto/provider-encryption";
 import { getPrisma } from "@/server/db/prisma";
-import { getUpstashRedisClient } from "./circuit-breaker";
+import { getCooldownKey, getUpstashRedisClient } from "./circuit-breaker";
 import {
   computeLoanTotalsInTx,
   type FinancePrismaClient,
   type LoanTotalsSnapshot,
 } from "./finance-repository";
+import {
+  JARVIS_ROLLING_SUMMARY_KEY,
+  MAX_ROLLING_SUMMARY_CHARS,
+} from "./graph/rolling-summary";
+import {
+  getTodayHabitsOverview,
+  type HabitItemStatus,
+} from "./habit-repository";
 import { getActivePersona, type PersonaConfigItem } from "./persona-repository";
 import {
   getUserProfileSnapshot,
@@ -59,10 +77,21 @@ import {
   type AiProvider,
   type IntegrationSecretKind,
 } from "./provider-secret-service";
+import { getAllRoutedCandidateCooldownKeys } from "./router/model-factory";
+import { getTodayTasksSummary } from "./task-repository";
+import { getIstDateKey } from "./usage-log";
+import { getMurfMonthlyUsageRedisKey } from "./voice/tts-router";
+import {
+  DEFAULT_JARVIS_SETTINGS,
+  getJarvisSettings,
+  parseJarvisSettingsRecord,
+  type JarvisSettingsRecord,
+} from "./voice-settings-repository";
 
 export const JARVIS_HOT_PERSONA_KEY = "jarvis:hot:persona:v1";
 export const JARVIS_HOT_PROFILE_KEY = "jarvis:hot:profile:v1";
 export const JARVIS_HOT_KEYS_KEY = "jarvis:hot:keys:v1";
+export const JARVIS_HOT_SETTINGS_KEY = "jarvis:hot:settings:v1";
 export const HOT_CACHE_TTL_SECONDS = 600;
 
 export type HotCachedKeyName = AiProvider | IntegrationSecretKind;
@@ -95,6 +124,13 @@ export interface CompactProfileCachePayload {
   debtPrincipalPaise: number | null;
   percentPaid: number | null;
   loanConfigured: boolean;
+  todayHabitsOverview?: HabitItemStatus[];
+  habitsIstDate?: string;
+  pendingTaskCounts?: {
+    pendingCount: number;
+    completedCount: number;
+  };
+  loanKpi?: LoanTotalsSnapshot;
 }
 
 export interface HotJarvisTurnContext {
@@ -102,6 +138,11 @@ export interface HotJarvisTurnContext {
   profileSnapshot: UserProfileSnapshot;
   compactProfile: CompactProfileCachePayload;
   providerKeys: CachedProviderKeys;
+  settings: JarvisSettingsRecord;
+  rollingSummary?: string | null;
+  murfUsageChars?: number;
+  murfCoolingDown?: boolean;
+  cooldownMap?: Record<string, boolean>;
   cacheStatus: "disabled" | "hit" | "partial" | "miss";
 }
 
@@ -110,6 +151,7 @@ export interface LoadHotContextOptions {
   loadPersona?: () => Promise<PersonaConfigItem>;
   loadProfile?: () => Promise<CompactProfileCachePayload>;
   loadKeys?: () => Promise<CachedProviderKeys>;
+  loadSettings?: () => Promise<JarvisSettingsRecord>;
 }
 
 function isTestRuntime(): boolean {
@@ -235,6 +277,48 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
     ? obj.missingSlots.filter((s): s is string => typeof s === "string")
     : [];
 
+  const todayHabitsOverview = Array.isArray(obj.todayHabitsOverview)
+    ? (obj.todayHabitsOverview as Array<Record<string, unknown>>).map(
+        (item) => ({
+          name: String(item.name ?? ""),
+          description:
+            typeof item.description === "string" ? item.description : null,
+          targetDays: typeof item.targetDays === "number" ? item.targetDays : 7,
+          completedToday: Boolean(item.completedToday),
+          streak: typeof item.streak === "number" ? item.streak : 0,
+          notes: typeof item.notes === "string" ? item.notes : null,
+        }),
+      )
+    : undefined;
+
+  const habitsIstDate =
+    typeof obj.habitsIstDate === "string" ? obj.habitsIstDate : undefined;
+
+  const rawTaskCounts = obj.pendingTaskCounts;
+  const pendingTaskCounts =
+    rawTaskCounts &&
+    typeof rawTaskCounts === "object" &&
+    !Array.isArray(rawTaskCounts)
+      ? {
+          pendingCount:
+            typeof (rawTaskCounts as { pendingCount?: unknown })
+              .pendingCount === "number"
+              ? (rawTaskCounts as { pendingCount: number }).pendingCount
+              : 0,
+          completedCount:
+            typeof (rawTaskCounts as { completedCount?: unknown })
+              .completedCount === "number"
+              ? (rawTaskCounts as { completedCount: number }).completedCount
+              : 0,
+        }
+      : undefined;
+
+  const rawLoanKpi = obj.loanKpi;
+  const loanKpi =
+    rawLoanKpi && typeof rawLoanKpi === "object" && !Array.isArray(rawLoanKpi)
+      ? (rawLoanKpi as LoanTotalsSnapshot)
+      : undefined;
+
   return {
     goals,
     habits,
@@ -252,6 +336,10 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
         : null,
     percentPaid: typeof obj.percentPaid === "number" ? obj.percentPaid : null,
     loanConfigured: Boolean(obj.loanConfigured),
+    ...(todayHabitsOverview !== undefined ? { todayHabitsOverview } : {}),
+    ...(habitsIstDate !== undefined ? { habitsIstDate } : {}),
+    ...(pendingTaskCounts !== undefined ? { pendingTaskCounts } : {}),
+    ...(loanKpi !== undefined ? { loanKpi } : {}),
   };
 }
 
@@ -276,10 +364,18 @@ function parseCachedKeys(raw: unknown): CachedProviderKeys | null {
 
 async function loadCompactProfileFromDb(): Promise<CompactProfileCachePayload> {
   const prisma = getPrisma() as unknown as FinancePrismaClient;
-  const [snapshot, loan] = await Promise.all([
-    getUserProfileSnapshot(),
-    computeLoanTotalsInTx(prisma),
-  ]);
+  const [snapshot, loan, todayHabitsOverview, tasksSummary] = await Promise.all(
+    [
+      getUserProfileSnapshot(),
+      computeLoanTotalsInTx(prisma),
+      getTodayHabitsOverview().catch(() => [] as HabitItemStatus[]),
+      getTodayTasksSummary().catch(() => ({
+        pendingCount: 0,
+        completedCount: 0,
+        tasks: [],
+      })),
+    ],
+  );
 
   return {
     goals: snapshot.goals,
@@ -292,6 +388,13 @@ async function loadCompactProfileFromDb(): Promise<CompactProfileCachePayload> {
     debtPrincipalPaise: loan.totalPrincipalPaise,
     percentPaid: loan.percentPaid,
     loanConfigured: loan.isConfigured,
+    todayHabitsOverview,
+    habitsIstDate: getIstDateKey(),
+    pendingTaskCounts: {
+      pendingCount: tasksSummary.pendingCount,
+      completedCount: tasksSummary.completedCount,
+    },
+    loanKpi: loan,
   };
 }
 
@@ -375,7 +478,8 @@ export function compactProfileToLoanTotals(
 }
 
 /**
- * Loads persona, compact profile, and decrypted provider keys via a single Redis MGET,
+ * Loads persona, extended compact profile, decrypted provider keys, JarvisSettings,
+ * rolling summary, Murf usage/cooldown, and all routed model cooldowns in one Redis MGET,
  * reading Neon only for cache misses or when Redis is unconfigured.
  */
 export async function loadJarvisTurnHotContext(
@@ -384,21 +488,26 @@ export async function loadJarvisTurnHotContext(
   const loadPersonaFn = options?.loadPersona ?? getActivePersona;
   const loadProfileFn = options?.loadProfile ?? loadCompactProfileFromDb;
   const loadKeysFn = options?.loadKeys ?? loadProviderKeysFromDbAndEnv;
+  const loadSettingsFn =
+    options?.loadSettings ??
+    (isTestRuntime() &&
+    (options?.loadPersona || options?.loadProfile || options?.loadKeys)
+      ? async () => ({ ...DEFAULT_JARVIS_SETTINGS })
+      : () => getJarvisSettings());
 
   const redis = await resolveRedisForHotCache(options?.redis);
 
   if (!redis) {
-    const [persona, compactProfile, providerKeys] = await Promise.all([
-      loadPersonaFn(),
-      loadProfileFn(),
-      loadKeysFn(),
-    ]);
+    const [persona, compactProfile, providerKeys, settings] = await Promise.all(
+      [loadPersonaFn(), loadProfileFn(), loadKeysFn(), loadSettingsFn()],
+    );
 
     return {
       persona,
       profileSnapshot: compactProfileToSnapshot(compactProfile),
       compactProfile,
       providerKeys,
+      settings,
       cacheStatus: "disabled",
     };
   }
@@ -406,29 +515,84 @@ export async function loadJarvisTurnHotContext(
   let cachedPersona: PersonaConfigItem | null = null;
   let cachedProfile: CompactProfileCachePayload | null = null;
   let cachedKeys: CachedProviderKeys | null = null;
+  let cachedSettings: JarvisSettingsRecord | null = null;
+  let rollingSummary: string | null = null;
+  let murfUsageChars = 0;
+  let murfCoolingDown = false;
+  const cooldownMap: Record<string, boolean> = {};
+
+  const murfUsageKey = getMurfMonthlyUsageRedisKey();
+  const murfCooldownKey = getCooldownKey("murf", "tts");
+  const candidateCooldownKeys = getAllRoutedCandidateCooldownKeys();
 
   try {
-    const [rawPersona, rawProfile, rawKeys] = await redis.mget<
-      [unknown, unknown, unknown]
-    >(JARVIS_HOT_PERSONA_KEY, JARVIS_HOT_PROFILE_KEY, JARVIS_HOT_KEYS_KEY);
+    const rawValues = await redis.mget<unknown[]>(
+      JARVIS_HOT_PERSONA_KEY,
+      JARVIS_HOT_PROFILE_KEY,
+      JARVIS_HOT_KEYS_KEY,
+      JARVIS_HOT_SETTINGS_KEY,
+      JARVIS_ROLLING_SUMMARY_KEY,
+      murfUsageKey,
+      murfCooldownKey,
+      ...candidateCooldownKeys,
+    );
+
+    const [
+      rawPersona,
+      rawProfile,
+      rawKeys,
+      rawSettings,
+      rawRollingSummary,
+      rawMurfUsage,
+      rawMurfCooldown,
+      ...rawCandidateCooldowns
+    ] = rawValues ?? [];
 
     cachedPersona = parseCachedPersona(rawPersona);
     cachedProfile = parseCachedProfile(rawProfile);
     cachedKeys = parseCachedKeys(rawKeys);
+    cachedSettings = parseJarvisSettingsRecord(parseJsonValue(rawSettings));
+
+    if (
+      typeof rawRollingSummary === "string" &&
+      rawRollingSummary.trim().length > 0
+    ) {
+      rollingSummary = rawRollingSummary
+        .trim()
+        .slice(0, MAX_ROLLING_SUMMARY_CHARS);
+    }
+
+    const parsedMurfUsage =
+      typeof rawMurfUsage === "number"
+        ? rawMurfUsage
+        : Number(rawMurfUsage ?? 0);
+    murfUsageChars =
+      Number.isFinite(parsedMurfUsage) && parsedMurfUsage > 0
+        ? Math.round(parsedMurfUsage)
+        : 0;
+    murfCoolingDown = Boolean(rawMurfCooldown);
+
+    candidateCooldownKeys.forEach((key, idx) => {
+      cooldownMap[key] = Boolean(rawCandidateCooldowns[idx]);
+    });
   } catch {
     // Fall back gracefully to direct DB reads if Redis MGET fails.
   }
 
-  const hits = [cachedPersona, cachedProfile, cachedKeys].filter(
-    Boolean,
-  ).length;
+  const hits = [
+    cachedPersona,
+    cachedProfile,
+    cachedKeys,
+    cachedSettings,
+  ].filter(Boolean).length;
   const cacheStatus: HotJarvisTurnContext["cacheStatus"] =
-    hits === 3 ? "hit" : hits > 0 ? "partial" : "miss";
+    hits === 4 ? "hit" : hits > 0 ? "partial" : "miss";
 
-  const [persona, compactProfile, providerKeys] = await Promise.all([
+  const [persona, compactProfile, providerKeys, settings] = await Promise.all([
     cachedPersona ? Promise.resolve(cachedPersona) : loadPersonaFn(),
     cachedProfile ? Promise.resolve(cachedProfile) : loadProfileFn(),
     cachedKeys ? Promise.resolve(cachedKeys) : loadKeysFn(),
+    cachedSettings ? Promise.resolve(cachedSettings) : loadSettingsFn(),
   ]);
 
   const backfillTasks: Promise<unknown>[] = [];
@@ -455,6 +619,13 @@ export async function loadJarvisTurnHotContext(
         .catch(() => {}),
     );
   }
+  if (!cachedSettings) {
+    backfillTasks.push(
+      redis
+        .set(JARVIS_HOT_SETTINGS_KEY, settings, { ex: HOT_CACHE_TTL_SECONDS })
+        .catch(() => {}),
+    );
+  }
 
   if (backfillTasks.length > 0) {
     await Promise.all(backfillTasks);
@@ -465,6 +636,11 @@ export async function loadJarvisTurnHotContext(
     profileSnapshot: compactProfileToSnapshot(compactProfile),
     compactProfile,
     providerKeys,
+    settings,
+    rollingSummary,
+    murfUsageChars,
+    murfCoolingDown,
+    cooldownMap,
     cacheStatus,
   };
 }
@@ -501,11 +677,22 @@ export async function invalidateKeysHotCache(
   await deleteHotKeys([JARVIS_HOT_KEYS_KEY], redisOverride);
 }
 
+export async function invalidateSettingsHotCache(
+  redisOverride?: HotCacheRedisClient | null,
+): Promise<void> {
+  await deleteHotKeys([JARVIS_HOT_SETTINGS_KEY], redisOverride);
+}
+
 export async function invalidateAllJarvisHotCache(
   redisOverride?: HotCacheRedisClient | null,
 ): Promise<void> {
   await deleteHotKeys(
-    [JARVIS_HOT_PERSONA_KEY, JARVIS_HOT_PROFILE_KEY, JARVIS_HOT_KEYS_KEY],
+    [
+      JARVIS_HOT_PERSONA_KEY,
+      JARVIS_HOT_PROFILE_KEY,
+      JARVIS_HOT_KEYS_KEY,
+      JARVIS_HOT_SETTINGS_KEY,
+    ],
     redisOverride,
   );
 }

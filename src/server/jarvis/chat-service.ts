@@ -115,6 +115,8 @@ export interface ChatCompletionResponse {
   mutatedDomains?: MutatedDomain[];
   financeSummary?: FinanceSummaryData;
   routeTrace?: RouteTrace | null;
+  /** Present only when `deferPersistence: true`; persists user + assistant rows in `after()`. */
+  persistTurnFn?: (extraRouteMeta?: Record<string, unknown>) => Promise<void>;
 }
 
 export interface ChatServicePrismaClient extends ProposalPrismaClient {
@@ -785,6 +787,14 @@ export interface ChatSubmissionOptions {
   channel?: JarvisChannel;
   orchestrationMode?: OrchestrationMode;
   forceAutoMode?: boolean;
+  /** Pre-loaded Redis/DB hot context (skips redundant MGET and JarvisSettings read). */
+  hotContext?: HotJarvisTurnContext | null;
+  /** Ephemeral phonetic candidate hint for LLM/agents; never persisted to JarvisMessage. */
+  asrAlternativesHint?: string;
+  /** Upfront assistant message UUID when deferring DB inserts off the critical path. */
+  assistantMessageId?: string;
+  /** Return `persistTurnFn` instead of blocking on `jarvisMessage.create` calls. */
+  deferPersistence?: boolean;
   prisma?: ChatServicePrismaClient;
   completionFn?: Parameters<typeof executeToolLoop>[1] extends infer T
     ? T extends { completionFn?: infer C }
@@ -888,6 +898,75 @@ type PreparedChatTurn =
       startTime: number;
     };
 
+async function saveOrDeferTurnMessages(input: {
+  prisma: ChatServicePrismaClient;
+  userContent: string;
+  assistantContent: string;
+  assistantMessageId: string;
+  assistantMetadata?: Record<string, unknown>;
+  deferPersistence?: boolean;
+}): Promise<{
+  assistantMessageId: string;
+  persistTurnFn?: (extraRouteMeta?: Record<string, unknown>) => Promise<void>;
+}> {
+  const buildMetadata = (extraRouteMeta?: Record<string, unknown>) => {
+    if (!input.assistantMetadata && !extraRouteMeta) return undefined;
+    const baseMeta = input.assistantMetadata ?? {};
+    if (!extraRouteMeta) return baseMeta;
+    const existingRoute =
+      baseMeta.route && typeof baseMeta.route === "object"
+        ? (baseMeta.route as Record<string, unknown>)
+        : {};
+    return {
+      ...baseMeta,
+      route: {
+        ...existingRoute,
+        ...extraRouteMeta,
+      },
+    };
+  };
+
+  if (input.deferPersistence) {
+    const persistTurnFn = async (extraRouteMeta?: Record<string, unknown>) => {
+      const now = Date.now();
+      const mergedMeta = buildMetadata(extraRouteMeta);
+      await input.prisma.jarvisMessage.create({
+        data: {
+          role: "user",
+          content: input.userContent,
+          createdAt: new Date(now),
+        },
+      });
+      await input.prisma.jarvisMessage.create({
+        data: {
+          id: input.assistantMessageId,
+          role: "assistant",
+          content: input.assistantContent,
+          createdAt: new Date(now + 1),
+          ...(mergedMeta ? { metadata: mergedMeta } : {}),
+        },
+      });
+    };
+    return {
+      assistantMessageId: input.assistantMessageId,
+      persistTurnFn,
+    };
+  }
+
+  await input.prisma.jarvisMessage.create({
+    data: { role: "user", content: input.userContent },
+  });
+  const mergedMeta = buildMetadata();
+  const savedAssistant = await input.prisma.jarvisMessage.create({
+    data: {
+      role: "assistant",
+      content: input.assistantContent,
+      ...(mergedMeta ? { metadata: mergedMeta } : {}),
+    },
+  });
+  return { assistantMessageId: savedAssistant.id };
+}
+
 async function prepareChatTurn(
   userText: string,
   options?: ChatSubmissionOptions,
@@ -904,9 +983,12 @@ async function prepareChatTurn(
   const useHotCache = !proposalClient;
   const getPersonaFn = options?.getActivePersonaFn ?? getActivePersona;
   const searchMemoryFn = options?.searchSimilarMemoryFn ?? searchSimilarMemory;
+  const preloadedHotContext = options?.hotContext;
+  const shouldLoadHotContext = useHotCache && preloadedHotContext === undefined;
+  const upfrontAssistantId = options?.assistantMessageId ?? crypto.randomUUID();
 
-  // Parallel Round 1: fetch history, pending proposals, settings, and Redis hot context together
-  const [recentRaw, pendingProposals, jarvisSettings, hotContext] =
+  // Parallel Round 1: fetch history, pending proposals, and (unless preloaded) settings + Redis hot context
+  const [recentRaw, pendingProposals, jarvisSettings, loadedHotContext] =
     await Promise.all([
       prisma.jarvisMessage.findMany({
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -915,15 +997,19 @@ async function prepareChatTurn(
       listPendingProposals(proposalClient).catch(
         () => [] as JarvisProposalRecord[],
       ),
-      getJarvisSettings(proposalClient as never),
-      useHotCache
+      preloadedHotContext
+        ? Promise.resolve(preloadedHotContext.settings)
+        : getJarvisSettings(proposalClient as never),
+      shouldLoadHotContext
         ? loadJarvisTurnHotContext({
             ...(options?.getActivePersonaFn
               ? { loadPersona: options.getActivePersonaFn }
               : {}),
           })
-        : Promise.resolve(null),
+        : Promise.resolve(preloadedHotContext ?? null),
     ]);
+
+  const hotContext = loadedHotContext;
 
   const latestMsg = recentRaw[0] ?? null;
   const latestMeta =
@@ -957,9 +1043,10 @@ async function prepareChatTurn(
             )
           : [];
 
-      const financeSummary = mutatedDomains.includes("finance")
-        ? await getFinanceSummary(proposalClient)
-        : undefined;
+      const financeSummary =
+        !options?.deferPersistence && mutatedDomains.includes("finance")
+          ? await getFinanceSummary(proposalClient)
+          : undefined;
 
       const replyText = resolution.ok
         ? buildApprovedProposalReply(
@@ -970,11 +1057,12 @@ async function prepareChatTurn(
           )
         : resolution.message;
 
-      await prisma.jarvisMessage.create({
-        data: { role: "user", content: cleanInput },
-      });
-      const savedAssistant = await prisma.jarvisMessage.create({
-        data: { role: "assistant", content: replyText },
+      const persistence = await saveOrDeferTurnMessages({
+        prisma,
+        userContent: cleanInput,
+        assistantContent: replyText,
+        assistantMessageId: upfrontAssistantId,
+        deferPersistence: options?.deferPersistence,
       });
 
       return {
@@ -982,7 +1070,7 @@ async function prepareChatTurn(
         cleanInput,
         response: {
           reply: replyText,
-          assistantMessageId: savedAssistant.id,
+          assistantMessageId: persistence.assistantMessageId,
           provider: "system",
           model: "proposal-gate",
           latencyMs: Math.round(performance.now() - startTime),
@@ -1004,6 +1092,9 @@ async function prepareChatTurn(
           pendingQuestion: null,
           mutatedDomains,
           ...(financeSummary ? { financeSummary } : {}),
+          ...(persistence.persistTurnFn
+            ? { persistTurnFn: persistence.persistTurnFn }
+            : {}),
         },
       };
     }
@@ -1017,11 +1108,12 @@ async function prepareChatTurn(
               "\n",
             )}\n\nUse the Approval buttons or specify which proposal to execute.`;
 
-      await prisma.jarvisMessage.create({
-        data: { role: "user", content: cleanInput },
-      });
-      const savedAssistant = await prisma.jarvisMessage.create({
-        data: { role: "assistant", content: replyText },
+      const persistence = await saveOrDeferTurnMessages({
+        prisma,
+        userContent: cleanInput,
+        assistantContent: replyText,
+        assistantMessageId: upfrontAssistantId,
+        deferPersistence: options?.deferPersistence,
       });
 
       return {
@@ -1029,7 +1121,7 @@ async function prepareChatTurn(
         cleanInput,
         response: {
           reply: replyText,
-          assistantMessageId: savedAssistant.id,
+          assistantMessageId: persistence.assistantMessageId,
           provider: "system",
           model: "proposal-gate",
           latencyMs: Math.round(performance.now() - startTime),
@@ -1040,6 +1132,9 @@ async function prepareChatTurn(
           pendingProposals,
           pendingQuestion: null,
           mutatedDomains: [],
+          ...(persistence.persistTurnFn
+            ? { persistTurnFn: persistence.persistTurnFn }
+            : {}),
         },
       };
     }
@@ -1048,11 +1143,12 @@ async function prepareChatTurn(
       const replyText =
         "There are no pending proposals to approve right now. Nothing was changed in the ledger.";
 
-      await prisma.jarvisMessage.create({
-        data: { role: "user", content: cleanInput },
-      });
-      const savedAssistant = await prisma.jarvisMessage.create({
-        data: { role: "assistant", content: replyText },
+      const persistence = await saveOrDeferTurnMessages({
+        prisma,
+        userContent: cleanInput,
+        assistantContent: replyText,
+        assistantMessageId: upfrontAssistantId,
+        deferPersistence: options?.deferPersistence,
       });
 
       return {
@@ -1060,7 +1156,7 @@ async function prepareChatTurn(
         cleanInput,
         response: {
           reply: replyText,
-          assistantMessageId: savedAssistant.id,
+          assistantMessageId: persistence.assistantMessageId,
           provider: "system",
           model: "proposal-gate",
           latencyMs: Math.round(performance.now() - startTime),
@@ -1071,6 +1167,9 @@ async function prepareChatTurn(
           pendingProposals: [],
           pendingQuestion: null,
           mutatedDomains: [],
+          ...(persistence.persistTurnFn
+            ? { persistTurnFn: persistence.persistTurnFn }
+            : {}),
         },
       };
     }
@@ -1219,7 +1318,7 @@ async function prepareChatTurn(
     outboundMessages.push({
       role: "system",
       content:
-        "[VOICE MODE] You are speaking aloud on a live voice call. Respond conversationally in at most 3 to 4 crisp spoken sentences. Never use raw markdown, bullet lists, tables, code blocks, or emojis.",
+        "[VOICE MODE] You are speaking aloud on a live voice call. Respond conversationally in at most 3 to 4 crisp spoken sentences. Never use raw markdown, bullet lists, tables, code blocks, or emojis. Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.",
     });
   }
 
@@ -1245,7 +1344,9 @@ async function prepareChatTurn(
 
   outboundMessages.push({
     role: "user",
-    content: cleanInput,
+    content: options?.asrAlternativesHint
+      ? `${cleanInput}\n${options.asrAlternativesHint}`
+      : cleanInput,
   });
 
   const wordCount = cleanInput.split(/\s+/).filter(Boolean).length;
@@ -1284,6 +1385,7 @@ async function runAutoModeTurn(
       definedHabitNames: prepared.definedHabitNames,
       maxParallelAgents: prepared.maxParallelAgents,
       ragTopK: prepared.ragTopK,
+      asrAlternativesHint: options?.asrAlternativesHint,
       signal: options?.signal,
       streamHooks: mergedHooks,
     },
@@ -1292,10 +1394,6 @@ async function runAutoModeTurn(
   const replyText = applyOutboundReplyGuards(graphResult.reply, {
     verifiedApprovalExecuted: graphResult.verifiedApprovalExecuted,
     executedTools: graphResult.executedTools,
-  });
-
-  await prepared.prisma.jarvisMessage.create({
-    data: { role: "user", content: prepared.cleanInput },
   });
 
   const assistantMetadata: Record<string, unknown> = {
@@ -1313,26 +1411,29 @@ async function runAutoModeTurn(
       : {}),
   };
 
-  const [savedAssistant, financeSummary, pendingProposals] = await Promise.all([
-    prepared.prisma.jarvisMessage.create({
-      data: {
-        role: "assistant",
-        content: replyText,
-        metadata: assistantMetadata,
-      },
+  const assistantMessageId = options?.assistantMessageId ?? crypto.randomUUID();
+  const [persistence, financeSummary, pendingProposals] = await Promise.all([
+    saveOrDeferTurnMessages({
+      prisma: prepared.prisma,
+      userContent: prepared.cleanInput,
+      assistantContent: replyText,
+      assistantMessageId,
+      assistantMetadata,
+      deferPersistence: options?.deferPersistence,
     }),
-    graphResult.mutatedDomains.includes("finance")
+    !options?.deferPersistence && graphResult.mutatedDomains.includes("finance")
       ? getFinanceSummary(prepared.proposalClient)
       : Promise.resolve(undefined),
-    graphResult.createdProposals.length > 0 ||
-    graphResult.verifiedApprovalExecuted
+    !options?.deferPersistence &&
+    (graphResult.createdProposals.length > 0 ||
+      graphResult.verifiedApprovalExecuted)
       ? listPendingProposals(prepared.proposalClient).catch(() => undefined)
       : Promise.resolve(undefined),
   ]);
 
   return {
     reply: replyText,
-    assistantMessageId: savedAssistant.id,
+    assistantMessageId: persistence.assistantMessageId,
     provider: graphResult.provider,
     model: graphResult.model,
     latencyMs: graphResult.latencyMs,
@@ -1343,27 +1444,26 @@ async function runAutoModeTurn(
     pendingQuestion: graphResult.pendingQuestion
       ? {
           ...graphResult.pendingQuestion,
-          messageId: savedAssistant.id,
+          messageId: persistence.assistantMessageId,
         }
       : null,
     mutatedDomains: graphResult.mutatedDomains,
     ...(financeSummary ? { financeSummary } : {}),
     routeTrace: graphResult.routeTrace,
+    ...(persistence.persistTurnFn
+      ? { persistTurnFn: persistence.persistTurnFn }
+      : {}),
   };
 }
 
 async function persistTurnOutcome(
   prepared: Extract<PreparedChatTurn, { kind: "ready" }>,
   loopResult: Awaited<ReturnType<typeof executeToolLoop>>,
+  options?: ChatSubmissionOptions,
 ): Promise<Omit<ChatCompletionResponse, "extractedFacts">> {
   const replyText = applyOutboundReplyGuards(loopResult.reply, {
     verifiedApprovalExecuted: loopResult.verifiedApprovalExecuted,
     executedTools: loopResult.executedTools,
-  });
-
-  // Persist user message, then assistant message sequentially for deterministic ordering
-  await prepared.prisma.jarvisMessage.create({
-    data: { role: "user", content: prepared.cleanInput },
   });
 
   const assistantMetadata = loopResult.pendingQuestion
@@ -1378,26 +1478,30 @@ async function persistTurnOutcome(
       }
     : undefined;
 
-  const [savedAssistant, financeSummary, pendingProposals] = await Promise.all([
-    prepared.prisma.jarvisMessage.create({
-      data: {
-        role: "assistant",
-        content: replyText,
-        ...(assistantMetadata ? { metadata: assistantMetadata } : {}),
-      },
+  const assistantMessageId = options?.assistantMessageId ?? crypto.randomUUID();
+  const [persistence, financeSummary, pendingProposals] = await Promise.all([
+    saveOrDeferTurnMessages({
+      prisma: prepared.prisma,
+      userContent: prepared.cleanInput,
+      assistantContent: replyText,
+      assistantMessageId,
+      assistantMetadata,
+      deferPersistence: options?.deferPersistence,
     }),
+    !options?.deferPersistence &&
     (loopResult.mutatedDomains ?? []).includes("finance")
       ? getFinanceSummary(prepared.proposalClient)
       : Promise.resolve(undefined),
-    loopResult.createdProposals.length > 0 ||
-    loopResult.verifiedApprovalExecuted
+    !options?.deferPersistence &&
+    (loopResult.createdProposals.length > 0 ||
+      loopResult.verifiedApprovalExecuted)
       ? listPendingProposals(prepared.proposalClient).catch(() => undefined)
       : Promise.resolve(undefined),
   ]);
 
   return {
     reply: replyText,
-    assistantMessageId: savedAssistant.id,
+    assistantMessageId: persistence.assistantMessageId,
     provider: loopResult.provider,
     model: loopResult.model,
     latencyMs: loopResult.latencyMs,
@@ -1408,11 +1512,14 @@ async function persistTurnOutcome(
     pendingQuestion: loopResult.pendingQuestion
       ? {
           ...loopResult.pendingQuestion,
-          messageId: savedAssistant.id,
+          messageId: persistence.assistantMessageId,
         }
       : null,
     mutatedDomains: loopResult.mutatedDomains ?? [],
     ...(financeSummary ? { financeSummary } : {}),
+    ...(persistence.persistTurnFn
+      ? { persistTurnFn: persistence.persistTurnFn }
+      : {}),
   };
 }
 
@@ -1471,7 +1578,7 @@ export async function streamChatSubmission(
     definedHabitNames: prepared.definedHabitNames,
   });
 
-  const persisted = await persistTurnOutcome(prepared, loopResult);
+  const persisted = await persistTurnOutcome(prepared, loopResult, options);
 
   return {
     response: {
@@ -1533,7 +1640,7 @@ export async function handleTestChatSubmission(
     definedHabitNames: prepared.definedHabitNames,
   });
 
-  const persisted = await persistTurnOutcome(prepared, loopResult);
+  const persisted = await persistTurnOutcome(prepared, loopResult, options);
 
   const extractedFacts = options?.skipFactExtraction
     ? []

@@ -118,6 +118,38 @@ function parseModelPreferences(raw: unknown): ModelPreferences | null {
   return raw as ModelPreferences;
 }
 
+export function parseJarvisSettingsRecord(
+  raw: unknown,
+): JarvisSettingsRecord | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const row = raw as Partial<JarvisSettingsRowShape>;
+  if (typeof row.id !== "string") return null;
+
+  return {
+    id: row.id,
+    activeVoiceProvider: normalizeVoiceProvider(row.activeVoiceProvider),
+    activeVoiceId:
+      typeof row.activeVoiceId === "string" ? row.activeVoiceId : null,
+    voiceCallAutoSend:
+      typeof row.voiceCallAutoSend === "boolean" ? row.voiceCallAutoSend : true,
+    modelPreferences: parseModelPreferences(row.modelPreferences),
+    orchestrationMode: normalizeOrchestrationMode(row.orchestrationMode),
+    maxParallelAgents: clampInt(row.maxParallelAgents, 1, 4, 4),
+    ragTopK: clampInt(row.ragTopK, 1, 10, 4),
+    murfMonthlyCharCap: clampInt(
+      row.murfMonthlyCharCap,
+      1000,
+      10_000_000,
+      100000,
+    ),
+    reserveMurfForLiveCall: Boolean(row.reserveMurfForLiveCall ?? false),
+    pairedEdgeVoiceId:
+      typeof row.pairedEdgeVoiceId === "string" && row.pairedEdgeVoiceId.trim()
+        ? row.pairedEdgeVoiceId.trim()
+        : DEFAULT_EDGE_PAIRED_VOICE_ID,
+  };
+}
+
 function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
   return {
     id: row.id,
@@ -264,6 +296,12 @@ export async function updateJarvisSettings(
     },
   });
 
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
+
   return mapRowToRecord(saved);
 }
 
@@ -301,6 +339,12 @@ export async function updateJarvisModelPreferences(
       modelPreferences,
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
 
   return mapRowToRecord(saved);
 }
@@ -354,6 +398,12 @@ export async function updateJarvisOrchestrationSettings(
       ...payload,
     },
   });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
 
   return mapRowToRecord(saved);
 }

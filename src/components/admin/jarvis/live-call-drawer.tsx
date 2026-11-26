@@ -113,6 +113,7 @@ export function LiveCallStage({
     phase,
     isMuted,
     errorMessage,
+    interimTranscript,
     voices,
     selectedDropdownValue,
     triggerPrimaryAction,
@@ -384,6 +385,16 @@ export function LiveCallStage({
             </div>
           </div>
         </button>
+
+        {(phase === "listening" || phase === "thinking") &&
+          interimTranscript && (
+            <p
+              aria-live="polite"
+              className="w-full max-w-md rounded-lg border border-arc/30 bg-bg/85 px-3 py-1.5 text-center text-xs font-mono text-ink-soft line-clamp-2"
+            >
+              {interimTranscript}
+            </p>
+          )}
 
         {errorMessage && (
           <p

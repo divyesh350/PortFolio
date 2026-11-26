@@ -296,6 +296,7 @@ export async function executeSpecialistNode(
       {
         agentName: spec.agentName,
         resolvedKeys: runtime.resolvedKeys,
+        cooldownMap: runtime.hotContext?.cooldownMap,
         tools: tools.length > 0 ? tools : undefined,
         thinkingLevelOverride: task.thinkingLevel,
         streaming: shouldStreamTokens,
@@ -327,9 +328,13 @@ export async function executeSpecialistNode(
       domainContext,
     });
 
+    const humanPrompt = runtime.asrAlternativesHint
+      ? `${task.instruction}\n${runtime.asrAlternativesHint}`
+      : task.instruction;
+
     const messages: BaseMessage[] = [
       new SystemMessage(systemPrompt),
-      new HumanMessage(task.instruction),
+      new HumanMessage(humanPrompt),
     ];
 
     for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {

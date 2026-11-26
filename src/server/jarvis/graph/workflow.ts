@@ -311,10 +311,18 @@ export async function runJarvisGraph(
   input: RunJarvisGraphInput,
 ): Promise<RunJarvisGraphOutput> {
   const startTime = performance.now();
+  const hotSummary = input.runtimeContext.hotContext?.rollingSummary;
   const loadedSummary =
     input.recentSummary !== undefined
       ? input.recentSummary
-      : await loadRollingSummary({ recentMessages: input.recentMessages });
+      : hotSummary !== undefined &&
+          hotSummary !== null &&
+          hotSummary.trim().length > 0
+        ? hotSummary
+        : await loadRollingSummary({
+            recentMessages: input.recentMessages,
+            skipRedis: hotSummary !== undefined,
+          });
   const recentSummary = buildEffectiveRecentSummary(
     input.recentSummary,
     loadedSummary,

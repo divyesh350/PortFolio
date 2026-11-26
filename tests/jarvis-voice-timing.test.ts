@@ -17,6 +17,7 @@ import {
   summarizeLiveCallTurnTimings,
 } from "@/server/jarvis/voice-timing";
 import {
+  GROQ_WHISPER_DOMAIN_PROMPT,
   synthesizeSelectedLiveAudio,
   transcribeAudioWithTiming,
 } from "@/server/jarvis/voice-service";
@@ -202,9 +203,10 @@ describe("Murf / Edge live audio first-byte timing", () => {
 });
 
 describe("Groq Whisper STT & LLM TTFT instrumentation", () => {
-  it("measures Groq Whisper round-trip sttMs cleanly", async () => {
+  it("measures Groq Whisper round-trip sttMs and attaches domain vocabulary prompt", async () => {
     const prevGroqKey = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "groq_test_stt_key";
+    let capturedPrompt = "";
     try {
       const res = await transcribeAudioWithTiming(
         Buffer.from("WEBM_BYTES"),
@@ -212,7 +214,9 @@ describe("Groq Whisper STT & LLM TTFT instrumentation", () => {
         "audio/webm",
         {
           prisma: {} as never,
-          fetchImpl: (async () => {
+          fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+            const fd = init?.body as FormData;
+            capturedPrompt = String(fd.get("prompt") ?? "");
             await new Promise((r) => setTimeout(r, 20));
             return new Response(JSON.stringify({ text: "Check my habits" }), {
               status: 200,
@@ -224,6 +228,9 @@ describe("Groq Whisper STT & LLM TTFT instrumentation", () => {
 
       assert.equal(res.text, "Check my habits");
       assert.ok(res.sttMs >= 15);
+      assert.equal(capturedPrompt, GROQ_WHISPER_DOMAIN_PROMPT);
+      assert.ok(capturedPrompt.includes("Mezudion"));
+      assert.ok(capturedPrompt.includes("Fresh Pallet"));
     } finally {
       if (prevGroqKey === undefined) {
         delete process.env.GROQ_API_KEY;
@@ -231,6 +238,185 @@ describe("Groq Whisper STT & LLM TTFT instrumentation", () => {
         process.env.GROQ_API_KEY = prevGroqKey;
       }
     }
+  });
+
+  it("uses hotContext directly for Murf TTS without querying settings or Redis first", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+        controller.close();
+      },
+    });
+    let failIfPrismaTouched = false;
+
+    const result = await synthesizeSelectedLiveAudio("Hot cache direct TTS.", {
+      hotContext: {
+        persona: {
+          id: "p1",
+          version: 1,
+          systemPrompt: "You are JARVIS.",
+          changeSummary: "init",
+          isActive: true,
+          createdAt: new Date(),
+        },
+        compactProfile: {
+          goals: [],
+          habits: [],
+          scheduleWindows: [],
+          isEmpty: false,
+          missingSlots: [],
+          debtPaidPaise: 0,
+          debtRemainingPaise: null,
+          debtPrincipalPaise: null,
+          percentPaid: null,
+          loanConfigured: false,
+        },
+        profileSnapshot: {
+          goals: [],
+          habits: [],
+          scheduleWindows: [],
+          isEmpty: false,
+          missingSlots: [],
+        },
+        providerKeys: {
+          groq: "gsk_hot",
+          gemini: null,
+          mistral: null,
+          openrouter: null,
+          murf: "murf_hot_key",
+          firecrawl: null,
+        },
+        settings: {
+          ...DEFAULT_JARVIS_SETTINGS,
+          activeVoiceProvider: "murf",
+          activeVoiceId: "Gordon",
+        },
+        murfUsageChars: 1200,
+        murfCoolingDown: false,
+        cacheStatus: "hit",
+      },
+      prisma: {
+        jarvisSettings: {
+          findUnique: async () => {
+            failIfPrismaTouched = true;
+            return null;
+          },
+        },
+      } as never,
+      skipQuotaTracking: true,
+      fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string>;
+        assert.equal(headers["api-key"], "murf_hot_key");
+        return new Response(stream, { status: 200 });
+      }) as typeof fetch,
+    });
+
+    assert.equal(failIfPrismaTouched, false);
+    assert.equal(result.provider, "murf");
+  });
+
+  it("defers message DB writes into persistTurnFn while forwarding ASR alternatives hint cleanly", async () => {
+    const createdRows: Array<{
+      id?: string;
+      role: string;
+      content: string;
+      metadata?: unknown;
+    }> = [];
+    let seenUserMessageToModel = "";
+
+    const fakePrisma = {
+      jarvisMessage: {
+        findFirst: async () => null,
+        findMany: async () => [],
+        findUnique: async () => null,
+        create: async ({
+          data,
+        }: {
+          data: {
+            id?: string;
+            role: string;
+            content: string;
+            metadata?: unknown;
+          };
+        }) => {
+          createdRows.push(data);
+          return {
+            id: data.id ?? `msg_${createdRows.length}`,
+            role: data.role,
+            content: data.content,
+            metadata: data.metadata ?? null,
+            createdAt: new Date(),
+          };
+        },
+        update: async () => ({}),
+      },
+      jarvisProposal: {
+        findMany: async () => [],
+        findUnique: async () => null,
+        create: async () => {
+          throw new Error("unused");
+        },
+        updateMany: async () => ({ count: 0 }),
+      },
+      jarvisSettings: {
+        findUnique: async () => ({
+          ...DEFAULT_JARVIS_SETTINGS,
+          orchestrationMode: "manual" as const,
+        }),
+      },
+      lifeGoal: { findMany: async () => [] },
+      habitDefinition: { findMany: async () => [] },
+      scheduleWindow: { findMany: async () => [] },
+      financeEntry: { findMany: async () => [] },
+      knowledgeMemory: { findMany: async () => [] },
+    };
+
+    const res = await handleTestChatSubmission("check load amount", {
+      prisma: fakePrisma as never,
+      voiceMode: true,
+      channel: "voice",
+      skipFactExtraction: true,
+      assistantMessageId: "upfront-uuid-123",
+      deferPersistence: true,
+      asrAlternativesHint:
+        '[ASR alternatives: "check load amount" | "check loan amount"]',
+      getActivePersonaFn: async () => ({
+        id: "p1",
+        version: 1,
+        systemPrompt: "You are JARVIS.",
+        changeSummary: "init",
+        isActive: true,
+        createdAt: new Date(),
+      }),
+      searchSimilarMemoryFn: async () => [],
+      completionFn: async (opts) => {
+        const last = opts.messages[opts.messages.length - 1];
+        seenUserMessageToModel = last?.content ?? "";
+        return {
+          content: "Did you mean loan amount?",
+          provider: "groq",
+          model: "qwen/qwen3.8-27b",
+          tier: "fast",
+          promptTokens: 20,
+          completionTokens: 8,
+          totalTokens: 28,
+          latencyMs: 12,
+        };
+      },
+    });
+
+    assert.equal(res.assistantMessageId, "upfront-uuid-123");
+    assert.equal(createdRows.length, 0);
+    assert.ok(
+      seenUserMessageToModel.includes(
+        '[ASR alternatives: "check load amount" | "check loan amount"]',
+      ),
+    );
+    assert.ok(typeof res.persistTurnFn === "function");
+    await res.persistTurnFn!();
+    assert.equal(createdRows.length, 2);
+    assert.equal(createdRows[0]!.content, "check load amount");
+    assert.equal(createdRows[1]!.id, "upfront-uuid-123");
   });
 
   it("forwards streamHooks.onToken in handleTestChatSubmission for LLM TTFT capture", async () => {

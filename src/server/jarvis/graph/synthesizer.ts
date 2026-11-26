@@ -79,6 +79,8 @@ export async function synthesizeAgentResults(
       {
         agentName: "synthesizer",
         resolvedKeys: ctx.resolvedKeys,
+        cooldownMap: ctx.hotContext?.cooldownMap,
+        maxTokens: 350,
         temperature: 0.2,
         streaming: true,
         onMeta: (meta) => {

@@ -1,23 +1,30 @@
 /**
  * @file route.ts
  * @description Admin-only serverless live voice turn endpoint.
- *              Transcribes uploaded audio via Groq Whisper, runs chat-service
- *              with `voiceMode: true` (including tools, proposals, and approval gate),
- *              schedules deferred fact extraction and usage logging via Next.js `after()`,
+ *              Supports dual-track STT: Web Speech fast JSON intake (`sttSource: "webspeech"`,
+ *              0ms STT, optional `[ASR alternatives]` phonetic hint) and automatic Groq Whisper
+ *              audio rescue (`whisper-large-v3-turbo` with domain prompt), reuses the single
+ *              Singapore Redis MGET hot context across STT/LLM/TTS, keeps DB persistence off the
+ *              critical path in `after()` (flushing early only when reply exceeds 1,200 chars),
  *              and streams Murf Falcon 2.1 `audio/mpeg` or falls back to Edge MP3.
  *
  * @responsibilities
  * - Verify admin JWT session via requireAdminSession().
- * - Transcribe browser audio recording via Groq Whisper.
- * - Execute shared handleTestChatSubmission(..., { voiceMode: true, skipFactExtraction: true }).
- * - Schedule fact extraction + LlmUsageLog persistence via after().
- * - Pipe `audio/mpeg` bytes without placing long replies inside HTTP headers.
+ * - Handle replay JSON (`messageId` / `replayText`), Web Speech fast-path JSON (`transcript`,
+ *   `alternatives`, `confidence`, `sttSource`, `vadMs`), and Groq Whisper FormData audio rescue.
+ * - Hydrate `hotContext` once via `loadJarvisTurnHotContext()` and share it across Whisper,
+ *   `handleTestChatSubmission(..., { voiceMode: true, deferPersistence: true })`, and Murf TTS.
+ * - Defer message inserts, fact extraction, rolling summary refresh, Murf usage increments,
+ *   and LlmUsageLog persistence to Next.js `after()` (unless `X-Jarvis-Reply-Truncated: 1`).
+ * - Pipe `audio/mpeg` bytes with `Server-Timing` and `X-Jarvis-Assistant-Reply` (up to 1,200 chars).
  *
  * @dependencies
  * - next/server: NextRequest, NextResponse, after
  * - src/server/auth/session.ts: requireAdminSession
  * - src/server/jarvis/chat-service.ts: handleTestChatSubmission, getChatMessageById, runDeferredFactExtraction
+ * - src/server/jarvis/hot-cache.ts: loadJarvisTurnHotContext, type HotJarvisTurnContext
  * - src/server/jarvis/usage-log.ts: runWithUsageCollector
+ * - src/server/jarvis/voice-turn-guards.ts: buildAsrAlternativesHint, VOICE_REPLY_HEADER_MAX_CHARS
  * - src/server/jarvis/voice-service.ts: transcribeAudioWithTiming, synthesizeSelectedLiveAudio
  * - src/server/jarvis/voice-timing.ts: formatServerTimingHeader, parseOptionalTimingMs
  *
@@ -29,20 +36,24 @@
  * @created 2026-11-25
  */
 
-import type { Prisma } from "@prisma/client";
 import { after, NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/server/auth/session";
-import { getPrisma } from "@/server/db/prisma";
 import {
   getChatMessageById,
   handleTestChatSubmission,
   runDeferredFactExtraction,
 } from "@/server/jarvis/chat-service";
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
+import {
+  type HotJarvisTurnContext,
+  loadJarvisTurnHotContext,
+} from "@/server/jarvis/hot-cache";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import {
+  buildAsrAlternativesHint,
   isLiveCallSpeechDurationSufficient,
   MIN_LIVE_CALL_SPEECH_MS,
+  VOICE_REPLY_HEADER_MAX_CHARS,
 } from "@/server/jarvis/voice-turn-guards";
 import {
   synthesizeSelectedLiveAudio,
@@ -64,11 +75,192 @@ function parseSpeechMsField(
 
 export const maxDuration = 60;
 
-function formatTranscriptHeader(text: string, maxChars = 300): string {
+function formatTranscriptHeader(
+  text: string,
+  maxChars = 300,
+): { encoded: string; truncated: boolean } {
   const clean = text.replace(/\s+/g, " ").trim();
-  const capped =
-    clean.length > maxChars ? `${clean.slice(0, maxChars - 3)}...` : clean;
-  return encodeURIComponent(capped);
+  const truncated = clean.length > maxChars;
+  const capped = truncated ? `${clean.slice(0, maxChars - 3)}...` : clean;
+  return {
+    encoded: encodeURIComponent(capped),
+    truncated,
+  };
+}
+
+interface VoiceTurnPipelineInput {
+  transcript: string;
+  sttSource: "webspeech" | "groq-whisper";
+  sttMs: number;
+  vadMs?: number;
+  asrAlternativesHint?: string;
+  hotContext: HotJarvisTurnContext;
+  requestStartAt: number;
+  setDeferredWork: (fn: () => Promise<void>) => void;
+}
+
+async function executeVoiceTurnPipeline({
+  transcript,
+  sttSource,
+  sttMs,
+  vadMs,
+  asrAlternativesHint,
+  hotContext,
+  requestStartAt,
+  setDeferredWork,
+}: VoiceTurnPipelineInput): Promise<Response> {
+  const assistantMessageId = crypto.randomUUID();
+  const llmStartAt = performance.now();
+  let firstTokenAt: number | null = null;
+
+  const chatResult = await handleTestChatSubmission(transcript, {
+    voiceMode: true,
+    channel: "voice",
+    skipFactExtraction: true,
+    hotContext,
+    asrAlternativesHint,
+    assistantMessageId,
+    deferPersistence: true,
+    streamHooks: {
+      onToken: (delta) => {
+        if (firstTokenAt === null && delta.trim().length > 0) {
+          firstTokenAt = performance.now();
+        }
+      },
+    },
+  });
+
+  const llmEndAt = performance.now();
+  const isSystemIntercept = chatResult.provider === "system";
+  const llmTotalMs = isSystemIntercept
+    ? 0
+    : Math.max(0, Math.round(llmEndAt - llmStartAt));
+  const llmTtftMs = isSystemIntercept
+    ? 0
+    : firstTokenAt !== null
+      ? Math.max(0, Math.round(firstTokenAt - llmStartAt))
+      : llmTotalMs;
+
+  const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply, {
+    channel: "live",
+    hotContext,
+  });
+
+  const llmDesc = isSystemIntercept
+    ? "intercept"
+    : `${chatResult.provider}/${chatResult.model}`;
+  const serverTimingEntries: LiveCallServerTimingEntry[] = [
+    ...(vadMs !== undefined ? [{ name: "vad_ms", dur: vadMs }] : []),
+    { name: "stt_ms", dur: sttMs, desc: sttSource },
+    { name: "llm_ttft_ms", dur: llmTtftMs, desc: llmDesc },
+    { name: "llm_total_ms", dur: llmTotalMs, desc: llmDesc },
+    {
+      name: "tts_ttfb_ms",
+      dur: audioResult.ttfbMs,
+      desc: audioResult.provider,
+    },
+  ];
+  const serverTimingHeader = formatServerTimingHeader(serverTimingEntries);
+  const serverTotalMs = Math.max(
+    0,
+    Math.round(performance.now() - requestStartAt),
+  );
+
+  console.info("[JARVIS VoiceTurn Timing]", {
+    stt_source: sttSource,
+    cache_status: hotContext.cacheStatus,
+    vad_ms: vadMs ?? null,
+    stt_ms: sttMs,
+    llm_ttft_ms: llmTtftMs,
+    llm_total_ms: llmTotalMs,
+    llm_graph_ms: chatResult.latencyMs,
+    tts_ttfb_ms: audioResult.ttfbMs,
+    tts_provider: audioResult.provider,
+    llm_provider: chatResult.provider,
+    llm_model: chatResult.model,
+    route:
+      chatResult.routeTrace?.entry ??
+      (isSystemIntercept ? "intercept" : "manual"),
+    server_total_ms: serverTotalMs,
+  });
+
+  const userTranscriptHeader = formatTranscriptHeader(transcript);
+  const assistantReplyHeader = formatTranscriptHeader(
+    chatResult.reply,
+    VOICE_REPLY_HEADER_MAX_CHARS,
+  );
+  const isReplyTruncated = assistantReplyHeader.truncated;
+
+  const persistWithTtsMeta = async () => {
+    await chatResult.persistTurnFn?.({
+      tts: {
+        provider: audioResult.provider,
+        voiceId: audioResult.voiceId,
+      },
+    });
+  };
+
+  if (isReplyTruncated && chatResult.persistTurnFn) {
+    // Ensure the full persisted message is queryable before returning X-Jarvis-Reply-Truncated: 1.
+    await persistWithTtsMeta().catch(() => {});
+  }
+
+  setDeferredWork(async () => {
+    const tasks: Promise<unknown>[] = [
+      runDeferredFactExtraction(
+        transcript,
+        chatResult.reply,
+        chatResult.retrievedMemories,
+      ),
+      refreshRollingSummaryInAfter(transcript, chatResult.reply, {
+        resolvedKeys: {
+          groq: hotContext.providerKeys.groq,
+          gemini: hotContext.providerKeys.gemini,
+          mistral: hotContext.providerKeys.mistral,
+          openrouter: hotContext.providerKeys.openrouter,
+        },
+      }),
+    ];
+    if (!isReplyTruncated && chatResult.persistTurnFn) {
+      tasks.unshift(persistWithTtsMeta());
+    }
+    await Promise.allSettled(tasks);
+  });
+
+  const hasCreatedProposals = (chatResult.createdProposals?.length ?? 0) > 0;
+  const executedProposalTool = (chatResult.executedTools ?? []).some(
+    (t) => t.name === "executeProposal",
+  );
+  const proposalsChanged =
+    hasCreatedProposals ||
+    chatResult.pendingProposals !== undefined ||
+    executedProposalTool;
+
+  const headers = new Headers({
+    "Cache-Control": "no-store",
+    "Content-Type": "audio/mpeg",
+    "X-Jarvis-Stt-Source": sttSource,
+    "X-Jarvis-User-Transcript": userTranscriptHeader.encoded,
+    "X-Jarvis-Assistant-Reply": assistantReplyHeader.encoded,
+    "X-Jarvis-Reply-Truncated": isReplyTruncated ? "1" : "0",
+    "X-Jarvis-Assistant-Message-Id": chatResult.assistantMessageId,
+    "X-Jarvis-Mutated-Domains": JSON.stringify(chatResult.mutatedDomains ?? []),
+    "X-Jarvis-Has-Proposals": String(hasCreatedProposals),
+    "X-Jarvis-Proposals-Changed": String(proposalsChanged),
+    "X-Jarvis-Voice-Provider": audioResult.provider,
+    "X-Jarvis-Voice-Id": audioResult.voiceId,
+    "X-Jarvis-Audio-Format": audioResult.format,
+    ...(serverTimingHeader ? { "Server-Timing": serverTimingHeader } : {}),
+  });
+
+  if ("stream" in audioResult) {
+    return new Response(audioResult.stream, { status: 200, headers });
+  }
+
+  return new Response(new Uint8Array(audioResult.buffer), {
+    status: 200,
+    headers,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -82,6 +274,9 @@ export async function POST(req: NextRequest) {
 
   const usagePromises: Promise<void>[] = [];
   let deferredWork: (() => Promise<void>) | null = null;
+  const setDeferredWork = (fn: () => Promise<void>) => {
+    deferredWork = fn;
+  };
 
   after(async () => {
     const tasks: Promise<unknown>[] = [...usagePromises];
@@ -93,13 +288,64 @@ export async function POST(req: NextRequest) {
 
   const contentType = req.headers.get("content-type") || "";
 
-  // Replay path using persisted messageId or inline replayText
   if (contentType.includes("application/json")) {
     try {
       const body = (await req.json()) as {
         messageId?: string;
         replayText?: string;
+        transcript?: string;
+        alternatives?: string[];
+        confidence?: number;
+        sttSource?: string;
+        vadMs?: number;
       };
+
+      // Web Speech fast path (0ms STT, zero audio upload)
+      if (
+        body.sttSource === "webspeech" ||
+        typeof body.transcript === "string"
+      ) {
+        const cleanTranscript = body.transcript?.replace(/\s+/g, " ").trim();
+        if (!cleanTranscript) {
+          return NextResponse.json(
+            { error: "No clear speech detected. Please try again." },
+            { status: 400 },
+          );
+        }
+
+        const vadMs =
+          typeof body.vadMs === "number" &&
+          Number.isFinite(body.vadMs) &&
+          body.vadMs >= 0
+            ? Math.round(body.vadMs)
+            : undefined;
+        const alternatives = Array.isArray(body.alternatives)
+          ? body.alternatives.filter(
+              (a): a is string => typeof a === "string" && a.trim().length > 0,
+            )
+          : undefined;
+        const asrAlternativesHint = buildAsrAlternativesHint(
+          cleanTranscript,
+          alternatives,
+          body.confidence,
+        );
+
+        return await runWithUsageCollector(usagePromises, async () => {
+          const hotContext = await loadJarvisTurnHotContext();
+          return executeVoiceTurnPipeline({
+            transcript: cleanTranscript,
+            sttSource: "webspeech",
+            sttMs: 0,
+            vadMs,
+            asrAlternativesHint,
+            hotContext,
+            requestStartAt,
+            setDeferredWork,
+          });
+        });
+      }
+
+      // Replay path using persisted messageId or inline replayText
       let replayText = body.replayText?.trim() || "";
       if (!replayText && body.messageId?.trim()) {
         const msg = await getChatMessageById(body.messageId.trim());
@@ -113,37 +359,43 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const audioResult = await runWithUsageCollector(usagePromises, () =>
-        synthesizeSelectedLiveAudio(replayText, { channel: "live" }),
-      );
-      const serverTimingHeader = formatServerTimingHeader([
-        {
-          name: "tts_ttfb_ms",
-          dur: audioResult.ttfbMs,
-          desc: audioResult.provider,
-        },
-      ]);
-      const headers = new Headers({
-        "Cache-Control": "no-store",
-        "Content-Type": "audio/mpeg",
-        "X-Jarvis-Audio-Format": audioResult.format,
-        "X-Jarvis-Voice-Provider": audioResult.provider,
-        ...(body.messageId?.trim()
-          ? { "X-Jarvis-Assistant-Message-Id": body.messageId.trim() }
-          : {}),
-        "X-Jarvis-Mutated-Domains": "[]",
-        "X-Jarvis-Has-Proposals": "false",
-        "X-Jarvis-Proposals-Changed": "false",
-        ...(serverTimingHeader ? { "Server-Timing": serverTimingHeader } : {}),
-      });
+      return await runWithUsageCollector(usagePromises, async () => {
+        const hotContext = await loadJarvisTurnHotContext();
+        const audioResult = await synthesizeSelectedLiveAudio(replayText, {
+          channel: "live",
+          hotContext,
+        });
+        const serverTimingHeader = formatServerTimingHeader([
+          {
+            name: "tts_ttfb_ms",
+            dur: audioResult.ttfbMs,
+            desc: audioResult.provider,
+          },
+        ]);
+        const headers = new Headers({
+          "Cache-Control": "no-store",
+          "Content-Type": "audio/mpeg",
+          "X-Jarvis-Audio-Format": audioResult.format,
+          "X-Jarvis-Voice-Provider": audioResult.provider,
+          ...(body.messageId?.trim()
+            ? { "X-Jarvis-Assistant-Message-Id": body.messageId.trim() }
+            : {}),
+          "X-Jarvis-Mutated-Domains": "[]",
+          "X-Jarvis-Has-Proposals": "false",
+          "X-Jarvis-Proposals-Changed": "false",
+          ...(serverTimingHeader
+            ? { "Server-Timing": serverTimingHeader }
+            : {}),
+        });
 
-      if ("stream" in audioResult) {
-        return new Response(audioResult.stream, { status: 200, headers });
-      }
+        if ("stream" in audioResult) {
+          return new Response(audioResult.stream, { status: 200, headers });
+        }
 
-      return new Response(new Uint8Array(audioResult.buffer), {
-        status: 200,
-        headers,
+        return new Response(new Uint8Array(audioResult.buffer), {
+          status: 200,
+          headers,
+        });
       });
     } catch (err) {
       return NextResponse.json(
@@ -151,7 +403,7 @@ export async function POST(req: NextRequest) {
           error:
             err instanceof Error
               ? err.message
-              : "Failed to synthesize replay audio.",
+              : "Failed to process voice request.",
         },
         { status: 500 },
       );
@@ -194,10 +446,14 @@ export async function POST(req: NextRequest) {
     }
 
     return await runWithUsageCollector(usagePromises, async () => {
+      const hotContext = await loadJarvisTurnHotContext();
       const { text: transcript, sttMs } = await transcribeAudioWithTiming(
         buffer,
         filename,
         mimeType,
+        {
+          apiKey: hotContext.providerKeys.groq,
+        },
       );
       if (!transcript) {
         const emptyTimingHeader = formatServerTimingHeader([
@@ -215,154 +471,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const llmStartAt = performance.now();
-      let firstTokenAt: number | null = null;
-      const chatResult = await handleTestChatSubmission(transcript, {
-        voiceMode: true,
-        channel: "voice",
-        skipFactExtraction: true,
-        streamHooks: {
-          onToken: (delta) => {
-            if (firstTokenAt === null && delta.trim().length > 0) {
-              firstTokenAt = performance.now();
-            }
-          },
-        },
-      });
-      const llmEndAt = performance.now();
-      const isSystemIntercept = chatResult.provider === "system";
-      const llmTotalMs = isSystemIntercept
-        ? 0
-        : Math.max(0, Math.round(llmEndAt - llmStartAt));
-      const llmTtftMs = isSystemIntercept
-        ? 0
-        : firstTokenAt !== null
-          ? Math.max(0, Math.round(firstTokenAt - llmStartAt))
-          : llmTotalMs;
-
-      const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply, {
-        channel: "live",
-      });
-
-      const llmDesc = isSystemIntercept
-        ? "intercept"
-        : `${chatResult.provider}/${chatResult.model}`;
-      const serverTimingEntries: LiveCallServerTimingEntry[] = [
-        ...(vadMs !== undefined ? [{ name: "vad_ms", dur: vadMs }] : []),
-        { name: "stt_ms", dur: sttMs, desc: "groq-whisper" },
-        { name: "llm_ttft_ms", dur: llmTtftMs, desc: llmDesc },
-        { name: "llm_total_ms", dur: llmTotalMs, desc: llmDesc },
-        {
-          name: "tts_ttfb_ms",
-          dur: audioResult.ttfbMs,
-          desc: audioResult.provider,
-        },
-      ];
-      const serverTimingHeader = formatServerTimingHeader(serverTimingEntries);
-      const serverTotalMs = Math.max(
-        0,
-        Math.round(performance.now() - requestStartAt),
-      );
-
-      console.info("[JARVIS VoiceTurn Timing]", {
-        vad_ms: vadMs ?? null,
-        stt_ms: sttMs,
-        llm_ttft_ms: llmTtftMs,
-        llm_total_ms: llmTotalMs,
-        llm_graph_ms: chatResult.latencyMs,
-        tts_ttfb_ms: audioResult.ttfbMs,
-        tts_provider: audioResult.provider,
-        llm_provider: chatResult.provider,
-        llm_model: chatResult.model,
-        route:
-          chatResult.routeTrace?.entry ??
-          (isSystemIntercept ? "intercept" : "manual"),
-        server_total_ms: serverTotalMs,
-      });
-
-      deferredWork = async () => {
-        const tasks: Promise<unknown>[] = [
-          runDeferredFactExtraction(
-            transcript,
-            chatResult.reply,
-            chatResult.retrievedMemories,
-          ),
-          refreshRollingSummaryInAfter(transcript, chatResult.reply),
-        ];
-        if (chatResult.routeTrace && chatResult.assistantMessageId) {
-          const prisma = getPrisma();
-          tasks.push(
-            prisma.jarvisMessage
-              .update({
-                where: { id: chatResult.assistantMessageId },
-                data: {
-                  metadata: JSON.parse(
-                    JSON.stringify({
-                      ...(chatResult.pendingQuestion
-                        ? {
-                            question: {
-                              text: chatResult.pendingQuestion.question,
-                              options: chatResult.pendingQuestion.options,
-                              ...(chatResult.pendingQuestion.topic
-                                ? { topic: chatResult.pendingQuestion.topic }
-                                : {}),
-                            },
-                          }
-                        : {}),
-                      route: {
-                        ...chatResult.routeTrace,
-                        tts: {
-                          provider: audioResult.provider,
-                          voiceId: audioResult.voiceId,
-                        },
-                      },
-                    }),
-                  ) as Prisma.InputJsonValue,
-                },
-              })
-              .catch(() => {}),
-          );
-        }
-        await Promise.allSettled(tasks);
-      };
-
-      const hasCreatedProposals =
-        (chatResult.createdProposals?.length ?? 0) > 0;
-      const executedProposalTool = (chatResult.executedTools ?? []).some(
-        (t) => t.name === "executeProposal",
-      );
-      const proposalsChanged =
-        hasCreatedProposals ||
-        chatResult.pendingProposals !== undefined ||
-        executedProposalTool;
-
-      const headers = new Headers({
-        "Cache-Control": "no-store",
-        "Content-Type": "audio/mpeg",
-        "X-Jarvis-User-Transcript": formatTranscriptHeader(transcript),
-        "X-Jarvis-Assistant-Reply": formatTranscriptHeader(
-          chatResult.reply,
-          800,
-        ),
-        "X-Jarvis-Assistant-Message-Id": chatResult.assistantMessageId,
-        "X-Jarvis-Mutated-Domains": JSON.stringify(
-          chatResult.mutatedDomains ?? [],
-        ),
-        "X-Jarvis-Has-Proposals": String(hasCreatedProposals),
-        "X-Jarvis-Proposals-Changed": String(proposalsChanged),
-        "X-Jarvis-Voice-Provider": audioResult.provider,
-        "X-Jarvis-Voice-Id": audioResult.voiceId,
-        "X-Jarvis-Audio-Format": audioResult.format,
-        ...(serverTimingHeader ? { "Server-Timing": serverTimingHeader } : {}),
-      });
-
-      if ("stream" in audioResult) {
-        return new Response(audioResult.stream, { status: 200, headers });
-      }
-
-      return new Response(new Uint8Array(audioResult.buffer), {
-        status: 200,
-        headers,
+      return executeVoiceTurnPipeline({
+        transcript,
+        sttSource: "groq-whisper",
+        sttMs,
+        vadMs,
+        hotContext,
+        requestStartAt,
+        setDeferredWork,
       });
     });
   } catch (err) {

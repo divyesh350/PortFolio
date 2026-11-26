@@ -6,9 +6,11 @@
  *
  * @responsibilities
  * - Map specialist agent profiles (`voice`, `ops`, `finance`, `brain`, `research`, `strategy`, `planner`)
- *   to ordered provider/model fallback cascades.
- * - Skip missing-key or cooling-down candidates before constructing `.withFallbacks()`.
- * - Forward `thinkingConfig.thinkingLevel` exclusively on Google Gemini models (never `reasoning_effort`).
+ *   to ordered provider/model fallback cascades (non-reasoning Groq LPU primary on `voice`).
+ * - Skip missing-key or cooling-down candidates using pre-fetched `cooldownMap` or Redis fallback.
+ * - Forward `thinkingConfig.thinkingLevel` exclusively on Google Gemini models (never `reasoning_effort`),
+ *   and clamp `openai/gpt-oss-*` candidates to low hidden reasoning effort for tool/JSON speed.
+ * - Enforce per-profile `maxTokens` caps and fast-failover `timeoutMs` on latency-sensitive profiles.
  * - Detect HTTP 429/503 errors, set Redis/local cooldowns, and record usage rows + daily counters.
  * - Support injectable model builders and cooldown functions for database-free unit tests.
  *
@@ -66,7 +68,9 @@ import { ChatOpenAI } from "@langchain/openai";
 import type { z } from "zod";
 import {
   calculateCooldownSeconds,
+  getCooldownKey,
   isCoolingDown,
+  isLocallyCoolingDown,
   setCooldown,
 } from "../circuit-breaker";
 import {
@@ -91,6 +95,7 @@ export interface RoutedCandidateSpec {
   model: string;
   baseURL: string;
   thinkingLevel?: ThinkingLevel;
+  modelKwargs?: Record<string, unknown>;
 }
 
 export interface RoutedInvocationMeta {
@@ -121,22 +126,45 @@ const OPENROUTER_GEMMA4_FREE = "google/gemma-4-31b-it:free";
 const OPENROUTER_NEMOTRON_FREE = "nvidia/nemotron-3-ultra-550b-a55b:free";
 const OPENROUTER_AUTO_FREE = "openrouter/free";
 const MISTRAL_SMALL_4 = "mistral-small-2603";
+const GROQ_QWEN_3_8_27B = "qwen/qwen3.8-27b";
+const GROQ_LLAMA_3_1_8B = "llama-3.1-8b-instant";
 const GROQ_20B = "openai/gpt-oss-20b";
 const GROQ_120B = "openai/gpt-oss-120b";
+
+export const PROFILE_DEFAULT_MAX_TOKENS: Partial<
+  Record<AgentModelProfile, number>
+> = {
+  voice: 180,
+  planner: 260,
+  ops: 320,
+};
+
+export const PROFILE_DEFAULT_TIMEOUT_MS: Partial<
+  Record<AgentModelProfile, number>
+> = {
+  voice: 3500,
+  planner: 3500,
+};
 
 export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
   {
     voice: [
       {
+        provider: "groq",
+        model: GROQ_QWEN_3_8_27B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+        modelKwargs: { reasoning_effort: "none" },
+      },
+      {
+        provider: "groq",
+        model: GROQ_LLAMA_3_1_8B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+      },
+      {
         provider: "gemini",
         model: GEMINI_4_PINNED_MODEL,
         baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
         thinkingLevel: "low",
-      },
-      {
-        provider: "groq",
-        model: GROQ_20B,
-        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
       },
       {
         provider: "mistral",
@@ -302,12 +330,30 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
 export function getRoutedProfileCandidates(
   profile: AgentModelProfile,
 ): RoutedCandidateSpec[] {
-  return PROFILE_ROUTES[profile].map((c) => ({ ...c }));
+  return PROFILE_ROUTES[profile].map((c) => ({
+    ...c,
+    ...(c.modelKwargs ? { modelKwargs: { ...c.modelKwargs } } : {}),
+  }));
+}
+
+/**
+ * Returns every unique `cooldown:<provider>:<model>` Redis key across all routed profiles
+ * so a single Redis `MGET` can hydrate candidate cooldown state for the entire turn.
+ */
+export function getAllRoutedCandidateCooldownKeys(): string[] {
+  const keys = new Set<string>();
+  for (const specs of Object.values(PROFILE_ROUTES)) {
+    for (const spec of specs) {
+      keys.add(getCooldownKey(spec.provider, spec.model));
+    }
+  }
+  return Array.from(keys);
 }
 
 export function extractHttpStatusCode(err: unknown): number {
   if (!err || typeof err !== "object") return 500;
   const obj = err as {
+    name?: unknown;
     status?: unknown;
     statusCode?: unknown;
     code?: unknown;
@@ -341,6 +387,13 @@ export function extractHttpStatusCode(err: unknown): number {
   }
   if (/\b401\b|unauthorized/i.test(msg)) return 401;
   if (/\b403\b|forbidden/i.test(msg)) return 403;
+  if (
+    obj.name === "TimeoutError" ||
+    obj.name === "AbortError" ||
+    /\btimed? ?out\b|\babort(ed)?\b|\btimeout\b/i.test(msg)
+  ) {
+    return 504;
+  }
   return 500;
 }
 
@@ -442,11 +495,18 @@ function unwrapStructuredOutput<TOutput>(output: unknown): TOutput {
 
 export interface RoutedChatModelOptions<TStructured = unknown> {
   resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+  /**
+   * Pre-fetched Redis cooldown lookup map keyed by `cooldown:<provider>:<model>`.
+   * When supplied (and no `isCoolingDownFn` override is set), skips per-candidate Redis GETs.
+   */
+  cooldownMap?: Record<string, boolean> | null;
   tools?: BindToolsInput[];
   structuredSchema?: z.ZodType<TStructured>;
   thinkingLevelOverride?: ThinkingLevel;
   temperature?: number;
   maxTokens?: number;
+  /** Hard failover timeout in ms (overrides profile default). */
+  timeoutMs?: number;
   agentName?: string;
   streaming?: boolean;
   onMeta?: (meta: RoutedInvocationMeta) => void;
@@ -460,6 +520,7 @@ export interface RoutedChatModelOptions<TStructured = unknown> {
       temperature?: number;
       maxTokens?: number;
       streaming?: boolean;
+      timeoutMs?: number;
     },
   ) => BaseChatModel;
 }
@@ -477,6 +538,67 @@ export interface RoutedChatModelResult<TOutput = unknown> {
   primaryCandidate: RoutedCandidateSpec;
 }
 
+function createTimeoutScope(
+  timeoutMs: number | undefined,
+  parentSignal?: AbortSignal,
+): {
+  signal: AbortSignal | undefined;
+  timeoutPromise: Promise<never> | null;
+  cleanup: () => void;
+} {
+  if (!timeoutMs || timeoutMs <= 0) {
+    return {
+      signal: parentSignal,
+      timeoutPromise: null,
+      cleanup: () => {},
+    };
+  }
+
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const onParentAbort = () => {
+    controller.abort(parentSignal?.reason);
+  };
+
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const timeoutError = Object.assign(
+        new Error(`Candidate timed out after ${timeoutMs}ms`),
+        { statusCode: 504, name: "TimeoutError" },
+      );
+      controller.abort(timeoutError);
+      reject(timeoutError);
+    }, timeoutMs);
+    if (typeof (timer as { unref?: () => void }).unref === "function") {
+      (timer as { unref?: () => void }).unref!();
+    }
+  });
+  timeoutPromise.catch(() => {});
+
+  return {
+    signal: controller.signal,
+    timeoutPromise,
+    cleanup: () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+    },
+  };
+}
+
 class CandidateTelemetryRunnable<TOutput> extends Runnable<
   BaseLanguageModelInput,
   TOutput
@@ -488,8 +610,9 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     private readonly candidate: RoutedCandidateSpec,
     private readonly profile: AgentModelProfile,
     private readonly agentName: string,
-    private readonly isCoolingDownFn: typeof isCoolingDown,
     private readonly setCooldownFn: typeof setCooldown,
+    private readonly trippedCandidates: Set<string>,
+    private readonly timeoutMs?: number,
     private readonly onMeta?: (meta: RoutedInvocationMeta) => void,
   ) {
     super();
@@ -505,6 +628,9 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       err,
     );
     if (cooldownSecs > 0) {
+      this.trippedCandidates.add(
+        getCooldownKey(this.candidate.provider, this.candidate.model),
+      );
       await this.setCooldownFn(
         this.candidate.provider,
         this.candidate.model,
@@ -571,9 +697,11 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     input: BaseLanguageModelInput,
     options?: Partial<RunnableConfig>,
   ): Promise<TOutput> {
-    if (
-      await this.isCoolingDownFn(this.candidate.provider, this.candidate.model)
-    ) {
+    const candidateKey = getCooldownKey(
+      this.candidate.provider,
+      this.candidate.model,
+    );
+    if (this.trippedCandidates.has(candidateKey)) {
       throw new Error(
         `Candidate ${this.candidate.provider}/${this.candidate.model} is cooling down.`,
       );
@@ -581,13 +709,23 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
 
     const sanitized = redactRunnableInput(input);
     const startTime = performance.now();
+    const timeoutScope = createTimeoutScope(this.timeoutMs, options?.signal);
+    const callOptions = timeoutScope.signal
+      ? { ...options, signal: timeoutScope.signal }
+      : options;
 
     try {
-      const output = await this.inner.invoke(sanitized, options);
+      const invokePromise = this.inner.invoke(sanitized, callOptions);
+      invokePromise.catch(() => {});
+      const output = timeoutScope.timeoutPromise
+        ? await Promise.race([invokePromise, timeoutScope.timeoutPromise])
+        : await invokePromise;
       this.recordSuccess(output, startTime);
       return unwrapStructuredOutput<TOutput>(output);
     } catch (err) {
       return this.handleFailure(err, startTime);
+    } finally {
+      timeoutScope.cleanup();
     }
   }
 
@@ -595,9 +733,11 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     input: BaseLanguageModelInput,
     options?: Partial<RunnableConfig>,
   ): AsyncGenerator<TOutput> {
-    if (
-      await this.isCoolingDownFn(this.candidate.provider, this.candidate.model)
-    ) {
+    const candidateKey = getCooldownKey(
+      this.candidate.provider,
+      this.candidate.model,
+    );
+    if (this.trippedCandidates.has(candidateKey)) {
       throw new Error(
         `Candidate ${this.candidate.provider}/${this.candidate.model} is cooling down.`,
       );
@@ -605,17 +745,32 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
 
     const sanitized = redactRunnableInput(input);
     const startTime = performance.now();
+    const timeoutScope = createTimeoutScope(this.timeoutMs, options?.signal);
+    const callOptions = timeoutScope.signal
+      ? { ...options, signal: timeoutScope.signal }
+      : options;
 
-    let iterator: AsyncIterator<TOutput>;
+    let iterator!: AsyncIterator<TOutput>;
     let firstResult: IteratorResult<TOutput>;
     try {
-      const stream = await this.inner.stream(sanitized, options);
-      iterator = stream[Symbol.asyncIterator]();
-      firstResult = await iterator.next();
+      const firstStepPromise = (async () => {
+        const stream = await this.inner.stream(sanitized, callOptions);
+        const iter = stream[Symbol.asyncIterator]();
+        const first = await iter.next();
+        return { iter, first };
+      })();
+      firstStepPromise.catch(() => {});
+      const step = timeoutScope.timeoutPromise
+        ? await Promise.race([firstStepPromise, timeoutScope.timeoutPromise])
+        : await firstStepPromise;
+      iterator = step.iter;
+      firstResult = step.first;
     } catch (err) {
+      timeoutScope.cleanup();
       await this.handleFailure(err, startTime);
       return;
     }
+    timeoutScope.cleanup();
 
     let lastChunk: unknown = null;
     let totalInput = 0;
@@ -656,35 +811,25 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
         startTime,
       );
     } catch (err) {
-      const latencyMs = Math.round(performance.now() - startTime);
-      const statusCode = extractHttpStatusCode(err);
-      const cooldownSecs = calculateCooldownSeconds(
-        this.candidate.provider,
-        statusCode,
-        err,
-      );
-      if (cooldownSecs > 0) {
-        await this.setCooldownFn(
-          this.candidate.provider,
-          this.candidate.model,
-          cooldownSecs,
-        );
-      }
-      recordApiUsage({
-        surface: "chat",
-        operation: "completion",
-        provider: this.candidate.provider,
-        model: this.candidate.model,
-        tier: this.profile,
-        agentName: this.agentName,
-        thinkingLevel: this.candidate.thinkingLevel,
-        latencyMs,
-        statusCode,
-        errorMessage: getSafeErrorSummary(statusCode, err),
-      });
-      throw err;
+      await this.handleFailure(err, startTime);
     }
   }
+}
+
+export function resolveCandidateModelKwargs(
+  candidate: Pick<RoutedCandidateSpec, "provider" | "model" | "modelKwargs">,
+): Record<string, unknown> | undefined {
+  if (candidate.provider === "gemini") return undefined;
+  const merged: Record<string, unknown> = {
+    ...(candidate.model.startsWith("openai/gpt-oss-")
+      ? { reasoning_effort: "low", reasoning_format: "hidden" }
+      : {}),
+    ...(candidate.model === GROQ_QWEN_3_8_27B
+      ? { reasoning_effort: "none" }
+      : {}),
+    ...(candidate.modelKwargs ?? {}),
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 export function buildDefaultLangChainModel(
@@ -694,6 +839,7 @@ export function buildDefaultLangChainModel(
     temperature?: number;
     maxTokens?: number;
     streaming?: boolean;
+    timeoutMs?: number;
   },
 ): BaseChatModel {
   if (candidate.provider === "gemini") {
@@ -721,6 +867,8 @@ export function buildDefaultLangChainModel(
     });
   }
 
+  const modelKwargs = resolveCandidateModelKwargs(candidate);
+
   return new ChatOpenAI({
     model: candidate.model,
     apiKey,
@@ -729,6 +877,8 @@ export function buildDefaultLangChainModel(
     streaming: opts.streaming ?? false,
     temperature: opts.temperature ?? 0.3,
     ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs } : {}),
+    ...(modelKwargs ? { modelKwargs } : {}),
     // Mistral rejects stream_options.include_usage with HTTP 422.
     streamUsage: candidate.provider !== "mistral",
     configuration: {
@@ -760,6 +910,10 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
   const buildModelFn =
     options?.buildCandidateModelFn ?? buildDefaultLangChainModel;
   const agentName = options?.agentName ?? profile;
+  const resolvedMaxTokens =
+    options?.maxTokens ?? PROFILE_DEFAULT_MAX_TOKENS[profile];
+  const resolvedTimeoutMs =
+    options?.timeoutMs ?? PROFILE_DEFAULT_TIMEOUT_MS[profile];
 
   const baseSpecs = getRoutedProfileCandidates(profile).map((spec) =>
     spec.provider === "gemini" && options?.thinkingLevelOverride
@@ -779,7 +933,12 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     if (!apiKey) continue;
     configuredCount++;
 
-    const cooling = await isCoolingDownFn(spec.provider, spec.model);
+    const cooldownKey = getCooldownKey(spec.provider, spec.model);
+    const cooling =
+      options?.cooldownMap && !options?.isCoolingDownFn
+        ? Boolean(options.cooldownMap[cooldownKey]) ||
+          isLocallyCoolingDown(spec.provider, spec.model)
+        : await isCoolingDownFn(spec.provider, spec.model);
     if (cooling) {
       coolingCount++;
       continue;
@@ -802,12 +961,15 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     );
   }
 
+  const trippedCandidates = new Set<string>();
+
   const wrappedRunnables: RoutedChatRunnable<TOutput>[] = activeSpecs.map(
     ({ spec, apiKey }) => {
       const baseModel = buildModelFn(spec, apiKey, {
         temperature: options?.temperature,
-        maxTokens: options?.maxTokens,
+        maxTokens: resolvedMaxTokens,
         streaming: options?.streaming,
+        timeoutMs: resolvedTimeoutMs,
       });
 
       let configured: Runnable<BaseLanguageModelInput, unknown> = baseModel;
@@ -832,8 +994,9 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
         spec,
         profile,
         agentName,
-        isCoolingDownFn,
         setCooldownFn,
+        trippedCandidates,
+        resolvedTimeoutMs,
         options?.onMeta,
       );
     },

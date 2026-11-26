@@ -131,6 +131,10 @@ export async function resolveTtsDispatchPlan(options: {
   settings: JarvisSettingsRecord;
   channel: TtsChannel;
   hasMurfKey: boolean;
+  /** Pre-fetched monthly Murf character count from single Redis MGET. */
+  usedChars?: number | null;
+  /** Pre-fetched `cooldown:murf:tts` state from single Redis MGET. */
+  isMurfCoolingDown?: boolean | null;
   isCoolingDownFn?: typeof isCoolingDown;
   getRedisFn?: typeof getUpstashRedisClient;
   getMonthlyUsageFn?: (opts?: {
@@ -144,11 +148,12 @@ export async function resolveTtsDispatchPlan(options: {
     settings.pairedEdgeVoiceId,
   );
 
-  const usedChars = await (
-    options.getMonthlyUsageFn ?? getMurfMonthlyUsageChars
-  )({
-    getRedisFn: options.getRedisFn,
-  });
+  const usedChars =
+    typeof options.usedChars === "number" && Number.isFinite(options.usedChars)
+      ? Math.max(0, Math.round(options.usedChars))
+      : await (options.getMonthlyUsageFn ?? getMurfMonthlyUsageChars)({
+          getRedisFn: options.getRedisFn,
+        });
   const quota = computeMurfQuotaSnapshot(
     usedChars,
     settings.murfMonthlyCharCap,
@@ -188,10 +193,12 @@ export async function resolveTtsDispatchPlan(options: {
     };
   }
 
-  const cooling = await (options.isCoolingDownFn ?? isCoolingDown)(
-    "murf",
-    "tts",
-  ).catch(() => false);
+  const cooling =
+    typeof options.isMurfCoolingDown === "boolean" && !options.isCoolingDownFn
+      ? options.isMurfCoolingDown
+      : await (options.isCoolingDownFn ?? isCoolingDown)("murf", "tts").catch(
+          () => false,
+        );
   if (cooling) {
     return {
       provider: "edge",

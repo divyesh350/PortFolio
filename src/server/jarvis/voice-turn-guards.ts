@@ -159,3 +159,170 @@ export function isMicCaptureUploadAllowed(
 ): boolean {
   return committed && sessionEpoch === liveEpoch;
 }
+
+export const WEBSPEECH_FAST_PATH_MIN_CHARS = 2;
+export const WEBSPEECH_FAST_PATH_MIN_CONFIDENCE = 0.8;
+export const WEBSPEECH_HIGH_STAKES_MIN_CONFIDENCE = 0.88;
+export const VOICE_REPLY_HEADER_MAX_CHARS = 1200;
+
+const HIGH_STAKES_MUTATION_RE =
+  /(?:₹|\brs\.?\b|\binr\b|\brupees?\b|\bpaise\b|\blakh\b|\bcrore\b|\bloan\b|\bemi\b|\bexpense\b|\bspent\b|\bpaid\b|\bpayment\b|\bapprove\b|\bconfirm\b|\bdelete\b|\breset\b|\bvoid\b|\btarget\b|\bgoal\b|\bschedule\b|\bremind(?:er)?\b|\d[\d,.]*)/i;
+
+// Catches fragmented letter-by-letter ASR glitches like "a b c" or "s s s".
+const REPEATED_SINGLE_LETTER_FRAGMENTS_RE =
+  /(?:^|\s)[a-z](?:\s+[a-z]){2,}(?=\s|$)/i;
+
+export interface WebSpeechGateInput {
+  transcript: string;
+  confidence?: number | null;
+  alternatives?: string[];
+  speechSupported?: boolean;
+  hadSpeechError?: boolean;
+}
+
+export interface WebSpeechGateDecision {
+  useFastPath: boolean;
+  reason:
+    | "fast_path"
+    | "unsupported"
+    | "speech_error"
+    | "empty_or_short"
+    | "uncertain_zero_confidence"
+    | "low_confidence"
+    | "high_stakes_low_confidence"
+    | "repeated_letter_fragments";
+  normalizedTranscript: string;
+  confidence: number;
+}
+
+/**
+ * Decides whether a browser Web Speech final transcript passes confidence and clarity gates
+ * for the zero-audio JSON fast path, or must fall back to Groq Whisper audio upload.
+ */
+export function evaluateWebSpeechTranscript(
+  input: WebSpeechGateInput,
+): WebSpeechGateDecision {
+  const normalizedTranscript = input.transcript.replace(/\s+/g, " ").trim();
+  const confidence =
+    typeof input.confidence === "number" && Number.isFinite(input.confidence)
+      ? Math.max(0, Math.min(1, input.confidence))
+      : 0;
+
+  if (input.speechSupported === false) {
+    return {
+      useFastPath: false,
+      reason: "unsupported",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  if (input.hadSpeechError) {
+    return {
+      useFastPath: false,
+      reason: "speech_error",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  if (normalizedTranscript.length < WEBSPEECH_FAST_PATH_MIN_CHARS) {
+    return {
+      useFastPath: false,
+      reason: "empty_or_short",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  if (REPEATED_SINGLE_LETTER_FRAGMENTS_RE.test(normalizedTranscript)) {
+    return {
+      useFastPath: false,
+      reason: "repeated_letter_fragments",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  // Chrome sometimes emits confidence === 0 even on degraded recognition results.
+  if (confidence === 0) {
+    return {
+      useFastPath: false,
+      reason: "uncertain_zero_confidence",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  if (confidence < WEBSPEECH_FAST_PATH_MIN_CONFIDENCE) {
+    return {
+      useFastPath: false,
+      reason: "low_confidence",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  if (
+    HIGH_STAKES_MUTATION_RE.test(normalizedTranscript) &&
+    confidence < WEBSPEECH_HIGH_STAKES_MIN_CONFIDENCE
+  ) {
+    return {
+      useFastPath: false,
+      reason: "high_stakes_low_confidence",
+      normalizedTranscript,
+      confidence,
+    };
+  }
+
+  return {
+    useFastPath: true,
+    reason: "fast_path",
+    normalizedTranscript,
+    confidence,
+  };
+}
+
+/**
+ * Builds a compact phonetic candidate hint when Web Speech has multiple hypotheses
+ * and confidence is below 0.90.
+ */
+export function buildAsrAlternativesHint(
+  transcript: string,
+  alternatives?: string[],
+  confidence?: number | null,
+): string | undefined {
+  if (!alternatives || alternatives.length <= 1) {
+    return undefined;
+  }
+  if (
+    typeof confidence !== "number" ||
+    !Number.isFinite(confidence) ||
+    confidence >= 0.9
+  ) {
+    return undefined;
+  }
+
+  const cleanPrimary = transcript.replace(/\s+/g, " ").trim().toLowerCase();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawAlt of alternatives) {
+    const clean = rawAlt.replace(/\s+/g, " ").trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    candidates.push(clean.slice(0, 120).replace(/"/g, "'"));
+    if (candidates.length >= 3) break;
+  }
+
+  if (
+    candidates.length <= 1 &&
+    (candidates.length === 0 || candidates[0]!.toLowerCase() === cleanPrimary)
+  ) {
+    return undefined;
+  }
+
+  return `[ASR alternatives: ${candidates.map((c) => `"${c}"`).join(" | ")}]`;
+}

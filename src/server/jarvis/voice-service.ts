@@ -36,12 +36,13 @@ import {
   isCoolingDown,
   setCooldown,
 } from "./circuit-breaker";
+import type { HotJarvisTurnContext } from "./hot-cache";
 import {
   type OptionalProviderPrismaClient,
   resolveIntegrationSecret,
   resolveProviderKey,
 } from "./provider-secret-service";
-import { recordApiUsage } from "./usage-log";
+import { recordApiUsage, scheduleBackgroundTask } from "./usage-log";
 import {
   getJarvisSettings,
   type OptionalJarvisSettingsPrismaClient,
@@ -58,6 +59,7 @@ import {
 export { CURATED_EDGE_TWIN_VOICES };
 
 export const MURF_STREAM_URL = "https://global.api.murf.ai/v1/speech/stream";
+export const MURF_IN_STREAM_URL = "https://in.api.murf.ai/v1/speech/stream";
 export const MURF_VOICES_URL =
   "https://api.murf.ai/v1/speech/voices?model=falcon-2.1";
 export const MURF_MODEL_ID = "falcon-2.1";
@@ -65,6 +67,15 @@ export const MURF_SAMPLE_RATE = 24000;
 export const EDGE_FALLBACK_VOICE_ID = "en-US-ChristopherNeural";
 export const MURF_VOICES_CACHE_KEY = "murf:voices:cache";
 export const MURF_VOICES_CACHE_TTL_SECONDS = 24 * 60 * 60;
+export const GROQ_WHISPER_DOMAIN_PROMPT =
+  "Divyesh, JARVIS, Mezudion, Fresh Pallet, ProInfra, Bengaluru, rupees, paise, loan, EMI, gym, habit, task, reminder, QStash, Neon, Redis, Vercel.";
+
+/**
+ * Returns the configured Murf streaming endpoint (`MURF_STREAM_URL` override or global default).
+ */
+export function resolveMurfStreamUrl(): string {
+  return process.env.MURF_STREAM_URL?.trim() || MURF_STREAM_URL;
+}
 
 export interface VoiceOption {
   id: string;
@@ -208,9 +219,13 @@ export async function transcribeAudioWithTiming(
   deps?: {
     prisma?: OptionalProviderPrismaClient;
     fetchImpl?: typeof fetch;
+    apiKey?: string | null;
   },
 ): Promise<WhisperTranscriptionResult> {
-  const apiKey = await resolveProviderKey("groq", deps?.prisma as never);
+  const apiKey =
+    deps && deps.apiKey !== undefined
+      ? deps.apiKey
+      : await resolveProviderKey("groq", deps?.prisma as never);
   if (!apiKey) {
     recordApiUsage({
       surface: "transcription",
@@ -234,6 +249,7 @@ export async function transcribeAudioWithTiming(
   });
   formData.append("file", file);
   formData.append("model", "whisper-large-v3-turbo");
+  formData.append("prompt", GROQ_WHISPER_DOMAIN_PROMPT);
 
   const fetchFn = deps?.fetchImpl ?? fetch;
   const response = await fetchFn(
@@ -500,7 +516,7 @@ async function requestMurfTtsStream(options: {
   const setCooldownFn = options.setCooldownFn ?? setCooldown;
   const startTime = performance.now();
 
-  const res = await fetchFn(MURF_STREAM_URL, {
+  const res = await fetchFn(resolveMurfStreamUrl(), {
     method: "POST",
     headers: {
       "api-key": options.apiKey,
@@ -554,6 +570,7 @@ async function requestMurfTtsStream(options: {
 
 export interface VoiceSynthesisDeps {
   prisma?: OptionalProviderPrismaClient & OptionalJarvisSettingsPrismaClient;
+  hotContext?: HotJarvisTurnContext | null;
   fetchImpl?: typeof fetch;
   isCoolingDownFn?: typeof isCoolingDown;
   setCooldownFn?: typeof setCooldown;
@@ -568,6 +585,41 @@ export interface VoiceSynthesisDeps {
     opts?: { getRedisFn?: typeof getUpstashRedisClient },
   ) => Promise<number | null>;
   skipQuotaTracking?: boolean;
+}
+
+async function prepareTtsExecution(
+  deps: VoiceSynthesisDeps | undefined,
+  defaultChannel: TtsChannel,
+) {
+  const edgeFn =
+    deps?.edgeSynthesizeFn ??
+    ((edgeText: string, edgeVoiceId?: string) =>
+      synthesizeSpeech(
+        edgeText,
+        edgeVoiceId ?? DEFAULT_EDGE_FALLBACK_VOICE_ID,
+      ));
+  const settings =
+    deps?.hotContext?.settings ?? (await getJarvisSettings(deps?.prisma));
+
+  const murfApiKey =
+    settings.activeVoiceProvider === "murf"
+      ? deps?.hotContext
+        ? deps.hotContext.providerKeys.murf
+        : await resolveIntegrationSecret("murf", deps?.prisma)
+      : null;
+
+  const plan = await resolveTtsDispatchPlan({
+    settings,
+    channel: deps?.channel ?? defaultChannel,
+    hasMurfKey: Boolean(murfApiKey),
+    usedChars: deps?.hotContext?.murfUsageChars,
+    isMurfCoolingDown: deps?.hotContext?.murfCoolingDown,
+    isCoolingDownFn: deps?.isCoolingDownFn,
+    getRedisFn: deps?.getRedisFn,
+    getMonthlyUsageFn: deps?.getMonthlyUsageFn,
+  });
+
+  return { edgeFn, murfApiKey, plan };
 }
 
 /**
@@ -587,29 +639,10 @@ export async function synthesizeSelectedSpeech(
     throw new Error("Cannot synthesize speech from empty text.");
   }
 
-  const edgeFn =
-    deps?.edgeSynthesizeFn ??
-    ((edgeText: string, edgeVoiceId?: string) =>
-      synthesizeSpeech(
-        edgeText,
-        edgeVoiceId ?? DEFAULT_EDGE_FALLBACK_VOICE_ID,
-      ));
-  const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
-  const settings = await getJarvisSettings(deps?.prisma);
-
-  const murfApiKey =
-    settings.activeVoiceProvider === "murf"
-      ? await resolveIntegrationSecret("murf", deps?.prisma)
-      : null;
-
-  const plan = await resolveTtsDispatchPlan({
-    settings,
-    channel: deps?.channel ?? "telegram",
-    hasMurfKey: Boolean(murfApiKey),
-    isCoolingDownFn: checkCooldown,
-    getRedisFn: deps?.getRedisFn,
-    getMonthlyUsageFn: deps?.getMonthlyUsageFn,
-  });
+  const { edgeFn, murfApiKey, plan } = await prepareTtsExecution(
+    deps,
+    "telegram",
+  );
 
   if (plan.provider === "murf" && murfApiKey) {
     try {
@@ -624,8 +657,8 @@ export async function synthesizeSelectedSpeech(
       if (!deps?.skipQuotaTracking) {
         const incFn =
           deps?.incrementMonthlyUsageFn ?? incrementMurfMonthlyUsageInAfter;
-        void incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }).catch(
-          () => {},
+        scheduleBackgroundTask(
+          incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }),
         );
       }
       return {
@@ -741,29 +774,7 @@ export async function synthesizeSelectedLiveAudio(
     throw new Error("Cannot synthesize speech from empty text.");
   }
 
-  const edgeFn =
-    deps?.edgeSynthesizeFn ??
-    ((edgeText: string, edgeVoiceId?: string) =>
-      synthesizeSpeech(
-        edgeText,
-        edgeVoiceId ?? DEFAULT_EDGE_FALLBACK_VOICE_ID,
-      ));
-  const checkCooldown = deps?.isCoolingDownFn ?? isCoolingDown;
-  const settings = await getJarvisSettings(deps?.prisma);
-
-  const murfApiKey =
-    settings.activeVoiceProvider === "murf"
-      ? await resolveIntegrationSecret("murf", deps?.prisma)
-      : null;
-
-  const plan = await resolveTtsDispatchPlan({
-    settings,
-    channel: deps?.channel ?? "live",
-    hasMurfKey: Boolean(murfApiKey),
-    isCoolingDownFn: checkCooldown,
-    getRedisFn: deps?.getRedisFn,
-    getMonthlyUsageFn: deps?.getMonthlyUsageFn,
-  });
+  const { edgeFn, murfApiKey, plan } = await prepareTtsExecution(deps, "live");
 
   if (plan.provider === "murf" && murfApiKey) {
     try {
@@ -783,8 +794,8 @@ export async function synthesizeSelectedLiveAudio(
         if (!deps?.skipQuotaTracking) {
           const incFn =
             deps?.incrementMonthlyUsageFn ?? incrementMurfMonthlyUsageInAfter;
-          void incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }).catch(
-            () => {},
+          scheduleBackgroundTask(
+            incFn(spokenText.length, { getRedisFn: deps?.getRedisFn }),
           );
         }
         return {

@@ -228,6 +228,7 @@ Tool rules:
 - When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once. Use \`listReminders\` or \`cancelReminder\` when asked to check or cancel reminders.
 - Use \`createTask\` (passing \`dueDate\` when a deadline is mentioned), \`completeTask\`, \`listTasks\`, \`logJobApplication\`, \`listJobApplications\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` as needed.
 - Never claim a goal, habit, task, reminder, schedule, or proposal approval succeeded unless its tool returned \`success: true\`, \`proposed: true\`, or \`ok: true\` in this turn.
+- Transcript Integrity Rule: Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.
 ${voiceRules}
 
 Recent Conversation:

@@ -1,14 +1,16 @@
 /**
  * @file voice-agent.ts
  * @description Scoped VoiceAgent specialist for Live Call and Telegram voice notes.
- *              Runs with zero tools on Gemini 4 low (Groq 20B fallback), using the
- *              rolling summary and compact hot-cache KPIs for 3-4 spoken sentences.
+ *              Runs with zero tools on Groq LPU non-reasoning primary (`qwen/qwen3.8-27b`,
+ *              `llama-3.1-8b-instant` / Gemini 4 low fallback), consuming hot-cache KPIs
+ *              with zero Neon queries on cache hit.
  */
 
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { formatINR } from "../../money";
 import { getTodayHabitsOverview } from "../../habit-repository";
 import { getTodayTasksSummary } from "../../task-repository";
+import { getIstDateKey } from "../../usage-log";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
@@ -18,13 +20,27 @@ const VOICE_AGENT_CONFIG: SpecialistAgentConfig = {
   allowedTools: [],
   loadDomainContext: async (_state, _task, runtime) => {
     const compact = runtime.hotContext?.compactProfile;
+    const todayIst = getIstDateKey();
+    const hasCachedHabits =
+      compact?.todayHabitsOverview !== undefined &&
+      compact?.habitsIstDate === todayIst;
+    const hasCachedTasks = compact?.pendingTaskCounts !== undefined;
+
     const [habits, tasks] = await Promise.all([
-      getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
-      getTodayTasksSummary(runtime.prisma).catch(() => ({
-        pendingCount: 0,
-        completedCount: 0,
-        tasks: [],
-      })),
+      hasCachedHabits
+        ? Promise.resolve(compact!.todayHabitsOverview!)
+        : getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
+      hasCachedTasks
+        ? Promise.resolve({
+            pendingCount: compact!.pendingTaskCounts!.pendingCount,
+            completedCount: compact!.pendingTaskCounts!.completedCount,
+            tasks: [],
+          })
+        : getTodayTasksSummary(runtime.prisma).catch(() => ({
+            pendingCount: 0,
+            completedCount: 0,
+            tasks: [],
+          })),
     ]);
 
     const doneHabits = habits.filter((h) => h.completedToday).length;
@@ -46,6 +62,7 @@ Reply in 3 to 4 crisp, natural spoken sentences.
 NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
 Do not invent numbers or claims outside the KPIs and summary below.
 You have NO tools. Never claim you created, completed, logged, or changed tasks, habits, reminders, expenses, or loan entries.
+Transcript Integrity Rule: Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.
 
 Rolling Summary:
 ${state.recentSummary || "No recent conversation summary."}

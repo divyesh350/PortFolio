@@ -2,7 +2,7 @@
 
 ## Overview
 
-JARVIS is the portfolio admin **operator**: **Auto** LangGraph multi-agent orchestration (Groq planner + six specialists on Gemini 4 Hydrogen / Groq / Mistral / OpenRouter) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills, Murf live call with quota-aware Edge twins, tasks/habits/finance/job pipeline, adaptive hybrid RAG, Firecrawl search, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Upstash QStash. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). The root [README](../../../README.md) is the current operator guide.
+JARVIS is the portfolio admin **operator**: **Auto** LangGraph multi-agent orchestration (Groq `qwen/qwen3.8-27b` non-reasoning `voice` primary, clamped Groq `openai/gpt-oss-*` planner/ops, and Gemini 4 Hydrogen specialists) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills, dual-track Web Speech + Groq Whisper live call with Murf/Edge twins, tasks/habits/finance/job pipeline, adaptive hybrid RAG, Firecrawl search, pgvector memory, persona versioning, Telegram (voice + inline buttons), and IST schedule dispatch via Upstash QStash. Implementation scope and credential rules: [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). The root [README](../../../README.md) is the current operator guide.
 
 Core brain capabilities include Redis cooldown failover, locked Gemini 768d embeddings, gated hybrid retrieval (`needsRag` only), conflict superseding via `supersededById`, and deferred fact extraction in `after()`.
 
@@ -25,11 +25,11 @@ src/server/jarvis/
 ├── router-config.ts        # Centralized multi-provider routing tables & models
 ├── circuit-breaker.ts      # Upstash Redis & local cooldown circuit breaker
 ├── redaction.ts            # Outbound secret & token sanitization filter
-├── hot-cache.ts            # Upstash Redis MGET hot cache for persona, profile, & decrypted keys
+├── hot-cache.ts            # Single Singapore Redis MGET for persona, extended profile, keys, settings, summary, & cooldowns
 ├── llm-router.ts           # Manual-mode tiered LLM completion & streaming executor
 ├── router/
 │   ├── gemini-hydrogen.ts  # Pinned Gemini 4 (Hydrogen/Argon) & thinking_level mapping
-│   └── model-factory.ts    # LangChain ChatModel .withFallbacks(), IST daily counters & soft RPD caps
+│   └── model-factory.ts    # LangChain ChatModel .withFallbacks(), gpt-oss clamping, maxTokens/3500ms timeout caps & cooldownMap
 ├── rag/
 │   ├── query-rewriter.ts   # Groq 20B standalone query rewriter with Gemini 4 fallback
 │   ├── hybrid-retriever.ts # NeonHybridRetriever (pgvector cosine + pg_trgm/ts_rank RRF, <= 450t)
@@ -56,8 +56,8 @@ src/server/jarvis/
 ├── tool-definitions.ts     # Dynamic tool schemas including askUser, proposal gates, void/reset, & Firecrawl
 ├── tool-orchestrator.ts    # Manual bounded tool loop & shared dispatchTool handler
 ├── mcp/firecrawl.ts        # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
-├── voice-service.ts        # Groq Whisper STT + quota-routed Murf/Edge TTS & live call audio
-├── voice-turn-guards.ts    # Pure server speech-duration guards & live-call endpoint state machine
+├── voice-service.ts        # Domain-prompted Groq Whisper STT + hot-context quota-routed Murf/Edge TTS & live call audio
+├── voice-turn-guards.ts    # Web Speech confidence/clarity gate, ASR alternatives hint, & live-call VAD state machine
 ├── voice-settings-repository.ts # Singleton JarvisSettings storage (voice, orchestrationMode, quotas)
 ├── web-reminder-inbox.ts   # Redis (`jarvis:web-reminders:v1`) + memory fallback due reminder inbox
 ├── notification-repository.ts # Persistent JarvisNotification inbox, unread counts & Telegram delivery ledger
@@ -94,20 +94,21 @@ src/server/jarvis/
 ## Design Decisions
 
 1. **Auto profile matrix (v4)** — Specialist routes in `router/model-factory.ts` (`PROFILE_ROUTES`):
-   - **voice:** Gemini 4 `low` → Groq 20B → Mistral small → OpenRouter Gemma 4 free
-   - **ops:** Groq 20B → Gemini 4 `low` → OpenRouter free
-   - **finance / brain:** Gemini 4 `high` → Groq 120B → Mistral small → OpenRouter
-   - **research:** Gemini 4 `medium` → Groq 120B → OpenRouter
-   - **strategy:** Gemini 4 `xhigh` (maps to `HIGH` on argon) → Groq 120B → Mistral → Nemotron free
-   - **planner:** Groq 20B structured → Gemini 4 `low` if Groq is cooling down
-   - Single planned task skips the synthesizer and streams the specialist reply directly.
-2. **Manual mode (legacy tiers)** — [`router-config.ts`](router-config.ts) `TIER_ROUTES`:
+   - **voice:** Groq `qwen/qwen3.8-27b` (`reasoning_effort: "none"`) → Groq `llama-3.1-8b-instant` → Gemini 4 `low` → Mistral small → OpenRouter Gemma 4 free (`maxTokens: 180`, `timeoutMs: 3500`)
+   - **ops:** Groq `openai/gpt-oss-20b` (clamped `low`/`hidden`) → Gemini 4 `low` → OpenRouter free (`maxTokens: 320`; synthesizer uses `ops` with `maxTokens: 350`)
+   - **finance / brain:** Gemini 4 `high` → Groq `openai/gpt-oss-120b` (`low`/`hidden`) → Mistral small → OpenRouter
+   - **research:** Gemini 4 `medium` → Groq `openai/gpt-oss-120b` (`low`/`hidden`) → OpenRouter
+   - **strategy:** Gemini 4 `xhigh` (maps to `HIGH` on argon) → Groq `openai/gpt-oss-120b` (`low`/`hidden`) → Mistral → Nemotron free
+   - **planner:** Groq `openai/gpt-oss-20b` (`low`/`hidden`) → Gemini 4 `low` (`maxTokens: 260`, `timeoutMs: 3500`)
+   - Single planned task skips the synthesizer and streams the specialist reply directly. Pre-fetched `cooldownMap` from `hot-cache.ts` skips duplicate per-candidate Redis GETs and `cooldown_check` DB log spam.
+2. **Voice low-latency & anti-hallucination** — Client Web Speech fast JSON path vs automatic Groq Whisper (`whisper-large-v3-turbo` + domain prompt) rescue, `[ASR alternatives]` candidate hints, `VoiceAgent`/`OpsAgent` Transcript Integrity Rule, 0-Neon-query `VoiceAgent` on hot cache, batched 60-day `getTodayHabitsOverview()`, and off-critical-path `JarvisMessage` + Murf `INCRBY` writes in `after()`.
+3. **Manual mode (legacy tiers)** — [`router-config.ts`](router-config.ts) `TIER_ROUTES`:
    - **Fast:** Groq `openai/gpt-oss-20b` → Gemini `gemini-3.5-flash-lite` → Mistral `mistral-small-2603` → OpenRouter `openrouter/free`
    - **Reasoning:** Gemini `gemini-3.8-flash` → Groq `openai/gpt-oss-120b` → Mistral `mistral-small-2603` → OpenRouter `openrouter/free`
    - Admin overrides apply per provider via `JarvisSettings.modelPreferences` only in Manual mode.
-3. **Locked vector space** — Embeddings are `gemini-embedding-2` at 768d only. Re-embed before write; failed embeds do not mutate rows.
-4. **Financial safety** — FinanceAgent queues `JarvisProposal` only; ledger writes require `executeProposal` (or the deterministic single-proposal `yes` intercept in `chat-service.ts`).
-5. **Zero portfolio interference** — JARVIS never revalidates public portfolio caches; all routes stay behind admin auth.
+4. **Locked vector space** — Embeddings are `gemini-embedding-2` at 768d only. Re-embed before write; failed embeds do not mutate rows.
+5. **Financial safety** — FinanceAgent queues `JarvisProposal` only; ledger writes require `executeProposal` (or the deterministic single-proposal `yes` intercept in `chat-service.ts`).
+6. **Zero portfolio interference** — JARVIS never revalidates public portfolio caches; all routes stay behind admin auth.
 
 ## Dependencies
 

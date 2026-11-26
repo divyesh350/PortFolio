@@ -25,6 +25,10 @@ import {
 import {
   buildDefaultLangChainModel,
   createRoutedChatModel,
+  getAllRoutedCandidateCooldownKeys,
+  PROFILE_DEFAULT_MAX_TOKENS,
+  PROFILE_DEFAULT_TIMEOUT_MS,
+  PROFILE_ROUTES,
   type RoutedCandidateSpec,
 } from "../src/server/jarvis/router/model-factory";
 import {
@@ -315,7 +319,7 @@ describe("JARVIS v4: Model Factory & Gemini 4 Thinking", () => {
     });
     assert.equal("reasoning_effort" in geminiParams, false);
 
-    const groqModel = buildDefaultLangChainModel(
+    const gptOssModel = buildDefaultLangChainModel(
       {
         provider: "groq",
         model: "openai/gpt-oss-120b",
@@ -325,12 +329,101 @@ describe("JARVIS v4: Model Factory & Gemini 4 Thinking", () => {
       { temperature: 0.2 },
     );
 
-    const groqParams = (
-      groqModel as unknown as { invocationParams(): Record<string, unknown> }
+    const gptOssParams = (
+      gptOssModel as unknown as { invocationParams(): Record<string, unknown> }
     ).invocationParams();
-    assert.equal("thinkingConfig" in groqParams, false);
-    assert.equal("generationConfig" in groqParams, false);
-    assert.equal("reasoning_effort" in groqParams, false);
+    assert.equal("thinkingConfig" in gptOssParams, false);
+    assert.equal("generationConfig" in gptOssParams, false);
+    assert.equal(gptOssParams.reasoning_effort, "low");
+    assert.equal(gptOssParams.reasoning_format, "hidden");
+
+    const qwenVoiceModel = buildDefaultLangChainModel(
+      PROFILE_ROUTES.voice[0]!,
+      "gsk_fake_test_key",
+      { temperature: 0.2 },
+    );
+    const qwenParams = (
+      qwenVoiceModel as unknown as {
+        invocationParams(): Record<string, unknown>;
+      }
+    ).invocationParams();
+    assert.equal(qwenParams.reasoning_effort, "none");
+
+    const llamaVoiceModel = buildDefaultLangChainModel(
+      PROFILE_ROUTES.voice[1]!,
+      "gsk_fake_test_key",
+      { temperature: 0.2 },
+    );
+    const llamaParams = (
+      llamaVoiceModel as unknown as {
+        invocationParams(): Record<string, unknown>;
+      }
+    ).invocationParams();
+    assert.equal("reasoning_effort" in llamaParams, false);
+  });
+
+  it("routes voice via non-reasoning Groq LPU, enforces profile maxTokens/timeout, and skips duplicate cooldown lookups", async () => {
+    assert.equal(PROFILE_ROUTES.voice[0]?.provider, "groq");
+    assert.equal(PROFILE_ROUTES.voice[0]?.model, "qwen/qwen3.8-27b");
+    assert.equal(PROFILE_ROUTES.voice[1]?.model, "llama-3.1-8b-instant");
+    assert.equal(PROFILE_ROUTES.voice[2]?.provider, "gemini");
+    assert.equal(PROFILE_ROUTES.finance[0]?.provider, "gemini");
+    assert.equal(PROFILE_DEFAULT_MAX_TOKENS.voice, 180);
+    assert.equal(PROFILE_DEFAULT_MAX_TOKENS.planner, 260);
+    assert.equal(PROFILE_DEFAULT_MAX_TOKENS.ops, 320);
+    assert.equal(PROFILE_DEFAULT_TIMEOUT_MS.voice, 3500);
+    assert.equal(PROFILE_DEFAULT_TIMEOUT_MS.planner, 3500);
+    assert.ok(
+      getAllRoutedCandidateCooldownKeys().includes(
+        "cooldown:groq:qwen/qwen3.8-27b",
+      ),
+    );
+
+    const seenOpts: Array<{
+      model: string;
+      maxTokens?: number;
+      timeoutMs?: number;
+    }> = [];
+
+    // Pre-fetched cooldownMap skips Candidate 1 and times out stalled Candidate 2 cleanly to Candidate 3
+    const routed = await createRoutedChatModel("voice", {
+      agentName: "VoiceAgent",
+      resolvedKeys: {
+        groq: "gsk_fake",
+        gemini: "AIza_fake",
+        mistral: null,
+        openrouter: null,
+      },
+      cooldownMap: {
+        "cooldown:groq:qwen/qwen3.8-27b": true,
+        "cooldown:groq:llama-3.1-8b-instant": false,
+      },
+      timeoutMs: 35,
+      setCooldownFn: async () => {},
+      buildCandidateModelFn: (spec, _key, opts) => {
+        seenOpts.push({
+          model: spec.model,
+          maxTokens: opts.maxTokens,
+          timeoutMs: opts.timeoutMs,
+        });
+        if (spec.model === "llama-3.1-8b-instant") {
+          return RunnableLambda.from(async () => {
+            await new Promise((r) => setTimeout(r, 120));
+            return new AIMessage({ content: "too slow" });
+          }) as unknown as BaseChatModel;
+        }
+        return RunnableLambda.from(async () => {
+          return new AIMessage({ content: "Fast failover reply." });
+        }) as unknown as BaseChatModel;
+      },
+    });
+
+    assert.equal(routed.primaryCandidate.model, "llama-3.1-8b-instant");
+    assert.equal(seenOpts[0]?.maxTokens, 180);
+    assert.equal(seenOpts[0]?.timeoutMs, 35);
+
+    const res = await routed.model.invoke("Quick status?");
+    assert.equal(String(res.content), "Fast failover reply.");
   });
 
   it("handles mocked 429 on Gemini 4 primary, sets cooldown, and fails over to Groq", async () => {
@@ -1802,6 +1895,172 @@ describe("JARVIS v4: Voice Actions, Spoken Approvals & Non-SSE Invoke", () => {
     assert.equal(sseStreamCalls, 2);
     assert.ok(sseOut.mutatedDomains.includes("tasks"));
     assert.equal(sseOut.executedTools[0]?.name, "createTask");
+  });
+
+  it("runs VoiceAgent with 0 Neon queries on fresh hotContext and includes Transcript Integrity Rule on VoiceAgent & OpsAgent", async () => {
+    const fake = makeFakeChatPrisma();
+    let neonReadsTriggered = 0;
+    const zeroReadPrisma = {
+      ...fake.client,
+      habitDefinition: {
+        ...fake.client.habitDefinition,
+        findMany: async () => {
+          neonReadsTriggered++;
+          return [];
+        },
+      },
+      jarvisTask: {
+        ...fake.client.jarvisTask,
+        findMany: async () => {
+          neonReadsTriggered++;
+          return [];
+        },
+      },
+    };
+
+    const todayIst = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    let capturedVoicePrompt = "";
+    let capturedVoiceHuman = "";
+    await runJarvisGraph({
+      userInput: "How am I doing today?",
+      channel: "voice",
+      recentSummary: "User: Morning check-in",
+      runtimeContext: {
+        prisma: zeroReadPrisma as never,
+        definedHabitNames: ["Gym"],
+        maxParallelAgents: 4,
+        ragTopK: 4,
+        asrAlternativesHint:
+          '[ASR alternatives: "How am I doing today?" | "How is gym today?"]',
+        hotContext: {
+          persona: {
+            id: "p1",
+            version: 1,
+            systemPrompt: "You are JARVIS.",
+            changeSummary: "init",
+            isActive: true,
+            createdAt: new Date(),
+          },
+          profileSnapshot: {
+            goals: [],
+            habits: [],
+            scheduleWindows: [],
+            isEmpty: false,
+            missingSlots: [],
+          },
+          compactProfile: {
+            goals: [],
+            habits: [],
+            scheduleWindows: [],
+            isEmpty: false,
+            missingSlots: [],
+            debtPaidPaise: 500000,
+            debtRemainingPaise: 1500000,
+            debtPrincipalPaise: 2000000,
+            percentPaid: 25,
+            loanConfigured: true,
+            todayHabitsOverview: [
+              {
+                name: "Gym",
+                description: null,
+                targetDays: 6,
+                completedToday: true,
+                streak: 4,
+                notes: null,
+              },
+            ],
+            habitsIstDate: todayIst,
+            pendingTaskCounts: { pendingCount: 2, completedCount: 3 },
+          },
+          providerKeys: {
+            groq: "gsk",
+            gemini: null,
+            mistral: null,
+            openrouter: null,
+            murf: null,
+            firecrawl: null,
+          },
+          settings: {
+            id: "default",
+            activeVoiceProvider: "murf",
+            activeVoiceId: "Gordon",
+            voiceCallAutoSend: true,
+            modelPreferences: null,
+            orchestrationMode: "auto",
+            maxParallelAgents: 4,
+            ragTopK: 4,
+            murfMonthlyCharCap: 100000,
+            reserveMurfForLiveCall: false,
+            pairedEdgeVoiceId: "en-US-ChristopherNeural",
+          },
+          rollingSummary: "User: Morning check-in",
+          cacheStatus: "hit",
+        },
+        createModelFn: async () => ({
+          model: {
+            invoke: async (msgs: Array<{ content?: unknown }>) => {
+              capturedVoicePrompt = String(msgs[0]?.content ?? "");
+              capturedVoiceHuman = String(msgs[1]?.content ?? "");
+              return new AIMessage({
+                content: "Gym is done with 2 pending tasks.",
+              });
+            },
+          } as never,
+          candidates: [
+            { provider: "groq", model: "qwen/qwen3.8-27b", baseURL: "" },
+          ],
+          primaryCandidate: {
+            provider: "groq",
+            model: "qwen/qwen3.8-27b",
+            baseURL: "",
+          },
+        }),
+      },
+    });
+
+    assert.equal(neonReadsTriggered, 0);
+    assert.match(capturedVoicePrompt, /Today's habits: 1\/1 done/);
+    assert.match(capturedVoicePrompt, /Tasks: 2 pending, 3 completed/);
+    assert.match(capturedVoicePrompt, /Transcript Integrity Rule/i);
+    assert.ok(
+      capturedVoiceHuman.includes('[ASR alternatives: "How am I doing today?"'),
+    );
+
+    let capturedOpsPrompt = "";
+    await runJarvisGraph({
+      userInput: "List my tasks please",
+      channel: "voice",
+      recentSummary: "",
+      runtimeContext: {
+        prisma: fake.client as never,
+        definedHabitNames: [],
+        maxParallelAgents: 4,
+        ragTopK: 4,
+        createModelFn: async () => ({
+          model: {
+            invoke: async (msgs: Array<{ content?: unknown }>) => {
+              capturedOpsPrompt = String(msgs[0]?.content ?? "");
+              return new AIMessage({ content: "No pending tasks." });
+            },
+          } as never,
+          candidates: [
+            { provider: "groq", model: "openai/gpt-oss-20b", baseURL: "" },
+          ],
+          primaryCandidate: {
+            provider: "groq",
+            model: "openai/gpt-oss-20b",
+            baseURL: "",
+          },
+        }),
+      },
+    });
+    assert.match(capturedOpsPrompt, /Transcript Integrity Rule/i);
   });
 });
 

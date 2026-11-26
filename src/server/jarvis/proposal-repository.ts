@@ -294,16 +294,19 @@ export async function listPendingProposals(
   limit = 20,
 ): Promise<JarvisProposalRecord[]> {
   const prisma = client ?? (getPrisma() as unknown as ProposalPrismaClient);
-  await expireStaleProposals(now, prisma);
+  const [, rows] = await Promise.all([
+    expireStaleProposals(now, prisma),
+    prisma.jarvisProposal.findMany({
+      where: {
+        status: "pending",
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: "asc" },
+      take: limit,
+    }),
+  ]);
 
-  return prisma.jarvisProposal.findMany({
-    where: {
-      status: "pending",
-      expiresAt: { gt: now },
-    },
-    orderBy: { createdAt: "asc" },
-    take: limit,
-  });
+  return rows;
 }
 
 async function executeProposalPayload(
