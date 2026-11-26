@@ -193,15 +193,24 @@ function inferAudioMimeType(filename: string, explicitMime?: string): string {
   return "audio/ogg";
 }
 
+export interface WhisperTranscriptionResult {
+  text: string;
+  sttMs: number;
+}
+
 /**
- * Transcribes audio using Groq Whisper Large v3 Turbo.
+ * Transcribes audio using Groq Whisper Large v3 Turbo and returns exact round-trip ms.
  */
-export async function transcribeAudio(
+export async function transcribeAudioWithTiming(
   audioBuffer: Buffer,
   filename = "voice_note.ogg",
   mimeType?: string,
-): Promise<string> {
-  const apiKey = await resolveProviderKey("groq");
+  deps?: {
+    prisma?: OptionalProviderPrismaClient;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<WhisperTranscriptionResult> {
+  const apiKey = await resolveProviderKey("groq", deps?.prisma as never);
   if (!apiKey) {
     recordApiUsage({
       surface: "transcription",
@@ -226,7 +235,8 @@ export async function transcribeAudio(
   formData.append("file", file);
   formData.append("model", "whisper-large-v3-turbo");
 
-  const response = await fetch(
+  const fetchFn = deps?.fetchImpl ?? fetch;
+  const response = await fetchFn(
     "https://api.groq.com/openai/v1/audio/transcriptions",
     {
       method: "POST",
@@ -237,9 +247,8 @@ export async function transcribeAudio(
     },
   );
 
-  const latencyMs = Math.round(performance.now() - startTime);
-
   if (!response.ok) {
+    const latencyMs = Math.round(performance.now() - startTime);
     const errText = await response.text().catch(() => "");
     recordApiUsage({
       surface: "transcription",
@@ -255,17 +264,38 @@ export async function transcribeAudio(
     );
   }
 
+  const payload = (await response.json()) as { text?: string };
+  const sttMs = Math.round(performance.now() - startTime);
+
   recordApiUsage({
     surface: "transcription",
     operation: "transcribe",
     provider: "groq",
     model: "whisper-large-v3-turbo",
-    latencyMs,
+    latencyMs: sttMs,
     statusCode: 200,
   });
 
-  const payload = (await response.json()) as { text?: string };
-  return (payload.text || "").trim();
+  return {
+    text: (payload.text || "").trim(),
+    sttMs,
+  };
+}
+
+/**
+ * Transcribes audio using Groq Whisper Large v3 Turbo.
+ */
+export async function transcribeAudio(
+  audioBuffer: Buffer,
+  filename = "voice_note.ogg",
+  mimeType?: string,
+): Promise<string> {
+  const { text } = await transcribeAudioWithTiming(
+    audioBuffer,
+    filename,
+    mimeType,
+  );
+  return text;
 }
 
 /**
@@ -626,13 +656,77 @@ export type LiveVoiceSynthesisResult =
       stream: ReadableStream<Uint8Array>;
       provider: "murf";
       voiceId: string;
+      ttfbMs: number;
     }
   | {
       format: "mp3";
       buffer: Buffer;
       provider: "edge";
       voiceId: string;
+      ttfbMs: number;
     };
+
+/**
+ * Pulls the first non-empty audio chunk so Murf TTFB is known before HTTP headers
+ * are sent, then replays that chunk ahead of the remaining upstream stream.
+ */
+async function readFirstChunkAndWrapStream(
+  body: ReadableStream<Uint8Array>,
+  startTime: number,
+): Promise<{
+  stream: ReadableStream<Uint8Array>;
+  ttfbMs: number;
+} | null> {
+  const reader = body.getReader();
+  let firstChunk: Uint8Array | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      firstChunk = value;
+      break;
+    }
+  }
+
+  if (!firstChunk) {
+    reader.releaseLock();
+    return null;
+  }
+
+  const ttfbMs = Math.max(0, Math.round(performance.now() - startTime));
+  let pushedFirst = false;
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!pushedFirst) {
+        pushedFirst = true;
+        controller.enqueue(firstChunk);
+        return;
+      }
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) {
+            controller.close();
+            return;
+          }
+          if (value && value.byteLength > 0) {
+            controller.enqueue(value);
+            return;
+          }
+        }
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason).catch(() => {});
+    },
+  });
+
+  return { stream, ttfbMs };
+}
 
 /**
  * Synthesizes live-call MP3 audio: pipes Murf Falcon 2.1 `audio/mpeg` stream directly,
@@ -673,6 +767,7 @@ export async function synthesizeSelectedLiveAudio(
 
   if (plan.provider === "murf" && murfApiKey) {
     try {
+      const murfStart = performance.now();
       const res = await requestMurfTtsStream({
         spokenText,
         voiceId: plan.murfVoiceId,
@@ -681,6 +776,10 @@ export async function synthesizeSelectedLiveAudio(
         setCooldownFn: deps?.setCooldownFn,
       });
       if (res.body) {
+        const wrapped = await readFirstChunkAndWrapStream(res.body, murfStart);
+        if (!wrapped) {
+          throw new Error("Murf TTS returned an empty audio stream.");
+        }
         if (!deps?.skipQuotaTracking) {
           const incFn =
             deps?.incrementMonthlyUsageFn ?? incrementMurfMonthlyUsageInAfter;
@@ -691,9 +790,10 @@ export async function synthesizeSelectedLiveAudio(
         return {
           format: "mp3",
           sampleRate: MURF_SAMPLE_RATE,
-          stream: res.body,
+          stream: wrapped.stream,
           provider: "murf",
           voiceId: plan.murfVoiceId,
+          ttfbMs: wrapped.ttfbMs,
         };
       }
     } catch (err) {
@@ -704,12 +804,15 @@ export async function synthesizeSelectedLiveAudio(
     }
   }
 
+  const edgeStart = performance.now();
   const buffer = await edgeFn(spokenText, plan.edgeVoiceId);
+  const ttfbMs = Math.max(0, Math.round(performance.now() - edgeStart));
   return {
     format: "mp3",
     buffer,
     provider: "edge",
     voiceId: plan.edgeVoiceId,
+    ttfbMs,
   };
 }
 

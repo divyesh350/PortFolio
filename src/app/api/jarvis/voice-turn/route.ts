@@ -18,7 +18,8 @@
  * - src/server/auth/session.ts: requireAdminSession
  * - src/server/jarvis/chat-service.ts: handleTestChatSubmission, getChatMessageById, runDeferredFactExtraction
  * - src/server/jarvis/usage-log.ts: runWithUsageCollector
- * - src/server/jarvis/voice-service.ts: transcribeAudio, synthesizeSelectedLiveAudio
+ * - src/server/jarvis/voice-service.ts: transcribeAudioWithTiming, synthesizeSelectedLiveAudio
+ * - src/server/jarvis/voice-timing.ts: formatServerTimingHeader, parseOptionalTimingMs
  *
  * @usedBy
  * - src/hooks/use-live-voice-call.ts
@@ -45,8 +46,13 @@ import {
 } from "@/server/jarvis/voice-turn-guards";
 import {
   synthesizeSelectedLiveAudio,
-  transcribeAudio,
+  transcribeAudioWithTiming,
 } from "@/server/jarvis/voice-service";
+import {
+  formatServerTimingHeader,
+  type LiveCallServerTimingEntry,
+  parseOptionalTimingMs,
+} from "@/server/jarvis/voice-timing";
 
 function parseSpeechMsField(
   raw: FormDataEntryValue | null,
@@ -66,6 +72,8 @@ function formatTranscriptHeader(text: string, maxChars = 300): string {
 }
 
 export async function POST(req: NextRequest) {
+  const requestStartAt = performance.now();
+
   try {
     await requireAdminSession();
   } catch {
@@ -108,6 +116,13 @@ export async function POST(req: NextRequest) {
       const audioResult = await runWithUsageCollector(usagePromises, () =>
         synthesizeSelectedLiveAudio(replayText, { channel: "live" }),
       );
+      const serverTimingHeader = formatServerTimingHeader([
+        {
+          name: "tts_ttfb_ms",
+          dur: audioResult.ttfbMs,
+          desc: audioResult.provider,
+        },
+      ]);
       const headers = new Headers({
         "Cache-Control": "no-store",
         "Content-Type": "audio/mpeg",
@@ -119,6 +134,7 @@ export async function POST(req: NextRequest) {
         "X-Jarvis-Mutated-Domains": "[]",
         "X-Jarvis-Has-Proposals": "false",
         "X-Jarvis-Proposals-Changed": "false",
+        ...(serverTimingHeader ? { "Server-Timing": serverTimingHeader } : {}),
       });
 
       if ("stream" in audioResult) {
@@ -162,6 +178,7 @@ export async function POST(req: NextRequest) {
     const mimeType = audioFile.type || "audio/webm";
     const speechMs = parseSpeechMsField(formData.get("speechMs"));
     const manualSend = formData.get("manualSend") === "true";
+    const vadMs = parseOptionalTimingMs(formData.get("vadMs"));
 
     if (
       !isLiveCallSpeechDurationSufficient(speechMs, {
@@ -177,22 +194,90 @@ export async function POST(req: NextRequest) {
     }
 
     return await runWithUsageCollector(usagePromises, async () => {
-      const transcript = await transcribeAudio(buffer, filename, mimeType);
+      const { text: transcript, sttMs } = await transcribeAudioWithTiming(
+        buffer,
+        filename,
+        mimeType,
+      );
       if (!transcript) {
+        const emptyTimingHeader = formatServerTimingHeader([
+          ...(vadMs !== undefined ? [{ name: "vad_ms", dur: vadMs }] : []),
+          { name: "stt_ms", dur: sttMs, desc: "groq-whisper" },
+        ]);
         return NextResponse.json(
           { error: "No clear speech detected. Please try again." },
-          { status: 400 },
+          {
+            status: 400,
+            headers: emptyTimingHeader
+              ? { "Server-Timing": emptyTimingHeader }
+              : undefined,
+          },
         );
       }
 
+      const llmStartAt = performance.now();
+      let firstTokenAt: number | null = null;
       const chatResult = await handleTestChatSubmission(transcript, {
         voiceMode: true,
         channel: "voice",
         skipFactExtraction: true,
+        streamHooks: {
+          onToken: (delta) => {
+            if (firstTokenAt === null && delta.trim().length > 0) {
+              firstTokenAt = performance.now();
+            }
+          },
+        },
       });
+      const llmEndAt = performance.now();
+      const isSystemIntercept = chatResult.provider === "system";
+      const llmTotalMs = isSystemIntercept
+        ? 0
+        : Math.max(0, Math.round(llmEndAt - llmStartAt));
+      const llmTtftMs = isSystemIntercept
+        ? 0
+        : firstTokenAt !== null
+          ? Math.max(0, Math.round(firstTokenAt - llmStartAt))
+          : llmTotalMs;
 
       const audioResult = await synthesizeSelectedLiveAudio(chatResult.reply, {
         channel: "live",
+      });
+
+      const llmDesc = isSystemIntercept
+        ? "intercept"
+        : `${chatResult.provider}/${chatResult.model}`;
+      const serverTimingEntries: LiveCallServerTimingEntry[] = [
+        ...(vadMs !== undefined ? [{ name: "vad_ms", dur: vadMs }] : []),
+        { name: "stt_ms", dur: sttMs, desc: "groq-whisper" },
+        { name: "llm_ttft_ms", dur: llmTtftMs, desc: llmDesc },
+        { name: "llm_total_ms", dur: llmTotalMs, desc: llmDesc },
+        {
+          name: "tts_ttfb_ms",
+          dur: audioResult.ttfbMs,
+          desc: audioResult.provider,
+        },
+      ];
+      const serverTimingHeader = formatServerTimingHeader(serverTimingEntries);
+      const serverTotalMs = Math.max(
+        0,
+        Math.round(performance.now() - requestStartAt),
+      );
+
+      console.info("[JARVIS VoiceTurn Timing]", {
+        vad_ms: vadMs ?? null,
+        stt_ms: sttMs,
+        llm_ttft_ms: llmTtftMs,
+        llm_total_ms: llmTotalMs,
+        llm_graph_ms: chatResult.latencyMs,
+        tts_ttfb_ms: audioResult.ttfbMs,
+        tts_provider: audioResult.provider,
+        llm_provider: chatResult.provider,
+        llm_model: chatResult.model,
+        route:
+          chatResult.routeTrace?.entry ??
+          (isSystemIntercept ? "intercept" : "manual"),
+        server_total_ms: serverTotalMs,
       });
 
       deferredWork = async () => {
@@ -268,6 +353,7 @@ export async function POST(req: NextRequest) {
         "X-Jarvis-Voice-Provider": audioResult.provider,
         "X-Jarvis-Voice-Id": audioResult.voiceId,
         "X-Jarvis-Audio-Format": audioResult.format,
+        ...(serverTimingHeader ? { "Server-Timing": serverTimingHeader } : {}),
       });
 
       if ("stream" in audioResult) {

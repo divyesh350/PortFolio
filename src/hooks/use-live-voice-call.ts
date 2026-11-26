@@ -33,6 +33,11 @@ import {
   MIN_LIVE_CALL_SPEECH_MS,
   stepVoiceEndpoint,
 } from "@/server/jarvis/voice-turn-guards";
+import {
+  type LiveCallTurnTimingSummary,
+  parseServerTimingHeader,
+  summarizeLiveCallTurnTimings,
+} from "@/server/jarvis/voice-timing";
 import type { VoiceOption } from "@/server/jarvis/voice-service";
 import type {
   JarvisSettingsRecord,
@@ -58,6 +63,22 @@ export interface UseLiveVoiceCallOptions {
   latestAssistantReply?: string;
   /** When true, reopen the mic after each JARVIS reply (Live Call drawer). */
   continuousCall?: boolean;
+}
+
+interface PlaybackTimingReport {
+  firstByteAtMs: number | null;
+  playStartedAtMs: number | null;
+}
+
+function mergeUint8Arrays(chunks: Uint8Array[]): ArrayBuffer {
+  const totalBytes = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return merged.buffer;
 }
 
 const POST_PLAYBACK_RESUME_MS = 450;
@@ -88,6 +109,8 @@ export function useLiveVoiceCall({
   });
   const [hasCachedReplay, setHasCachedReplay] = useState(false);
   const [lastTranscript, setLastTranscript] = useState<string>("");
+  const [lastTurnTiming, setLastTurnTiming] =
+    useState<LiveCallTurnTimingSummary | null>(null);
 
   const phaseRef = useRef<VoiceCallPhase>("idle");
   const isMutedRef = useRef(false);
@@ -107,6 +130,7 @@ export function useLiveVoiceCall({
   const pendingUploadMetaRef = useRef<{
     speechMs: number;
     manualSend: boolean;
+    stoppedTalkingAtMs: number;
   } | null>(null);
   const micCommitStopRef = useRef<((manualSend: boolean) => void) | null>(null);
   const continuousCallRef = useRef(continuousCall);
@@ -267,15 +291,21 @@ export function useLiveVoiceCall({
   );
 
   const playMp3Buffer = useCallback(
-    async (arrayBuf: ArrayBuffer) => {
+    async (arrayBuf: ArrayBuffer, onPlayStarted?: () => void) => {
       stopPlayback();
       const ctx = await ensureAudioContext();
+      if (phaseRef.current !== "speaking" && phaseRef.current !== "thinking") {
+        return;
+      }
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.connect(ctx.destination);
 
       updatePhase("speaking");
       const audioBuffer = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (phaseRef.current !== "speaking") {
+        return;
+      }
 
       await new Promise<void>((resolve) => {
         const source = ctx.createBufferSource();
@@ -301,15 +331,33 @@ export function useLiveVoiceCall({
           resolve();
         };
         source.start();
+        onPlayStarted?.();
       });
     },
     [ensureAudioContext, monitorOutputAnalyser, stopPlayback, updatePhase],
   );
 
   const streamMp3ViaMediaSource = useCallback(
-    async (body: ReadableStream<Uint8Array>) => {
+    async (opts: {
+      firstChunk: Uint8Array;
+      reader: ReadableStreamDefaultReader<Uint8Array>;
+      audioCtxPromise: Promise<AudioContext>;
+      collectedChunks: Uint8Array[];
+      onPlayStarted?: () => void;
+    }) => {
+      const {
+        firstChunk,
+        reader,
+        audioCtxPromise,
+        collectedChunks,
+        onPlayStarted,
+      } = opts;
       stopPlayback();
-      const ctx = await ensureAudioContext();
+      const ctx = await audioCtxPromise;
+      if (phaseRef.current !== "speaking" && phaseRef.current !== "thinking") {
+        return;
+      }
+
       const mediaSource = new MediaSource();
       const objectUrl = URL.createObjectURL(mediaSource);
       activeObjectUrlRef.current = objectUrl;
@@ -333,10 +381,17 @@ export function useLiveVoiceCall({
           activeAudioElRef.current === audioEl,
       );
 
-      const collectedChunks: Uint8Array[] = [];
-
       await new Promise<void>((resolve, reject) => {
         let playbackStarted = false;
+        let playStartReported = false;
+
+        const reportPlayStarted = () => {
+          if (playStartReported) return;
+          playStartReported = true;
+          onPlayStarted?.();
+        };
+
+        audioEl.addEventListener("playing", reportPlayStarted, { once: true });
 
         const finish = () => {
           sourceNode.disconnect();
@@ -371,8 +426,6 @@ export function useLiveVoiceCall({
               return;
             }
 
-            const reader = body.getReader();
-
             const waitForUpdateEnd = () =>
               new Promise<void>((sbResolve) => {
                 if (!sourceBuffer.updating) {
@@ -388,23 +441,35 @@ export function useLiveVoiceCall({
 
             (async () => {
               try {
+                let pendingChunk: Uint8Array | null = firstChunk;
                 while (true) {
-                  const { value, done } = await reader.read();
-                  if (done) break;
-                  if (!value || value.length === 0) continue;
+                  let chunkToAppend = pendingChunk;
+                  pendingChunk = null;
 
-                  collectedChunks.push(value);
+                  if (!chunkToAppend) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    if (!value || value.length === 0) continue;
+                    chunkToAppend = value;
+                    collectedChunks.push(value);
+                  }
+
                   await waitForUpdateEnd();
                   if (mediaSource.readyState !== "open") break;
 
-                  const chunkCopy = new Uint8Array(value.byteLength);
-                  chunkCopy.set(value);
+                  const chunkCopy = new Uint8Array(chunkToAppend.byteLength);
+                  chunkCopy.set(chunkToAppend);
                   sourceBuffer.appendBuffer(chunkCopy.buffer);
                   await waitForUpdateEnd();
 
                   if (!playbackStarted) {
                     playbackStarted = true;
-                    void audioEl.play().catch(() => {});
+                    void audioEl
+                      .play()
+                      .then(() => {
+                        reportPlayStarted();
+                      })
+                      .catch(() => {});
                   }
                 }
 
@@ -414,17 +479,8 @@ export function useLiveVoiceCall({
                 }
 
                 if (collectedChunks.length > 0) {
-                  const totalBytes = collectedChunks.reduce(
-                    (sum, c) => sum + c.byteLength,
-                    0,
-                  );
-                  const merged = new Uint8Array(totalBytes);
-                  let offset = 0;
-                  for (const c of collectedChunks) {
-                    merged.set(c, offset);
-                    offset += c.byteLength;
-                  }
-                  cachedMp3BufferRef.current = merged.buffer;
+                  cachedMp3BufferRef.current =
+                    mergeUint8Arrays(collectedChunks);
                   setHasCachedReplay(true);
                 }
 
@@ -440,32 +496,102 @@ export function useLiveVoiceCall({
         );
       });
     },
-    [ensureAudioContext, monitorOutputAnalyser, stopPlayback, updatePhase],
+    [monitorOutputAnalyser, stopPlayback, updatePhase],
   );
 
   const playResponseAudio = useCallback(
-    async (res: Response) => {
+    async (
+      res: Response,
+      onTiming?: (timing: PlaybackTimingReport) => void,
+    ) => {
+      const audioCtxPromise = ensureAudioContext();
+
+      if (!res.body) {
+        const firstByteAtMs = performance.now();
+        const arrayBuf = await res.arrayBuffer();
+        if (arrayBuf.byteLength === 0) {
+          onTiming?.({ firstByteAtMs: null, playStartedAtMs: null });
+          updatePhase(isMutedRef.current ? "muted" : "idle");
+          if (!isMutedRef.current) {
+            scheduleContinuousResumeRef.current();
+          }
+          return;
+        }
+        cachedMp3BufferRef.current = arrayBuf.slice(0);
+        setHasCachedReplay(true);
+        await playMp3Buffer(arrayBuf, () => {
+          onTiming?.({ firstByteAtMs, playStartedAtMs: performance.now() });
+        });
+        return;
+      }
+
+      const reader = res.body.getReader();
+      let firstChunk: Uint8Array | null = null;
+      let firstByteAtMs: number | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          firstChunk = value;
+          firstByteAtMs = performance.now();
+          break;
+        }
+      }
+
+      if (!firstChunk || firstByteAtMs === null) {
+        onTiming?.({ firstByteAtMs: null, playStartedAtMs: null });
+        updatePhase(isMutedRef.current ? "muted" : "idle");
+        if (!isMutedRef.current) {
+          scheduleContinuousResumeRef.current();
+        }
+        return;
+      }
+
+      const collectedChunks: Uint8Array[] = [firstChunk];
+      let mseStarted = false;
+
       if (
-        res.body &&
         typeof MediaSource !== "undefined" &&
         MediaSource.isTypeSupported("audio/mpeg")
       ) {
         try {
-          await streamMp3ViaMediaSource(res.body);
+          await streamMp3ViaMediaSource({
+            firstChunk,
+            reader,
+            audioCtxPromise,
+            collectedChunks,
+            onPlayStarted: () => {
+              mseStarted = true;
+              onTiming?.({
+                firstByteAtMs,
+                playStartedAtMs: performance.now(),
+              });
+            },
+          });
           return;
         } catch {
-          // Fall back if aborted or MediaSource fails after close
+          // Fall back if aborted or MediaSource fails before playback starts
           if (
-            phaseRef.current !== "speaking" &&
-            phaseRef.current !== "thinking"
+            mseStarted ||
+            (phaseRef.current !== "speaking" && phaseRef.current !== "thinking")
           ) {
             return;
           }
         }
       }
 
-      const arrayBuf = await res.arrayBuffer();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          collectedChunks.push(value);
+        }
+      }
+
+      const arrayBuf = mergeUint8Arrays(collectedChunks);
       if (arrayBuf.byteLength === 0) {
+        onTiming?.({ firstByteAtMs: null, playStartedAtMs: null });
         updatePhase(isMutedRef.current ? "muted" : "idle");
         if (!isMutedRef.current) {
           scheduleContinuousResumeRef.current();
@@ -474,9 +600,11 @@ export function useLiveVoiceCall({
       }
       cachedMp3BufferRef.current = arrayBuf.slice(0);
       setHasCachedReplay(true);
-      await playMp3Buffer(arrayBuf);
+      await playMp3Buffer(arrayBuf, () => {
+        onTiming?.({ firstByteAtMs, playStartedAtMs: performance.now() });
+      });
     },
-    [playMp3Buffer, streamMp3ViaMediaSource, updatePhase],
+    [ensureAudioContext, playMp3Buffer, streamMp3ViaMediaSource, updatePhase],
   );
 
   const loadPersistedAssistantReply = useCallback(
@@ -504,7 +632,11 @@ export function useLiveVoiceCall({
   const sendRecordedTurn = useCallback(
     async (
       audioBlob: Blob,
-      meta: { speechMs: number; manualSend: boolean },
+      meta: {
+        speechMs: number;
+        manualSend: boolean;
+        stoppedTalkingAtMs: number;
+      },
     ) => {
       if (audioBlob.size === 0) {
         updatePhase(isMutedRef.current ? "muted" : "idle");
@@ -527,12 +659,27 @@ export function useLiveVoiceCall({
           formData.append("manualSend", "true");
         }
 
+        const fetchStartedAt = performance.now();
+        const vadMs = Math.max(
+          0,
+          Math.round(fetchStartedAt - meta.stoppedTalkingAtMs),
+        );
+        formData.append("vadMs", String(vadMs));
+
         const res = await fetch("/api/jarvis/voice-turn", {
           method: "POST",
           credentials: "include",
           body: formData,
           signal: controller.signal,
         });
+
+        const resHeadersAt = performance.now();
+        const httpTtfbMs = Math.max(
+          0,
+          Math.round(resHeadersAt - fetchStartedAt),
+        );
+        const serverTimingHeader = res.headers.get("Server-Timing");
+        const parsedServerTiming = parseServerTimingHeader(serverTimingHeader);
 
         if (!res.ok) {
           const errPayload = (await res.json().catch(() => null)) as {
@@ -616,7 +763,65 @@ export function useLiveVoiceCall({
 
         void replyFetchPromise.then(notifyTurnComplete);
 
-        await Promise.allSettled([playResponseAudio(res), replyFetchPromise]);
+        let turnTimingLogged = false;
+        let latestTimingReport: PlaybackTimingReport = {
+          firstByteAtMs: null,
+          playStartedAtMs: null,
+        };
+        const logTurnTimings = (report: PlaybackTimingReport) => {
+          if (turnTimingLogged) return;
+          turnTimingLogged = true;
+
+          const clientPlayMs =
+            report.firstByteAtMs !== null && report.playStartedAtMs !== null
+              ? Math.max(
+                  0,
+                  Math.round(report.playStartedAtMs - report.firstByteAtMs),
+                )
+              : null;
+          const totalE2eMs =
+            report.playStartedAtMs !== null
+              ? Math.max(
+                  0,
+                  Math.round(report.playStartedAtMs - meta.stoppedTalkingAtMs),
+                )
+              : null;
+
+          const summary = summarizeLiveCallTurnTimings(
+            {
+              vad_ms: parsedServerTiming.vad_ms?.dur ?? vadMs,
+              stt_ms: parsedServerTiming.stt_ms?.dur ?? null,
+              llm_ttft_ms: parsedServerTiming.llm_ttft_ms?.dur ?? null,
+              llm_total_ms: parsedServerTiming.llm_total_ms?.dur ?? null,
+              tts_ttfb_ms: parsedServerTiming.tts_ttfb_ms?.dur ?? null,
+              client_play_ms: clientPlayMs,
+            },
+            {
+              httpTtfbMs,
+              totalE2eMs,
+              voiceProvider,
+              llmModel: parsedServerTiming.llm_total_ms?.desc ?? null,
+              serverTimingHeader,
+            },
+          );
+
+          setLastTurnTiming(summary);
+          console.info(summary.message, summary.breakdown);
+        };
+
+        await Promise.allSettled([
+          playResponseAudio(res, (report) => {
+            latestTimingReport = report;
+            if (report.playStartedAtMs !== null) {
+              logTurnTimings(report);
+            }
+          }),
+          replyFetchPromise,
+        ]);
+
+        if (!turnTimingLogged && !controller.signal.aborted) {
+          logTurnTimings(latestTimingReport);
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           updatePhase(isMutedRef.current ? "muted" : "idle");
@@ -733,6 +938,7 @@ export function useLiveVoiceCall({
       let endpointState = createVoiceEndpointState(0);
       let simNowMs = 0;
       let lastFrameAt = performance.now();
+      let lastSpeechAtMs: number | null = null;
 
       const commitRecordingStop = (manualSend: boolean) => {
         if (recorder.state !== "recording") return;
@@ -740,6 +946,7 @@ export function useLiveVoiceCall({
         pendingUploadMetaRef.current = {
           speechMs: endpointState.accumulatedSpeechMs,
           manualSend,
+          stoppedTalkingAtMs: lastSpeechAtMs ?? performance.now(),
         };
         recorder.stop();
       };
@@ -769,6 +976,9 @@ export function useLiveVoiceCall({
           autoSend: autoSendRef.current,
         });
         endpointState = step.state;
+        if (step.state.inSpeech) {
+          lastSpeechAtMs = now;
+        }
         if (step.shouldCommit) {
           commitRecordingStop(false);
           return;
@@ -869,6 +1079,7 @@ export function useLiveVoiceCall({
           pendingUploadMetaRef.current = {
             speechMs: MIN_LIVE_CALL_SPEECH_MS,
             manualSend: true,
+            stoppedTalkingAtMs: performance.now(),
           };
           mediaRecorderRef.current.stop();
         }
@@ -995,6 +1206,7 @@ export function useLiveVoiceCall({
     selectedDropdownValue,
     canReplayPast,
     lastTranscript,
+    lastTurnTiming,
     amplitudeRef,
     startListeningTurn,
     triggerPrimaryAction,

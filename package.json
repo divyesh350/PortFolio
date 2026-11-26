@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --import tsx --test tests/jarvis-phase2.test.ts tests/jarvis-phase3.test.ts tests/jarvis-phase4.test.ts tests/jarvis-operator.test.ts tests/jarvis-usage.test.ts tests/jarvis-v4.test.ts tests/jarvis-notifications.test.ts tests/jarvis-voice-turn-guards.test.ts",
+    "test": "node --import tsx --test tests/jarvis-phase2.test.ts tests/jarvis-phase3.test.ts tests/jarvis-phase4.test.ts tests/jarvis-operator.test.ts tests/jarvis-usage.test.ts tests/jarvis-v4.test.ts tests/jarvis-notifications.test.ts tests/jarvis-voice-turn-guards.test.ts tests/jarvis-voice-timing.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",

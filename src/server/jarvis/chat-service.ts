@@ -1526,6 +1526,10 @@ export async function handleTestChatSubmission(
     hasUserAnswer: true,
     prisma: prepared.proposalClient,
     completionFn: options?.completionFn,
+    ...(options?.streamCompletionFn
+      ? { streamCompletionFn: options.streamCompletionFn }
+      : {}),
+    ...(options?.streamHooks ? { streamHooks: options.streamHooks } : {}),
     definedHabitNames: prepared.definedHabitNames,
   });
 
