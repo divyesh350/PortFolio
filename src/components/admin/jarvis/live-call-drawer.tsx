@@ -45,7 +45,9 @@ import {
   type VoiceCallPhase,
   type VoiceTurnCompletedPayload,
 } from "@/hooks/use-live-voice-call";
+import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import { cn } from "@/lib/cn";
+import { formatProposalExpiryHint } from "@/lib/ist-format";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 
@@ -78,13 +80,6 @@ function getOneWordStatus(
   return "LISTENING";
 }
 
-function formatExpiryHint(expiresAt: Date | string): string {
-  const msLeft = new Date(expiresAt).getTime() - Date.now();
-  if (msLeft <= 0) return "Expiring";
-  const hours = Math.ceil(msLeft / (60 * 60 * 1000));
-  return hours >= 24 ? "24h window" : `${hours}h left`;
-}
-
 export function LiveCallStage({
   messages,
   proposals = [],
@@ -99,6 +94,7 @@ export function LiveCallStage({
 }: LiveCallStageProps) {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const reactorRef = useRef<HTMLDivElement>(null);
+  const mountedNowMs = useMountedNowMs();
 
   const handleAmplitudeChange = useCallback((level: number) => {
     reactorRef.current?.style.setProperty("--reactor-level", level.toFixed(3));
@@ -294,7 +290,10 @@ export function LiveCallStage({
                         </Badge>
                         <span className="inline-flex items-center gap-1 text-[10px] font-mono text-mute tabular-nums">
                           <Clock className="size-3" aria-hidden="true" />
-                          {formatExpiryHint(proposal.expiresAt)}
+                          {formatProposalExpiryHint(
+                            proposal.expiresAt,
+                            mountedNowMs,
+                          )}
                         </span>
                       </div>
                       <p className="text-xs font-medium text-ink leading-relaxed tabular-nums">

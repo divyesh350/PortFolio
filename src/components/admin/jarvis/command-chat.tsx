@@ -81,6 +81,12 @@ import {
   ADMIN_DOMAINS_UPDATED_EVENT,
   ADMIN_NOTIFICATIONS_UPDATED_EVENT,
 } from "@/components/admin/notifications/notification-center";
+import {
+  formatIstDateTimeShort,
+  formatIstTime,
+  formatProposalExpiryHint,
+} from "@/lib/ist-format";
+import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import { LiveCallStage } from "./live-call-drawer";
 import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
 import {
@@ -111,25 +117,6 @@ interface CommandChatProps {
     goals: LifeGoalRecord[],
     scheduleWindows: ScheduleWindowRecord[],
   ) => void;
-}
-
-function formatReminderIstTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return `${new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date)} IST`;
-}
-
-function formatExpiryHint(expiresAt: Date | string): string {
-  const msLeft = new Date(expiresAt).getTime() - Date.now();
-  if (msLeft <= 0) return "Expiring";
-  const hours = Math.ceil(msLeft / (60 * 60 * 1000));
-  return hours >= 24 ? "24h window" : `${hours}h left`;
 }
 
 export function CommandChat({
@@ -167,6 +154,7 @@ export function CommandChat({
     null,
   );
   const [isLiveCallOpen, setIsLiveCallOpen] = useState(false);
+  const mountedNowMs = useMountedNowMs();
 
   const [isProposalPending, startProposalTransition] = useTransition();
   const [isClearing, startClearing] = useTransition();
@@ -986,7 +974,7 @@ export function CommandChat({
                   {notice.message}
                 </span>
                 <span className="text-[10px] font-mono text-amber/90 shrink-0 tabular-nums">
-                  {formatReminderIstTime(notice.dueAt)}
+                  {formatIstDateTimeShort(notice.dueAt)}
                 </span>
               </div>
               <Button
@@ -1113,10 +1101,7 @@ export function CommandChat({
                             {msg.role === "user" ? "Divyesh" : "JARVIS"}
                           </span>
                           <span className="text-[9px] text-mute font-mono tabular-nums">
-                            {new Date(msg.createdAt).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {formatIstTime(msg.createdAt)}
                           </span>
                         </div>
 
@@ -1237,7 +1222,10 @@ export function CommandChat({
                               </div>
                               <span className="inline-flex items-center gap-1 text-[10px] font-mono text-mute tabular-nums">
                                 <Clock className="size-3" aria-hidden="true" />
-                                {formatExpiryHint(proposal.expiresAt)}
+                                {formatProposalExpiryHint(
+                                  proposal.expiresAt,
+                                  mountedNowMs,
+                                )}
                               </span>
                             </div>
 

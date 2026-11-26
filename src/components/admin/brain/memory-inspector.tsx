@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { formatIstDate } from "@/lib/ist-format";
 import {
   addMemoryAction,
   deleteMemoryAction,
@@ -431,7 +432,7 @@ export function MemoryInspector({
                           {mem.embeddingModel} • {mem.dimensions}d
                         </span>
                         <span className="text-[11px] text-mute font-mono">
-                          {new Date(mem.createdAt).toLocaleDateString()}
+                          {formatIstDate(mem.createdAt)}
                         </span>
                       </div>
                       <p className="text-sm text-ink/90 leading-relaxed">

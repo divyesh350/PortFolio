@@ -59,6 +59,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
+import { formatIstDateTimeShort } from "@/lib/ist-format";
 import {
   completeReminderFromUiAction,
   completeTaskFromNotificationAction,
@@ -117,15 +118,7 @@ const NotificationCenterContext =
   createContext<NotificationCenterContextValue | null>(null);
 
 function formatIstDateTime(value: Date | string): string {
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return `${new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date)} IST`;
+  return formatIstDateTimeShort(value) || "—";
 }
 
 function defaultTriggerLocalInput(): string {

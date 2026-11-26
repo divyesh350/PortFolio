@@ -36,6 +36,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
+import { formatIstDate, formatIstDateTime } from "@/lib/ist-format";
 import {
   createTaskFromUiAction,
   toggleTaskCompleteAction,
@@ -46,34 +47,6 @@ import type { ProjectTag } from "@/server/jarvis/categories";
 interface TaskCardProps {
   tasks: TaskRecord[];
   onTasksUpdated: (updatedTasks: TaskRecord[]) => void;
-}
-
-function formatIstDate(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(date);
-}
-
-function formatIstDateTime(
-  value: Date | string | null | undefined,
-): string | null {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return `${new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date)} IST`;
 }
 
 export function TaskCard({ tasks, onTasksUpdated }: TaskCardProps) {

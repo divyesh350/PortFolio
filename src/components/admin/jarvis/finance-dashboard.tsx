@@ -43,6 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { formatIstDate } from "@/lib/ist-format";
 import { PageHeader } from "@/components/admin/page-header";
 import {
   logExpenseFromUiAction,
@@ -690,9 +691,7 @@ export function FinanceDashboard({
                         </select>
                       </td>
                       <td className="p-3 text-mute text-[11px]">
-                        {app.appliedAt
-                          ? new Date(app.appliedAt).toLocaleDateString("en-IN")
-                          : "—"}
+                        {app.appliedAt ? formatIstDate(app.appliedAt) : "—"}
                       </td>
                       <td className="p-3 text-mute text-[11px] max-w-xs truncate">
                         {app.notes || "—"}
@@ -754,7 +753,7 @@ export function FinanceDashboard({
                     className="hover:bg-line/10 transition-colors"
                   >
                     <td className="p-3 text-mute text-[11px]">
-                      {new Date(entry.date).toLocaleDateString("en-IN")}
+                      {formatIstDate(entry.date)}
                     </td>
                     <td className="p-3">
                       <Badge

@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { formatIstDate, formatIstDateTime } from "@/lib/ist-format";
 import {
   proposePromptMutationAction,
   rollbackPersonaVersionAction,
@@ -163,8 +164,8 @@ export function PersonaManager({
               </Badge>
             </div>
             <p className="text-xs text-mute">
-              Activated: {new Date(activePersona.createdAt).toLocaleString()} •
-              Summary: {activePersona.changeSummary}
+              Activated: {formatIstDateTime(activePersona.createdAt)} • Summary:{" "}
+              {activePersona.changeSummary}
             </p>
           </div>
           <Button
@@ -284,7 +285,7 @@ export function PersonaManager({
                     v{v.version}
                   </td>
                   <td className="py-3 px-3 text-mute">
-                    {new Date(v.createdAt).toLocaleDateString()}
+                    {formatIstDate(v.createdAt)}
                   </td>
                   <td className="py-3 px-3 max-w-md truncate text-ink/90">
                     {v.changeSummary}

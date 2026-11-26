@@ -38,6 +38,7 @@ import {
   AdminListboxSelect,
   type AdminListboxOption,
 } from "@/components/admin/admin-listbox-select";
+import { formatNumberIN } from "@/lib/ist-format";
 
 interface PreferencesDashboardProps {
   initialProviders: ProviderKeyStatus[];
@@ -406,8 +407,8 @@ export function PreferencesDashboard({
                       : "text-arc"
                 }`}
               >
-                {displayedQuota.usedChars.toLocaleString()} /{" "}
-                {displayedQuota.monthlyCap.toLocaleString()} chars (
+                {formatNumberIN(displayedQuota.usedChars)} /{" "}
+                {formatNumberIN(displayedQuota.monthlyCap)} chars (
                 {displayedQuota.percentUsed}%)
               </span>
             </div>

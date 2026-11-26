@@ -79,6 +79,7 @@ import {
   KeysTabPanel,
   parseKeysTab,
 } from "@/components/admin/settings/keys-section-tabs";
+import { formatIstDate } from "@/lib/ist-format";
 
 interface SettingsDashboardProps {
   initialProviders: ProviderKeyStatus[];
@@ -704,8 +705,7 @@ function SettingsDashboardBody({
                       {getSourceBadge(item.source)}
                       {item.updatedAt && (
                         <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                          Saved{" "}
-                          {new Date(item.updatedAt).toLocaleDateString("en-IN")}
+                          Saved {formatIstDate(item.updatedAt)}
                         </span>
                       )}
                     </div>
@@ -872,8 +872,7 @@ function SettingsDashboardBody({
                       {getSourceBadge(meta.source)}
                       {meta.updatedAt && (
                         <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                          Saved{" "}
-                          {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                          Saved {formatIstDate(meta.updatedAt)}
                         </span>
                       )}
                     </div>
@@ -1038,8 +1037,7 @@ function SettingsDashboardBody({
                       {getSourceBadge(meta.source)}
                       {meta.updatedAt && (
                         <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                          Saved{" "}
-                          {new Date(meta.updatedAt).toLocaleDateString("en-IN")}
+                          Saved {formatIstDate(meta.updatedAt)}
                         </span>
                       )}
                     </div>
@@ -1209,10 +1207,7 @@ function SettingsDashboardBody({
                       {getSourceBadge(row.meta.source)}
                       {row.meta.updatedAt && (
                         <span className="text-[10px] font-mono text-mute hidden sm:inline">
-                          Saved{" "}
-                          {new Date(row.meta.updatedAt).toLocaleDateString(
-                            "en-IN",
-                          )}
+                          Saved {formatIstDate(row.meta.updatedAt)}
                         </span>
                       )}
                     </div>

@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { formatIstTime } from "@/lib/ist-format";
 import {
   clearTestChatAction,
   sendTestChatMessageAction,
@@ -219,10 +220,7 @@ export function TestChat({
                     {msg.role === "user" ? "You (Divyesh)" : "JARVIS"}
                   </span>
                   <span className="text-[10px] text-mute font-mono">
-                    {new Date(msg.createdAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    {formatIstTime(msg.createdAt)}
                   </span>
                 </div>
 
