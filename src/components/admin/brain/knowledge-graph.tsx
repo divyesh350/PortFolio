@@ -606,7 +606,7 @@ export function KnowledgeGraph({
   const activeHoverNeighbors = hoveredId ? adjacency.get(hoveredId) : null;
 
   return (
-    <div className="relative h-[540px] sm:h-[620px] w-full overflow-hidden rounded-xl border border-line bg-[#07080b]">
+    <div className="relative h-135 sm:h-155 w-full overflow-hidden rounded-xl border border-line bg-[#07080b]">
       {/* Subtle Blueprint Grid */}
       <div
         className="pointer-events-none absolute inset-0 opacity-20"
