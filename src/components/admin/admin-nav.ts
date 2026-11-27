@@ -39,6 +39,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { href: "/admin/projects", label: "Projects" },
       { href: "/admin/experience", label: "Experience" },
       { href: "/admin/skills", label: "Skills" },
+      { href: "/admin/resume", label: "Resume" },
     ],
   },
   {
@@ -48,6 +49,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
       { href: "/admin/jarvis", label: "Center" },
       { href: "/admin/jarvis/finance", label: "Finance" },
       { href: "/admin/brain", label: "Brain" },
+      { href: "/admin/schedules", label: "Schedules" },
       { href: "/admin/settings", label: "Keys" },
       { href: "/admin/preferences", label: "Settings" },
     ],

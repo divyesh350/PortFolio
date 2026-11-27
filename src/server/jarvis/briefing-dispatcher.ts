@@ -34,6 +34,10 @@
 import { getPrisma } from "@/server/db/prisma";
 import { WEEKDAYS } from "./categories";
 import {
+  type CronRunLogPrismaClient,
+  recordCronRun,
+} from "./cron-log-repository";
+import {
   type HabitPrismaClient,
   isHabitCompletedOnDate,
 } from "./habit-repository";
@@ -78,6 +82,10 @@ import {
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
 import { sanitizeForSpeech, synthesizeSelectedSpeech } from "./voice-service";
+import {
+  getJarvisSettings,
+  type OptionalJarvisSettingsPrismaClient,
+} from "./voice-settings-repository";
 import { publishWebReminderNotice } from "./web-reminder-inbox";
 
 export interface KolkataTimeInfo {
@@ -232,7 +240,11 @@ export interface DispatchResult {
 }
 
 export interface BriefingPrismaClient
-  extends Partial<ProposalPrismaClient>, Partial<NotificationPrismaClient> {
+  extends
+    Partial<ProposalPrismaClient>,
+    Partial<NotificationPrismaClient>,
+    Partial<CronRunLogPrismaClient>,
+    Partial<OptionalJarvisSettingsPrismaClient> {
   providerSecret?: ProviderSecretStore;
   briefingDispatch: {
     findUnique(args: {
@@ -253,6 +265,37 @@ export interface BriefingPrismaClient
   };
 }
 
+async function markScheduleWindowLastRun(
+  windowId: string,
+  status: "ok" | "skipped" | "error",
+  ranAt: Date,
+  prisma?: BriefingPrismaClient,
+): Promise<void> {
+  const client = prisma ?? (getPrisma() as unknown as BriefingPrismaClient);
+  const swStore = (
+    client as {
+      scheduleWindow?: {
+        update?(args: {
+          where: { id: string };
+          data: unknown;
+        }): Promise<unknown>;
+      };
+    }
+  ).scheduleWindow;
+  if (!swStore || typeof swStore.update !== "function") return;
+  try {
+    await swStore.update({
+      where: { id: windowId },
+      data: {
+        lastRunAt: ranAt,
+        lastRunStatus: status,
+      },
+    });
+  } catch {
+    // Non-fatal on minimal test mocks
+  }
+}
+
 /**
  * Master cron dispatcher triggered on a 15-minute cron tick.
  * Loads active ScheduleWindow rows, sends windows whose startTime fell in the last 15 minutes
@@ -261,6 +304,8 @@ export interface BriefingPrismaClient
  */
 export async function executeCronDispatcher(options?: {
   windowId?: string;
+  reminderId?: string;
+  forceRunPaused?: boolean;
   now?: Date;
   prisma?: BriefingPrismaClient;
   skipReminders?: boolean;
@@ -279,6 +324,12 @@ export async function executeCronDispatcher(options?: {
   const timeInfo = getKolkataTimeInfo(now);
   const prisma =
     options?.prisma || (getPrisma() as unknown as BriefingPrismaClient);
+  const cronLogClient: CronRunLogPrismaClient | null | undefined =
+    options?.prisma
+      ? "cronRunLog" in options.prisma
+        ? options.prisma
+        : null
+      : undefined;
   const myChatId = await resolveTelegramSecret(
     "telegram_chat",
     options?.prisma,
@@ -333,21 +384,46 @@ export async function executeCronDispatcher(options?: {
 
   for (const due of dueWindows) {
     const { window, dispatchDate, dispatchDateStr } = due;
+    const winStartMs = performance.now();
 
-    const existing = await prisma.briefingDispatch.findUnique({
-      where: {
-        windowId_dispatchDate: {
-          windowId: window.id,
-          dispatchDate,
+    if (window.isPaused && !options?.forceRunPaused) {
+      briefingsSkipped.push(`${window.name} (${window.id}: paused)`);
+      await recordCronRun(
+        {
+          jobKey: `window:${window.id}`,
+          jobKind: "schedule_window",
+          status: "skipped",
+          summary: `Paused: ${window.name}`,
+          latencyMs: 0,
+          ranAt: now,
         },
-      },
-    });
-
-    if (existing) {
-      briefingsSkipped.push(
-        `${window.name} (${window.id}: already sent on ${dispatchDateStr})`,
+        cronLogClient,
+      );
+      await markScheduleWindowLastRun(
+        window.id,
+        "skipped",
+        now,
+        options?.prisma,
       );
       continue;
+    }
+
+    if (!options?.windowId) {
+      const existing = await prisma.briefingDispatch.findUnique({
+        where: {
+          windowId_dispatchDate: {
+            windowId: window.id,
+            dispatchDate,
+          },
+        },
+      });
+
+      if (existing) {
+        briefingsSkipped.push(
+          `${window.name} (${window.id}: already sent on ${dispatchDateStr})`,
+        );
+        continue;
+      }
     }
 
     if (!myChatId) {
@@ -458,14 +534,29 @@ export async function executeCronDispatcher(options?: {
       }
 
       try {
-        await prisma.briefingDispatch.create({
-          data: {
-            windowId: window.id,
-            dispatchDate,
-            payload: text,
-          },
-        });
+        if (!options?.windowId) {
+          await prisma.briefingDispatch.create({
+            data: {
+              windowId: window.id,
+              dispatchDate,
+              payload: text,
+            },
+          });
+        }
         briefingsDispatched.push(window.id);
+
+        await recordCronRun(
+          {
+            jobKey: `window:${window.id}`,
+            jobKind: "schedule_window",
+            status: "ok",
+            summary: `Dispatched ${window.name}`,
+            latencyMs: Math.round(performance.now() - winStartMs),
+            ranAt: now,
+          },
+          cronLogClient,
+        );
+        await markScheduleWindowLastRun(window.id, "ok", now, options?.prisma);
 
         if (matchingHabitName) {
           promptedWindowHabits.add(matchingHabitName.toLowerCase());
@@ -523,6 +614,18 @@ export async function executeCronDispatcher(options?: {
       briefingsSkipped.push(
         `${window.name} (failed to send to Telegram; will retry on next cron tick)`,
       );
+      await recordCronRun(
+        {
+          jobKey: `window:${window.id}`,
+          jobKind: "schedule_window",
+          status: "error",
+          summary: `Telegram delivery failed for ${window.name}`,
+          latencyMs: Math.round(performance.now() - winStartMs),
+          ranAt: now,
+        },
+        cronLogClient,
+      );
+      await markScheduleWindowLastRun(window.id, "error", now, options?.prisma);
     }
   }
 
@@ -533,9 +636,51 @@ export async function executeCronDispatcher(options?: {
       options?.prisma && "reminder" in options.prisma
         ? options.prisma
         : undefined;
-    const dueReminders = await getDueReminders(now, reminderClient as never);
+    const dueReminders = options?.reminderId
+      ? await (async () => {
+          const client =
+            (reminderClient as unknown as {
+              reminder?: {
+                findUnique(args: {
+                  where: { id: string };
+                }): Promise<
+                  import("./reminder-repository").ReminderRecord | null
+                >;
+              };
+            }) ??
+            (getPrisma() as unknown as {
+              reminder?: {
+                findUnique(args: {
+                  where: { id: string };
+                }): Promise<
+                  import("./reminder-repository").ReminderRecord | null
+                >;
+              };
+            });
+          const one = await client.reminder?.findUnique({
+            where: { id: options.reminderId! },
+          });
+          return one ? [one] : [];
+        })()
+      : await getDueReminders(now, reminderClient as never);
 
     for (const reminder of dueReminders) {
+      const remStartMs = performance.now();
+      if (reminder.isPaused && !options?.forceRunPaused) {
+        await recordCronRun(
+          {
+            jobKey: `reminder:${reminder.id}`,
+            jobKind: "reminder",
+            status: "skipped",
+            summary: `Paused: ${reminder.title}`,
+            latencyMs: 0,
+            ranAt: now,
+          },
+          cronLogClient,
+        );
+        continue;
+      }
+
       const body = (reminder.message || reminder.title).trim();
       const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${body}`;
       const publishWebFn =
@@ -634,31 +779,104 @@ export async function executeCronDispatcher(options?: {
       if (shouldAdvance) {
         await advanceOrCompleteReminder(reminder.id, reminderClient as never);
         remindersProcessed++;
+        await recordCronRun(
+          {
+            jobKey: `reminder:${reminder.id}`,
+            jobKind: "reminder",
+            status: "ok",
+            summary: `Dispatched: ${body.slice(0, 100)}`,
+            latencyMs: Math.round(performance.now() - remStartMs),
+            ranAt: now,
+          },
+          cronLogClient,
+        );
+      } else if (myChatId && !reminderSent) {
+        await recordCronRun(
+          {
+            jobKey: `reminder:${reminder.id}`,
+            jobKind: "reminder",
+            status: "error",
+            summary: telegramErrMsg ?? "Telegram delivery failed",
+            latencyMs: Math.round(performance.now() - remStartMs),
+            ranAt: now,
+          },
+          cronLogClient,
+        );
       }
     }
   }
 
   let nudgesDispatched = 0;
   if (!options?.skipProactiveNudges) {
-    try {
-      const nudgeRes = await evaluateAndDispatchProactiveNudges({
-        now,
-        clock: {
-          hour: timeInfo.hour,
-          kolkataDateStr: timeInfo.kolkataDateStr,
+    const settingsClient = options?.prisma
+      ? "jarvisSettings" in options.prisma
+        ? options.prisma
+        : undefined
+      : undefined;
+    const settings =
+      options?.prisma && !settingsClient
+        ? null
+        : await getJarvisSettings(settingsClient).catch(() => null);
+
+    if (settings?.systemJobStates?.proactiveNudgesPaused) {
+      await recordCronRun(
+        {
+          jobKey: "system:proactive_nudges",
+          jobKind: "system",
+          status: "skipped",
+          summary: "Proactive nudges paused on /admin/schedules",
+          latencyMs: 0,
+          ranAt: now,
         },
-        prisma: options?.prisma as ProactiveNudgePrismaClient | undefined,
-        myChatId,
-        skipHabitNames: promptedWindowHabits,
-        fetchImpl: options?.fetchImpl,
-        createModelFn: options?.createNudgeModelFn,
-      });
-      nudgesDispatched = nudgeRes.notifications.length;
-    } catch (nudgeErr) {
-      console.warn(
-        "[Cron Dispatcher] Proactive nudge evaluation failed:",
-        nudgeErr,
+        cronLogClient,
       );
+    } else {
+      const nudgeStartMs = performance.now();
+      try {
+        const nudgeRes = await evaluateAndDispatchProactiveNudges({
+          now,
+          clock: {
+            hour: timeInfo.hour,
+            kolkataDateStr: timeInfo.kolkataDateStr,
+          },
+          prisma: options?.prisma as ProactiveNudgePrismaClient | undefined,
+          myChatId,
+          skipHabitNames: promptedWindowHabits,
+          fetchImpl: options?.fetchImpl,
+          createModelFn: options?.createNudgeModelFn,
+        });
+        nudgesDispatched = nudgeRes.notifications.length;
+        await recordCronRun(
+          {
+            jobKey: "system:proactive_nudges",
+            jobKind: "system",
+            status: "ok",
+            summary: `Evaluated nudges (created=${nudgeRes.nudgesCreated}, telegram=${nudgeRes.telegramSent})`,
+            latencyMs: Math.round(performance.now() - nudgeStartMs),
+            ranAt: now,
+          },
+          cronLogClient,
+        );
+      } catch (nudgeErr) {
+        console.warn(
+          "[Cron Dispatcher] Proactive nudge evaluation failed:",
+          nudgeErr,
+        );
+        await recordCronRun(
+          {
+            jobKey: "system:proactive_nudges",
+            jobKind: "system",
+            status: "error",
+            summary:
+              nudgeErr instanceof Error
+                ? nudgeErr.message
+                : "Nudge evaluation error",
+            latencyMs: Math.round(performance.now() - nudgeStartMs),
+            ranAt: now,
+          },
+          cronLogClient,
+        );
+      }
     }
   }
 

@@ -58,8 +58,11 @@ export async function proxy(request: NextRequest) {
     const isPublicAuthRoute =
       pathname === "/api/admin/auth/login" ||
       pathname.startsWith("/api/admin/auth/login");
+    const isRunnerBearerRoute =
+      pathname.startsWith("/api/jarvis/jobs/runner/") &&
+      Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
 
-    if (!isPublicAuthRoute && !authenticated) {
+    if (!isPublicAuthRoute && !isRunnerBearerRoute && !authenticated) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
   }

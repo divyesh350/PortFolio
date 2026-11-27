@@ -44,6 +44,8 @@ import {
   runDeferredFactExtraction,
 } from "@/server/jarvis/chat-service";
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
+import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
+import { runCommuteInterviewVoiceTurn } from "@/server/jarvis/voice/interview-service";
 import {
   type HotJarvisTurnContext,
   loadJarvisTurnHotContext,
@@ -94,6 +96,8 @@ interface VoiceTurnPipelineInput {
   sttMs: number;
   vadMs?: number;
   asrAlternativesHint?: string;
+  interviewMode?: boolean;
+  jobId?: string | null;
   hotContext: HotJarvisTurnContext;
   requestStartAt: number;
   setDeferredWork: (fn: () => Promise<void>) => void;
@@ -105,6 +109,8 @@ async function executeVoiceTurnPipeline({
   sttMs,
   vadMs,
   asrAlternativesHint,
+  interviewMode,
+  jobId,
   hotContext,
   requestStartAt,
   setDeferredWork,
@@ -113,22 +119,44 @@ async function executeVoiceTurnPipeline({
   const llmStartAt = performance.now();
   let firstTokenAt: number | null = null;
 
-  const chatResult = await handleTestChatSubmission(transcript, {
-    voiceMode: true,
-    channel: "voice",
-    skipFactExtraction: true,
-    hotContext,
-    asrAlternativesHint,
-    assistantMessageId,
-    deferPersistence: true,
-    streamHooks: {
-      onToken: (delta) => {
-        if (firstTokenAt === null && delta.trim().length > 0) {
-          firstTokenAt = performance.now();
-        }
-      },
-    },
-  });
+  const chatResult = interviewMode
+    ? await (async () => {
+        const interviewRes = await runCommuteInterviewVoiceTurn(transcript, {
+          hotContext,
+          jobId,
+          assistantMessageId,
+        });
+        return {
+          reply: interviewRes.reply,
+          provider: interviewRes.provider,
+          model: interviewRes.model,
+          assistantMessageId,
+          latencyMs: Math.round(performance.now() - llmStartAt),
+          retrievedMemories: [] as never[],
+          mutatedDomains: [] as never[],
+          createdProposals: [] as never[],
+          pendingProposals: undefined,
+          executedTools: [] as never[],
+          routeTrace: undefined,
+          persistTurnFn: async () => interviewRes.persistTurnFn(),
+        };
+      })()
+    : await handleTestChatSubmission(transcript, {
+        voiceMode: true,
+        channel: "voice",
+        skipFactExtraction: true,
+        hotContext,
+        asrAlternativesHint,
+        assistantMessageId,
+        deferPersistence: true,
+        streamHooks: {
+          onToken: (delta) => {
+            if (firstTokenAt === null && delta.trim().length > 0) {
+              firstTokenAt = performance.now();
+            }
+          },
+        },
+      });
 
   const llmEndAt = performance.now();
   const isSystemIntercept = chatResult.provider === "system";
@@ -206,19 +234,24 @@ async function executeVoiceTurnPipeline({
   }
 
   setDeferredWork(async () => {
+    const resolvedKeys = {
+      groq: hotContext.providerKeys.groq,
+      gemini: hotContext.providerKeys.gemini,
+      mistral: hotContext.providerKeys.mistral,
+      openrouter: hotContext.providerKeys.openrouter,
+    };
     const tasks: Promise<unknown>[] = [
       runDeferredFactExtraction(
         transcript,
         chatResult.reply,
         chatResult.retrievedMemories,
       ),
+      detectAndPersistPersonaRule(transcript, chatResult.reply, {
+        sourceMessageId: chatResult.assistantMessageId,
+        resolvedKeys,
+      }),
       refreshRollingSummaryInAfter(transcript, chatResult.reply, {
-        resolvedKeys: {
-          groq: hotContext.providerKeys.groq,
-          gemini: hotContext.providerKeys.gemini,
-          mistral: hotContext.providerKeys.mistral,
-          openrouter: hotContext.providerKeys.openrouter,
-        },
+        resolvedKeys,
       }),
     ];
     if (!isReplyTruncated && chatResult.persistTurnFn) {
@@ -298,6 +331,8 @@ export async function POST(req: NextRequest) {
         confidence?: number;
         sttSource?: string;
         vadMs?: number;
+        interviewMode?: boolean;
+        jobId?: string | null;
       };
 
       // Web Speech fast path (0ms STT, zero audio upload)
@@ -338,6 +373,8 @@ export async function POST(req: NextRequest) {
             sttMs: 0,
             vadMs,
             asrAlternativesHint,
+            interviewMode: body.interviewMode === true,
+            jobId: typeof body.jobId === "string" ? body.jobId : null,
             hotContext,
             requestStartAt,
             setDeferredWork,
@@ -430,6 +467,10 @@ export async function POST(req: NextRequest) {
     const mimeType = audioFile.type || "audio/webm";
     const speechMs = parseSpeechMsField(formData.get("speechMs"));
     const manualSend = formData.get("manualSend") === "true";
+    const interviewMode = formData.get("interviewMode") === "true";
+    const jobIdRaw = formData.get("jobId");
+    const jobId =
+      typeof jobIdRaw === "string" && jobIdRaw.trim() ? jobIdRaw.trim() : null;
     const vadMs = parseOptionalTimingMs(formData.get("vadMs"));
 
     if (
@@ -476,6 +517,8 @@ export async function POST(req: NextRequest) {
         sttSource: "groq-whisper",
         sttMs,
         vadMs,
+        interviewMode,
+        jobId,
         hotContext,
         requestStartAt,
         setDeferredWork,

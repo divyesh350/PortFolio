@@ -6,11 +6,18 @@ import { SiteFooter } from "@/components/sections/site-footer";
 import { SiteHeader } from "@/components/sections/site-header";
 import { SkillsSection } from "@/components/sections/skills-section";
 import { WorkSection } from "@/components/sections/work-section";
+import { RecruiterAiWidget } from "@/components/portfolio/recruiter-ai-widget";
 import { FALLBACK_PORTFOLIO } from "@/config/fallback-portfolio";
-import { getPortfolioContent } from "@/server/services/portfolio.service";
+import {
+  getPortfolioContent,
+  hasActiveResumePublished,
+} from "@/server/services/portfolio.service";
 
 export default async function PortfolioPage() {
-  const content = await getPortfolioContent();
+  const [content, hasResume] = await Promise.all([
+    getPortfolioContent(),
+    hasActiveResumePublished(),
+  ]);
 
   const projects =
     content.projects.length > 0
@@ -33,14 +40,15 @@ export default async function PortfolioPage() {
     <>
       <SiteHeader />
       <main className="relative z-content">
-        <HeroSection />
+        <HeroSection hasResume={hasResume} />
         <WorkSection projects={projects} />
         <ExperienceSection experiences={experiences} />
         <SkillsSection skillGroups={skillGroups} marqueeRows={marqueeRows} />
         <AboutSection />
-        <ContactSection />
+        <ContactSection hasResume={hasResume} />
       </main>
       <SiteFooter />
+      <RecruiterAiWidget hasResume={hasResume} />
     </>
   );
 }

@@ -31,30 +31,18 @@
 "use client";
 
 import { useState, useTransition, type CSSProperties } from "react";
-import {
-  Briefcase,
-  Building,
-  CreditCard,
-  DollarSign,
-  Plus,
-  TrendingDown,
-} from "lucide-react";
+import { CreditCard, DollarSign, TrendingDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { formatIstDate } from "@/lib/ist-format";
 import { PageHeader } from "@/components/admin/page-header";
+import { CareerPipelinePanel } from "@/components/admin/jarvis/career-pipeline-panel";
 import {
   logExpenseFromUiAction,
-  logJobApplicationFromUiAction,
   logLoanPaymentFromUiAction,
-  updateJobApplicationStatusAction,
 } from "@/server/actions/jarvis-phase2.actions";
-import {
-  JOB_APPLICATION_STATUSES,
-  type JobApplicationStatus,
-} from "@/server/jarvis/categories";
 import type { FinanceSummaryData } from "@/server/jarvis/finance-repository";
 import type {
   JobApplicationRecord,
@@ -89,16 +77,6 @@ export function FinanceDashboard({
   const [expenseDesc, setExpenseDesc] = useState("");
   const [expenseMessage, setExpenseMessage] = useState<string | null>(null);
   const [isLoggingExpense, startLoggingExpense] = useTransition();
-
-  // Job Application Form State
-  const [isAddingJob, setIsAddingJob] = useState(false);
-  const [jobCompany, setJobCompany] = useState("");
-  const [jobRole, setJobRole] = useState("");
-  const [jobStatus, setJobStatus] = useState<JobApplicationStatus>("applied");
-  const [jobNotes, setJobNotes] = useState("");
-  const [jobMessage, setJobMessage] = useState<string | null>(null);
-  const [isLoggingJob, startLoggingJob] = useTransition();
-  const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
 
   const loan = finance.loan;
   const monthly = finance.monthly;
@@ -159,47 +137,6 @@ export function FinanceDashboard({
         setExpenseMessage(res.error || "Failed to log expense.");
       }
     });
-  };
-
-  const handleJobSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!jobCompany.trim() || !jobRole.trim()) return;
-
-    setJobMessage(null);
-    startLoggingJob(async () => {
-      const res = await logJobApplicationFromUiAction(
-        jobCompany.trim(),
-        jobRole.trim(),
-        jobStatus,
-        jobNotes.trim() || undefined,
-      );
-      if (res.success && res.funnelData) {
-        setFunnelData(res.funnelData);
-        setJobCompany("");
-        setJobRole("");
-        setJobNotes("");
-        setIsAddingJob(false);
-        setJobMessage("Application logged successfully.");
-        setTimeout(() => setJobMessage(null), 4000);
-      } else {
-        setJobMessage(res.error || "Failed to log application.");
-      }
-    });
-  };
-
-  const handleStatusChange = async (
-    jobId: string,
-    nextStatus: JobApplicationStatus,
-  ) => {
-    setUpdatingJobId(jobId);
-    try {
-      const res = await updateJobApplicationStatusAction(jobId, nextStatus);
-      if (res.success && res.funnelData) {
-        setFunnelData(res.funnelData);
-      }
-    } finally {
-      setUpdatingJobId(null);
-    }
   };
 
   return (
@@ -485,225 +422,11 @@ export function FinanceDashboard({
         </Card>
       </div>
 
-      {/* Row 2: Career Pipeline Funnel */}
-      <Card className="border-line p-5 space-y-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Briefcase className="size-4 text-arc" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
-                Career Pipeline Funnel
-              </h2>
-            </div>
-            <p className="text-[11px] font-mono text-mute mt-0.5">
-              Track saved roles, active applications, interviews, and offers.
-            </p>
-          </div>
-
-          <Button
-            size="sm"
-            onClick={() => setIsAddingJob(!isAddingJob)}
-            className="border border-line bg-line/20 hover:bg-line/40 text-xs font-mono gap-1 text-ink"
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            {isAddingJob ? "Cancel" : "Add Job Application"}
-          </Button>
-        </div>
-
-        {/* Funnel Metrics Row */}
-        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-          <div className="rounded-md border border-line bg-line/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-mute uppercase">
-              Total
-            </span>
-            <span className="font-mono text-lg font-bold text-ink">
-              {funnelData.metrics.total}
-            </span>
-          </div>
-          <div className="rounded-md border border-line bg-line/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-mute uppercase">
-              Saved
-            </span>
-            <span className="font-mono text-lg font-bold text-ink">
-              {funnelData.metrics.saved}
-            </span>
-          </div>
-          <div className="rounded-md border border-arc/40 bg-arc/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-arc uppercase">
-              Applied
-            </span>
-            <span className="font-mono text-lg font-bold text-arc">
-              {funnelData.metrics.applied}
-            </span>
-          </div>
-          <div className="rounded-md border border-gold/40 bg-gold/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-gold uppercase">
-              Interview
-            </span>
-            <span className="font-mono text-lg font-bold text-gold">
-              {funnelData.metrics.interview}
-            </span>
-          </div>
-          <div className="rounded-md border border-gold/40 bg-gold/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-gold uppercase">
-              Offer
-            </span>
-            <span className="font-mono text-lg font-bold text-gold">
-              {funnelData.metrics.offer}
-            </span>
-          </div>
-          <div className="rounded-md border border-red/40 bg-red/10 p-3 text-center">
-            <span className="block text-[10px] font-mono text-red uppercase">
-              Rejected
-            </span>
-            <span className="font-mono text-lg font-bold text-red">
-              {funnelData.metrics.rejected}
-            </span>
-          </div>
-        </div>
-
-        {/* Inline Add Application Form */}
-        {isAddingJob && (
-          <form
-            onSubmit={handleJobSubmit}
-            className="rounded-md border border-line bg-line/10 p-4 space-y-3"
-          >
-            <span className="text-xs font-display font-bold uppercase tracking-wider text-ink block">
-              New Application
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-              <Input
-                placeholder="Company Name"
-                value={jobCompany}
-                onChange={(e) => setJobCompany(e.target.value)}
-                className="font-mono text-xs sm:col-span-4 border-line bg-bg text-ink"
-                required
-              />
-              <Input
-                placeholder="Role (e.g. AI Engineer)"
-                value={jobRole}
-                onChange={(e) => setJobRole(e.target.value)}
-                className="font-mono text-xs sm:col-span-4 border-line bg-bg text-ink"
-                required
-              />
-              <select
-                aria-label="Application status"
-                value={jobStatus}
-                onChange={(e) =>
-                  setJobStatus(e.target.value as JobApplicationStatus)
-                }
-                className="rounded-md border border-line bg-bg px-2.5 py-1.5 text-xs font-mono text-ink sm:col-span-2 focus:border-gold focus:outline-none"
-              >
-                {JOB_APPLICATION_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {status.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-              <Button
-                type="submit"
-                size="sm"
-                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 sm:col-span-2"
-                disabled={isLoggingJob || !jobCompany.trim() || !jobRole.trim()}
-              >
-                {isLoggingJob ? "Saving..." : "Add to Pipeline"}
-              </Button>
-            </div>
-            <Input
-              placeholder="Notes, salary details, referrals, interview stage..."
-              value={jobNotes}
-              onChange={(e) => setJobNotes(e.target.value)}
-              className="font-mono text-xs border-line bg-bg text-ink"
-            />
-            {jobMessage && (
-              <p role="status" className="text-[11px] font-mono text-gold">
-                {jobMessage}
-              </p>
-            )}
-          </form>
-        )}
-
-        {/* Applications List Table */}
-        <div className="space-y-2">
-          <span className="text-xs font-display font-bold uppercase tracking-wider text-ink block">
-            Recent Pipeline Activity ({funnelData.recentApplications.length})
-          </span>
-
-          {funnelData.recentApplications.length === 0 ? (
-            <div className="rounded-md border border-line/40 p-6 text-center text-xs text-mute font-mono">
-              No applications logged yet. Click &quot;Add Job Application&quot;
-              or ask JARVIS in chat.
-            </div>
-          ) : (
-            <div className="overflow-x-auto rounded-md border border-line">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="border-b border-line bg-line/20 text-mute uppercase text-[10px]">
-                  <tr>
-                    <th scope="col" className="p-3">
-                      Company
-                    </th>
-                    <th scope="col" className="p-3">
-                      Role
-                    </th>
-                    <th scope="col" className="p-3">
-                      Status
-                    </th>
-                    <th scope="col" className="p-3">
-                      Applied
-                    </th>
-                    <th scope="col" className="p-3">
-                      Notes
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line/40">
-                  {funnelData.recentApplications.map((app) => (
-                    <tr
-                      key={app.id}
-                      className="hover:bg-line/10 transition-colors"
-                    >
-                      <td className="p-3 font-bold text-ink flex items-center gap-1.5">
-                        <Building
-                          className="size-3 text-mute"
-                          aria-hidden="true"
-                        />
-                        {app.company}
-                      </td>
-                      <td className="p-3 text-ink">{app.role}</td>
-                      <td className="p-3">
-                        <select
-                          aria-label={`Status for ${app.company} ${app.role}`}
-                          value={app.status}
-                          onChange={(e) =>
-                            handleStatusChange(
-                              app.id,
-                              e.target.value as JobApplicationStatus,
-                            )
-                          }
-                          disabled={updatingJobId === app.id}
-                          className="rounded border border-line bg-bg px-2 py-0.5 text-[11px] font-mono text-ink focus:border-gold focus:outline-none"
-                        >
-                          {JOB_APPLICATION_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st.toUpperCase()}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-3 text-mute text-[11px]">
-                        {app.appliedAt ? formatIstDate(app.appliedAt) : "—"}
-                      </td>
-                      <td className="p-3 text-mute text-[11px] max-w-xs truncate">
-                        {app.notes || "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </Card>
+      {/* Row 2: Career Page Job Scout & Local Runner Pipeline */}
+      <CareerPipelinePanel
+        funnelData={funnelData}
+        onFunnelUpdated={setFunnelData}
+      />
 
       {/* Row 3: Recent Financial Ledger */}
       <Card className="border-line p-5 space-y-4">

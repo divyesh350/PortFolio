@@ -1,0 +1,20 @@
+{
+  "name": "jarvis-local-job-runner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated local MacBook Playwright/Stagehand 4.4 direct career-page auto-apply runner (never bundled into Vercel serverless build)",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@browserbasehq/stagehand": "^4.4.0",
+    "tsx": "^4.19.0",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "typescript": "^5.7.0"
+  }
+}

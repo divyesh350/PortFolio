@@ -88,7 +88,11 @@ export interface ScheduleWindowRecord {
   startTime: string;
   endTime: string | null;
   isActive: boolean;
+  isPaused?: boolean;
   voiceBriefing?: boolean;
+  rationale?: string | null;
+  lastRunAt?: Date | null;
+  lastRunStatus?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -354,6 +358,9 @@ export async function upsertScheduleWindow(
     startTime: string;
     endTime?: string | null;
     isActive?: boolean;
+    isPaused?: boolean;
+    voiceBriefing?: boolean;
+    rationale?: string | null;
   },
   client?: ProfilePrismaClient,
 ): Promise<ScheduleWindowRecord> {
@@ -389,6 +396,13 @@ export async function upsertScheduleWindow(
     startTime: input.startTime.trim(),
     endTime: input.endTime?.trim() || null,
     isActive: input.isActive ?? true,
+    ...(input.isPaused !== undefined ? { isPaused: input.isPaused } : {}),
+    ...(input.voiceBriefing !== undefined
+      ? { voiceBriefing: input.voiceBriefing }
+      : {}),
+    ...(input.rationale !== undefined
+      ? { rationale: input.rationale?.trim() || null }
+      : {}),
   };
 
   const saved = existing

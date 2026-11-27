@@ -29,6 +29,37 @@ import type { ModelPreferences } from "./router-config";
 export type VoiceProvider = "murf" | "edge";
 export type OrchestrationMode = "auto" | "manual";
 
+export interface SystemJobStates {
+  memoryCompactorPaused: boolean;
+  jobScoutPaused: boolean;
+  proactiveNudgesPaused: boolean;
+}
+
+export interface JobScoutConfig {
+  targetRoles: string[];
+  locations: string[];
+  minMatchScore: number;
+  dailyMaxQueued: number;
+}
+
+export const DEFAULT_SYSTEM_JOB_STATES: SystemJobStates = {
+  memoryCompactorPaused: false,
+  jobScoutPaused: false,
+  proactiveNudgesPaused: false,
+};
+
+export const DEFAULT_JOB_SCOUT_CONFIG: JobScoutConfig = {
+  targetRoles: [
+    "Full Stack Engineer",
+    "AI Engineer",
+    "GenAI Engineer",
+    "Next.js Engineer",
+  ],
+  locations: ["Bengaluru", "Remote India"],
+  minMatchScore: 75,
+  dailyMaxQueued: 8,
+};
+
 export interface JarvisSettingsRecord {
   id: string;
   activeVoiceProvider: VoiceProvider;
@@ -41,6 +72,8 @@ export interface JarvisSettingsRecord {
   murfMonthlyCharCap: number;
   reserveMurfForLiveCall: boolean;
   pairedEdgeVoiceId: string;
+  systemJobStates?: SystemJobStates;
+  jobScoutConfig?: JobScoutConfig;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -57,6 +90,8 @@ export interface JarvisSettingsRowShape {
   murfMonthlyCharCap?: number | null;
   reserveMurfForLiveCall?: boolean | null;
   pairedEdgeVoiceId?: string | null;
+  systemJobStates?: unknown;
+  jobScoutConfig?: unknown;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -90,7 +125,64 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsRecord = {
   murfMonthlyCharCap: 100000,
   reserveMurfForLiveCall: false,
   pairedEdgeVoiceId: DEFAULT_EDGE_PAIRED_VOICE_ID,
+  systemJobStates: { ...DEFAULT_SYSTEM_JOB_STATES },
+  jobScoutConfig: { ...DEFAULT_JOB_SCOUT_CONFIG },
 };
+
+function parseSystemJobStates(raw: unknown): SystemJobStates {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_SYSTEM_JOB_STATES };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    memoryCompactorPaused: Boolean(obj.memoryCompactorPaused ?? false),
+    jobScoutPaused: Boolean(obj.jobScoutPaused ?? false),
+    proactiveNudgesPaused: Boolean(obj.proactiveNudgesPaused ?? false),
+  };
+}
+
+function parseStringArray(raw: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const items = raw
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : [...fallback];
+}
+
+function parseJobScoutConfig(raw: unknown): JobScoutConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      targetRoles: [...DEFAULT_JOB_SCOUT_CONFIG.targetRoles],
+      locations: [...DEFAULT_JOB_SCOUT_CONFIG.locations],
+      minMatchScore: DEFAULT_JOB_SCOUT_CONFIG.minMatchScore,
+      dailyMaxQueued: DEFAULT_JOB_SCOUT_CONFIG.dailyMaxQueued,
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    targetRoles: parseStringArray(
+      obj.targetRoles,
+      DEFAULT_JOB_SCOUT_CONFIG.targetRoles,
+    ),
+    locations: parseStringArray(
+      obj.locations,
+      DEFAULT_JOB_SCOUT_CONFIG.locations,
+    ),
+    minMatchScore: clampInt(
+      typeof obj.minMatchScore === "number" ? obj.minMatchScore : undefined,
+      10,
+      100,
+      DEFAULT_JOB_SCOUT_CONFIG.minMatchScore,
+    ),
+    dailyMaxQueued: clampInt(
+      typeof obj.dailyMaxQueued === "number" ? obj.dailyMaxQueued : undefined,
+      1,
+      25,
+      DEFAULT_JOB_SCOUT_CONFIG.dailyMaxQueued,
+    ),
+  };
+}
 
 function normalizeVoiceProvider(raw: string | null | undefined): VoiceProvider {
   return raw === "murf" ? "murf" : "edge";
@@ -147,6 +239,8 @@ export function parseJarvisSettingsRecord(
       typeof row.pairedEdgeVoiceId === "string" && row.pairedEdgeVoiceId.trim()
         ? row.pairedEdgeVoiceId.trim()
         : DEFAULT_EDGE_PAIRED_VOICE_ID,
+    systemJobStates: parseSystemJobStates(row.systemJobStates),
+    jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
   };
 }
 
@@ -169,6 +263,8 @@ function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
     reserveMurfForLiveCall: Boolean(row.reserveMurfForLiveCall ?? false),
     pairedEdgeVoiceId:
       row.pairedEdgeVoiceId?.trim() || DEFAULT_EDGE_PAIRED_VOICE_ID,
+    systemJobStates: parseSystemJobStates(row.systemJobStates),
+    jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -225,6 +321,8 @@ function buildPreservedDefaults(existing: JarvisSettingsRowShape | null) {
     reserveMurfForLiveCall: Boolean(existing?.reserveMurfForLiveCall ?? false),
     pairedEdgeVoiceId:
       existing?.pairedEdgeVoiceId?.trim() || DEFAULT_EDGE_PAIRED_VOICE_ID,
+    systemJobStates: parseSystemJobStates(existing?.systemJobStates),
+    jobScoutConfig: parseJobScoutConfig(existing?.jobScoutConfig),
   };
 }
 
@@ -396,6 +494,102 @@ export async function updateJarvisOrchestrationSettings(
     create: {
       id: "default",
       ...payload,
+    },
+  });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
+
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates pause flags for system automation jobs on JarvisSettings.
+ */
+export async function updateSystemJobStates(
+  patch: Partial<SystemJobStates>,
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+  const nextStates: SystemJobStates = {
+    ...base.systemJobStates,
+    ...patch,
+  };
+
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: {
+      ...base,
+      systemJobStates: nextStates,
+      updatedAt: new Date(),
+    },
+    create: {
+      id: "default",
+      ...base,
+      systemJobStates: nextStates,
+    },
+  });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
+
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates Job Scout configuration on JarvisSettings.
+ */
+export async function updateJobScoutConfig(
+  patch: Partial<JobScoutConfig>,
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+  const nextConfig = parseJobScoutConfig({
+    ...base.jobScoutConfig,
+    ...patch,
+  });
+
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: {
+      ...base,
+      jobScoutConfig: nextConfig,
+      updatedAt: new Date(),
+    },
+    create: {
+      id: "default",
+      ...base,
+      jobScoutConfig: nextConfig,
     },
   });
 

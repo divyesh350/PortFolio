@@ -1,15 +1,18 @@
 /**
  * @file page.tsx
  * @description Server Component route for /admin/brain. Loads initial persona version history,
- *              knowledge memory embeddings, and recent chat history to render the JARVIS Brain dashboard.
+ *              knowledge memory embeddings (including v5 source & isPublic firewall metadata),
+ *              learned PersonaRule entries, and recent chat history.
  *
  * @responsibilities
  * - Verify admin session authentication (backed by Next.js proxy + action guard).
- * - Fetch initial dashboard payload on the server.
- * - Render BrainDashboard client container.
+ * - Fetch initial dashboard payload + extended v5 knowledge/rules on the server.
+ * - Render BrainDashboard client container safely.
  *
  * @dependencies
  * - src/server/actions/jarvis.actions.ts: getBrainInitialDataAction
+ * - src/server/db/prisma.ts: getPrisma
+ * - src/server/jarvis/persona-rules-repository.ts: listPersonaRules
  * - src/components/admin/brain/brain-dashboard.tsx: Client dashboard
  *
  * @usedBy
@@ -20,7 +23,13 @@
  */
 
 import { getBrainInitialDataAction } from "@/server/actions/jarvis.actions";
+import { getPrisma } from "@/server/db/prisma";
+import { listPersonaRules } from "@/server/jarvis/persona-rules-repository";
 import { BrainDashboard } from "@/components/admin/brain/brain-dashboard";
+import type {
+  BrainKnowledgeEntry,
+  BrainPersonaRuleEntry,
+} from "@/components/admin/brain/knowledge-uploader";
 
 export const metadata = {
   title: "JARVIS Brain | Admin Dashboard",
@@ -45,6 +54,41 @@ export default async function AdminBrainPage() {
   const { activePersona, personaHistory, memories, messages, profile } =
     result.data;
 
+  const prisma = getPrisma();
+  const [extendedRows, ruleRows] = await Promise.all([
+    prisma.knowledgeEmbedding
+      .findMany({
+        orderBy: { createdAt: "desc" },
+        take: 150,
+        select: {
+          id: true,
+          title: true,
+          content: true,
+          category: true,
+          sourceType: true,
+          sourceRef: true,
+          isPublic: true,
+          isActive: true,
+          supersededById: true,
+          createdAt: true,
+        },
+      })
+      .catch(() => []),
+    listPersonaRules().catch(() => []),
+  ]);
+
+  const initialBrainEntries: BrainKnowledgeEntry[] = extendedRows.map(
+    (row) => ({
+      ...row,
+      createdAt: row.createdAt.toISOString(),
+    }),
+  );
+
+  const initialRules: BrainPersonaRuleEntry[] = ruleRows.map((r) => ({
+    ...r,
+    createdAt: r.createdAt.toISOString(),
+  }));
+
   return (
     <BrainDashboard
       initialActivePersona={activePersona}
@@ -52,6 +96,8 @@ export default async function AdminBrainPage() {
       initialMemories={memories}
       initialMessages={messages}
       initialProfile={profile}
+      initialBrainEntries={initialBrainEntries}
+      initialRules={initialRules}
     />
   );
 }

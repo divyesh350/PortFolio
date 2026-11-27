@@ -52,6 +52,11 @@ import {
   KnowledgeGraph,
   type SelectedGraphNode,
 } from "./knowledge-graph";
+import {
+  KnowledgeUploader,
+  type BrainKnowledgeEntry,
+  type BrainPersonaRuleEntry,
+} from "./knowledge-uploader";
 import { MemoryInspector } from "./memory-inspector";
 import { PersonaManager } from "./persona-manager";
 import { TestChat } from "./test-chat";
@@ -79,6 +84,8 @@ interface BrainDashboardProps {
   initialMemories: KnowledgeMemoryItem[];
   initialMessages: ChatMessageRecord[];
   initialProfile?: UserProfileSnapshot;
+  initialBrainEntries?: BrainKnowledgeEntry[];
+  initialRules?: BrainPersonaRuleEntry[];
 }
 
 type InspectorTab = "persona" | "memory" | "profile" | "chat";
@@ -97,6 +104,8 @@ export function BrainDashboard({
   initialMemories,
   initialMessages,
   initialProfile = EMPTY_PROFILE,
+  initialBrainEntries = [],
+  initialRules = [],
 }: BrainDashboardProps) {
   const [activePersona, setActivePersona] =
     useState<PersonaConfigItem>(initialActivePersona);
@@ -105,6 +114,23 @@ export function BrainDashboard({
   );
   const [memories, setMemories] =
     useState<KnowledgeMemoryItem[]>(initialMemories);
+  const [brainEntries, setBrainEntries] = useState<BrainKnowledgeEntry[]>(
+    initialBrainEntries.length > 0
+      ? initialBrainEntries
+      : initialMemories.map((m) => ({
+          id: m.id,
+          title: null,
+          content: m.content,
+          category: m.category,
+          sourceType: "chat",
+          sourceRef: null,
+          isPublic: false,
+          isActive: m.isActive,
+          supersededById: null,
+          createdAt: m.createdAt.toISOString(),
+        })),
+  );
+  const [rules, setRules] = useState<BrainPersonaRuleEntry[]>(initialRules);
   const [messages, setMessages] =
     useState<ChatMessageRecord[]>(initialMessages);
   const [profile, setProfile] = useState<UserProfileSnapshot>(initialProfile);
@@ -118,11 +144,34 @@ export function BrainDashboard({
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("memory");
   const [inspectorCategory, setInspectorCategory] = useState("all");
   const [focusedMemoryId, setFocusedMemoryId] = useState<string | null>(null);
+  const [voiceOrbOpen, setVoiceOrbOpen] = useState(false);
 
   const graphStats = useMemo(
-    () => buildKnowledgeGraphData(memories, profile, searchQuery),
-    [memories, profile, searchQuery],
+    () => buildKnowledgeGraphData(memories, profile, searchQuery, rules),
+    [memories, profile, searchQuery, rules],
   );
+
+  const refreshBrainIngestState = async () => {
+    const res = await fetch("/api/admin/brain/ingest");
+    if (!res.ok) return;
+    const json = await res.json();
+    if (Array.isArray(json.memories)) {
+      setBrainEntries(json.memories);
+      setMemories(
+        json.memories.map((m: BrainKnowledgeEntry) => ({
+          id: m.id,
+          content: m.content,
+          category: m.category,
+          dimensions: 768,
+          isActive: m.isActive,
+          createdAt: new Date(m.createdAt),
+        })),
+      );
+    }
+    if (Array.isArray(json.rules)) {
+      setRules(json.rules);
+    }
+  };
 
   const handlePersonaUpdated = (
     updatedActive: PersonaConfigItem,
@@ -134,6 +183,7 @@ export function BrainDashboard({
 
   const handleMemoriesUpdated = (updatedMemories: KnowledgeMemoryItem[]) => {
     setMemories(updatedMemories);
+    void refreshBrainIngestState().catch(() => {});
   };
 
   const handleSelectNode = (key: string, target: SelectedGraphNode) => {
@@ -142,6 +192,7 @@ export function BrainDashboard({
 
     switch (target.kind) {
       case "persona":
+      case "rule":
         setInspectorTab("persona");
         setFocusedMemoryId(null);
         break;
@@ -158,6 +209,10 @@ export function BrainDashboard({
       case "goals":
       case "habits":
         setInspectorTab("profile");
+        setFocusedMemoryId(null);
+        break;
+      case "channel":
+        setInspectorTab("chat");
         setFocusedMemoryId(null);
         break;
     }
@@ -205,6 +260,18 @@ export function BrainDashboard({
             <Button
               type="button"
               size="sm"
+              onClick={() => setVoiceOrbOpen((v) => !v)}
+              className={`rounded-lg border font-mono text-xs ${
+                voiceOrbOpen
+                  ? "border-gold/60 bg-gold/15 text-gold"
+                  : "border-line bg-surface text-ink hover:border-gold/50"
+              }`}
+            >
+              {voiceOrbOpen ? "Hide Voice Dock" : "Voice Dock"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               onClick={() => {
                 setInspectorTab("chat");
                 setInspectorOpen(true);
@@ -217,6 +284,77 @@ export function BrainDashboard({
           </div>
         }
       />
+
+      {voiceOrbOpen && (
+        <div className="rounded-xl border border-gold/30 bg-surface/85 p-3 flex items-center justify-between gap-4">
+          <div className="text-xs text-mute font-mono">
+            Live Brain Voice Dock (positioned cleanly outside the graph canvas)
+          </div>
+          <VoiceOrb
+            compact
+            latestAssistantReply={latestAssistantReply}
+            onVoiceTurnComplete={(payload) => {
+              const now = new Date();
+              setMessages((prev) => {
+                const next = [...prev];
+                if (payload.userTranscript) {
+                  next.push({
+                    id: `voice_u_${Date.now()}`,
+                    role: "user",
+                    content: payload.userTranscript,
+                    createdAt: now,
+                  });
+                }
+                if (
+                  payload.assistantReply &&
+                  !next.some((m) => m.id === payload.assistantMessageId)
+                ) {
+                  next.push({
+                    id: payload.assistantMessageId,
+                    role: "assistant",
+                    content: payload.assistantReply,
+                    createdAt: now,
+                  });
+                }
+                return next;
+              });
+
+              if (
+                payload.mutatedDomains.includes("goals") ||
+                payload.mutatedDomains.includes("habits")
+              ) {
+                getUserProfileSnapshotAction()
+                  .then((res) => {
+                    if (res.success && res.profile) {
+                      setProfile(res.profile);
+                    }
+                  })
+                  .catch(() => {});
+              }
+
+              if (payload.proposalsChanged || payload.hasProposals) {
+                getPendingProposalsAction()
+                  .then((res) => {
+                    if (res.success && res.proposals) {
+                      setPendingProposals(res.proposals);
+                    }
+                  })
+                  .catch(() => {});
+              }
+
+              if (
+                payload.mutatedDomains.some(
+                  (d) => d === "reminders" || d === "tasks" || d === "habits",
+                )
+              ) {
+                window.dispatchEvent(
+                  new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT),
+                );
+              }
+            }}
+          />
+        </div>
+      )}
 
       {/* Top Metadata Chips + Search + Legend */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -269,28 +407,40 @@ export function BrainDashboard({
           }
         >
           <Card className="rounded-xl border-line bg-surface/75 p-4 space-y-3 relative">
-            {/* Legend Bar */}
+            {/* 7-Domain Semantic Legend Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3.5">
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-arc" />
-                  Knowledge
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-gold" />
-                  Prompts
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-red" />
+                  <span className="size-2 rounded-full bg-emerald-400" />
                   Goals ({profile.goals.length})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-ink" />
+                  <span className="size-2 rounded-full bg-cyan-400" />
                   Habits ({profile.habits.length})
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-gold" />
+                  Memories
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-red" />
+                  Career &amp; Finance
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-slate-300" />
+                  Routines
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-amber-400" />
+                  Rules ({rules.filter((r) => r.isActive).length})
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-ink-soft">
+                  <span className="size-2 rounded-full bg-teal-300" />
+                  Channels
                 </span>
               </div>
               <span className="text-mute">
-                Click any node to inspect or edit
+                Scroll to zoom · Drag node to pin · Double-click unpins
               </span>
             </div>
 
@@ -299,82 +449,15 @@ export function BrainDashboard({
                 activePersona={activePersona}
                 memories={memories}
                 profile={profile}
+                rules={rules}
                 searchQuery={searchQuery}
                 selectedKey={selectedKey}
                 onSelectNode={handleSelectNode}
               />
 
-              {/* Client-only Corner GLTF Particle Globe (text mesh hidden) */}
-              <div className="hidden sm:block absolute bottom-3 left-3 w-40 h-40 rounded-xl border border-line/70 bg-bg/75 backdrop-blur-sm overflow-hidden">
+              {/* Non-obstructing client-only corner particle globe */}
+              <div className="pointer-events-none hidden sm:block absolute top-3 right-3 w-28 h-28 rounded-xl border border-line/60 bg-bg/65 backdrop-blur-xs overflow-hidden opacity-85">
                 <ParticleGlobe className="w-full h-full" />
-              </div>
-
-              {/* VoiceOrb docked on Brain corner */}
-              <div className="mt-3 sm:mt-0 sm:absolute sm:bottom-3 sm:right-3">
-                <VoiceOrb
-                  compact
-                  latestAssistantReply={latestAssistantReply}
-                  onVoiceTurnComplete={(payload) => {
-                    const now = new Date();
-                    setMessages((prev) => {
-                      const next = [...prev];
-                      if (payload.userTranscript) {
-                        next.push({
-                          id: `voice_u_${Date.now()}`,
-                          role: "user",
-                          content: payload.userTranscript,
-                          createdAt: now,
-                        });
-                      }
-                      if (
-                        payload.assistantReply &&
-                        !next.some((m) => m.id === payload.assistantMessageId)
-                      ) {
-                        next.push({
-                          id: payload.assistantMessageId,
-                          role: "assistant",
-                          content: payload.assistantReply,
-                          createdAt: now,
-                        });
-                      }
-                      return next;
-                    });
-
-                    if (
-                      payload.mutatedDomains.includes("goals") ||
-                      payload.mutatedDomains.includes("habits")
-                    ) {
-                      getUserProfileSnapshotAction()
-                        .then((res) => {
-                          if (res.success && res.profile) {
-                            setProfile(res.profile);
-                          }
-                        })
-                        .catch(() => {});
-                    }
-
-                    if (payload.proposalsChanged || payload.hasProposals) {
-                      getPendingProposalsAction()
-                        .then((res) => {
-                          if (res.success && res.proposals) {
-                            setPendingProposals(res.proposals);
-                          }
-                        })
-                        .catch(() => {});
-                    }
-
-                    if (
-                      payload.mutatedDomains.some(
-                        (d) =>
-                          d === "reminders" || d === "tasks" || d === "habits",
-                      )
-                    ) {
-                      window.dispatchEvent(
-                        new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT),
-                      );
-                    }
-                  }}
-                />
               </div>
             </div>
           </Card>
@@ -524,6 +607,20 @@ export function BrainDashboard({
           </aside>
         )}
       </div>
+
+      {/* Unified 4-Tab Ingestion Studio, Learned Rules & Public Firewall Table */}
+      <KnowledgeUploader
+        memories={brainEntries}
+        rules={rules}
+        onRefresh={refreshBrainIngestState}
+        onSelectMemory={(entry) => {
+          setSelectedKey(`mem:${entry.id}`);
+          setInspectorTab("memory");
+          setInspectorCategory(entry.category);
+          setFocusedMemoryId(entry.id);
+          setInspectorOpen(true);
+        }}
+      />
     </div>
   );
 }

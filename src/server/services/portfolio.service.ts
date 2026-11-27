@@ -1,6 +1,7 @@
 import { unstable_cache } from "next/cache";
 
 import type { PortfolioContent, SkillMarqueeToken } from "@/types/portfolio";
+import { getPrisma } from "@/server/db/prisma";
 import {
   formatDatabaseUnavailableReason,
   isDatabaseReachable,
@@ -115,4 +116,24 @@ export const getPortfolioContent = unstable_cache(
   fetchPortfolioContent,
   ["portfolio-content"],
   { tags: ["projects", "skills", "experience"], revalidate: 300 },
+);
+
+async function fetchHasActiveResume(): Promise<boolean> {
+  try {
+    const reachable = await isDatabaseReachable();
+    if (!reachable) return false;
+    const active = await getPrisma().resumeDocument.findFirst({
+      where: { isActive: true },
+      select: { id: true },
+    });
+    return Boolean(active);
+  } catch {
+    return false;
+  }
+}
+
+export const hasActiveResumePublished = unstable_cache(
+  fetchHasActiveResume,
+  ["active-resume-meta"],
+  { tags: ["resume"], revalidate: 300 },
 );

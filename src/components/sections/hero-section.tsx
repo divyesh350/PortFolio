@@ -16,7 +16,7 @@ function SplitNameLine({ text, stroke }: { text: string; stroke?: boolean }) {
   );
 }
 
-export function HeroSection() {
+export function HeroSection({ hasResume = false }: { hasResume?: boolean }) {
   const { identity, hero } = usePersonalInfo();
 
   return (
@@ -33,9 +33,26 @@ export function HeroSection() {
         </span>
       </h1>
       <div className="foot static z-(--z-hero-foot) mt-8 flex flex-col items-start gap-4 md:absolute md:right-(--gutter-x) md:bottom-[calc(var(--safe-bottom)+32px)] md:left-(--gutter-x) md:mt-0 md:flex-row md:items-end md:justify-between">
-        <p className="m-0 max-w-tagline text-ui-tagline text-ink-soft">
-          {hero.tagline}
-        </p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="m-0 max-w-tagline text-ui-tagline text-ink-soft">
+            {hero.tagline}
+          </p>
+          {hasResume ? (
+            <a
+              href="/api/resume"
+              download="Divyesh-Bakaraniya-Resume.pdf"
+              className="group inline-flex min-h-9 items-center gap-2 border border-line bg-bg/75 px-3.5 py-1.5 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-ink no-underline backdrop-blur-xs transition-colors hover:border-red hover:text-red"
+            >
+              <span>Download Resume</span>
+              <span
+                aria-hidden="true"
+                className="text-red transition-transform group-hover:translate-y-0.5"
+              >
+                ↓
+              </span>
+            </a>
+          ) : null}
+        </div>
         <div className="meta text-left text-ui-nav leading-meta text-mute md:text-right">
           {hero.isAvailable ? (
             <>

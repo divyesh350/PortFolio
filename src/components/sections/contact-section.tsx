@@ -2,7 +2,7 @@
 
 import { usePersonalInfo } from "@/context/personal-info-context";
 
-export function ContactSection() {
+export function ContactSection({ hasResume = false }: { hasResume?: boolean }) {
   const { contact } = usePersonalInfo();
 
   return (
@@ -31,6 +31,18 @@ export function ContactSection() {
             {link.label}
           </a>
         ))}
+        {hasResume ? (
+          <a
+            href="/api/resume"
+            download="Divyesh-Bakaraniya-Resume.pdf"
+            className="inline-flex min-h-11 items-center gap-2 border-b border-gold/60 font-medium text-ink no-underline transition-colors hover:border-red hover:text-red"
+          >
+            <span>Download Resume</span>
+            <span aria-hidden="true" className="text-red">
+              ↓
+            </span>
+          </a>
+        ) : null}
       </div>
     </section>
   );

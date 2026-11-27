@@ -33,6 +33,7 @@ import {
   streamChatSubmission,
 } from "@/server/jarvis/chat-service";
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
+import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
 import { redactSecrets } from "@/server/jarvis/redaction";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import { sendChatMessageSchema } from "@/server/validators/jarvis.schema";
@@ -155,6 +156,15 @@ export async function POST(request: NextRequest): Promise<Response> {
                     outcome.cleanInput,
                     outcome.response.reply,
                     outcome.retrievedMemories,
+                  )
+                : Promise.resolve(),
+              outcome.shouldExtractFacts
+                ? detectAndPersistPersonaRule(
+                    outcome.cleanInput,
+                    outcome.response.reply,
+                    {
+                      sourceMessageId: outcome.response.assistantMessageId,
+                    },
                   )
                 : Promise.resolve(),
               outcome.response.routeTrace

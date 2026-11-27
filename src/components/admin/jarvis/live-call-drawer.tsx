@@ -27,7 +27,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Clock,
@@ -95,6 +95,9 @@ export function LiveCallStage({
   const transcriptRef = useRef<HTMLDivElement>(null);
   const reactorRef = useRef<HTMLDivElement>(null);
   const mountedNowMs = useMountedNowMs();
+  const [interviewMode, setInterviewMode] = useState(false);
+  const [scoringBusy, setScoringBusy] = useState(false);
+  const [scorecardSummary, setScorecardSummary] = useState<string | null>(null);
 
   const handleAmplitudeChange = useCallback((level: number) => {
     reactorRef.current?.style.setProperty("--reactor-level", level.toFixed(3));
@@ -105,6 +108,7 @@ export function LiveCallStage({
     onAmplitudeChange: handleAmplitudeChange,
     latestAssistantReply,
     continuousCall: true,
+    interviewMode,
   });
 
   const {
@@ -151,6 +155,40 @@ export function LiveCallStage({
     onClose();
   }, [endCall, onClose]);
 
+  const handleFinishWithScorecard = useCallback(async () => {
+    const recentTurns = messages.slice(-12).map((m) => ({
+      role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+      content: m.content,
+    }));
+    if (recentTurns.length < 2) {
+      handleCloseStage();
+      return;
+    }
+    setScoringBusy(true);
+    try {
+      const res = await fetch("/api/jarvis/interview/scorecard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turns: recentTurns }),
+      });
+      const json = await res.json();
+      if (res.ok && json.markdownReport) {
+        setScorecardSummary(json.markdownReport);
+        onVoiceTurnComplete?.({
+          userTranscript: "",
+          assistantReply: json.markdownReport,
+          assistantMessageId: `scorecard_${Date.now()}`,
+          mutatedDomains: [],
+          hasProposals: false,
+          proposalsChanged: false,
+          voiceProvider: "system",
+        });
+      }
+    } finally {
+      setScoringBusy(false);
+    }
+  }, [handleCloseStage, messages, onVoiceTurnComplete]);
+
   const statusWord = getOneWordStatus(phase, isMuted);
   const isBusyTurn = phase === "thinking" || phase === "speaking";
 
@@ -169,13 +207,13 @@ export function LiveCallStage({
       className="flex flex-1 flex-col min-h-0 bg-bg/40"
     >
       {/* Voice Stage Header */}
-      <div className="flex items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2 bg-surface">
+      <div className="flex flex-wrap items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2 bg-surface">
         <div className="flex items-center gap-2.5 min-w-0">
           <p className="text-[10px] font-mono uppercase tracking-widest text-arc">
             Voice Link
           </p>
           <h2 className="font-display text-lg font-bold uppercase tracking-wider text-ink">
-            Live Call
+            {interviewMode ? "Mock Interview" : "Live Call"}
           </h2>
           <span
             role="status"
@@ -190,18 +228,74 @@ export function LiveCallStage({
           </span>
         </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={handleCloseStage}
-          aria-label="Close live call"
-          className="h-7 px-2 text-xs font-mono text-mute hover:text-ink gap-1 shrink-0"
-        >
-          <X className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Close</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label="Live Call Voice Mode"
+            className="inline-flex rounded-lg border border-line bg-bg p-0.5 font-mono text-[10px]"
+          >
+            <button
+              type="button"
+              onClick={() => setInterviewMode(false)}
+              className={cn(
+                "rounded-md px-2 py-1 transition",
+                !interviewMode
+                  ? "bg-arc/20 text-arc font-bold"
+                  : "text-mute hover:text-ink",
+              )}
+            >
+              Operator
+            </button>
+            <button
+              type="button"
+              onClick={() => setInterviewMode(true)}
+              className={cn(
+                "rounded-md px-2 py-1 transition",
+                interviewMode
+                  ? "bg-gold/20 text-gold font-bold"
+                  : "text-mute hover:text-ink",
+              )}
+            >
+              Mock Interviewer
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleCloseStage}
+            aria-label="Close live call"
+            className="h-7 px-2 text-xs font-mono text-mute hover:text-ink gap-1 shrink-0"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Close</span>
+          </Button>
+        </div>
       </div>
+
+      {interviewMode && (
+        <div className="border-b border-gold/30 bg-gold/10 px-4 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono text-gold">
+          <span>
+            Hands-Free Commute Mock Interview Mode active (1 crisp question at a
+            time)
+          </span>
+          <button
+            type="button"
+            disabled={scoringBusy}
+            onClick={() => void handleFinishWithScorecard()}
+            className="rounded border border-gold/50 bg-bg px-2.5 py-0.5 text-[10px] font-bold uppercase text-gold hover:bg-gold/15 disabled:opacity-50"
+          >
+            {scoringBusy ? "Scoring..." : "End & Scorecard"}
+          </button>
+        </div>
+      )}
+
+      {scorecardSummary && (
+        <div className="border-b border-emerald/35 bg-emerald/10 px-4 py-2 text-xs font-mono text-emerald-200 whitespace-pre-wrap max-h-40 overflow-y-auto">
+          {scorecardSummary}
+        </div>
+      )}
 
       {/* Proposal resolution announcement inside Live Call */}
       <div aria-live="polite" className="px-4 shrink-0">

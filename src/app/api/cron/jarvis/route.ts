@@ -22,9 +22,16 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { executeCronDispatcher } from "@/server/jarvis/briefing-dispatcher";
+import {
+  executeCronDispatcher,
+  getKolkataTimeInfo,
+} from "@/server/jarvis/briefing-dispatcher";
+import { recordCronRun } from "@/server/jarvis/cron-log-repository";
+import { runCareerPageJobScout } from "@/server/jarvis/jobs/job-scout";
 import { verifyQStashCronRequest } from "@/server/jarvis/qstash-verify";
+import { runNightlyMemoryCompaction } from "@/server/jarvis/rag/memory-compactor";
 import { recordApiUsage } from "@/server/jarvis/usage-log";
+import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
 
 export const maxDuration = 60;
 
@@ -32,20 +39,74 @@ async function runDispatcher(req: NextRequest) {
   const startTime = performance.now();
   const url = new URL(req.url);
   const windowId = url.searchParams.get("windowId")?.trim() || undefined;
+  const now = new Date();
+  const timeInfo = getKolkataTimeInfo(now);
 
-  const result = await executeCronDispatcher({ windowId });
+  const result = await executeCronDispatcher({ windowId, now });
   const dispatched =
-    result.briefingsDispatched.length + result.remindersProcessed;
+    result.briefingsDispatched.length +
+    result.remindersProcessed +
+    result.nudgesDispatched;
+
+  const latencyMs = Math.round(performance.now() - startTime);
 
   recordApiUsage({
     surface: "qstash",
     operation: "tick",
     provider: "qstash",
     model: "jarvis-cron",
-    latencyMs: Math.round(performance.now() - startTime),
+    latencyMs,
     statusCode: 200,
     errorMessage: `dispatched=${dispatched}`,
   });
+
+  await recordCronRun({
+    jobKey: "system:qstash_tick",
+    jobKind: "system",
+    status: "ok",
+    summary: `windows=${result.briefingsDispatched.length}, reminders=${result.remindersProcessed}, nudges=${result.nudgesDispatched}`,
+    latencyMs,
+    ranAt: now,
+  });
+
+  // Check IST daily windows when running on the 15-min tick (non-targeted)
+  if (!windowId) {
+    const settings = await getJarvisSettings().catch(() => null);
+    // 02:30 IST window [02:30, 02:44] -> Nightly Memory Compactor
+    if (timeInfo.hour === 2 && timeInfo.minute >= 30 && timeInfo.minute < 45) {
+      if (settings?.systemJobStates?.memoryCompactorPaused) {
+        await recordCronRun({
+          jobKey: "system:memory_compactor",
+          jobKind: "system",
+          status: "skipped",
+          summary: "Memory compactor paused on /admin/schedules",
+          latencyMs: 0,
+          ranAt: now,
+        });
+      } else {
+        await runNightlyMemoryCompaction().catch((err) => {
+          console.warn("[Cron Route] Nightly memory compactor failed:", err);
+        });
+      }
+    }
+    // 08:30 IST window [08:30, 08:44] -> Daily Career Page Job Scout
+    if (timeInfo.hour === 8 && timeInfo.minute >= 30 && timeInfo.minute < 45) {
+      if (settings?.systemJobStates?.jobScoutPaused) {
+        await recordCronRun({
+          jobKey: "system:job_scout",
+          jobKind: "system",
+          status: "skipped",
+          summary: "Job scout paused on /admin/schedules",
+          latencyMs: 0,
+          ranAt: now,
+        });
+      } else {
+        await runCareerPageJobScout().catch((err) => {
+          console.warn("[Cron Route] Daily career page job scout failed:", err);
+        });
+      }
+    }
+  }
 
   return NextResponse.json({
     success: true,

@@ -88,6 +88,7 @@ import {
 } from "@/lib/ist-format";
 import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import { LiveCallStage } from "./live-call-drawer";
+import { MessageFeedbackControls } from "./message-feedback-controls";
 import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
 import {
   LiveStreamingRouteBadges,
@@ -1124,6 +1125,15 @@ export function CommandChat({
                         >
                           <p className="whitespace-pre-wrap">{msg.content}</p>
                         </div>
+
+                        {msg.role === "assistant" && (
+                          <MessageFeedbackControls
+                            messageId={msg.id}
+                            routeAgentLabel={
+                              msg.metadata?.route?.agents?.[0]?.agent ?? null
+                            }
+                          />
+                        )}
 
                         {showOptions && (
                           <div

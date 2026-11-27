@@ -37,7 +37,7 @@ import { createRoutedChatModel } from "../router/model-factory";
 import { LOCKED_EMBEDDING_CONFIG } from "../router-config";
 import type { LlmProviderName, MemoryChunk } from "../types";
 
-export const SUPERSEDE_SIMILARITY_THRESHOLD = 0.88;
+export const SUPERSEDE_SIMILARITY_THRESHOLD = 0.8;
 export const DUPLICATE_SIMILARITY_THRESHOLD = 0.95;
 
 export const factItemSchema = z.object({
@@ -76,6 +76,7 @@ export interface IngestMemoryDeps {
   findSimilarActiveFn?: (
     vectorStr: string,
     minSimilarity: number,
+    category?: string,
   ) => Promise<SimilarActiveMemoryRow[]>;
   checkConflictFn?: (
     existingContent: string,
@@ -128,8 +129,27 @@ Return { "facts": [] } when nothing durable was introduced.`,
 async function defaultFindSimilarActive(
   vectorStr: string,
   minSimilarity: number,
+  category?: string,
 ): Promise<SimilarActiveMemoryRow[]> {
   const prisma = getPrisma();
+  const cleanCat = category?.trim().toLowerCase();
+  if (cleanCat) {
+    return prisma.$queryRaw<SimilarActiveMemoryRow[]>`
+      SELECT
+        id,
+        content,
+        category,
+        (1 - (embedding <=> ${vectorStr}::vector)) AS similarity
+      FROM "KnowledgeEmbedding"
+      WHERE "isActive" = true
+        AND LOWER(category) = ${cleanCat}
+        AND "embeddingModel" = ${LOCKED_EMBEDDING_CONFIG.model}
+        AND embedding IS NOT NULL
+        AND (1 - (embedding <=> ${vectorStr}::vector)) > ${minSimilarity}
+      ORDER BY similarity DESC
+      LIMIT 5;
+    `;
+  }
   return prisma.$queryRaw<SimilarActiveMemoryRow[]>`
     SELECT
       id,
@@ -291,12 +311,16 @@ export async function ingestMemoryFacts(
       const similarRows = await findSimilarFn(
         vectorStr,
         SUPERSEDE_SIMILARITY_THRESHOLD,
+        cleanCategory,
       );
 
       let skipDuplicate = false;
       const toSupersede: string[] = [];
 
       for (const existing of similarRows) {
+        if (existing.category?.trim().toLowerCase() !== cleanCategory) {
+          continue;
+        }
         if (Number(existing.similarity) <= SUPERSEDE_SIMILARITY_THRESHOLD) {
           continue;
         }

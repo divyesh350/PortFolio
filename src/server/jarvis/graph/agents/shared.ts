@@ -46,6 +46,12 @@ import { concat } from "@langchain/core/utils/stream";
 import { NeonHybridRetriever } from "../../rag/hybrid-retriever";
 import { rewriteSubtaskForRag } from "../../rag/query-rewriter";
 import {
+  formatLearnedRulesPromptBlock,
+  formatNegativeFeedbackPromptBlock,
+  getRecentNegativeFeedback,
+  normalizeSpecialistAgentName,
+} from "../../feedback-service";
+import {
   type AgentModelProfile,
   createRoutedChatModel,
   type RoutedInvocationMeta,
@@ -320,13 +326,31 @@ export async function executeSpecialistNode(
       thinkingLevel: task.thinkingLevel,
     });
 
-    const systemPrompt = spec.buildSystemPrompt({
+    const baseSystemPrompt = spec.buildSystemPrompt({
       state,
       task,
       runtime,
       ragBlock,
       domainContext,
     });
+    const normalizedFeedbackAgent = normalizeSpecialistAgentName(
+      spec.agentName,
+    );
+    const learnedRulesBlock = formatLearnedRulesPromptBlock(
+      runtime.hotContext?.personaRules ?? [],
+      normalizedFeedbackAgent,
+    );
+    const negativeCorrections = await getRecentNegativeFeedback(
+      normalizedFeedbackAgent,
+      4,
+    ).catch(() => []);
+    const feedbackBlock = formatNegativeFeedbackPromptBlock(
+      normalizedFeedbackAgent,
+      negativeCorrections,
+    );
+    const systemPrompt = [baseSystemPrompt, learnedRulesBlock, feedbackBlock]
+      .filter(Boolean)
+      .join("\n\n");
 
     const humanPrompt = runtime.asrAlternativesHint
       ? `${task.instruction}\n${runtime.asrAlternativesHint}`

@@ -32,6 +32,8 @@
 
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { getPrisma } from "@/server/db/prisma";
+import { validateCareerPageUrl } from "./jobs/domain-policy";
 import {
   type ChatCompletionResponse,
   getChatMessageById,
@@ -315,6 +317,85 @@ export async function handleTelegramWebhookRequest(
         callback: "reject",
         status: res.status,
       });
+    }
+
+    if (data.startsWith("job:approve:") || data.startsWith("job:skip:")) {
+      const isApprove = data.startsWith("job:approve:");
+      const jobId = data
+        .slice(isApprove ? "job:approve:".length : "job:skip:".length)
+        .trim();
+
+      try {
+        const prisma = (options?.prisma ?? getPrisma()) as ReturnType<
+          typeof getPrisma
+        >;
+        const job = await prisma.jobApplication.findUnique({
+          where: { id: jobId },
+        });
+        if (!job) {
+          await answerTelegramCallbackQuery(
+            cb.id,
+            "Job application not found.",
+            options?.prisma,
+            { fetchImpl: options?.fetchImpl },
+          );
+          return NextResponse.json({ ok: true, callback: "job_not_found" });
+        }
+
+        if (isApprove) {
+          const check = job.sourceUrl
+            ? validateCareerPageUrl(job.sourceUrl)
+            : { allowed: false, reason: "Missing career URL" };
+          if (!check.allowed) {
+            await answerTelegramCallbackQuery(
+              cb.id,
+              `Blocked URL: ${check.reason ?? "Invalid"}`,
+              options?.prisma,
+              { fetchImpl: options?.fetchImpl },
+            );
+            return NextResponse.json({ ok: true, callback: "job_blocked" });
+          }
+
+          await prisma.jobApplication.update({
+            where: { id: jobId },
+            data: { applyStatus: "approved_to_apply" },
+          });
+          await answerTelegramCallbackQuery(
+            cb.id,
+            `Queued ${job.company} for MacBook Auto-Apply Runner`,
+            options?.prisma,
+            { fetchImpl: options?.fetchImpl },
+          );
+        } else {
+          await prisma.jobApplication.update({
+            where: { id: jobId },
+            data: { status: "rejected", applyStatus: "manual" },
+          });
+          await answerTelegramCallbackQuery(
+            cb.id,
+            `Skipped ${job.company}`,
+            options?.prisma,
+            { fetchImpl: options?.fetchImpl },
+          );
+        }
+
+        if (cb.message?.message_id) {
+          await editTelegramMessageReplyMarkup(
+            cbChatId,
+            cb.message.message_id,
+            undefined,
+            options?.prisma,
+            { fetchImpl: options?.fetchImpl },
+          );
+        }
+        return NextResponse.json({
+          ok: true,
+          callback: isApprove ? "job_approve" : "job_skip",
+          jobId,
+        });
+      } catch (err) {
+        console.warn("[Telegram Webhook] Job callback failed:", err);
+      }
     }
 
     if (data.startsWith("opt:")) {

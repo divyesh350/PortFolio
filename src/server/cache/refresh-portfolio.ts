@@ -5,6 +5,7 @@ export function refreshPortfolioFromAction() {
   updateTag("projects");
   updateTag("skills");
   updateTag("experience");
+  updateTag("resume");
   revalidatePath("/");
 }
 
@@ -13,5 +14,6 @@ export function refreshPortfolioFromRoute() {
   revalidateTag("projects", "max");
   revalidateTag("skills", "max");
   revalidateTag("experience", "max");
+  revalidateTag("resume", "max");
   revalidatePath("/");
 }

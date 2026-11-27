@@ -320,7 +320,15 @@ export async function dispatchTool(
         };
       }
 
-      const scheduleWindow = await upsertScheduleWindow(args, ctx.prisma);
+      const scheduleWindow = await upsertScheduleWindow(
+        {
+          ...args,
+          rationale:
+            args.rationale?.trim() ||
+            `Scheduled ${args.name} on ${args.weekdays.join(", ")} at ${args.startTime} IST`,
+        },
+        ctx.prisma,
+      );
       ctx.mutatedDomains.add("goals");
       return { success: true, scheduleWindow };
     }
@@ -594,6 +602,9 @@ export async function dispatchTool(
         {
           ...args,
           source,
+          rationale:
+            args.rationale?.trim() ||
+            `Created via ${source} to remind Divyesh: ${args.message.trim().slice(0, 120)}`,
         },
         ctx.prisma,
       );

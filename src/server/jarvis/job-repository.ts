@@ -23,6 +23,7 @@
 import type { Prisma } from "@prisma/client";
 import { getPrisma } from "@/server/db/prisma";
 import type { JobApplicationStatus } from "./categories";
+import { validateCareerPageUrl } from "./jobs/domain-policy";
 
 export interface JobApplicationRecord {
   id: string;
@@ -31,6 +32,18 @@ export interface JobApplicationRecord {
   status: string;
   appliedAt: Date | null;
   notes: string | null;
+  sourceUrl?: string | null;
+  atsPlatform?: string | null;
+  location?: string | null;
+  compensationText?: string | null;
+  matchScore?: number | null;
+  jdSummary?: string | null;
+  draftAnswersJson?: unknown;
+  prepKitJson?: unknown;
+  applyStatus?: string;
+  applyNotes?: string | null;
+  proofScreenshotBase64?: string | null;
+  submittedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +55,10 @@ export interface JobFunnelMetrics {
   interview: number;
   offer: number;
   rejected: number;
+  queued?: number;
+  approvedToApply?: number;
+  appliedAuto?: number;
+  needsAttention?: number;
 }
 
 export async function logJobApplicationEntry(input: {
@@ -50,12 +67,31 @@ export async function logJobApplicationEntry(input: {
   status?: JobApplicationStatus;
   notes?: string;
   appliedAt?: Date;
+  sourceUrl?: string;
+  location?: string;
 }): Promise<JobApplicationRecord> {
   const company = input.company.trim();
   const role = input.role.trim();
 
   if (!company) throw new Error("Company name cannot be empty.");
   if (!role) throw new Error("Job role cannot be empty.");
+
+  let validatedUrl: {
+    canonicalUrl: string;
+    urlHash: string;
+    atsPlatform: string;
+  } | null = null;
+  if (input.sourceUrl?.trim()) {
+    const check = validateCareerPageUrl(input.sourceUrl);
+    if (!check.allowed) {
+      throw new Error(check.reason ?? "Blocked job URL domain.");
+    }
+    validatedUrl = {
+      canonicalUrl: check.canonicalUrl,
+      urlHash: check.urlHash,
+      atsPlatform: check.atsPlatform,
+    };
+  }
 
   const prisma = getPrisma();
   return prisma.jobApplication.create({
@@ -65,6 +101,14 @@ export async function logJobApplicationEntry(input: {
       status: input.status || "applied",
       notes: input.notes?.trim() || null,
       appliedAt: input.appliedAt || new Date(),
+      ...(validatedUrl
+        ? {
+            sourceUrl: validatedUrl.canonicalUrl,
+            urlHash: validatedUrl.urlHash,
+            atsPlatform: validatedUrl.atsPlatform,
+          }
+        : {}),
+      ...(input.location?.trim() ? { location: input.location.trim() } : {}),
     },
   });
 }
@@ -114,16 +158,37 @@ export async function getJobFunnelMetrics(): Promise<{
     interview: 0,
     offer: 0,
     rejected: 0,
+    queued: 0,
+    approvedToApply: 0,
+    appliedAuto: 0,
+    needsAttention: 0,
   };
 
   for (const app of allApplications) {
-    if (app.status in metrics) {
-      metrics[app.status as keyof JobFunnelMetrics]++;
+    if (
+      app.status === "saved" ||
+      app.status === "applied" ||
+      app.status === "interview" ||
+      app.status === "offer" ||
+      app.status === "rejected"
+    ) {
+      metrics[app.status]++;
+    }
+    if (app.applyStatus === "queued")
+      metrics.queued = (metrics.queued ?? 0) + 1;
+    if (app.applyStatus === "approved_to_apply") {
+      metrics.approvedToApply = (metrics.approvedToApply ?? 0) + 1;
+    }
+    if (app.applyStatus === "applied_auto") {
+      metrics.appliedAuto = (metrics.appliedAuto ?? 0) + 1;
+    }
+    if (app.applyStatus === "needs_attention") {
+      metrics.needsAttention = (metrics.needsAttention ?? 0) + 1;
     }
   }
 
   return {
     metrics,
-    recentApplications: allApplications.slice(0, 10),
+    recentApplications: allApplications.slice(0, 25),
   };
 }

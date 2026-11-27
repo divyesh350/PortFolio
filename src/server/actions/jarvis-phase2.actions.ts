@@ -501,6 +501,7 @@ export async function logJobApplicationFromUiAction(
   role: string,
   status?: JobApplicationStatus,
   notes?: string,
+  sourceUrl?: string,
 ) {
   await requireAdminSession();
 
@@ -510,6 +511,7 @@ export async function logJobApplicationFromUiAction(
       role,
       status,
       notes,
+      sourceUrl,
     });
     const funnelData = await getJobFunnelMetrics();
     return { success: true, funnelData };

@@ -209,8 +209,13 @@ export function getJarvisTools(
               type: "string",
               description: "Optional 24-hour IST end time HH:MM",
             },
+            rationale: {
+              type: "string",
+              description:
+                "Concise plain-English reason JARVIS created this schedule (e.g. 'Enforces evening gym consistency on Mon/Wed/Fri')",
+            },
           },
-          required: ["name", "weekdays", "startTime"],
+          required: ["name", "weekdays", "startTime", "rationale"],
         },
       },
     },
@@ -576,8 +581,13 @@ export function getJarvisTools(
               description:
                 "Optional HabitDefinition name linked to this reminder",
             },
+            rationale: {
+              type: "string",
+              description:
+                "Concise plain-English reason JARVIS created this reminder (e.g. 'Prevents missing evening protein intake')",
+            },
           },
-          required: ["message", "triggerAt"],
+          required: ["message", "triggerAt", "rationale"],
         },
       },
     },
@@ -704,6 +714,7 @@ export const setScheduleWindowArgsSchema = z.object({
     .trim()
     .regex(/^([01]?\d|2[0-3]):[0-5]\d$/)
     .optional(),
+  rationale: z.string().trim().min(1).optional(),
 });
 
 export const proposeGoalUpdateArgsSchema = z.object({
@@ -794,6 +805,7 @@ export const createReminderArgsSchema = z.object({
   category: z.enum(["general", "task", "habit", "finance"]).optional(),
   relatedTaskId: z.string().trim().optional(),
   relatedHabitName: z.string().trim().optional(),
+  rationale: z.string().trim().min(1).optional(),
 });
 
 export const listRemindersArgsSchema = z.object({

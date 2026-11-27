@@ -68,6 +68,10 @@ export interface UseLiveVoiceCallOptions {
   latestAssistantReply?: string;
   /** When true, reopen the mic after each JARVIS reply (Live Call drawer). */
   continuousCall?: boolean;
+  /** When true, turns route into Hands-Free Commute Mock Interview Mode. */
+  interviewMode?: boolean;
+  /** Optional target JobApplication ID to ground mock interview questions. */
+  interviewJobId?: string | null;
 }
 
 interface PlaybackTimingReport {
@@ -159,7 +163,15 @@ export function useLiveVoiceCall({
   onAmplitudeChange,
   latestAssistantReply,
   continuousCall = false,
+  interviewMode = false,
+  interviewJobId = null,
 }: UseLiveVoiceCallOptions) {
+  const interviewModeRef = useRef(interviewMode);
+  const interviewJobIdRef = useRef(interviewJobId);
+  useEffect(() => {
+    interviewModeRef.current = interviewMode;
+    interviewJobIdRef.current = interviewJobId;
+  }, [interviewMode, interviewJobId]);
   const [phase, setPhase] = useState<VoiceCallPhase>("idle");
   const [isMuted, setIsMuted] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -793,6 +805,10 @@ export function useLiveVoiceCall({
               confidence: gateDecision.confidence,
               sttSource: "webspeech",
               vadMs,
+              interviewMode: Boolean(interviewModeRef.current),
+              ...(interviewJobIdRef.current
+                ? { jobId: interviewJobIdRef.current }
+                : {}),
             }),
             signal: controller.signal,
           });
@@ -802,6 +818,12 @@ export function useLiveVoiceCall({
           formData.append("speechMs", String(Math.round(meta.speechMs)));
           if (meta.manualSend) {
             formData.append("manualSend", "true");
+          }
+          if (interviewModeRef.current) {
+            formData.append("interviewMode", "true");
+          }
+          if (interviewJobIdRef.current) {
+            formData.append("jobId", interviewJobIdRef.current);
           }
           formData.append("vadMs", String(vadMs));
 

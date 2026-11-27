@@ -34,6 +34,8 @@ export interface CreateReminderInput {
   recurrence?: ReminderRecurrence;
   source?: ReminderSource | string;
   category?: ReminderCategory | string;
+  rationale?: string | null;
+  isPaused?: boolean;
   relatedTaskId?: string | null;
   relatedHabitName?: string | null;
 }
@@ -45,6 +47,8 @@ export interface ReminderRecord {
   dueAt: Date;
   recurrence: string;
   isCompleted: boolean;
+  isPaused?: boolean;
+  rationale?: string | null;
   source?: string;
   category?: string;
   relatedTaskId?: string | null;
@@ -107,6 +111,7 @@ export async function createReminder(
   const relatedTaskId = input.relatedTaskId?.trim() || null;
   const relatedHabitName = input.relatedHabitName?.trim() || null;
   const cleanTitle = input.title?.trim() || cleanMessage;
+  const cleanRationale = input.rationale?.trim() || null;
   const prisma = client ?? (getPrisma() as unknown as ReminderPrismaClient);
 
   const reminder = await prisma.reminder.create({
@@ -116,6 +121,8 @@ export async function createReminder(
       dueAt,
       recurrence,
       isCompleted: false,
+      ...(input.isPaused !== undefined ? { isPaused: input.isPaused } : {}),
+      ...(cleanRationale ? { rationale: cleanRationale } : {}),
       bullmqJobId: null,
       source,
       category,

@@ -62,6 +62,7 @@ import {
   type HabitItemStatus,
 } from "./habit-repository";
 import { getActivePersona, type PersonaConfigItem } from "./persona-repository";
+import { listPersonaRules } from "./persona-rules-repository";
 import {
   getUserProfileSnapshot,
   type HabitDefinitionRecord,
@@ -92,6 +93,7 @@ export const JARVIS_HOT_PERSONA_KEY = "jarvis:hot:persona:v1";
 export const JARVIS_HOT_PROFILE_KEY = "jarvis:hot:profile:v1";
 export const JARVIS_HOT_KEYS_KEY = "jarvis:hot:keys:v1";
 export const JARVIS_HOT_SETTINGS_KEY = "jarvis:hot:settings:v1";
+export const JARVIS_HOT_RULES_KEY = "jarvis:hot:rules:v1";
 export const HOT_CACHE_TTL_SECONDS = 600;
 
 export type HotCachedKeyName = AiProvider | IntegrationSecretKind;
@@ -133,12 +135,19 @@ export interface CompactProfileCachePayload {
   loanKpi?: LoanTotalsSnapshot;
 }
 
+export interface LearnedPersonaRuleItem {
+  id: string;
+  ruleText: string;
+  scope: string;
+}
+
 export interface HotJarvisTurnContext {
   persona: PersonaConfigItem;
   profileSnapshot: UserProfileSnapshot;
   compactProfile: CompactProfileCachePayload;
   providerKeys: CachedProviderKeys;
   settings: JarvisSettingsRecord;
+  personaRules?: LearnedPersonaRuleItem[];
   rollingSummary?: string | null;
   murfUsageChars?: number;
   murfCoolingDown?: boolean;
@@ -152,6 +161,7 @@ export interface LoadHotContextOptions {
   loadProfile?: () => Promise<CompactProfileCachePayload>;
   loadKeys?: () => Promise<CachedProviderKeys>;
   loadSettings?: () => Promise<JarvisSettingsRecord>;
+  loadRules?: () => Promise<LearnedPersonaRuleItem[]>;
 }
 
 function isTestRuntime(): boolean {
@@ -222,6 +232,21 @@ function parseCachedPersona(raw: unknown): PersonaConfigItem | null {
   };
 }
 
+function parseCachedRules(raw: unknown): LearnedPersonaRuleItem[] | null {
+  const arr = parseJsonValue<unknown[]>(raw);
+  if (!Array.isArray(arr)) return null;
+  return arr
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object"),
+    )
+    .map((item) => ({
+      id: typeof item.id === "string" ? item.id : "",
+      ruleText: typeof item.ruleText === "string" ? item.ruleText : "",
+      scope: typeof item.scope === "string" ? item.scope : "global",
+    }))
+    .filter((item) => Boolean(item.id && item.ruleText));
+}
+
 function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
   const obj = parseJsonValue<Record<string, unknown>>(raw);
   if (
@@ -267,8 +292,12 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
     startTime: String(w.startTime ?? ""),
     endTime: typeof w.endTime === "string" ? w.endTime : null,
     isActive: Boolean(w.isActive),
+    isPaused: typeof w.isPaused === "boolean" ? w.isPaused : undefined,
     voiceBriefing:
       typeof w.voiceBriefing === "boolean" ? w.voiceBriefing : undefined,
+    rationale: typeof w.rationale === "string" ? w.rationale : null,
+    lastRunAt: w.lastRunAt ? reviveDate(w.lastRunAt) : null,
+    lastRunStatus: typeof w.lastRunStatus === "string" ? w.lastRunStatus : null,
     createdAt: reviveDate(w.createdAt),
     updatedAt: reviveDate(w.updatedAt),
   }));
@@ -494,13 +523,33 @@ export async function loadJarvisTurnHotContext(
     (options?.loadPersona || options?.loadProfile || options?.loadKeys)
       ? async () => ({ ...DEFAULT_JARVIS_SETTINGS })
       : () => getJarvisSettings());
+  const loadRulesFn =
+    options?.loadRules ??
+    (isTestRuntime() &&
+    (options?.loadPersona || options?.loadProfile || options?.loadKeys)
+      ? async () => []
+      : () =>
+          listPersonaRules({ activeOnly: true })
+            .then((rows) =>
+              rows.map((r) => ({
+                id: r.id,
+                ruleText: r.ruleText,
+                scope: r.scope,
+              })),
+            )
+            .catch(() => []));
 
   const redis = await resolveRedisForHotCache(options?.redis);
 
   if (!redis) {
-    const [persona, compactProfile, providerKeys, settings] = await Promise.all(
-      [loadPersonaFn(), loadProfileFn(), loadKeysFn(), loadSettingsFn()],
-    );
+    const [persona, compactProfile, providerKeys, settings, personaRules] =
+      await Promise.all([
+        loadPersonaFn(),
+        loadProfileFn(),
+        loadKeysFn(),
+        loadSettingsFn(),
+        loadRulesFn(),
+      ]);
 
     return {
       persona,
@@ -508,6 +557,7 @@ export async function loadJarvisTurnHotContext(
       compactProfile,
       providerKeys,
       settings,
+      personaRules,
       cacheStatus: "disabled",
     };
   }
@@ -516,6 +566,7 @@ export async function loadJarvisTurnHotContext(
   let cachedProfile: CompactProfileCachePayload | null = null;
   let cachedKeys: CachedProviderKeys | null = null;
   let cachedSettings: JarvisSettingsRecord | null = null;
+  let cachedRules: LearnedPersonaRuleItem[] | null = null;
   let rollingSummary: string | null = null;
   let murfUsageChars = 0;
   let murfCoolingDown = false;
@@ -532,6 +583,7 @@ export async function loadJarvisTurnHotContext(
       JARVIS_HOT_KEYS_KEY,
       JARVIS_HOT_SETTINGS_KEY,
       JARVIS_ROLLING_SUMMARY_KEY,
+      JARVIS_HOT_RULES_KEY,
       murfUsageKey,
       murfCooldownKey,
       ...candidateCooldownKeys,
@@ -543,6 +595,7 @@ export async function loadJarvisTurnHotContext(
       rawKeys,
       rawSettings,
       rawRollingSummary,
+      rawRules,
       rawMurfUsage,
       rawMurfCooldown,
       ...rawCandidateCooldowns
@@ -552,6 +605,7 @@ export async function loadJarvisTurnHotContext(
     cachedProfile = parseCachedProfile(rawProfile);
     cachedKeys = parseCachedKeys(rawKeys);
     cachedSettings = parseJarvisSettingsRecord(parseJsonValue(rawSettings));
+    cachedRules = parseCachedRules(rawRules);
 
     if (
       typeof rawRollingSummary === "string" &&
@@ -588,12 +642,14 @@ export async function loadJarvisTurnHotContext(
   const cacheStatus: HotJarvisTurnContext["cacheStatus"] =
     hits === 4 ? "hit" : hits > 0 ? "partial" : "miss";
 
-  const [persona, compactProfile, providerKeys, settings] = await Promise.all([
-    cachedPersona ? Promise.resolve(cachedPersona) : loadPersonaFn(),
-    cachedProfile ? Promise.resolve(cachedProfile) : loadProfileFn(),
-    cachedKeys ? Promise.resolve(cachedKeys) : loadKeysFn(),
-    cachedSettings ? Promise.resolve(cachedSettings) : loadSettingsFn(),
-  ]);
+  const [persona, compactProfile, providerKeys, settings, personaRules] =
+    await Promise.all([
+      cachedPersona ? Promise.resolve(cachedPersona) : loadPersonaFn(),
+      cachedProfile ? Promise.resolve(cachedProfile) : loadProfileFn(),
+      cachedKeys ? Promise.resolve(cachedKeys) : loadKeysFn(),
+      cachedSettings ? Promise.resolve(cachedSettings) : loadSettingsFn(),
+      cachedRules !== null ? Promise.resolve(cachedRules) : loadRulesFn(),
+    ]);
 
   const backfillTasks: Promise<unknown>[] = [];
   if (!cachedPersona) {
@@ -626,6 +682,13 @@ export async function loadJarvisTurnHotContext(
         .catch(() => {}),
     );
   }
+  if (cachedRules === null) {
+    backfillTasks.push(
+      redis
+        .set(JARVIS_HOT_RULES_KEY, personaRules, { ex: HOT_CACHE_TTL_SECONDS })
+        .catch(() => {}),
+    );
+  }
 
   if (backfillTasks.length > 0) {
     await Promise.all(backfillTasks);
@@ -637,6 +700,7 @@ export async function loadJarvisTurnHotContext(
     compactProfile,
     providerKeys,
     settings,
+    personaRules,
     rollingSummary,
     murfUsageChars,
     murfCoolingDown,
@@ -683,6 +747,12 @@ export async function invalidateSettingsHotCache(
   await deleteHotKeys([JARVIS_HOT_SETTINGS_KEY], redisOverride);
 }
 
+export async function invalidateRulesHotCache(
+  redisOverride?: HotCacheRedisClient | null,
+): Promise<void> {
+  await deleteHotKeys([JARVIS_HOT_RULES_KEY], redisOverride);
+}
+
 export async function invalidateAllJarvisHotCache(
   redisOverride?: HotCacheRedisClient | null,
 ): Promise<void> {
@@ -692,6 +762,7 @@ export async function invalidateAllJarvisHotCache(
       JARVIS_HOT_PROFILE_KEY,
       JARVIS_HOT_KEYS_KEY,
       JARVIS_HOT_SETTINGS_KEY,
+      JARVIS_HOT_RULES_KEY,
     ],
     redisOverride,
   );

@@ -90,8 +90,12 @@ model PersonaConfig {
 
 model KnowledgeEmbedding {
   id             String                      @id @default(cuid())
+  title          String?
   content        String
   category       String
+  sourceType     String                      @default("chat")
+  sourceRef      String?
+  isPublic       Boolean                     @default(false)
   embeddingModel String                      @default("gemini-embedding-2")
   dimensions     Int                         @default(768)
   isActive       Boolean                     @default(true)
@@ -101,6 +105,7 @@ model KnowledgeEmbedding {
   updatedAt      DateTime                    @updatedAt
 
   @@index([isActive, category])
+  @@index([isPublic, isActive])
   @@index([embeddingModel])
   @@index([supersededById])
 }
@@ -160,16 +165,20 @@ model HabitDefinition {
 }
 
 model ScheduleWindow {
-  id            String   @id @default(cuid())
-  name          String   @unique
+  id            String    @id @default(cuid())
+  name          String    @unique
   kind          String
   weekdays      String[]
   startTime     String
   endTime       String?
-  isActive      Boolean  @default(true)
-  voiceBriefing Boolean  @default(false)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  isActive      Boolean   @default(true)
+  isPaused      Boolean   @default(false)
+  voiceBriefing Boolean   @default(false)
+  rationale     String?
+  lastRunAt     DateTime?
+  lastRunStatus String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 
   @@index([kind, isActive])
 }
@@ -221,16 +230,30 @@ model FinanceEntry {
 }
 
 model JobApplication {
-  id        String    @id @default(cuid())
-  company   String
-  role      String
-  status    String    @default("applied")
-  appliedAt DateTime? @default(now())
-  notes     String?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  id                    String    @id @default(cuid())
+  company               String
+  role                  String
+  status                String    @default("applied")
+  appliedAt             DateTime? @default(now())
+  notes                 String?
+  sourceUrl             String?
+  urlHash               String?   @unique
+  atsPlatform           String?
+  location              String?
+  compensationText      String?
+  matchScore            Int?
+  jdSummary             String?
+  draftAnswersJson      Json?
+  prepKitJson           Json?
+  applyStatus           String    @default("manual")
+  applyNotes            String?
+  proofScreenshotBase64 String?
+  submittedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
   @@index([status, appliedAt])
+  @@index([applyStatus, matchScore])
 }
 
 model Reminder {
@@ -240,6 +263,8 @@ model Reminder {
   dueAt            DateTime
   recurrence       String    @default("once")
   isCompleted      Boolean   @default(false)
+  isPaused         Boolean   @default(false)
+  rationale        String?
   bullmqJobId      String?
   source           String    @default("ai")
   category         String    @default("general")
@@ -337,6 +362,59 @@ model JarvisSettings {
   murfMonthlyCharCap    Int      @default(100000)
   reserveMurfForLiveCall Boolean @default(false)
   pairedEdgeVoiceId     String   @default("en-US-ChristopherNeural")
+  systemJobStates       Json?
+  jobScoutConfig        Json?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+}
+
+model ResumeDocument {
+  id          String   @id @default(cuid())
+  version     Int      @unique
+  fileName    String
+  mimeType    String   @default("application/pdf")
+  fileSize    Int
+  fileBytes   Bytes
+  parsedJson  Json
+  summaryText String
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([isActive])
+}
+
+model CronRunLog {
+  id        String   @id @default(cuid())
+  jobKey    String
+  jobKind   String
+  status    String
+  summary   String?
+  latencyMs Int?
+  ranAt     DateTime @default(now())
+
+  @@index([jobKey, ranAt(sort: Desc)])
+}
+
+model PersonaRule {
+  id              String   @id @default(cuid())
+  ruleText        String
+  scope           String   @default("global")
+  sourceMessageId String?
+  isActive        Boolean  @default(true)
+  supersededById  String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isActive, scope])
+}
+
+model AgentFeedback {
+  id         String   @id @default(cuid())
+  messageId  String
+  agentName  String
+  rating     Int
+  correction String?
+  createdAt  DateTime @default(now())
+
+  @@index([agentName, rating, createdAt(sort: Desc)])
 }

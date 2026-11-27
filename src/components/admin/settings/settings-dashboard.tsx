@@ -79,6 +79,7 @@ import {
   KeysTabPanel,
   parseKeysTab,
 } from "@/components/admin/settings/keys-section-tabs";
+import { RunnerTokenCard } from "@/components/admin/settings/runner-token-card";
 import { formatIstDate } from "@/lib/ist-format";
 
 interface SettingsDashboardProps {
@@ -803,6 +804,8 @@ function SettingsDashboardBody({
                 </Card>
               );
             })}
+
+            <RunnerTokenCard />
           </div>
         </section>
       </KeysTabPanel>
@@ -972,6 +975,8 @@ function SettingsDashboardBody({
                 </Card>
               );
             })}
+
+            <RunnerTokenCard />
           </div>
         </section>
       </KeysTabPanel>
@@ -1142,6 +1147,8 @@ function SettingsDashboardBody({
                 </Card>
               );
             })}
+
+            <RunnerTokenCard />
           </div>
         </section>
       </KeysTabPanel>
