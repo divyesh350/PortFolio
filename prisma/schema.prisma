@@ -95,6 +95,8 @@ model KnowledgeEmbedding {
   category       String
   sourceType     String                      @default("chat")
   sourceRef      String?
+  b2ObjectKey    String?
+  ingestStatus   String                      @default("ready")
   isPublic       Boolean                     @default(false)
   embeddingModel String                      @default("gemini-embedding-2")
   dimensions     Int                         @default(768)
@@ -248,6 +250,7 @@ model JobApplication {
   applyStatus           String    @default("manual")
   applyNotes            String?
   proofScreenshotBase64 String?
+  proofB2Key            String?
   submittedAt           DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -374,7 +377,8 @@ model ResumeDocument {
   fileName    String
   mimeType    String   @default("application/pdf")
   fileSize    Int
-  fileBytes   Bytes
+  fileBytes   Bytes?
+  b2ObjectKey String?  @unique
   parsedJson  Json
   summaryText String
   isActive    Boolean  @default(false)
@@ -387,6 +391,7 @@ model CronRunLog {
   id        String   @id @default(cuid())
   jobKey    String
   jobKind   String
+  engine    String   @default("qstash")
   status    String
   summary   String?
   latencyMs Int?
@@ -417,4 +422,20 @@ model AgentFeedback {
   createdAt  DateTime @default(now())
 
   @@index([agentName, rating, createdAt(sort: Desc)])
+}
+
+model TrainingArtifact {
+  id                String   @id @default(cuid())
+  version           Int      @unique
+  dossierB2Key      String?
+  sftB2Key          String?
+  dpoB2Key          String?
+  dossierTokenCount Int
+  sftExampleCount   Int
+  dpoPairCount      Int
+  dossierText       String
+  isLatest          Boolean  @default(false)
+  createdAt         DateTime @default(now())
+
+  @@index([isLatest])
 }

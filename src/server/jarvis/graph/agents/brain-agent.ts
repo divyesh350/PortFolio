@@ -27,11 +27,12 @@ import { getActivePersona } from "../../persona-repository";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
-const BRAIN_AGENT_CONFIG: SpecialistAgentConfig = {
+export const BRAIN_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "BrainAgent",
   profile: "brain",
-  allowedTools: ["proposePersonaDiff", "getProfile"],
+  allowedTools: ["proposePersonaDiff", "getProfile", "readSelfDossier"],
   defaultTopK: 4,
+  includeMasterDossier: true,
   loadDomainContext: async (_state, _task, runtime) => {
     const persona =
       runtime.hotContext?.persona ??

@@ -43,6 +43,10 @@ import {
   resolveProviderKey,
   resolveTelegramSecret,
 } from "../provider-secret-service";
+import {
+  formatCompiledDossierPromptBlock,
+  getCachedMasterDossier,
+} from "../rag/dossier-cache";
 import { GEMINI_4_HYDROGEN_MODEL } from "../router/gemini-hydrogen";
 import {
   sendTelegramMessage,
@@ -79,6 +83,7 @@ export interface JobScoutDeps {
   skipCronLog?: boolean;
   configOverride?: JobScoutConfig;
   resumeSummaryOverride?: string | null;
+  masterDossierOverride?: string | null;
   geminiKeyOverride?: string | null;
   searchFn?: (query: string) => Promise<string>;
   scrapeFn?: (url: string) => Promise<string | null>;
@@ -87,6 +92,7 @@ export interface JobScoutDeps {
     pageMarkdown: string;
     resumeSummary: string;
     targetRoles: string[];
+    masterDossier?: string | null;
   }) => Promise<ScoutScoredJob>;
   findExistingHashesFn?: (hashes: string[]) => Promise<Set<string>>;
   createJobFn?: (data: {
@@ -121,19 +127,19 @@ export function extractCandidateUrlsFromSearch(markdown: string): string[] {
   return Array.from(unique);
 }
 
-async function scoreJobPostingWithGemini(
-  input: {
-    url: string;
-    pageMarkdown: string;
-    resumeSummary: string;
-    targetRoles: string[];
-  },
-  apiKey: string,
-): Promise<ScoutScoredJob> {
-  const startMs = performance.now();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_4_HYDROGEN_MODEL}:generateContent`;
+export function buildJobScoutScoringPrompt(input: {
+  url: string;
+  pageMarkdown: string;
+  resumeSummary: string;
+  targetRoles: string[];
+  masterDossier?: string | null;
+}): string {
+  const dossierPrefix = formatCompiledDossierPromptBlock(
+    input.masterDossier,
+    6000,
+  );
 
-  const prompt = `Evaluate this job posting against Divyesh's resume and target roles (${input.targetRoles.join(", ")}). Return strict JSON:
+  return `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}Evaluate this job posting against Divyesh's resume and target roles (${input.targetRoles.join(", ")}). Return strict JSON:
 {
   "company": "Company name",
   "role": "Exact role title",
@@ -156,6 +162,21 @@ ${input.resumeSummary}
 
 Scraped Career Posting (truncated to 7000 chars):
 ${input.pageMarkdown.slice(0, 7000)}`;
+}
+
+async function scoreJobPostingWithGemini(
+  input: {
+    url: string;
+    pageMarkdown: string;
+    resumeSummary: string;
+    targetRoles: string[];
+    masterDossier?: string | null;
+  },
+  apiKey: string,
+): Promise<ScoutScoredJob> {
+  const startMs = performance.now();
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_4_HYDROGEN_MODEL}:generateContent`;
+  const prompt = buildJobScoutScoringPrompt(input);
 
   const res = await fetch(endpoint, {
     method: "POST",
@@ -231,40 +252,40 @@ export interface JobScoutResult {
   skippedReason?: string;
 }
 
-export async function runCareerPageJobScout(
-  deps?: JobScoutDeps,
-): Promise<JobScoutResult> {
-  const startMs = performance.now();
-  const hasDbOverrides = Boolean(
-    deps?.configOverride &&
-    deps?.resumeSummaryOverride !== undefined &&
-    deps?.findExistingHashesFn &&
-    deps?.createJobFn,
+export interface JobScoutCandidate {
+  canonicalUrl: string;
+  urlHash: string;
+  atsPlatform: string;
+}
+
+export interface JobScoutContextData {
+  config: JobScoutConfig;
+  resumeSummary: string;
+  masterDossier: string | null;
+  geminiKey: string | null;
+  paused: boolean;
+}
+
+export async function loadJobScoutContext(
+  deps?: Pick<
+    JobScoutDeps,
+    | "forceRun"
+    | "configOverride"
+    | "resumeSummaryOverride"
+    | "masterDossierOverride"
+    | "geminiKeyOverride"
+  >,
+): Promise<JobScoutContextData> {
+  const hasOverrides = Boolean(
+    deps?.configOverride && deps?.resumeSummaryOverride !== undefined,
   );
-  const settings = hasDbOverrides
+  const settings = hasOverrides
     ? null
     : await getJarvisSettings().catch(() => null);
 
-  if (settings?.systemJobStates?.jobScoutPaused && !deps?.forceRun) {
-    if (!deps?.skipCronLog) {
-      await recordCronRun({
-        jobKey: "system:job_scout",
-        jobKind: "system",
-        status: "skipped",
-        summary: "Job Scout paused on /admin/schedules",
-        latencyMs: Math.round(performance.now() - startMs),
-      });
-    }
-    return {
-      queuedCount: 0,
-      inspectedCount: 0,
-      rejectedPolicyCount: 0,
-      skippedDuplicateCount: 0,
-      belowScoreCount: 0,
-      skippedReason: "paused",
-    };
-  }
-
+  const paused = Boolean(
+    settings?.systemJobStates?.jobScoutPaused && !deps?.forceRun,
+  );
   const config =
     deps?.configOverride ??
     settings?.jobScoutConfig ??
@@ -287,31 +308,26 @@ export async function runCareerPageJobScout(
       "Full-Stack & AI Engineer (Next.js, React, TypeScript, LangGraph, PostgreSQL/pgvector, Node.js, Three.js).";
   }
 
-  let geminiKey = deps?.geminiKeyOverride ?? null;
-  if (!deps?.scoreFn && geminiKey === null) {
-    geminiKey = await resolveProviderKey("gemini");
-  }
-  if (!deps?.scoreFn && !geminiKey) {
-    if (!deps?.skipCronLog) {
-      await recordCronRun({
-        jobKey: "system:job_scout",
-        jobKind: "system",
-        status: "skipped",
-        summary: "Skipped: GEMINI_API_KEY missing",
-        latencyMs: Math.round(performance.now() - startMs),
-      });
-    }
-    return {
-      queuedCount: 0,
-      inspectedCount: 0,
-      rejectedPolicyCount: 0,
-      skippedDuplicateCount: 0,
-      belowScoreCount: 0,
-      skippedReason: "missing_gemini_key",
-    };
-  }
+  const [masterDossier, geminiKey] = await Promise.all([
+    deps?.masterDossierOverride !== undefined
+      ? Promise.resolve(deps.masterDossierOverride)
+      : getCachedMasterDossier().catch(() => null),
+    deps?.geminiKeyOverride !== undefined
+      ? Promise.resolve(deps.geminiKeyOverride)
+      : resolveProviderKey("gemini"),
+  ]);
 
-  // Build targeted ATS queries that explicitly exclude job-board aggregators
+  return { config, resumeSummary, masterDossier, geminiKey, paused };
+}
+
+export async function discoverCareerCandidateUrls(
+  config: JobScoutConfig,
+  deps?: Pick<JobScoutDeps, "searchFn" | "findExistingHashesFn">,
+): Promise<{
+  unseenCandidates: JobScoutCandidate[];
+  rejectedPolicyCount: number;
+  skippedDuplicateCount: number;
+}> {
   const rolesPart = config.targetRoles
     .slice(0, 4)
     .map((r) => `"${r}"`)
@@ -332,11 +348,7 @@ export async function runCareerPageJobScout(
       })();
 
   const rawUrls = extractCandidateUrlsFromSearch(searchMarkdown);
-  const validCandidates: Array<{
-    canonicalUrl: string;
-    urlHash: string;
-    atsPlatform: string;
-  }> = [];
+  const validCandidates: JobScoutCandidate[] = [];
   let rejectedPolicyCount = 0;
 
   const seenHashes = new Set<string>();
@@ -374,6 +386,223 @@ export async function runCareerPageJobScout(
   const skippedDuplicateCount =
     validCandidates.length - unseenCandidates.length;
 
+  return {
+    unseenCandidates,
+    rejectedPolicyCount,
+    skippedDuplicateCount,
+  };
+}
+
+export async function scrapeScoreAndQueueCandidate(
+  candidate: JobScoutCandidate,
+  context: {
+    config: JobScoutConfig;
+    resumeSummary: string;
+    masterDossier?: string | null;
+    geminiKey: string | null;
+  },
+  deps?: Pick<JobScoutDeps, "scrapeFn" | "scoreFn" | "createJobFn">,
+): Promise<{
+  outcome: "queued" | "below_score" | "empty_page";
+  queuedJob?: {
+    id: string;
+    company: string;
+    role: string;
+    matchScore: number;
+    atsPlatform: string;
+    sourceUrl: string;
+  };
+}> {
+  const pageMarkdown = deps?.scrapeFn
+    ? await deps.scrapeFn(candidate.canonicalUrl)
+    : await (async () => {
+        const scraped = await scrapeUrlViaFirecrawl(candidate.canonicalUrl);
+        return scraped.ok ? (scraped.content ?? null) : null;
+      })();
+
+  if (!pageMarkdown || pageMarkdown.trim().length < 80) {
+    return { outcome: "empty_page" };
+  }
+
+  const scored = deps?.scoreFn
+    ? await deps.scoreFn({
+        url: candidate.canonicalUrl,
+        pageMarkdown,
+        resumeSummary: context.resumeSummary,
+        targetRoles: context.config.targetRoles,
+        masterDossier: context.masterDossier ?? null,
+      })
+    : await scoreJobPostingWithGemini(
+        {
+          url: candidate.canonicalUrl,
+          pageMarkdown,
+          resumeSummary: context.resumeSummary,
+          targetRoles: context.config.targetRoles,
+          masterDossier: context.masterDossier ?? null,
+        },
+        context.geminiKey!,
+      );
+
+  if (scored.matchScore < context.config.minMatchScore) {
+    return { outcome: "below_score" };
+  }
+
+  const created = deps?.createJobFn
+    ? await deps.createJobFn({
+        company: scored.company,
+        role: scored.role,
+        sourceUrl: candidate.canonicalUrl,
+        urlHash: candidate.urlHash,
+        atsPlatform: candidate.atsPlatform,
+        location: scored.location,
+        compensationText: scored.compensationText ?? null,
+        matchScore: scored.matchScore,
+        jdSummary: scored.jdSummary,
+        draftAnswersJson: scored.draftAnswers,
+      })
+    : await getPrisma().jobApplication.create({
+        data: {
+          company: scored.company,
+          role: scored.role,
+          status: "saved",
+          notes: `${scored.location} · Match ${scored.matchScore}%`,
+          sourceUrl: candidate.canonicalUrl,
+          urlHash: candidate.urlHash,
+          atsPlatform: candidate.atsPlatform,
+          location: scored.location,
+          compensationText: scored.compensationText ?? null,
+          matchScore: scored.matchScore,
+          jdSummary: scored.jdSummary,
+          draftAnswersJson: scored.draftAnswers,
+          applyStatus: "queued",
+        },
+        select: { id: true },
+      });
+
+  return {
+    outcome: "queued",
+    queuedJob: {
+      id: created.id,
+      company: scored.company,
+      role: scored.role,
+      matchScore: scored.matchScore,
+      atsPlatform: candidate.atsPlatform,
+      sourceUrl: candidate.canonicalUrl,
+    },
+  };
+}
+
+export async function notifyJobScoutShortlist(
+  queuedIds: Array<{
+    id: string;
+    company: string;
+    role: string;
+    matchScore: number;
+    atsPlatform: string;
+    sourceUrl: string;
+  }>,
+  sendTelegramFn?: JobScoutDeps["sendTelegramFn"],
+): Promise<void> {
+  if (queuedIds.length === 0) return;
+
+  const notifyFn =
+    sendTelegramFn ??
+    (async (text: string, replyMarkup?: TelegramReplyMarkup) => {
+      const chatId = await resolveTelegramSecret("telegram_chat").catch(
+        () => null,
+      );
+      if (!chatId) return;
+      await sendTelegramMessage(chatId, text, undefined, { replyMarkup });
+    });
+
+  for (const q of queuedIds.slice(0, 5)) {
+    const msg = `🎯 Job Scout (${q.matchScore}% match · ${q.atsPlatform})\n${q.role} at ${q.company}\n${q.sourceUrl}`;
+    const markup: TelegramReplyMarkup = {
+      inline_keyboard: [
+        [
+          {
+            text: "✅ Approve Auto-Apply",
+            callback_data: `job:approve:${q.id}`,
+          },
+          { text: "Skip", callback_data: `job:skip:${q.id}` },
+        ],
+      ],
+    };
+    await notifyFn(msg, markup).catch(() => {});
+  }
+}
+
+export async function runCareerPageJobScout(
+  deps?: JobScoutDeps & { engine?: "qstash" | "inngest" | "manual" },
+): Promise<JobScoutResult> {
+  const startMs = performance.now();
+  const engine = deps?.engine ?? "qstash";
+  const hasDbOverrides = Boolean(
+    deps?.configOverride &&
+    deps?.resumeSummaryOverride !== undefined &&
+    deps?.findExistingHashesFn &&
+    deps?.createJobFn,
+  );
+  const ctx = hasDbOverrides
+    ? {
+        config: deps!.configOverride!,
+        resumeSummary:
+          deps!.resumeSummaryOverride?.trim() ||
+          "Full-Stack & AI Engineer (Next.js, React, TypeScript, LangGraph, PostgreSQL/pgvector, Node.js, Three.js).",
+        masterDossier: deps?.masterDossierOverride ?? null,
+        geminiKey: deps?.geminiKeyOverride ?? null,
+        paused: false,
+      }
+    : await loadJobScoutContext(deps);
+
+  if (ctx.paused) {
+    if (!deps?.skipCronLog) {
+      await recordCronRun({
+        jobKey: "system:job_scout",
+        jobKind: "system",
+        engine,
+        status: "skipped",
+        summary: "Job Scout paused on /admin/schedules",
+        latencyMs: Math.round(performance.now() - startMs),
+      });
+    }
+    return {
+      queuedCount: 0,
+      inspectedCount: 0,
+      rejectedPolicyCount: 0,
+      skippedDuplicateCount: 0,
+      belowScoreCount: 0,
+      skippedReason: "paused",
+    };
+  }
+
+  let geminiKey = ctx.geminiKey;
+  if (!deps?.scoreFn && geminiKey === null) {
+    geminiKey = await resolveProviderKey("gemini");
+  }
+  if (!deps?.scoreFn && !geminiKey) {
+    if (!deps?.skipCronLog) {
+      await recordCronRun({
+        jobKey: "system:job_scout",
+        jobKind: "system",
+        engine,
+        status: "skipped",
+        summary: "Skipped: GEMINI_API_KEY missing",
+        latencyMs: Math.round(performance.now() - startMs),
+      });
+    }
+    return {
+      queuedCount: 0,
+      inspectedCount: 0,
+      rejectedPolicyCount: 0,
+      skippedDuplicateCount: 0,
+      belowScoreCount: 0,
+      skippedReason: "missing_gemini_key",
+    };
+  }
+
+  const discovery = await discoverCareerCandidateUrls(ctx.config, deps);
+
   let queuedCount = 0;
   let inspectedCount = 0;
   let belowScoreCount = 0;
@@ -387,86 +616,30 @@ export async function runCareerPageJobScout(
     sourceUrl: string;
   }> = [];
 
-  for (const candidate of unseenCandidates.slice(
+  for (const candidate of discovery.unseenCandidates.slice(
     0,
-    Math.min(config.dailyMaxQueued * 2, 16),
+    Math.min(ctx.config.dailyMaxQueued * 2, 16),
   )) {
-    if (queuedCount >= config.dailyMaxQueued) break;
+    if (queuedCount >= ctx.config.dailyMaxQueued) break;
     inspectedCount++;
 
     try {
-      const pageMarkdown = deps?.scrapeFn
-        ? await deps.scrapeFn(candidate.canonicalUrl)
-        : await (async () => {
-            const scraped = await scrapeUrlViaFirecrawl(candidate.canonicalUrl);
-            return scraped.ok ? (scraped.content ?? null) : null;
-          })();
-
-      if (!pageMarkdown || pageMarkdown.trim().length < 80) continue;
-
-      const scored = deps?.scoreFn
-        ? await deps.scoreFn({
-            url: candidate.canonicalUrl,
-            pageMarkdown,
-            resumeSummary,
-            targetRoles: config.targetRoles,
-          })
-        : await scoreJobPostingWithGemini(
-            {
-              url: candidate.canonicalUrl,
-              pageMarkdown,
-              resumeSummary,
-              targetRoles: config.targetRoles,
-            },
-            geminiKey!,
-          );
-
-      if (scored.matchScore < config.minMatchScore) {
+      const outcome = await scrapeScoreAndQueueCandidate(
+        candidate,
+        {
+          config: ctx.config,
+          resumeSummary: ctx.resumeSummary,
+          masterDossier: ctx.masterDossier,
+          geminiKey,
+        },
+        deps,
+      );
+      if (outcome.outcome === "below_score") {
         belowScoreCount++;
-        continue;
+      } else if (outcome.outcome === "queued" && outcome.queuedJob) {
+        queuedCount++;
+        queuedIds.push(outcome.queuedJob);
       }
-
-      const created = deps?.createJobFn
-        ? await deps.createJobFn({
-            company: scored.company,
-            role: scored.role,
-            sourceUrl: candidate.canonicalUrl,
-            urlHash: candidate.urlHash,
-            atsPlatform: candidate.atsPlatform,
-            location: scored.location,
-            compensationText: scored.compensationText ?? null,
-            matchScore: scored.matchScore,
-            jdSummary: scored.jdSummary,
-            draftAnswersJson: scored.draftAnswers,
-          })
-        : await getPrisma().jobApplication.create({
-            data: {
-              company: scored.company,
-              role: scored.role,
-              status: "saved",
-              notes: `${scored.location} · Match ${scored.matchScore}%`,
-              sourceUrl: candidate.canonicalUrl,
-              urlHash: candidate.urlHash,
-              atsPlatform: candidate.atsPlatform,
-              location: scored.location,
-              compensationText: scored.compensationText ?? null,
-              matchScore: scored.matchScore,
-              jdSummary: scored.jdSummary,
-              draftAnswersJson: scored.draftAnswers,
-              applyStatus: "queued",
-            },
-            select: { id: true },
-          });
-
-      queuedCount++;
-      queuedIds.push({
-        id: created.id,
-        company: scored.company,
-        role: scored.role,
-        matchScore: scored.matchScore,
-        atsPlatform: candidate.atsPlatform,
-        sourceUrl: candidate.canonicalUrl,
-      });
     } catch (err) {
       console.warn(
         `[JobScout] Failed inspecting ${candidate.canonicalUrl}:`,
@@ -475,41 +648,15 @@ export async function runCareerPageJobScout(
     }
   }
 
-  // Send concise Telegram shortlist with Approve / Skip buttons for top queued matches
-  if (queuedIds.length > 0) {
-    const notifyFn =
-      deps?.sendTelegramFn ??
-      (async (text: string, replyMarkup?: TelegramReplyMarkup) => {
-        const chatId = await resolveTelegramSecret("telegram_chat").catch(
-          () => null,
-        );
-        if (!chatId) return;
-        await sendTelegramMessage(chatId, text, undefined, { replyMarkup });
-      });
-
-    for (const q of queuedIds.slice(0, 5)) {
-      const msg = `🎯 Job Scout (${q.matchScore}% match · ${q.atsPlatform})\n${q.role} at ${q.company}\n${q.sourceUrl}`;
-      const markup: TelegramReplyMarkup = {
-        inline_keyboard: [
-          [
-            {
-              text: "✅ Approve Auto-Apply",
-              callback_data: `job:approve:${q.id}`,
-            },
-            { text: "Skip", callback_data: `job:skip:${q.id}` },
-          ],
-        ],
-      };
-      await notifyFn(msg, markup).catch(() => {});
-    }
-  }
+  await notifyJobScoutShortlist(queuedIds, deps?.sendTelegramFn);
 
   if (!deps?.skipCronLog) {
     await recordCronRun({
       jobKey: "system:job_scout",
       jobKind: "system",
+      engine,
       status: "ok",
-      summary: `Queued ${queuedCount} matches (inspected=${inspectedCount}, blocked=${rejectedPolicyCount}, deduped=${skippedDuplicateCount})`,
+      summary: `Queued ${queuedCount} matches (inspected=${inspectedCount}, blocked=${discovery.rejectedPolicyCount}, deduped=${discovery.skippedDuplicateCount})`,
       latencyMs: Math.round(performance.now() - startMs),
     });
   }
@@ -517,8 +664,8 @@ export async function runCareerPageJobScout(
   return {
     queuedCount,
     inspectedCount,
-    rejectedPolicyCount,
-    skippedDuplicateCount,
+    rejectedPolicyCount: discovery.rejectedPolicyCount,
+    skippedDuplicateCount: discovery.skippedDuplicateCount,
     belowScoreCount,
   };
 }

@@ -671,6 +671,24 @@ export function getJarvisTools(
         },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "readSelfDossier",
+        description:
+          "Reads Divyesh's compiled Living Master Dossier (`jarvis-master-dossier.md`) on demand for deep identity rules, career stack, ventures, routines, and learned guardrails.",
+        parameters: {
+          type: "object",
+          properties: {
+            section: {
+              type: "string",
+              description:
+                "Optional heading keyword filter (e.g. 'Career', 'Projects', 'Habits', 'Rules'). Omit for full dossier.",
+            },
+          },
+        },
+      },
+    },
   ];
 }
 
@@ -831,4 +849,8 @@ export const scrapeUrlArgsSchema = z.object({
       (value) => value.startsWith("http://") || value.startsWith("https://"),
       "URL must start with http:// or https://.",
     ),
+});
+
+export const readSelfDossierArgsSchema = z.object({
+  section: z.string().trim().optional(),
 });

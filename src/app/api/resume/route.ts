@@ -23,6 +23,7 @@
 
 import { connection, NextResponse } from "next/server";
 import { getPrisma } from "@/server/db/prisma";
+import { resolveResumeBinaryBytes } from "@/server/jarvis/resume/resume-service";
 
 export async function GET() {
   await connection();
@@ -32,6 +33,7 @@ export async function GET() {
       orderBy: { version: "desc" },
       select: {
         fileBytes: true,
+        b2ObjectKey: true,
         mimeType: true,
         fileSize: true,
       },
@@ -44,7 +46,15 @@ export async function GET() {
       );
     }
 
-    const bytes = new Uint8Array(active.fileBytes);
+    const buffer = await resolveResumeBinaryBytes(active);
+    if (!buffer) {
+      return NextResponse.json(
+        { error: "Active resume file bytes are unavailable." },
+        { status: 404 },
+      );
+    }
+
+    const bytes = new Uint8Array(buffer);
 
     return new Response(bytes, {
       status: 200,
@@ -53,7 +63,7 @@ export async function GET() {
         "Content-Disposition":
           'attachment; filename="Divyesh-Bakaraniya-Resume.pdf"',
         "Content-Length": String(bytes.byteLength),
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "public, s-maxage=3600",
       },
     });
   } catch (err) {

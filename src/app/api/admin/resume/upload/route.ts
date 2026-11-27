@@ -33,8 +33,10 @@ import { invalidateProfileHotCache } from "@/server/jarvis/hot-cache";
 import {
   buildResumeSummaryText,
   computeResumePortfolioDiff,
+  deleteB2Object,
   MAX_RESUME_PDF_BYTES,
   parseResumePdfWithGemini,
+  prepareResumeStoragePayload,
 } from "@/server/jarvis/resume/resume-service";
 
 export const maxDuration = 60;
@@ -88,43 +90,68 @@ export async function POST(req: NextRequest) {
     const summaryText = buildResumeSummaryText(parsedJson);
     const prisma = getPrisma();
 
-    const saved = await prisma.$transaction(async (tx) => {
-      const agg = await tx.resumeDocument.aggregate({
-        _max: { version: true },
-      });
-      const nextVersion = (agg._max.version ?? 0) + 1;
-
-      if (setActive) {
-        await tx.resumeDocument.updateMany({
-          where: { isActive: true },
-          data: { isActive: false },
-        });
-      }
-
-      return tx.resumeDocument.create({
-        data: {
-          version: nextVersion,
-          fileName,
-          mimeType: "application/pdf",
-          fileSize: buffer.byteLength,
-          fileBytes: new Uint8Array(buffer),
-          parsedJson,
-          summaryText,
-          isActive: setActive,
-        },
-        select: {
-          id: true,
-          version: true,
-          fileName: true,
-          mimeType: true,
-          fileSize: true,
-          summaryText: true,
-          parsedJson: true,
-          isActive: true,
-          createdAt: true,
-        },
-      });
+    const preAgg = await prisma.resumeDocument.aggregate({
+      _max: { version: true },
     });
+    const provisionalVersion = (preAgg._max.version ?? 0) + 1;
+    const storage = await prepareResumeStoragePayload({
+      version: provisionalVersion,
+      buffer,
+      mimeType: "application/pdf",
+    });
+
+    let saved;
+    try {
+      saved = await prisma.$transaction(async (tx) => {
+        const agg = await tx.resumeDocument.aggregate({
+          _max: { version: true },
+        });
+        const nextVersion = Math.max(
+          provisionalVersion,
+          (agg._max.version ?? 0) + 1,
+        );
+
+        if (setActive) {
+          await tx.resumeDocument.updateMany({
+            where: { isActive: true },
+            data: { isActive: false },
+          });
+        }
+
+        return tx.resumeDocument.create({
+          data: {
+            version: nextVersion,
+            fileName,
+            mimeType: "application/pdf",
+            fileSize: buffer.byteLength,
+            fileBytes: storage.fileBytes
+              ? Buffer.from(storage.fileBytes)
+              : null,
+            b2ObjectKey: storage.b2ObjectKey,
+            parsedJson,
+            summaryText,
+            isActive: setActive,
+          },
+          select: {
+            id: true,
+            version: true,
+            fileName: true,
+            mimeType: true,
+            fileSize: true,
+            b2ObjectKey: true,
+            summaryText: true,
+            parsedJson: true,
+            isActive: true,
+            createdAt: true,
+          },
+        });
+      });
+    } catch (txErr) {
+      if (storage.b2ObjectKey) {
+        await deleteB2Object(storage.b2ObjectKey);
+      }
+      throw txErr;
+    }
 
     if (setActive) {
       refreshPortfolioFromRoute();

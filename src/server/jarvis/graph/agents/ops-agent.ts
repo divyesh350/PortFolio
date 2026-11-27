@@ -84,11 +84,12 @@ function formatCurrentIstAndNextMorning(now = new Date()): {
   };
 }
 
-const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
+export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "OpsAgent",
   profile: "ops",
   allowedTools: [
     "getProfile",
+    "readSelfDossier",
     "saveLifeGoal",
     "proposeGoalUpdate",
     "addHabitDefinition",

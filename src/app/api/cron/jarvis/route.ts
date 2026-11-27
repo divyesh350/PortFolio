@@ -27,10 +27,9 @@ import {
   getKolkataTimeInfo,
 } from "@/server/jarvis/briefing-dispatcher";
 import { recordCronRun } from "@/server/jarvis/cron-log-repository";
-import { runCareerPageJobScout } from "@/server/jarvis/jobs/job-scout";
+import { dispatchJarvisJob } from "@/server/jarvis/jobs/execution-router";
 import { verifyQStashCronRequest } from "@/server/jarvis/qstash-verify";
-import { runNightlyMemoryCompaction } from "@/server/jarvis/rag/memory-compactor";
-import { recordApiUsage } from "@/server/jarvis/usage-log";
+import { getIstDateKey, recordApiUsage } from "@/server/jarvis/usage-log";
 import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
 
 export const maxDuration = 60;
@@ -63,6 +62,7 @@ async function runDispatcher(req: NextRequest) {
   await recordCronRun({
     jobKey: "system:qstash_tick",
     jobKind: "system",
+    engine: "qstash",
     status: "ok",
     summary: `windows=${result.briefingsDispatched.length}, reminders=${result.remindersProcessed}, nudges=${result.nudgesDispatched}`,
     latencyMs,
@@ -78,14 +78,42 @@ async function runDispatcher(req: NextRequest) {
         await recordCronRun({
           jobKey: "system:memory_compactor",
           jobKind: "system",
+          engine: "qstash",
           status: "skipped",
           summary: "Memory compactor paused on /admin/schedules",
           latencyMs: 0,
           ranAt: now,
         });
       } else {
-        await runNightlyMemoryCompaction().catch((err) => {
-          console.warn("[Cron Route] Nightly memory compactor failed:", err);
+        await dispatchJarvisJob("memory_compactor", {
+          triggerSource: "qstash",
+          istDate: getIstDateKey(now),
+        }).catch((err) => {
+          console.warn(
+            "[Cron Route] Nightly memory compactor dispatch failed:",
+            err,
+          );
+        });
+      }
+    }
+    // 03:00 IST window [03:00, 03:14] -> Living Self-Training Compiler
+    if (timeInfo.hour === 3 && timeInfo.minute >= 0 && timeInfo.minute < 15) {
+      if (settings?.systemJobStates?.selfTrainerPaused) {
+        await recordCronRun({
+          jobKey: "system:self_trainer",
+          jobKind: "system",
+          engine: "qstash",
+          status: "skipped",
+          summary: "Living Self-Training Compiler paused on /admin/schedules",
+          latencyMs: 0,
+          ranAt: now,
+        });
+      } else {
+        await dispatchJarvisJob("self_trainer", {
+          triggerSource: "qstash",
+          istDate: getIstDateKey(now),
+        }).catch((err) => {
+          console.warn("[Cron Route] Self-trainer dispatch failed:", err);
         });
       }
     }
@@ -95,14 +123,21 @@ async function runDispatcher(req: NextRequest) {
         await recordCronRun({
           jobKey: "system:job_scout",
           jobKind: "system",
+          engine: "qstash",
           status: "skipped",
           summary: "Job scout paused on /admin/schedules",
           latencyMs: 0,
           ranAt: now,
         });
       } else {
-        await runCareerPageJobScout().catch((err) => {
-          console.warn("[Cron Route] Daily career page job scout failed:", err);
+        await dispatchJarvisJob("job_scout", {
+          triggerSource: "qstash",
+          istDate: getIstDateKey(now),
+        }).catch((err) => {
+          console.warn(
+            "[Cron Route] Daily career page job scout dispatch failed:",
+            err,
+          );
         });
       }
     }

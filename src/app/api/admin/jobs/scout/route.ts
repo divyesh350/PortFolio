@@ -33,7 +33,7 @@ import { requireAdminSession } from "@/server/auth/session";
 import { getPrisma } from "@/server/db/prisma";
 import { getJobFunnelMetrics } from "@/server/jarvis/job-repository";
 import { validateCareerPageUrl } from "@/server/jarvis/jobs/domain-policy";
-import { runCareerPageJobScout } from "@/server/jarvis/jobs/job-scout";
+import { dispatchJarvisJob } from "@/server/jarvis/jobs/execution-router";
 import {
   DEFAULT_JOB_SCOUT_CONFIG,
   getJarvisSettings,
@@ -157,11 +157,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, funnel });
     }
 
-    const scoutResult = await runCareerPageJobScout({ forceRun: true });
+    const dispatched = await dispatchJarvisJob("job_scout", {
+      triggerSource: "manual",
+      forceRun: true,
+    });
     const funnel = await getJobFunnelMetrics();
     return NextResponse.json({
       success: true,
-      scoutResult,
+      queued: dispatched.engine === "inngest",
+      engine: dispatched.engine,
+      scoutResult: dispatched.inlineResult ?? null,
       funnel,
     });
   } catch (err) {

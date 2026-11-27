@@ -38,6 +38,14 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { slugify } from "@/lib/slugify";
 import { getPrisma } from "@/server/db/prisma";
+import {
+  buildResumeB2Key,
+  deleteB2Object,
+  getB2ObjectBytes,
+  isB2Configured,
+  uploadB2Object,
+  type B2OperationDeps,
+} from "../storage/b2-client";
 import { formatVectorForPg, generateGeminiEmbedding } from "../embedding";
 import { invalidateProfileHotCache } from "../hot-cache";
 import { resolveProviderKey } from "../provider-secret-service";
@@ -46,6 +54,76 @@ import { LOCKED_EMBEDDING_CONFIG } from "../router-config";
 import { recordApiUsage } from "../usage-log";
 
 export const MAX_RESUME_PDF_BYTES = 8 * 1024 * 1024; // 8 MB
+
+/**
+ * Resolves resume PDF bytes with B2-first dual-read fallback to legacy Neon `fileBytes`.
+ */
+export async function resolveResumeBinaryBytes(
+  doc: {
+    b2ObjectKey?: string | null;
+    fileBytes?: Uint8Array | Buffer | null;
+  },
+  b2Deps?: B2OperationDeps,
+): Promise<Buffer | null> {
+  if (doc.b2ObjectKey) {
+    try {
+      const bytes = await getB2ObjectBytes(doc.b2ObjectKey, b2Deps);
+      if (bytes.byteLength > 0) return bytes;
+    } catch (err) {
+      console.warn(
+        `[ResumeService] Failed loading ${doc.b2ObjectKey} from B2, checking fileBytes fallback:`,
+        err,
+      );
+    }
+  }
+
+  if (doc.fileBytes && doc.fileBytes.length > 0) {
+    return Buffer.from(doc.fileBytes);
+  }
+
+  return null;
+}
+
+/**
+ * Prepares `b2ObjectKey` + `fileBytes` persistence fields for a newly uploaded resume PDF.
+ * When Backblaze B2 is configured, uploads to `resumes/v{N}/Divyesh-Bakaraniya-Resume.pdf`
+ * and stores `fileBytes: null` to keep Neon lean. Otherwise falls back to Neon `fileBytes`.
+ */
+export async function prepareResumeStoragePayload(
+  params: {
+    version: number;
+    buffer: Buffer;
+    mimeType?: string;
+  },
+  b2Deps?: B2OperationDeps,
+): Promise<{
+  b2ObjectKey: string | null;
+  fileBytes: Uint8Array | null;
+}> {
+  const configured = await isB2Configured(b2Deps);
+  if (!configured) {
+    return {
+      b2ObjectKey: null,
+      fileBytes: new Uint8Array(params.buffer),
+    };
+  }
+
+  const key = buildResumeB2Key(params.version);
+  await uploadB2Object(
+    {
+      key,
+      body: params.buffer,
+      contentType: params.mimeType || "application/pdf",
+    },
+    b2Deps,
+  );
+  return {
+    b2ObjectKey: key,
+    fileBytes: null,
+  };
+}
+
+export { deleteB2Object };
 
 export const resumeSkillExtractSchema = z.object({
   name: z.string().trim().min(1),

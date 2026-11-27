@@ -39,8 +39,10 @@ export default async function AdminSchedulesPage() {
 
   const serialized: SchedulesHubClientData = {
     telemetry: raw.telemetry,
+    executionEngines: raw.executionEngines,
     systemJobs: raw.systemJobs.map((j) => ({
       ...j,
+      engine: j.engine ?? "qstash",
       lastRunAt: j.lastRunAt ? new Date(j.lastRunAt).toISOString() : null,
     })),
     scheduleWindows: raw.scheduleWindows.map((w) => ({
@@ -75,6 +77,7 @@ export default async function AdminSchedulesPage() {
       id: log.id,
       jobKey: log.jobKey,
       jobKind: log.jobKind,
+      engine: log.engine ?? "qstash",
       status: log.status,
       summary: log.summary ?? null,
       latencyMs: log.latencyMs ?? null,

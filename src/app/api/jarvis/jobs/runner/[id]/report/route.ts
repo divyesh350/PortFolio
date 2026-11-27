@@ -32,6 +32,12 @@ import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
 import { verifyJobRunnerBearerToken } from "@/server/jarvis/jobs/runner-token-service";
 import { resolveTelegramSecret } from "@/server/jarvis/provider-secret-service";
+import {
+  buildJobProofB2Key,
+  isB2Configured,
+  uploadB2Object,
+  type B2OperationDeps,
+} from "@/server/jarvis/storage/b2-client";
 import { sendTelegramMessage } from "@/server/jarvis/telegram-service";
 
 const reportSchema = z.object({
@@ -45,6 +51,51 @@ const reportSchema = z.object({
   confirmationId: z.string().trim().max(240).optional(),
   proofScreenshotBase64: z.string().max(260000).optional(),
 });
+
+/**
+ * Decodes incoming runner proof JPEG and uploads to Backblaze B2 when configured,
+ * returning `{ proofB2Key, proofScreenshotBase64: null }` to keep Neon lean,
+ * or falling back to Neon `proofScreenshotBase64` when B2 is unconfigured.
+ */
+export async function prepareJobProofPersistence(
+  jobId: string,
+  rawBase64?: string | null,
+  b2Deps?: B2OperationDeps,
+): Promise<{
+  proofB2Key: string | null;
+  proofScreenshotBase64: string | null;
+} | null> {
+  if (!rawBase64?.trim()) return null;
+  const cleanBase64 = rawBase64
+    .trim()
+    .replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, "");
+  if (!cleanBase64) return null;
+
+  const configured = await isB2Configured(b2Deps);
+  if (configured) {
+    const buffer = Buffer.from(cleanBase64, "base64");
+    if (buffer.byteLength > 0) {
+      const key = buildJobProofB2Key(jobId);
+      await uploadB2Object(
+        {
+          key,
+          body: buffer,
+          contentType: "image/jpeg",
+        },
+        b2Deps,
+      );
+      return {
+        proofB2Key: key,
+        proofScreenshotBase64: null,
+      };
+    }
+  }
+
+  return {
+    proofB2Key: null,
+    proofScreenshotBase64: cleanBase64,
+  };
+}
 
 export async function POST(
   req: NextRequest,
@@ -91,13 +142,23 @@ export async function POST(
       .filter(Boolean)
       .join(" | ");
 
+    const proofData = await prepareJobProofPersistence(
+      id,
+      proofScreenshotBase64,
+    );
+
     const now = new Date();
     const updated = await prisma.jobApplication.update({
       where: { id },
       data: {
         applyStatus,
         ...(noteParts ? { applyNotes: noteParts } : {}),
-        ...(proofScreenshotBase64 ? { proofScreenshotBase64 } : {}),
+        ...(proofData
+          ? {
+              proofB2Key: proofData.proofB2Key,
+              proofScreenshotBase64: proofData.proofScreenshotBase64,
+            }
+          : {}),
         ...(applyStatus === "applied_auto"
           ? {
               status: "applied",

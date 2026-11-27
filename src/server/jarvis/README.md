@@ -134,3 +134,12 @@ src/server/jarvis/
 - `openai` — Manual-mode completions and OpenAI-compatible endpoints
 - `pgvector` / `pg_trgm` — Hybrid memory retrieval & cosine indexing on Neon
 - `zod` — Planner schemas, extraction payloads, prep kits, settings & tool args validation
+
+---
+
+## v6 Modules Added
+
+- `storage/b2-secret-service.ts` & `storage/b2-client.ts`: Isolated AES-256-GCM Backblaze B2 credentials & private S3-compatible upload/stream/presign/delete helpers (no per-object ACLs).
+- `jobs/execution-router.ts`: Central `dispatchJarvisJob()` router pairing QStash ticks with step-memoized Inngest functions and `jobs:usage:inngest:<IST YYYY-MM>` 85% failover guard.
+- `rag/dossier-cache.ts`: `jarvis:hot:dossier:v1` Redis cache + Postgres `TrainingArtifact` fallback + `[COMPILED MASTER DOSSIER]` prefix formatter + financial export sanitizer.
+- `rag/training-compiler.ts`: Builds `jarvis-master-dossier.md`, ChatML `jarvis-sft-dataset.jsonl`, and `jarvis-dpo-pairs.jsonl` with mandatory `redactSecrets()` pass.

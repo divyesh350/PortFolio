@@ -23,9 +23,14 @@
  * @created 2026-11-27
  */
 
-import { listCronRunLogs } from "./cron-log-repository";
+import { listCronRunLogs, type CronRunEngine } from "./cron-log-repository";
+import {
+  getInngestMonthlyUsage,
+  type InngestUsageSnapshot,
+} from "./jobs/execution-router";
 import { listScheduleWindows } from "./profile-repository";
 import { listReminders } from "./reminder-repository";
+import { getIstDateKey } from "./usage-log";
 import {
   DEFAULT_SYSTEM_JOB_STATES,
   getJarvisSettings,
@@ -36,14 +41,20 @@ export interface SystemJobDescriptor {
     | "system:qstash_tick"
     | "system:proactive_nudges"
     | "system:memory_compactor"
-    | "system:job_scout";
+    | "system:job_scout"
+    | "system:self_trainer";
   title: string;
   rationale: string;
   scheduleLabel: string;
   endpointBadge: string;
+  engine: CronRunEngine;
   pausable: boolean;
   pauseSettingKey:
-    "proactiveNudgesPaused" | "memoryCompactorPaused" | "jobScoutPaused" | null;
+    | "proactiveNudgesPaused"
+    | "memoryCompactorPaused"
+    | "jobScoutPaused"
+    | "selfTrainerPaused"
+    | null;
   isPaused: boolean;
   sendsMessages: boolean;
   deliveryChannels: Array<"Telegram" | "Voice" | "Web Alert">;
@@ -52,16 +63,44 @@ export interface SystemJobDescriptor {
   lastSummary: string | null;
 }
 
-export async function loadSchedulesHubData() {
-  const [settings, windows, reminders, logs] = await Promise.all([
-    getJarvisSettings(),
-    listScheduleWindows(true),
-    listReminders("pending"),
-    listCronRunLogs({ limit: 120 }),
+export interface ExecutionEnginesSummary {
+  qstashDailyPulseCount: number;
+  qstashDailyLimit: number;
+  inngest: InngestUsageSnapshot;
+}
+
+export interface SchedulesHubDeps {
+  getSettings?: typeof getJarvisSettings;
+  listWindows?: typeof listScheduleWindows;
+  listPendingReminders?: typeof listReminders;
+  listLogs?: typeof listCronRunLogs;
+  getInngestUsage?: typeof getInngestMonthlyUsage;
+  now?: Date;
+}
+
+export async function loadSchedulesHubData(deps?: SchedulesHubDeps) {
+  const now = deps?.now ?? new Date();
+  const [settings, windows, reminders, logs, inngestUsage] = await Promise.all([
+    (deps?.getSettings ?? getJarvisSettings)(),
+    (deps?.listWindows ?? listScheduleWindows)(true),
+    (deps?.listPendingReminders ?? listReminders)("pending"),
+    (deps?.listLogs ?? listCronRunLogs)({ limit: 120 }),
+    (deps?.getInngestUsage ?? getInngestMonthlyUsage)({ now }),
   ]);
 
   const states = settings.systemJobStates ?? DEFAULT_SYSTEM_JOB_STATES;
   const latest = logs.latestByJobKey;
+  const todayIst = getIstDateKey(now);
+
+  const qstashDailyPulseCount = logs.recentLogs.filter((log) => {
+    const isQstashEngine = (log.engine ?? "qstash") === "qstash";
+    const isTick = log.jobKey === "system:qstash_tick";
+    return (
+      isQstashEngine &&
+      isTick &&
+      getIstDateKey(new Date(log.ranAt)) === todayIst
+    );
+  }).length;
 
   const systemJobs: SystemJobDescriptor[] = [
     {
@@ -71,6 +110,7 @@ export async function loadSchedulesHubData() {
         "Master QStash heartbeat evaluating active IST schedule windows and due reminders every 15 minutes.",
       scheduleLabel: "Every 15 minutes (24/7 IST)",
       endpointBadge: "POST /api/cron/jarvis · */15 * * * *",
+      engine: "qstash",
       pausable: false,
       pauseSettingKey: null,
       isPaused: false,
@@ -87,6 +127,7 @@ export async function loadSchedulesHubData() {
         "Monitors due/overdue tasks and evening unlogged habits to dispatch daily-deduped Telegram + Web alerts.",
       scheduleLabel: "Evaluated on 15m tick (daily deduped)",
       endpointBadge: "proactive-nudge-service.ts",
+      engine: "qstash",
       pausable: true,
       pauseSettingKey: "proactiveNudgesPaused",
       isPaused: states.proactiveNudgesPaused,
@@ -102,7 +143,8 @@ export async function loadSchedulesHubData() {
       rationale:
         "Clusters active KnowledgeEmbedding facts (cosine >= 0.82) per category and merges duplicates cleanly.",
       scheduleLabel: "Daily at 02:30 IST",
-      endpointBadge: "memory-compactor.ts · 02:30 IST",
+      endpointBadge: "jarvis/brain.compact · 02:30 IST",
+      engine: "inngest",
       pausable: true,
       pauseSettingKey: "memoryCompactorPaused",
       isPaused: states.memoryCompactorPaused,
@@ -113,12 +155,30 @@ export async function loadSchedulesHubData() {
       lastSummary: latest["system:memory_compactor"]?.summary ?? null,
     },
     {
+      jobKey: "system:self_trainer",
+      title: "Living Self-Training Compiler",
+      rationale:
+        "Compiles Resume, Brain RAG facts, PersonaRules & feedback into jarvis-master-dossier.md and ChatML SFT/DPO datasets.",
+      scheduleLabel: "Daily at 03:00 IST + Resume Sync",
+      endpointBadge: "jarvis/training.compile · 03:00 IST",
+      engine: "inngest",
+      pausable: true,
+      pauseSettingKey: "selfTrainerPaused",
+      isPaused: Boolean(states.selfTrainerPaused),
+      sendsMessages: false,
+      deliveryChannels: [],
+      lastRunAt: latest["system:self_trainer"]?.ranAt ?? null,
+      lastRunStatus: latest["system:self_trainer"]?.status ?? null,
+      lastSummary: latest["system:self_trainer"]?.summary ?? null,
+    },
+    {
       jobKey: "system:job_scout",
       title: "Daily Career Page Job Scout",
       rationale:
         "Searches direct company career pages & clean ATS portals against active Resume and queues top matches.",
       scheduleLabel: "Daily at 08:30 IST",
-      endpointBadge: "job-scout.ts · 08:30 IST",
+      endpointBadge: "jarvis/jobs.scout · 08:30 IST",
+      engine: "inngest",
       pausable: true,
       pauseSettingKey: "jobScoutPaused",
       isPaused: states.jobScoutPaused,
@@ -172,6 +232,11 @@ export async function loadSchedulesHubData() {
       activeCount,
       pausedCount,
       sendsMessagesCount,
+    },
+    executionEngines: {
+      qstashDailyPulseCount,
+      qstashDailyLimit: 1000,
+      inngest: inngestUsage,
     },
     systemJobs,
     scheduleWindows: enrichedWindows,

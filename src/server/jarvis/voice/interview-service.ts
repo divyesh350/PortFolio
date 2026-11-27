@@ -30,6 +30,10 @@ import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
 import type { HotJarvisTurnContext } from "../hot-cache";
 import { resolveProviderKey } from "../provider-secret-service";
+import {
+  formatCompiledDossierPromptBlock,
+  getCachedMasterDossier,
+} from "../rag/dossier-cache";
 import { GEMINI_4_HYDROGEN_MODEL } from "../router/gemini-hydrogen";
 import { PROVIDER_ENDPOINTS } from "../router-config";
 
@@ -51,13 +55,19 @@ export function buildCommuteInterviewSystemPrompt(params: {
   targetRole?: string | null;
   targetCompany?: string | null;
   jdSummary?: string | null;
+  masterDossier?: string | null;
 }): string {
   const roleDesc =
     params.targetRole && params.targetCompany
       ? `${params.targetRole} at ${params.targetCompany}`
       : params.targetRole || "Staff Full-Stack & AI Engineer";
 
-  return `You are conducting a focused, hands-free Commute Voice Mock Interview for Divyesh Bakaraniya preparing for: ${roleDesc}.
+  const dossierPrefix = formatCompiledDossierPromptBlock(
+    params.masterDossier,
+    6000,
+  );
+
+  return `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}You are conducting a focused, hands-free Commute Voice Mock Interview for Divyesh Bakaraniya preparing for: ${roleDesc}.
 STRICT SPOKEN CADENCE RULES:
 1. Keep every response strictly under 55 words (2-3 clean spoken sentences, NO markdown bullets, NO asterisks, NO emoji).
 2. If Divyesh just answered a question, briefly give ONE concrete critique (1 sentence noting what was strong or missing), then immediately ask ONE sharp follow-up or next question.
@@ -85,7 +95,7 @@ export async function runCommuteInterviewVoiceTurn(
   persistTurnFn: () => Promise<void>;
 }> {
   const prisma = getPrisma();
-  const [activeResume, targetJob, dbRecent] = await Promise.all([
+  const [activeResume, targetJob, dbRecent, masterDossier] = await Promise.all([
     prisma.resumeDocument
       .findFirst({
         where: { isActive: true },
@@ -110,6 +120,7 @@ export async function runCommuteInterviewVoiceTurn(
             select: { role: true, content: true },
           })
           .catch(() => []),
+    getCachedMasterDossier().catch(() => null),
   ]);
 
   const history =
@@ -127,6 +138,7 @@ export async function runCommuteInterviewVoiceTurn(
     targetRole: targetJob?.role,
     targetCompany: targetJob?.company,
     jdSummary: targetJob?.jdSummary,
+    masterDossier,
   });
 
   const messages = [

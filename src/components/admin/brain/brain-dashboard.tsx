@@ -60,6 +60,10 @@ import {
 import { MemoryInspector } from "./memory-inspector";
 import { PersonaManager } from "./persona-manager";
 import { TestChat } from "./test-chat";
+import {
+  TrainingVaultCard,
+  type SerializedTrainingArtifact,
+} from "./training-vault-card";
 
 const ParticleGlobe = dynamic(
   () => import("./particle-globe").then((m) => m.ParticleGlobe),
@@ -86,6 +90,8 @@ interface BrainDashboardProps {
   initialProfile?: UserProfileSnapshot;
   initialBrainEntries?: BrainKnowledgeEntry[];
   initialRules?: BrainPersonaRuleEntry[];
+  initialTrainingArtifact?: SerializedTrainingArtifact | null;
+  initialB2Configured?: boolean;
 }
 
 type InspectorTab = "persona" | "memory" | "profile" | "chat";
@@ -106,6 +112,8 @@ export function BrainDashboard({
   initialProfile = EMPTY_PROFILE,
   initialBrainEntries = [],
   initialRules = [],
+  initialTrainingArtifact = null,
+  initialB2Configured = false,
 }: BrainDashboardProps) {
   const [activePersona, setActivePersona] =
     useState<PersonaConfigItem>(initialActivePersona);
@@ -607,6 +615,13 @@ export function BrainDashboard({
           </aside>
         )}
       </div>
+
+      {/* Living Self-Training Vault (Compiled Dossier + ChatML SFT / DPO Downloads) */}
+      <TrainingVaultCard
+        initialArtifact={initialTrainingArtifact}
+        initialB2Configured={initialB2Configured}
+        onCompiled={refreshBrainIngestState}
+      />
 
       {/* Unified 4-Tab Ingestion Studio, Learned Rules & Public Firewall Table */}
       <KnowledgeUploader

@@ -732,3 +732,11 @@ Runs database-free Node test runner suites (`node --import tsx --test`):
 - `tests/jarvis-v5-m2.test.ts` (Chunking, `rule-detector`, `0.80` supersede + `(category, isPublic)` compactor, `AgentFeedback`)
 - `tests/jarvis-v5-m3.test.ts` (Domain allow/block policy, canonical URL hash, Prep Kit schema, `jvr_` runner token HMAC/constant-time verification)
 - `tests/jarvis-v5-m4.test.ts` (Public Recruiter AI privacy firewall, prompt-injection safety, IP rate limiter 16th-request 429, Commute Mock Interview `< 55`w cadence & scorecard schema)
+
+---
+
+## JARVIS v6 Extension: Backblaze B2 Storage, Inngest Single-Deploy & Living Self-Training Vault
+
+- **Storage Offload:** `src/server/jarvis/storage/b2-secret-service.ts` + `b2-client.ts` offload heavy binary blobs (`resumes/v{N}/`, `brain-docs/{docGroupId}/`, `job-proofs/{jobId}/`, `training/snapshots/v{N}/` & `latest/`) to private Backblaze B2 S3 storage with zero per-object ACL overrides and seamless Neon fallback (`fileBytes`, `proofScreenshotBase64`).
+- **2-Engine Execution Router:** `src/server/jarvis/jobs/execution-router.ts` keeps Upstash QStash (`*/15`) for lightweight ticks/briefings/reminders and routes multi-step workflows (`src/inngest/functions/*` served via `/api/inngest`) to Inngest with `jobs:usage:inngest:<IST YYYY-MM>` monthly step tracking and automatic failover at `42,500` steps (85%).
+- **Living Self-Training Vault:** `src/server/jarvis/rag/training-compiler.ts` + `dossier-cache.ts` compile `jarvis-master-dossier.md` (`jarvis:hot:dossier:v1`, `1800s` TTL), ChatML SFT, and DPO JSONL datasets with `redactSecrets()` enforcement and optional external financial sanitization (`sanitizeDossierForExternalExport`).

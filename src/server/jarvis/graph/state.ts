@@ -177,6 +177,8 @@ export interface JarvisGraphRuntimeContext {
   definedHabitNames: string[];
   maxParallelAgents: number;
   ragTopK: number;
+  /** Optional Master Dossier override for database/Redis-free tests. */
+  masterDossierOverride?: string | null;
   /** Compact phonetic candidates hint when Web Speech confidence < 0.90. */
   asrAlternativesHint?: string;
   signal?: AbortSignal;

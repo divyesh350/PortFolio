@@ -79,6 +79,10 @@ import {
   KeysTabPanel,
   parseKeysTab,
 } from "@/components/admin/settings/keys-section-tabs";
+import {
+  B2StorageCard,
+  type SerializedB2SettingsStatus,
+} from "@/components/admin/settings/b2-storage-card";
 import { RunnerTokenCard } from "@/components/admin/settings/runner-token-card";
 import { formatIstDate } from "@/lib/ist-format";
 
@@ -87,6 +91,7 @@ interface SettingsDashboardProps {
   initialTelegram: TelegramSettingsStatus;
   initialUpstash: UpstashSettingsStatus;
   initialIntegrations: IntegrationSettingsStatus;
+  initialB2Status: SerializedB2SettingsStatus;
 }
 
 function getSourceBadge(source: KeySource) {
@@ -117,6 +122,7 @@ function SettingsDashboardBody({
   initialTelegram,
   initialUpstash,
   initialIntegrations,
+  initialB2Status,
 }: SettingsDashboardProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1400,6 +1406,31 @@ function SettingsDashboardBody({
                 </Button>
               </div>
             </Card>
+          </div>
+        </section>
+      </KeysTabPanel>
+
+      {/* Section 5: Integrations (Backblaze B2 Storage & Local Runner) */}
+      <KeysTabPanel tabId="integrations" activeTab={activeTab}>
+        <section aria-labelledby="integrations-heading" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="integrations-heading"
+                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              >
+                Storage &amp; Runner Integrations
+              </h2>
+              <p className="text-xs font-mono text-mute">
+                Backblaze B2 private S3 bucket and MacBook Stagehand Runner
+                credentials.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <B2StorageCard initialStatus={initialB2Status} />
+            <RunnerTokenCard />
           </div>
         </section>
       </KeysTabPanel>

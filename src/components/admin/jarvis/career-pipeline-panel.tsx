@@ -110,9 +110,11 @@ export function CareerPipelinePanel({
   } | null>(null);
   const [prepLoadingId, setPrepLoadingId] = useState<string | null>(null);
   const [proofTarget, setProofTarget] = useState<{
+    id: string;
     company: string;
     role: string;
-    base64: string;
+    base64: string | null;
+    proofB2Key: string | null;
     notes: string | null;
   } | null>(null);
 
@@ -246,9 +248,11 @@ export function CareerPipelinePanel({
       if (json.funnel) onFunnelUpdated(json.funnel);
       const r = json.scoutResult;
       setJobMessage(
-        r
-          ? `Job Scout queued ${r.queuedCount} match(es) (blocked=${r.rejectedPolicyCount} aggregators, deduped=${r.skippedDuplicateCount}).`
-          : "Job Scout sweep completed.",
+        json.queued
+          ? "Career-Page Job Scout queued on Inngest — check Telegram or refresh shortly."
+          : r
+            ? `Job Scout queued ${r.queuedCount} match(es) (blocked=${r.rejectedPolicyCount} aggregators, deduped=${r.skippedDuplicateCount}).`
+            : "Job Scout sweep completed.",
       );
     } catch (err) {
       setJobMessage(err instanceof Error ? err.message : "Scout failed.");
@@ -670,14 +674,16 @@ export function CareerPipelinePanel({
                               ? "View Prep Kit"
                               : "Tailor Prep Kit"}
                         </button>
-                        {app.proofScreenshotBase64 && (
+                        {(app.proofB2Key || app.proofScreenshotBase64) && (
                           <button
                             type="button"
                             onClick={() => {
                               setProofTarget({
+                                id: app.id,
                                 company: app.company,
                                 role: app.role,
-                                base64: app.proofScreenshotBase64!,
+                                base64: app.proofScreenshotBase64 ?? null,
+                                proofB2Key: app.proofB2Key ?? null,
                                 notes: app.applyNotes ?? null,
                               });
                               proofDialogRef.current?.showModal();
@@ -825,7 +831,11 @@ export function CareerPipelinePanel({
             )}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={`data:image/jpeg;base64,${proofTarget.base64}`}
+              src={
+                proofTarget.proofB2Key
+                  ? `/api/admin/jobs/${proofTarget.id}/proof`
+                  : `data:image/jpeg;base64,${proofTarget.base64 ?? ""}`
+              }
               alt={`Proof screenshot for ${proofTarget.company} ${proofTarget.role}`}
               className="w-full rounded-lg border border-line object-contain max-h-[65vh]"
             />

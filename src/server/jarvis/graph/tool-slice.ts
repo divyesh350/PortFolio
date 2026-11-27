@@ -47,6 +47,7 @@ import {
   logJobApplicationArgsSchema,
   logLoanPaymentArgsSchema,
   proposeGoalUpdateArgsSchema,
+  readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
   scrapeUrlArgsSchema,
@@ -133,6 +134,8 @@ function getToolZodSchema(
       return webSearchArgsSchema;
     case "scrapeUrl":
       return scrapeUrlArgsSchema;
+    case "readSelfDossier":
+      return readSelfDossierArgsSchema;
     case "proposePersonaDiff":
       return proposePersonaDiffArgsSchema;
     default:

@@ -14,11 +14,12 @@ import { getTodayTasksSummary } from "../../task-repository";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
-const STRATEGY_AGENT_CONFIG: SpecialistAgentConfig = {
+export const STRATEGY_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "StrategyAgent",
   profile: "strategy",
   allowedTools: [],
   defaultTopK: 5,
+  includeMasterDossier: true,
   loadDomainContext: async (_state, _task, runtime) => {
     const [finance, habits, tasks, jobs] = await Promise.all([
       getFinanceSummary(runtime.prisma).catch(() => null),

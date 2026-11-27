@@ -46,6 +46,7 @@ import {
 import { executeLlmCompletion, executeLlmStream } from "./llm-router";
 import { scrapeUrlViaFirecrawl, searchWebViaFirecrawl } from "./mcp/firecrawl";
 import { formatINR } from "./money";
+import { getCachedMasterDossier } from "./rag/dossier-cache";
 import {
   CANONICAL_GOAL_KINDS,
   findHabitDefinitionByName,
@@ -95,6 +96,7 @@ import {
   logJobApplicationArgsSchema,
   logLoanPaymentArgsSchema,
   proposeGoalUpdateArgsSchema,
+  readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
   scrapeUrlArgsSchema,
@@ -140,6 +142,7 @@ export interface ToolExecutionContext {
   channel?: "web" | "voice" | "telegram";
   prisma?: ProposalPrismaClient;
   firecrawlApiKey?: string | null;
+  masterDossierOverride?: string | null;
   createdProposals: JarvisProposalRecord[];
   pendingQuestion: PendingQuestionPrompt | null;
   mutatedDomains: Set<MutatedDomain>;
@@ -681,6 +684,40 @@ export async function dispatchTool(
           ? { apiKeyOverride: ctx.firecrawlApiKey }
           : undefined,
       );
+    }
+
+    case "readSelfDossier": {
+      const args = readSelfDossierArgsSchema.parse(parsedJson);
+      const dossier =
+        ctx.masterDossierOverride !== undefined
+          ? ctx.masterDossierOverride
+          : await getCachedMasterDossier().catch(() => null);
+      if (!dossier) {
+        return {
+          found: false,
+          dossier: null,
+          note: "Compiled Master Dossier is not available yet. Run Self-Training Compiler on /admin/brain.",
+        };
+      }
+      if (args.section) {
+        const needle = args.section.toLowerCase();
+        const sections = dossier.split(/\n(?=# )/);
+        const matched = sections.filter((s) =>
+          (s.split("\n")[0] ?? "").toLowerCase().includes(needle),
+        );
+        if (matched.length > 0) {
+          return {
+            found: true,
+            section: args.section,
+            dossier: matched.join("\n\n").slice(0, 12_000),
+          };
+        }
+      }
+      return {
+        found: true,
+        section: "full",
+        dossier: dossier.slice(0, 12_000),
+      };
     }
 
     default:

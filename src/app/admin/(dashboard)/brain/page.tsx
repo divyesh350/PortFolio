@@ -25,7 +25,9 @@
 import { getBrainInitialDataAction } from "@/server/actions/jarvis.actions";
 import { getPrisma } from "@/server/db/prisma";
 import { listPersonaRules } from "@/server/jarvis/persona-rules-repository";
+import { isB2Configured } from "@/server/jarvis/storage/b2-client";
 import { BrainDashboard } from "@/components/admin/brain/brain-dashboard";
+import type { SerializedTrainingArtifact } from "@/components/admin/brain/training-vault-card";
 import type {
   BrainKnowledgeEntry,
   BrainPersonaRuleEntry,
@@ -55,27 +57,35 @@ export default async function AdminBrainPage() {
     result.data;
 
   const prisma = getPrisma();
-  const [extendedRows, ruleRows] = await Promise.all([
-    prisma.knowledgeEmbedding
-      .findMany({
-        orderBy: { createdAt: "desc" },
-        take: 150,
-        select: {
-          id: true,
-          title: true,
-          content: true,
-          category: true,
-          sourceType: true,
-          sourceRef: true,
-          isPublic: true,
-          isActive: true,
-          supersededById: true,
-          createdAt: true,
-        },
-      })
-      .catch(() => []),
-    listPersonaRules().catch(() => []),
-  ]);
+  const [extendedRows, ruleRows, latestArtifact, b2Configured] =
+    await Promise.all([
+      prisma.knowledgeEmbedding
+        .findMany({
+          orderBy: { createdAt: "desc" },
+          take: 150,
+          select: {
+            id: true,
+            title: true,
+            content: true,
+            category: true,
+            sourceType: true,
+            sourceRef: true,
+            isPublic: true,
+            isActive: true,
+            supersededById: true,
+            createdAt: true,
+          },
+        })
+        .catch(() => []),
+      listPersonaRules().catch(() => []),
+      prisma.trainingArtifact
+        .findFirst({
+          where: { isLatest: true },
+          orderBy: { version: "desc" },
+        })
+        .catch(() => null),
+      isB2Configured().catch(() => false),
+    ]);
 
   const initialBrainEntries: BrainKnowledgeEntry[] = extendedRows.map(
     (row) => ({
@@ -89,6 +99,22 @@ export default async function AdminBrainPage() {
     createdAt: r.createdAt.toISOString(),
   }));
 
+  const initialTrainingArtifact: SerializedTrainingArtifact | null =
+    latestArtifact
+      ? {
+          id: latestArtifact.id,
+          version: latestArtifact.version,
+          dossierB2Key: latestArtifact.dossierB2Key,
+          sftB2Key: latestArtifact.sftB2Key,
+          dpoB2Key: latestArtifact.dpoB2Key,
+          dossierTokenCount: latestArtifact.dossierTokenCount,
+          sftExampleCount: latestArtifact.sftExampleCount,
+          dpoPairCount: latestArtifact.dpoPairCount,
+          dossierText: latestArtifact.dossierText,
+          createdAt: latestArtifact.createdAt.toISOString(),
+        }
+      : null;
+
   return (
     <BrainDashboard
       initialActivePersona={activePersona}
@@ -98,6 +124,8 @@ export default async function AdminBrainPage() {
       initialProfile={profile}
       initialBrainEntries={initialBrainEntries}
       initialRules={initialRules}
+      initialTrainingArtifact={initialTrainingArtifact}
+      initialB2Configured={b2Configured}
     />
   );
 }

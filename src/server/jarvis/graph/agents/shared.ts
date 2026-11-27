@@ -43,6 +43,10 @@ import {
 } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { concat } from "@langchain/core/utils/stream";
+import {
+  formatCompiledDossierPromptBlock,
+  getCachedMasterDossier,
+} from "../../rag/dossier-cache";
 import { NeonHybridRetriever } from "../../rag/hybrid-retriever";
 import { rewriteSubtaskForRag } from "../../rag/query-rewriter";
 import {
@@ -79,6 +83,7 @@ export interface SpecialistAgentConfig {
   profile: AgentModelProfile;
   allowedTools: readonly string[];
   defaultTopK?: number;
+  includeMasterDossier?: boolean;
   buildSystemPrompt: (ctx: {
     state: JarvisGraphStateType;
     task: PlannedTask;
@@ -274,6 +279,7 @@ export async function executeSpecialistNode(
     channel: state.channel,
     prisma: runtime.prisma,
     firecrawlApiKey: runtime.firecrawlApiKey,
+    masterDossierOverride: runtime.masterDossierOverride,
     createdProposals: [],
     pendingQuestion: null,
     mutatedDomains: new Set<MutatedDomain>(),
@@ -333,6 +339,14 @@ export async function executeSpecialistNode(
       ragBlock,
       domainContext,
     });
+    const dossierText = spec.includeMasterDossier
+      ? runtime.masterDossierOverride !== undefined
+        ? runtime.masterDossierOverride
+        : await getCachedMasterDossier().catch(() => null)
+      : null;
+    const dossierPrefix = spec.includeMasterDossier
+      ? formatCompiledDossierPromptBlock(dossierText)
+      : "";
     const normalizedFeedbackAgent = normalizeSpecialistAgentName(
       spec.agentName,
     );
@@ -348,7 +362,12 @@ export async function executeSpecialistNode(
       normalizedFeedbackAgent,
       negativeCorrections,
     );
-    const systemPrompt = [baseSystemPrompt, learnedRulesBlock, feedbackBlock]
+    const systemPrompt = [
+      dossierPrefix,
+      baseSystemPrompt,
+      learnedRulesBlock,
+      feedbackBlock,
+    ]
       .filter(Boolean)
       .join("\n\n");
 

@@ -32,6 +32,8 @@ export interface BrainKnowledgeEntry {
   category: string;
   sourceType: string;
   sourceRef: string | null;
+  b2ObjectKey?: string | null;
+  ingestStatus?: string;
   isPublic: boolean;
   isActive: boolean;
   supersededById: string | null;
@@ -180,7 +182,9 @@ export function KnowledgeUploader({
       await onRefresh();
       setFeedback({
         type: "ok",
-        text: `Ingested "${json.title}" into ${json.chunkCount} embedded vector chunk(s) (${isPublic ? "Public to Recruiter AI" : "Private Only"}).`,
+        text: json.queued
+          ? `Queued "${json.title}" on Inngest for durable background chunking & embedding.`
+          : `Ingested "${json.title}" into ${json.chunkCount ?? 0} embedded vector chunk(s) (${isPublic ? "Public to Recruiter AI" : "Private Only"}).`,
       });
     } catch (err) {
       setFeedback({
@@ -594,6 +598,17 @@ export function KnowledgeUploader({
                       <span className="font-medium text-ink">
                         {m.title || "Memory Chunk"}
                       </span>
+                      {m.ingestStatus && m.ingestStatus !== "ready" && (
+                        <span
+                          className={`ml-1.5 inline-block rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                            m.ingestStatus === "error"
+                              ? "border-red/40 bg-red/10 text-red"
+                              : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
+                          }`}
+                        >
+                          {m.ingestStatus}
+                        </span>
+                      )}
                       {m.sourceRef && (
                         <p className="mt-0.5 font-mono text-[10px] text-mute truncate max-w-xs">
                           {m.sourceRef}

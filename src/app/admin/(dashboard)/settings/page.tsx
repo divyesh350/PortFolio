@@ -29,7 +29,16 @@ import {
   getTelegramSettingsStatus,
   getUpstashSettingsStatus,
 } from "@/server/jarvis/provider-secret-service";
+import {
+  B2_SECRET_KINDS,
+  getB2SettingsStatus,
+  type B2SecretKind,
+} from "@/server/jarvis/storage/b2-secret-service";
 import { PageHeader } from "@/components/admin/page-header";
+import type {
+  SerializedB2FieldStatus,
+  SerializedB2SettingsStatus,
+} from "@/components/admin/settings/b2-storage-card";
 import { SettingsDashboard } from "@/components/admin/settings/settings-dashboard";
 
 export const metadata = {
@@ -38,25 +47,41 @@ export const metadata = {
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const [providers, telegram, upstash, integrations] = await Promise.all([
-    getProviderKeyStatus(),
-    getTelegramSettingsStatus(),
-    getUpstashSettingsStatus(),
-    getIntegrationSettingsStatus(),
-  ]);
+  const [providers, telegram, upstash, integrations, b2Status] =
+    await Promise.all([
+      getProviderKeyStatus(),
+      getTelegramSettingsStatus(),
+      getUpstashSettingsStatus(),
+      getIntegrationSettingsStatus(),
+      getB2SettingsStatus(),
+    ]);
+
+  const serializedFields = {} as Record<B2SecretKind, SerializedB2FieldStatus>;
+  for (const kind of B2_SECRET_KINDS) {
+    const f = b2Status.fields[kind];
+    serializedFields[kind] = {
+      ...f,
+      updatedAt: f.updatedAt ? new Date(f.updatedAt).toISOString() : null,
+    };
+  }
+  const initialB2Status: SerializedB2SettingsStatus = {
+    configured: b2Status.configured,
+    fields: serializedFields,
+  };
 
   return (
     <div className="space-y-6">
       <PageHeader
         eyebrow="SYSTEMS"
         title="Keys"
-        description="Configure AES-256-GCM encrypted API keys, Murf and Firecrawl integration secrets, Upstash Redis/QStash, and Telegram bot settings. Voice and model choices live on Settings. Database secrets override environment variables."
+        description="Configure AES-256-GCM encrypted API keys, Backblaze B2 object storage, Murf and Firecrawl integration secrets, Upstash Redis/QStash, and Telegram bot settings. Voice and model choices live on Settings. Database secrets override environment variables."
       />
       <SettingsDashboard
         initialProviders={providers}
         initialTelegram={telegram}
         initialUpstash={upstash}
         initialIntegrations={integrations}
+        initialB2Status={initialB2Status}
       />
     </div>
   );

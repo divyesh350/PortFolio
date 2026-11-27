@@ -208,48 +208,13 @@ export interface MemoryCompactionResult {
   skippedReason?: string;
 }
 
-export async function runNightlyMemoryCompaction(options?: {
+export async function findMemoryCompactionClusters(options?: {
   threshold?: number;
   maxClusters?: number;
-  apiKey?: string | null;
-  fetchImpl?: typeof fetch;
   loadActiveRowsFn?: () => Promise<CompactorMemoryRow[]>;
-  mergeClusterFn?: (items: CompactorMemoryRow[]) => Promise<string>;
-  embedFn?: (text: string) => Promise<number[]>;
-  applyMergeFn?: (params: {
-    canonicalId: string;
-    canonicalContent: string;
-    vectorLiteral: string;
-    embeddingModel: string;
-    cluster: CompactorMemoryRow[];
-  }) => Promise<void>;
-  skipCronLog?: boolean;
-}): Promise<MemoryCompactionResult> {
-  const startMs = performance.now();
+}): Promise<CompactorMemoryRow[][]> {
   const threshold = options?.threshold ?? COMPACTOR_COSINE_THRESHOLD;
   const maxClusters = options?.maxClusters ?? COMPACTOR_MAX_CLUSTERS_PER_RUN;
-
-  let geminiKey = options?.apiKey;
-  if (!options?.mergeClusterFn && geminiKey === undefined) {
-    geminiKey = await resolveProviderKey("gemini");
-  }
-  if (!options?.mergeClusterFn && !geminiKey) {
-    const result: MemoryCompactionResult = {
-      clustersMerged: 0,
-      rowsSuperseded: 0,
-      skippedReason: "GEMINI_API_KEY missing",
-    };
-    if (!options?.skipCronLog) {
-      await recordCronRun({
-        jobKey: "system:memory_compactor",
-        jobKind: "system",
-        status: "skipped",
-        summary: "Skipped: GEMINI_API_KEY unavailable",
-        latencyMs: Math.round(performance.now() - startMs),
-      });
-    }
-    return result;
-  }
 
   const rows: CompactorMemoryRow[] = options?.loadActiveRowsFn
     ? await options.loadActiveRowsFn()
@@ -265,6 +230,7 @@ export async function runNightlyMemoryCompaction(options?: {
           embedding::text AS "vectorText"
         FROM "KnowledgeEmbedding"
         WHERE "isActive" = true
+          AND "ingestStatus" = 'ready'
           AND embedding IS NOT NULL
         ORDER BY "createdAt" DESC
         LIMIT 400
@@ -286,59 +252,145 @@ export async function runNightlyMemoryCompaction(options?: {
     allClusters.push(...bucketClusters);
   }
 
-  const selectedClusters = allClusters.slice(0, maxClusters);
+  return allClusters.slice(0, maxClusters);
+}
+
+export async function mergeAndSupersedeCluster(
+  cluster: CompactorMemoryRow[],
+  options?: {
+    apiKey?: string | null;
+    fetchImpl?: typeof fetch;
+    mergeClusterFn?: (items: CompactorMemoryRow[]) => Promise<string>;
+    embedFn?: (text: string) => Promise<number[]>;
+    applyMergeFn?: (params: {
+      canonicalId: string;
+      canonicalContent: string;
+      vectorLiteral: string;
+      embeddingModel: string;
+      cluster: CompactorMemoryRow[];
+    }) => Promise<void>;
+  },
+): Promise<{ canonicalId: string; rowsSuperseded: number }> {
+  const geminiKey =
+    options?.apiKey !== undefined
+      ? options.apiKey
+      : options?.mergeClusterFn
+        ? null
+        : await resolveProviderKey("gemini");
+
+  if (!options?.mergeClusterFn && !geminiKey) {
+    throw new Error("GEMINI_API_KEY is required for memory cluster merge.");
+  }
+
+  const mergedText = options?.mergeClusterFn
+    ? await options.mergeClusterFn(cluster)
+    : await defaultMergeClusterWithGemini(
+        cluster,
+        geminiKey!,
+        options?.fetchImpl ?? fetch,
+      );
+
+  const vector = options?.embedFn
+    ? await options.embedFn(mergedText)
+    : await generateGeminiEmbedding(mergedText);
+
+  const canonicalId = randomUUID();
+  const vectorLiteral = formatVectorForPg(vector);
+
+  if (options?.applyMergeFn) {
+    await options.applyMergeFn({
+      canonicalId,
+      canonicalContent: mergedText,
+      vectorLiteral,
+      embeddingModel: LOCKED_EMBEDDING_CONFIG.model,
+      cluster,
+    });
+  } else {
+    const rep = cluster[0]!;
+    const memberIds = cluster.map((c) => c.id);
+
+    await getPrisma().$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO "KnowledgeEmbedding"
+          (id, content, category, title, "sourceType", "sourceRef", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
+        VALUES
+          (${canonicalId}, ${mergedText}, ${rep.category}, ${rep.title ?? "Compacted memory"}, ${rep.sourceType}, ${rep.sourceRef}, 'ready', ${rep.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
+      `;
+
+      await tx.knowledgeEmbedding.updateMany({
+        where: { id: { in: memberIds } },
+        data: {
+          isActive: false,
+          supersededById: canonicalId,
+        },
+      });
+    });
+  }
+
+  return { canonicalId, rowsSuperseded: cluster.length };
+}
+
+export async function runNightlyMemoryCompaction(options?: {
+  threshold?: number;
+  maxClusters?: number;
+  apiKey?: string | null;
+  fetchImpl?: typeof fetch;
+  loadActiveRowsFn?: () => Promise<CompactorMemoryRow[]>;
+  mergeClusterFn?: (items: CompactorMemoryRow[]) => Promise<string>;
+  embedFn?: (text: string) => Promise<number[]>;
+  applyMergeFn?: (params: {
+    canonicalId: string;
+    canonicalContent: string;
+    vectorLiteral: string;
+    embeddingModel: string;
+    cluster: CompactorMemoryRow[];
+  }) => Promise<void>;
+  skipCronLog?: boolean;
+  engine?: "qstash" | "inngest" | "manual";
+}): Promise<MemoryCompactionResult> {
+  const startMs = performance.now();
+  const engine = options?.engine ?? "qstash";
+
+  let geminiKey = options?.apiKey;
+  if (!options?.mergeClusterFn && geminiKey === undefined) {
+    geminiKey = await resolveProviderKey("gemini");
+  }
+  if (!options?.mergeClusterFn && !geminiKey) {
+    const result: MemoryCompactionResult = {
+      clustersMerged: 0,
+      rowsSuperseded: 0,
+      skippedReason: "GEMINI_API_KEY missing",
+    };
+    if (!options?.skipCronLog) {
+      await recordCronRun({
+        jobKey: "system:memory_compactor",
+        jobKind: "system",
+        engine,
+        status: "skipped",
+        summary: "Skipped: GEMINI_API_KEY unavailable",
+        latencyMs: Math.round(performance.now() - startMs),
+      });
+    }
+    return result;
+  }
+
+  const selectedClusters = await findMemoryCompactionClusters({
+    threshold: options?.threshold,
+    maxClusters: options?.maxClusters,
+    loadActiveRowsFn: options?.loadActiveRowsFn,
+  });
+
   let clustersMerged = 0;
   let rowsSuperseded = 0;
 
   for (const cluster of selectedClusters) {
     try {
-      const mergedText = options?.mergeClusterFn
-        ? await options.mergeClusterFn(cluster)
-        : await defaultMergeClusterWithGemini(
-            cluster,
-            geminiKey!,
-            options?.fetchImpl ?? fetch,
-          );
-
-      const vector = options?.embedFn
-        ? await options.embedFn(mergedText)
-        : await generateGeminiEmbedding(mergedText);
-
-      const canonicalId = randomUUID();
-      const vectorLiteral = formatVectorForPg(vector);
-
-      if (options?.applyMergeFn) {
-        await options.applyMergeFn({
-          canonicalId,
-          canonicalContent: mergedText,
-          vectorLiteral,
-          embeddingModel: LOCKED_EMBEDDING_CONFIG.model,
-          cluster,
-        });
-      } else {
-        const rep = cluster[0]!;
-        const memberIds = cluster.map((c) => c.id);
-
-        await getPrisma().$transaction(async (tx) => {
-          await tx.$executeRaw`
-            INSERT INTO "KnowledgeEmbedding"
-              (id, content, category, title, "sourceType", "sourceRef", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
-            VALUES
-              (${canonicalId}, ${mergedText}, ${rep.category}, ${rep.title ?? "Compacted memory"}, ${rep.sourceType}, ${rep.sourceRef}, ${rep.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
-          `;
-
-          await tx.knowledgeEmbedding.updateMany({
-            where: { id: { in: memberIds } },
-            data: {
-              isActive: false,
-              supersededById: canonicalId,
-            },
-          });
-        });
-      }
-
+      const merged = await mergeAndSupersedeCluster(cluster, {
+        ...options,
+        apiKey: geminiKey,
+      });
       clustersMerged++;
-      rowsSuperseded += cluster.length;
+      rowsSuperseded += merged.rowsSuperseded;
     } catch (err) {
       console.warn("[MemoryCompactor] Cluster merge failed:", err);
     }
@@ -348,6 +400,7 @@ export async function runNightlyMemoryCompaction(options?: {
     await recordCronRun({
       jobKey: "system:memory_compactor",
       jobKind: "system",
+      engine,
       status: "ok",
       summary: `Compacted ${clustersMerged} clusters (${rowsSuperseded} redundant rows superseded)`,
       latencyMs: Math.round(performance.now() - startMs),

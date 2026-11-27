@@ -172,3 +172,21 @@ pnpm telegram:set-webhook # optional CLI webhook helper
 - [src/server/jarvis/README.md](./src/server/jarvis/README.md) — JARVIS server module map & design decisions
 - [scripts/job-runner/README.md](./scripts/job-runner/README.md) — Isolated MacBook Stagehand runner guide
 - [.cursor/rules/](./.cursor/rules/) — architecture and Neon/Vercel rules
+
+---
+
+## JARVIS v6 Architecture Upgrades (Backblaze B2 + Inngest + Living Self-Training Vault)
+
+1. **Backblaze B2 S3 Storage (`src/server/jarvis/storage/`)**
+   - Private bucket (`zero` per-object ACLs in `PutObjectCommand`), encrypted credentials managed via `b2-secret-service.ts` (`b2_endpoint`, `b2_region`, `b2_bucket`, `b2_key_id`, `b2_app_key`) isolated from `CachedProviderKeys`.
+   - Dual-read fallback across Resumes (`GET /api/resume`, `POST /api/admin/resume/upload`), Runner proof screenshots (`POST /api/jarvis/jobs/runner/[id]/report`, `GET /api/admin/jobs/[id]/proof`), Brain uploaded files (`brain-ingest-service.ts`, orphan B2 cleanup on chunk delete), and 1-click Neon backfill (`POST /api/admin/settings/b2/migrate`).
+
+2. **Inngest Single-Deploy Pipelines + 2-Engine Router (`/api/inngest`, `src/server/jarvis/jobs/execution-router.ts`)**
+   - `inngest` served at `POST/GET/PUT /api/inngest` (`maxDuration = 60`), explicitly outside `src/proxy.ts` auth matcher.
+   - Single QStash `*/15` pulse triggers `/api/cron/jarvis`, which dispatches `02:30 IST` (`memory_compactor`), `03:00 IST` (`self_trainer`), and `08:30 IST` (`job_scout`) via `dispatchJarvisJob()`.
+   - Redis monthly step counter (`jobs:usage:inngest:<IST YYYY-MM>`, `65d` TTL) triggers automatic inline failover at `>= 85%` (`42,500 / 50,000` steps) or when unconfigured.
+
+3. **Living Self-Training Vault (`src/server/jarvis/rag/training-compiler.ts`, `dossier-cache.ts`, `/admin/brain`)**
+   - Nightly at `03:00 IST`, post-resume sync, or manually via **Recompile Now**: synthesizes `jarvis-master-dossier.md` (`gemini-4-hydrogen` `XHIGH`), ChatML `jarvis-sft-dataset.jsonl` (including `2` synthetic pairs per active `PersonaRule`), and `jarvis-dpo-pairs.jsonl` — all scrubbed via `redactSecrets()`.
+   - Caches latest dossier in Singapore Redis (`jarvis:hot:dossier:v1`, `1800s` TTL) with Postgres `TrainingArtifact` fallback and stable `[COMPILED MASTER DOSSIER]` prefix injection for `StrategyAgent`, `BrainAgent`, Commute Mock Interviewer, and Job Scout (while `readSelfDossier` serves `OpsAgent`, `FinanceAgent`, and `BrainAgent` on-demand).
+   - Export with optional on-the-fly rupee/paise/salary/loan sanitization (`?sanitized=1`) via `/api/admin/brain/training/download`.

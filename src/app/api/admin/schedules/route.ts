@@ -40,8 +40,7 @@ import { getPrisma } from "@/server/db/prisma";
 import { executeCronDispatcher } from "@/server/jarvis/briefing-dispatcher";
 import { recordCronRun } from "@/server/jarvis/cron-log-repository";
 import { invalidateProfileHotCache } from "@/server/jarvis/hot-cache";
-import { runCareerPageJobScout } from "@/server/jarvis/jobs/job-scout";
-import { runNightlyMemoryCompaction } from "@/server/jarvis/rag/memory-compactor";
+import { dispatchJarvisJob } from "@/server/jarvis/jobs/execution-router";
 import {
   normalizeWeekdays,
   upsertScheduleWindow,
@@ -81,6 +80,7 @@ const patchScheduleSchema = z.discriminatedUnion("targetType", [
       "proactiveNudgesPaused",
       "memoryCompactorPaused",
       "jobScoutPaused",
+      "selfTrainerPaused",
     ]),
     isPaused: z.boolean(),
   }),
@@ -275,6 +275,7 @@ export async function POST(req: NextRequest) {
         await recordCronRun({
           jobKey,
           jobKind: "system",
+          engine: "manual",
           status: "ok",
           summary: `Manual run: windows=${res.briefingsDispatched.length}, reminders=${res.remindersProcessed}, nudges=${res.nudgesDispatched}`,
           latencyMs: Math.round(performance.now() - startMs),
@@ -289,15 +290,30 @@ export async function POST(req: NextRequest) {
         await recordCronRun({
           jobKey,
           jobKind: "system",
+          engine: "manual",
           status: "ok",
           summary: `Manual nudge evaluation: dispatched=${res.nudgesDispatched}`,
           latencyMs: Math.round(performance.now() - startMs),
           ranAt: now,
         });
       } else if (jobKey === "system:memory_compactor") {
-        await runNightlyMemoryCompaction();
+        await dispatchJarvisJob("memory_compactor", {
+          triggerSource: "manual",
+          forceRun: true,
+          nowIso: now.toISOString(),
+        });
+      } else if (jobKey === "system:self_trainer") {
+        await dispatchJarvisJob("self_trainer", {
+          triggerSource: "manual",
+          forceRun: true,
+          nowIso: now.toISOString(),
+        });
       } else if (jobKey === "system:job_scout") {
-        await runCareerPageJobScout({ forceRun: true });
+        await dispatchJarvisJob("job_scout", {
+          triggerSource: "manual",
+          forceRun: true,
+          nowIso: now.toISOString(),
+        });
       } else if (jobKey.startsWith("window:")) {
         const windowId = jobKey.slice("window:".length);
         await executeCronDispatcher({

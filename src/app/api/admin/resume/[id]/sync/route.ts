@@ -30,6 +30,7 @@ import { after, type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminSession } from "@/server/auth/session";
 import { refreshPortfolioFromRoute } from "@/server/cache/refresh-portfolio";
+import { dispatchJarvisJob } from "@/server/jarvis/jobs/execution-router";
 import {
   embedResumeToBrain,
   syncResumeToPortfolio,
@@ -84,6 +85,13 @@ export async function POST(
     after(async () => {
       await embedResumeToBrain(result.resume).catch((err) => {
         console.warn("[Resume Sync] Brain RAG embedding failed:", err);
+      });
+      await dispatchJarvisJob("self_trainer", {
+        triggerSource: "resume_sync",
+        resumeVersion: result.resume.version,
+        forceRun: true,
+      }).catch((err) => {
+        console.warn("[Resume Sync] Self-training dispatch failed:", err);
       });
     });
 

@@ -32,6 +32,7 @@ export interface SerializedSystemJob {
   rationale: string;
   scheduleLabel: string;
   endpointBadge: string;
+  engine: string;
   pausable: boolean;
   pauseSettingKey: string | null;
   isPaused: boolean;
@@ -76,10 +77,26 @@ export interface SerializedCronLog {
   id: string;
   jobKey: string;
   jobKind: string;
+  engine: string;
   status: string;
   summary: string | null;
   latencyMs: number | null;
   ranAt: string;
+}
+
+export interface SerializedExecutionEngines {
+  qstashDailyPulseCount: number;
+  qstashDailyLimit: number;
+  inngest: {
+    monthKey: string;
+    redisKey: string;
+    usedSteps: number;
+    limit: number;
+    failoverThreshold: number;
+    percentUsed: number;
+    overFailoverLimit: boolean;
+    configured: boolean;
+  };
 }
 
 export interface SchedulesHubClientData {
@@ -88,6 +105,7 @@ export interface SchedulesHubClientData {
     pausedCount: number;
     sendsMessagesCount: number;
   };
+  executionEngines: SerializedExecutionEngines;
   systemJobs: SerializedSystemJob[];
   scheduleWindows: SerializedScheduleWindow[];
   reminders: SerializedReminder[];
@@ -103,6 +121,28 @@ const WEEKDAY_OPTIONS = [
   { key: "sat", label: "Sat" },
   { key: "sun", label: "Sun" },
 ];
+
+function engineBadgeMeta(engine?: string | null): {
+  label: string;
+  classes: string;
+} {
+  if (engine === "inngest") {
+    return {
+      label: "Inngest",
+      classes: "border-gold/45 bg-gold/15 text-gold",
+    };
+  }
+  if (engine === "manual") {
+    return {
+      label: "Manual",
+      classes: "border-line bg-bg text-ink-soft",
+    };
+  }
+  return {
+    label: "QStash",
+    classes: "border-cyan-500/40 bg-cyan-500/15 text-cyan-300",
+  };
+}
 
 function statusBadgeClasses(status: string | null): string {
   if (status === "ok") {
@@ -222,6 +262,7 @@ export function SchedulesDashboard({
       }
       setData({
         telemetry: json.telemetry,
+        executionEngines: json.executionEngines,
         systemJobs: json.systemJobs,
         scheduleWindows: json.scheduleWindows,
         reminders: json.reminders,
@@ -396,6 +437,95 @@ export function SchedulesDashboard({
         </div>
       </div>
 
+      {/* Execution Engines Meter */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-cyan-500/25 bg-bg-elev/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-widest text-cyan-300">
+                Engine 1 · Upstash QStash (*/15 Pulse)
+              </p>
+              <p className="mt-1 font-display text-xl font-bold text-ink">
+                {data.executionEngines.qstashDailyPulseCount} /{" "}
+                {data.executionEngines.qstashDailyLimit.toLocaleString()} pulses
+                today
+              </p>
+            </div>
+            <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+              QStash Active
+            </span>
+          </div>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-bg">
+            <div
+              className="h-full rounded-full bg-cyan-400 transition-all"
+              style={{
+                width: `${Math.min(
+                  100,
+                  (data.executionEngines.qstashDailyPulseCount /
+                    Math.max(1, data.executionEngines.qstashDailyLimit)) *
+                    100,
+                )}%`,
+              }}
+            />
+          </div>
+          <p className="mt-2 text-xs text-mute">
+            Single heartbeat (~96 msgs/day IST) dispatching windows, reminders,
+            and triggering Inngest schedules.
+          </p>
+        </div>
+
+        <div
+          className={`rounded-xl border p-4 ${
+            data.executionEngines.inngest.overFailoverLimit
+              ? "border-amber-500/50 bg-amber-500/10"
+              : "border-gold/30 bg-bg-elev/60"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-widest text-gold">
+                Engine 2 · Inngest Durable Pipelines (
+                {data.executionEngines.inngest.monthKey} IST)
+              </p>
+              <p className="mt-1 font-display text-xl font-bold text-ink">
+                {data.executionEngines.inngest.usedSteps.toLocaleString()} /{" "}
+                {data.executionEngines.inngest.limit.toLocaleString()} steps (
+                {data.executionEngines.inngest.percentUsed.toFixed(1)}%)
+              </p>
+            </div>
+            {data.executionEngines.inngest.overFailoverLimit ? (
+              <span className="rounded-full border border-amber-500/50 bg-amber-500/20 px-2.5 py-0.5 font-mono text-[10px] uppercase text-amber-300">
+                85% Quota Failover Active
+              </span>
+            ) : (
+              <span className="rounded-full border border-gold/45 bg-gold/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-gold">
+                {data.executionEngines.inngest.configured
+                  ? "Inngest Armed"
+                  : "Inline Fallback"}
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-bg">
+            <div
+              className={`h-full rounded-full transition-all ${
+                data.executionEngines.inngest.overFailoverLimit
+                  ? "bg-amber-400"
+                  : "bg-gold"
+              }`}
+              style={{
+                width: `${Math.min(100, data.executionEngines.inngest.percentUsed)}%`,
+              }}
+            />
+          </div>
+          <p className="mt-2 text-xs text-mute">
+            Step-memoized pipelines auto-fail over to bounded inline execution
+            at{" "}
+            {data.executionEngines.inngest.failoverThreshold.toLocaleString()}{" "}
+            steps (85%).
+          </p>
+        </div>
+      </div>
+
       {/* Section 1: System Automation Jobs */}
       <section className="space-y-3">
         <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
@@ -422,6 +552,11 @@ export function SchedulesDashboard({
                         }`}
                       >
                         {job.isPaused ? "Paused" : "Active"}
+                      </span>
+                      <span
+                        className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${engineBadgeMeta(job.engine).classes}`}
+                      >
+                        {engineBadgeMeta(job.engine).label}
                       </span>
                     </div>
                     <p className="mt-0.5 font-mono text-[11px] text-gold">
@@ -551,6 +686,9 @@ export function SchedulesDashboard({
                           }`}
                         >
                           {w.isPaused || !w.isActive ? "Paused" : "Active"}
+                        </span>
+                        <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                          QStash
                         </span>
                         <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
                           Telegram
@@ -684,6 +822,9 @@ export function SchedulesDashboard({
                         <span className="rounded border border-line bg-bg px-2 py-0.5 font-mono text-[10px] uppercase text-gold">
                           {r.recurrence}
                         </span>
+                        <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                          QStash
+                        </span>
                         <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
                           Telegram
                         </span>
@@ -789,6 +930,9 @@ export function SchedulesDashboard({
                   Job Key
                 </th>
                 <th scope="col" className="px-3 py-2.5">
+                  Engine
+                </th>
+                <th scope="col" className="px-3 py-2.5">
                   Status
                 </th>
                 <th scope="col" className="px-3 py-2.5">
@@ -802,34 +946,44 @@ export function SchedulesDashboard({
             <tbody className="divide-y divide-line">
               {data.recentLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-3 py-5 text-center text-mute">
+                  <td colSpan={6} className="px-3 py-5 text-center text-mute">
                     No CronRunLog rows recorded yet.
                   </td>
                 </tr>
               ) : (
-                data.recentLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-bg/40">
-                    <td className="px-3 py-2 font-mono text-[11px] text-mute whitespace-nowrap">
-                      {new Date(log.ranAt).toLocaleString()}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-ink">
-                      {log.jobKey}
-                    </td>
-                    <td className="px-3 py-2">
-                      <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClasses(log.status)}`}
-                      >
-                        {log.status}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2 font-mono text-mute">
-                      {log.latencyMs != null ? `${log.latencyMs} ms` : "—"}
-                    </td>
-                    <td className="px-3 py-2 text-ink-soft">
-                      {log.summary || "—"}
-                    </td>
-                  </tr>
-                ))
+                data.recentLogs.map((log) => {
+                  const eng = engineBadgeMeta(log.engine);
+                  return (
+                    <tr key={log.id} className="hover:bg-bg/40">
+                      <td className="px-3 py-2 font-mono text-[11px] text-mute whitespace-nowrap">
+                        {new Date(log.ranAt).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-ink">
+                        {log.jobKey}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${eng.classes}`}
+                        >
+                          {eng.label}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClasses(log.status)}`}
+                        >
+                          {log.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 font-mono text-mute">
+                        {log.latencyMs != null ? `${log.latencyMs} ms` : "—"}
+                      </td>
+                      <td className="px-3 py-2 text-ink-soft">
+                        {log.summary || "—"}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

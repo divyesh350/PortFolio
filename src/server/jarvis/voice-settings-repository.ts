@@ -33,6 +33,7 @@ export interface SystemJobStates {
   memoryCompactorPaused: boolean;
   jobScoutPaused: boolean;
   proactiveNudgesPaused: boolean;
+  selfTrainerPaused?: boolean;
 }
 
 export interface JobScoutConfig {
@@ -46,6 +47,7 @@ export const DEFAULT_SYSTEM_JOB_STATES: SystemJobStates = {
   memoryCompactorPaused: false,
   jobScoutPaused: false,
   proactiveNudgesPaused: false,
+  selfTrainerPaused: false,
 };
 
 export const DEFAULT_JOB_SCOUT_CONFIG: JobScoutConfig = {
@@ -138,6 +140,7 @@ function parseSystemJobStates(raw: unknown): SystemJobStates {
     memoryCompactorPaused: Boolean(obj.memoryCompactorPaused ?? false),
     jobScoutPaused: Boolean(obj.jobScoutPaused ?? false),
     proactiveNudgesPaused: Boolean(obj.proactiveNudgesPaused ?? false),
+    selfTrainerPaused: Boolean(obj.selfTrainerPaused ?? false),
   };
 }
 

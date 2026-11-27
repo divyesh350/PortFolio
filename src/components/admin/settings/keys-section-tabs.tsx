@@ -4,7 +4,13 @@ import { useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { cn } from "@/lib/cn";
 
-export const KEYS_TAB_IDS = ["ai", "voice", "upstash", "telegram"] as const;
+export const KEYS_TAB_IDS = [
+  "ai",
+  "voice",
+  "upstash",
+  "telegram",
+  "integrations",
+] as const;
 
 export type KeysTabId = (typeof KEYS_TAB_IDS)[number];
 
@@ -13,6 +19,7 @@ const TAB_LABELS: Record<KeysTabId, string> = {
   voice: "Voice & Search",
   upstash: "Upstash",
   telegram: "Telegram",
+  integrations: "Integrations",
 };
 
 export function parseKeysTab(raw: string | null): KeysTabId {

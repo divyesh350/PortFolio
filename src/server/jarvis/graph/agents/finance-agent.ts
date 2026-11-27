@@ -12,7 +12,7 @@ import { listPendingProposals } from "../../proposal-repository";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
-const FINANCE_AGENT_CONFIG: SpecialistAgentConfig = {
+export const FINANCE_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "FinanceAgent",
   profile: "finance",
   allowedTools: [
@@ -22,6 +22,7 @@ const FINANCE_AGENT_CONFIG: SpecialistAgentConfig = {
     "voidFinanceEntry",
     "executeProposal",
     "getFinanceSummary",
+    "readSelfDossier",
   ],
   loadDomainContext: async (_state, _task, runtime) => {
     const canReadProposals =

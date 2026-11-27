@@ -43,6 +43,7 @@ export interface JobApplicationRecord {
   applyStatus?: string;
   applyNotes?: string | null;
   proofScreenshotBase64?: string | null;
+  proofB2Key?: string | null;
   submittedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;

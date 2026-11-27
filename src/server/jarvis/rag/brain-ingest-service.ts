@@ -34,6 +34,13 @@
 import { randomUUID } from "node:crypto";
 import mammoth from "mammoth";
 import { getPrisma } from "@/server/db/prisma";
+import {
+  buildBrainDocB2Key,
+  deleteB2Object,
+  isB2Configured,
+  uploadB2Object,
+  type B2OperationDeps,
+} from "../storage/b2-client";
 import { formatVectorForPg, generateGeminiEmbedding } from "../embedding";
 import { scrapeUrlViaFirecrawl } from "../mcp/firecrawl";
 import { resolveProviderKey } from "../provider-secret-service";
@@ -335,10 +342,61 @@ export async function fetchUrlKnowledge(
   );
 }
 
+export async function archiveBrainFileToB2(
+  params: {
+    docGroupId: string;
+    fileName: string;
+    buffer: Buffer;
+    mimeType: string;
+  },
+  b2Deps?: B2OperationDeps,
+): Promise<string | null> {
+  const configured = await isB2Configured(b2Deps);
+  if (!configured) return null;
+
+  const key = buildBrainDocB2Key(params.docGroupId, params.fileName);
+  await uploadB2Object(
+    {
+      key,
+      body: params.buffer,
+      contentType: params.mimeType || "application/octet-stream",
+    },
+    b2Deps,
+  );
+  return key;
+}
+
+export async function cleanupOrphanedBrainB2Object(
+  b2ObjectKey: string | null | undefined,
+  deps?: {
+    countActiveRefsFn?: (key: string) => Promise<number>;
+    b2Deps?: B2OperationDeps;
+  },
+): Promise<{ deleted: boolean }> {
+  if (!b2ObjectKey?.trim()) return { deleted: false };
+
+  const activeCount = deps?.countActiveRefsFn
+    ? await deps.countActiveRefsFn(b2ObjectKey)
+    : await getPrisma().knowledgeEmbedding.count({
+        where: {
+          b2ObjectKey,
+          isActive: true,
+        },
+      });
+
+  if (activeCount > 0) {
+    return { deleted: false };
+  }
+
+  return deleteB2Object(b2ObjectKey, deps?.b2Deps);
+}
+
 export async function ingestBrainSource(params: {
   sourceType: BrainSourceType;
   title: string;
   sourceRef?: string | null;
+  b2ObjectKey?: string | null;
+  ingestStatus?: "processing" | "ready" | "error";
   rawText: string;
   category: string;
   isPublic: boolean;
@@ -351,6 +409,8 @@ export async function ingestBrainSource(params: {
     title: string;
     sourceType: string;
     sourceRef: string | null;
+    b2ObjectKey: string | null;
+    ingestStatus: string;
     isPublic: boolean;
     embeddingModel: string;
     vectorLiteral: string;
@@ -359,6 +419,7 @@ export async function ingestBrainSource(params: {
   insertedIds: string[];
   chunkCount: number;
   title: string;
+  b2ObjectKey: string | null;
 }> {
   const chunks = chunkTextForRag(params.rawText);
   if (chunks.length === 0) {
@@ -367,6 +428,8 @@ export async function ingestBrainSource(params: {
 
   const prisma = params.insertRowFn ? null : getPrisma();
   const insertedIds: string[] = [];
+  const ingestStatus = params.ingestStatus ?? "ready";
+  const b2ObjectKey = params.b2ObjectKey ?? null;
 
   for (let i = 0; i < chunks.length; i++) {
     const chunkBody = chunks[i]!;
@@ -388,6 +451,8 @@ export async function ingestBrainSource(params: {
         title: chunkLabel,
         sourceType: params.sourceType,
         sourceRef: params.sourceRef ?? null,
+        b2ObjectKey,
+        ingestStatus,
         isPublic: params.isPublic,
         embeddingModel: LOCKED_EMBEDDING_CONFIG.model,
         vectorLiteral,
@@ -395,9 +460,9 @@ export async function ingestBrainSource(params: {
     } else if (prisma) {
       await prisma.$executeRaw`
         INSERT INTO "KnowledgeEmbedding"
-          (id, content, category, title, "sourceType", "sourceRef", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
+          (id, content, category, title, "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
         VALUES
-          (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${params.sourceType}, ${params.sourceRef ?? null}, ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
+          (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${params.sourceType}, ${params.sourceRef ?? null}, ${b2ObjectKey}, ${ingestStatus}, ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
       `;
     }
 
@@ -408,5 +473,47 @@ export async function ingestBrainSource(params: {
     insertedIds,
     chunkCount: insertedIds.length,
     title: params.title,
+    b2ObjectKey,
   };
+}
+
+/**
+ * Embeds and persists a slice of pre-chunked text segments (used by Inngest step-per-batch).
+ */
+export async function embedBrainChunksBatch(params: {
+  chunks: string[];
+  startIndex: number;
+  totalChunks: number;
+  sourceType: BrainSourceType;
+  title: string;
+  sourceRef?: string | null;
+  b2ObjectKey?: string | null;
+  category: string;
+  isPublic: boolean;
+}): Promise<string[]> {
+  const prisma = getPrisma();
+  const insertedIds: string[] = [];
+
+  for (let offset = 0; offset < params.chunks.length; offset++) {
+    const chunkBody = params.chunks[offset]!;
+    const globalIdx = params.startIndex + offset;
+    const chunkLabel =
+      params.totalChunks > 1
+        ? `${params.title} (${globalIdx + 1}/${params.totalChunks})`
+        : params.title;
+
+    const vector = await generateGeminiEmbedding(chunkBody);
+    const id = randomUUID();
+    const vectorLiteral = formatVectorForPg(vector);
+
+    await prisma.$executeRaw`
+      INSERT INTO "KnowledgeEmbedding"
+        (id, content, category, title, "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
+      VALUES
+        (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${params.sourceType}, ${params.sourceRef ?? null}, ${params.b2ObjectKey ?? null}, 'ready', ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
+    `;
+    insertedIds.push(id);
+  }
+
+  return insertedIds;
 }

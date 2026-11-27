@@ -24,11 +24,13 @@ import { getPrisma } from "@/server/db/prisma";
 
 export type CronJobKind = "system" | "schedule_window" | "reminder";
 export type CronRunStatus = "ok" | "skipped" | "error";
+export type CronRunEngine = "qstash" | "inngest" | "manual";
 
 export interface CronRunLogRecord {
   id: string;
   jobKey: string;
   jobKind: string;
+  engine?: string;
   status: string;
   summary: string | null;
   latencyMs: number | null;
@@ -50,6 +52,7 @@ export async function recordCronRun(
   input: {
     jobKey: string;
     jobKind: CronJobKind;
+    engine?: CronRunEngine;
     status: CronRunStatus;
     summary?: string | null;
     latencyMs?: number | null;
@@ -80,6 +83,7 @@ export async function recordCronRun(
       data: {
         jobKey: input.jobKey,
         jobKind: input.jobKind,
+        engine: input.engine ?? "qstash",
         status: input.status,
         summary: input.summary?.trim().slice(0, 500) || null,
         latencyMs:

@@ -28,16 +28,23 @@
  * @created 2026-11-27
  */
 
+import { randomUUID } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminSession } from "@/server/auth/session";
 import { getPrisma } from "@/server/db/prisma";
 import { invalidatePersonaHotCache } from "@/server/jarvis/hot-cache";
 import {
+  dispatchJarvisJob,
+  getInngestMonthlyUsage,
+} from "@/server/jarvis/jobs/execution-router";
+import {
   listPersonaRules,
   setPersonaRuleActiveState,
 } from "@/server/jarvis/persona-rules-repository";
 import {
+  archiveBrainFileToB2,
+  cleanupOrphanedBrainB2Object,
   extractDocumentText,
   fetchGitHubRepoKnowledge,
   fetchUrlKnowledge,
@@ -72,6 +79,8 @@ export async function GET() {
           category: true,
           sourceType: true,
           sourceRef: true,
+          b2ObjectKey: true,
+          ingestStatus: true,
           isPublic: true,
           isActive: true,
           supersededById: true,
@@ -126,6 +135,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const prisma = getPrisma();
     const contentType = req.headers.get("content-type") ?? "";
 
     if (contentType.includes("multipart/form-data")) {
@@ -153,24 +163,98 @@ export async function POST(req: NextRequest) {
         "name" in file && typeof file.name === "string" && file.name.trim()
           ? file.name.trim()
           : "document.txt";
+      const mimeType = file.type || "text/plain";
       const buffer = Buffer.from(await file.arrayBuffer());
+      const b2ObjectKey = await archiveBrainFileToB2({
+        docGroupId: randomUUID(),
+        fileName,
+        buffer,
+        mimeType,
+      }).catch((err) => {
+        console.warn("[BrainIngest] B2 file archive skipped:", err);
+        return null;
+      });
+
+      const inngestUsage = await getInngestMonthlyUsage();
+      const canDispatchAsync =
+        Boolean(b2ObjectKey) &&
+        inngestUsage.configured &&
+        !inngestUsage.overFailoverLimit;
+
+      if (canDispatchAsync && b2ObjectKey) {
+        const placeholder = await prisma.knowledgeEmbedding.create({
+          data: {
+            title: customTitle || fileName,
+            content: "Extracting and embedding uploaded file via Inngest...",
+            category,
+            sourceType: "file",
+            sourceRef: fileName,
+            b2ObjectKey,
+            ingestStatus: "processing",
+            isPublic,
+            isActive: true,
+          },
+          select: { id: true },
+        });
+
+        const dispatched = await dispatchJarvisJob("brain_ingest", {
+          triggerSource: "api",
+          sourceType: "file",
+          title: customTitle || fileName,
+          category,
+          isPublic,
+          b2ObjectKey,
+          fileName,
+          mimeType,
+          sourceRef: fileName,
+          placeholderId: placeholder.id,
+        });
+
+        if (dispatched.engine === "inngest") {
+          return NextResponse.json({
+            success: true,
+            queued: true,
+            engine: "inngest",
+            title: customTitle || fileName,
+            b2ObjectKey,
+            placeholderId: placeholder.id,
+          });
+        }
+        const inlineRes = dispatched.inlineResult as
+          | { insertedIds?: string[]; chunkCount?: number; title?: string }
+          | undefined;
+        return NextResponse.json({
+          success: true,
+          engine: dispatched.engine,
+          title: inlineRes?.title ?? (customTitle || fileName),
+          chunkCount: inlineRes?.chunkCount ?? 0,
+          insertedIds: inlineRes?.insertedIds ?? [],
+          b2ObjectKey,
+        });
+      }
+
       const extractedText = await extractDocumentText({
         buffer,
         fileName,
-        mimeType: file.type || "text/plain",
+        mimeType,
       });
 
       const ingested = await ingestBrainSource({
         sourceType: "file",
         title: customTitle || fileName,
         sourceRef: fileName,
+        b2ObjectKey,
         rawText: extractedText,
         category,
         isPublic,
         importanceScore: Number.isFinite(importanceScore) ? importanceScore : 7,
       });
 
-      return NextResponse.json({ success: true, ...ingested });
+      return NextResponse.json({
+        success: true,
+        engine: "manual",
+        ...ingested,
+      });
     }
 
     const body = await req.json().catch(() => null);
@@ -183,6 +267,70 @@ export async function POST(req: NextRequest) {
     }
 
     const payload = parsed.data;
+    const inngestUsage = await getInngestMonthlyUsage();
+    const canQueueInngest =
+      inngestUsage.configured && !inngestUsage.overFailoverLimit;
+
+    if (canQueueInngest) {
+      const placeholderTitle =
+        payload.mode === "url"
+          ? payload.title || payload.url
+          : payload.mode === "github"
+            ? payload.title || `GitHub: ${payload.repo}`
+            : payload.title;
+      const placeholder = await prisma.knowledgeEmbedding.create({
+        data: {
+          title: placeholderTitle,
+          content: "Ingesting and embedding chunks via Inngest...",
+          category: payload.category,
+          sourceType: payload.mode,
+          sourceRef:
+            payload.mode === "url"
+              ? payload.url
+              : payload.mode === "github"
+                ? payload.repo
+                : null,
+          ingestStatus: "processing",
+          isPublic: payload.isPublic,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+
+      const dispatched = await dispatchJarvisJob("brain_ingest", {
+        triggerSource: "api",
+        sourceType: payload.mode,
+        title: placeholderTitle,
+        category: payload.category,
+        isPublic: payload.isPublic,
+        url: payload.mode === "url" ? payload.url : undefined,
+        repoSlug: payload.mode === "github" ? payload.repo : undefined,
+        rawText: payload.mode === "text" ? payload.content : undefined,
+        placeholderId: placeholder.id,
+      });
+
+      if (dispatched.engine === "inngest") {
+        return NextResponse.json({
+          success: true,
+          queued: true,
+          engine: "inngest",
+          title: placeholderTitle,
+          placeholderId: placeholder.id,
+        });
+      }
+
+      const inlineRes = dispatched.inlineResult as
+        | { insertedIds?: string[]; chunkCount?: number; title?: string }
+        | undefined;
+      return NextResponse.json({
+        success: true,
+        engine: dispatched.engine,
+        title: inlineRes?.title ?? placeholderTitle,
+        chunkCount: inlineRes?.chunkCount ?? 0,
+        insertedIds: inlineRes?.insertedIds ?? [],
+      });
+    }
+
     if (payload.mode === "url") {
       const scraped = await fetchUrlKnowledge(payload.url);
       const ingested = await ingestBrainSource({
@@ -194,7 +342,11 @@ export async function POST(req: NextRequest) {
         isPublic: payload.isPublic,
         importanceScore: payload.importanceScore,
       });
-      return NextResponse.json({ success: true, ...ingested });
+      return NextResponse.json({
+        success: true,
+        engine: "manual",
+        ...ingested,
+      });
     }
 
     if (payload.mode === "github") {
@@ -208,7 +360,11 @@ export async function POST(req: NextRequest) {
         isPublic: payload.isPublic,
         importanceScore: payload.importanceScore,
       });
-      return NextResponse.json({ success: true, ...ingested });
+      return NextResponse.json({
+        success: true,
+        engine: "manual",
+        ...ingested,
+      });
     }
 
     const ingested = await ingestBrainSource({
@@ -220,7 +376,7 @@ export async function POST(req: NextRequest) {
       isPublic: payload.isPublic,
       importanceScore: payload.importanceScore,
     });
-    return NextResponse.json({ success: true, ...ingested });
+    return NextResponse.json({ success: true, engine: "manual", ...ingested });
   } catch (err) {
     console.error("[POST /api/admin/brain/ingest] Failed:", err);
     return NextResponse.json(
@@ -342,11 +498,13 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const prisma = getPrisma();
-    if (target === "rule") {
-      await prisma.personaRule.delete({ where: { id } });
-      await invalidatePersonaHotCache().catch(() => {});
-    } else {
-      await prisma.knowledgeEmbedding.delete({ where: { id } });
+    const existing = await prisma.knowledgeEmbedding.findUnique({
+      where: { id },
+      select: { b2ObjectKey: true },
+    });
+    await prisma.knowledgeEmbedding.delete({ where: { id } });
+    if (existing?.b2ObjectKey) {
+      await cleanupOrphanedBrainB2Object(existing.b2ObjectKey);
     }
     return NextResponse.json({ success: true, id });
   } catch (err) {
