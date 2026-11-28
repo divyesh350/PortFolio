@@ -3,7 +3,15 @@
 import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, Cpu, GitBranch, Mic, Play, RefreshCw } from "lucide-react";
+import {
+  Check,
+  Cpu,
+  GitBranch,
+  Mic,
+  Play,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -39,6 +47,7 @@ import {
   type AdminListboxOption,
 } from "@/components/admin/admin-listbox-select";
 import { formatNumberIN } from "@/lib/ist-format";
+import { SystemResetModal } from "@/components/admin/system-reset-modal";
 
 interface PreferencesDashboardProps {
   initialProviders: ProviderKeyStatus[];
@@ -114,6 +123,7 @@ export function PreferencesDashboard({
   const [voiceSettings, setVoiceSettings] =
     useState<JarvisSettingsRecord>(initialVoiceSettings);
   const [voices] = useState<VoiceOption[]>(initialVoices);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
   const [murfUsage, setMurfUsage] = useState<MurfMonthlyUsageSummary>(() => {
     if (initialMurfMonthlyUsage) return initialMurfMonthlyUsage;
     const snap = computeMurfQuotaSnapshot(
@@ -858,6 +868,51 @@ export function PreferencesDashboard({
           </Badge>
         </Card>
       )}
+
+      <section
+        aria-labelledby="danger-zone-heading"
+        data-testid="preferences-danger-zone"
+        className="space-y-3 pt-4 border-t border-danger/20"
+      >
+        <div>
+          <h2
+            id="danger-zone-heading"
+            className="font-display text-lg font-bold uppercase tracking-wider text-danger"
+          >
+            Danger zone
+          </h2>
+          <p className="text-xs font-mono text-mute mt-1">
+            Selectively wipe JARVIS and Life OS data. API keys, settings, and
+            public portfolio content are always preserved.
+          </p>
+        </div>
+        <Card className="border border-danger/30 bg-danger/5 p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
+            <p className="text-sm font-mono font-bold text-ink">
+              Reset JARVIS data
+            </p>
+            <p className="text-[11px] font-mono text-mute">
+              Start training from scratch with checkboxes for chat, brain, Life
+              OS, schedules, and more.
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            data-testid="open-system-reset-modal"
+            onClick={() => setResetModalOpen(true)}
+            className="bg-danger/15 text-danger border border-danger/40 font-mono text-xs hover:bg-danger/25"
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            Reset JARVIS data
+          </Button>
+        </Card>
+      </section>
+
+      <SystemResetModal
+        open={resetModalOpen}
+        onClose={() => setResetModalOpen(false)}
+      />
     </div>
   );
 }

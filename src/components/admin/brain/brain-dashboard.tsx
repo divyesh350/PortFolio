@@ -33,7 +33,7 @@
 import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { MessageSquare, Plus, Search, Sparkles, X } from "lucide-react";
+import { MessageSquare, Plus, Search, Sparkles, Trash2, X } from "lucide-react";
 import { PageHeader } from "@/components/admin/page-header";
 import { ADMIN_NOTIFICATIONS_UPDATED_EVENT } from "@/components/admin/notifications/notification-center";
 import { Badge } from "@/components/ui/badge";
@@ -64,6 +64,13 @@ import {
   TrainingVaultCard,
   type SerializedTrainingArtifact,
 } from "./training-vault-card";
+import { SystemResetModal } from "@/components/admin/system-reset-modal";
+import {
+  DEFAULT_JARVIS_PERSONA_PROMPT,
+  DEFAULT_JARVIS_PERSONA_SUMMARY,
+  DEFAULT_JARVIS_PERSONA_VERSION,
+} from "@/server/jarvis/default-persona";
+import type { SystemResetReceipt } from "@/server/jarvis/system-reset-service";
 
 const ParticleGlobe = dynamic(
   () => import("./particle-globe").then((m) => m.ParticleGlobe),
@@ -153,6 +160,9 @@ export function BrainDashboard({
   const [inspectorCategory, setInspectorCategory] = useState("all");
   const [focusedMemoryId, setFocusedMemoryId] = useState<string | null>(null);
   const [voiceOrbOpen, setVoiceOrbOpen] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [trainingArtifact, setTrainingArtifact] =
+    useState<SerializedTrainingArtifact | null>(initialTrainingArtifact);
 
   const graphStats = useMemo(
     () => buildKnowledgeGraphData(memories, profile, searchQuery, rules),
@@ -229,6 +239,41 @@ export function BrainDashboard({
   const latestAssistantReply =
     [...messages].reverse().find((m) => m.role === "assistant")?.content ?? "";
 
+  const handleResetComplete = (receipt: SystemResetReceipt) => {
+    const wiped = new Set(receipt.categories);
+    if (wiped.has("chat_proposals")) {
+      setMessages([]);
+      setPendingProposals([]);
+    }
+    if (wiped.has("persona_rules")) {
+      const seeded: PersonaConfigItem = {
+        id: "reset-persona-v1",
+        version: DEFAULT_JARVIS_PERSONA_VERSION,
+        systemPrompt: DEFAULT_JARVIS_PERSONA_PROMPT,
+        changeSummary: DEFAULT_JARVIS_PERSONA_SUMMARY,
+        isActive: true,
+        createdAt: new Date(),
+      };
+      setActivePersona(seeded);
+      setPersonaHistory([seeded]);
+      setRules([]);
+    }
+    if (wiped.has("brain_memory")) {
+      setMemories([]);
+      setBrainEntries([]);
+    }
+    if (wiped.has("training_feedback")) {
+      setTrainingArtifact(null);
+    }
+    if (
+      wiped.has("areas_goals_projects") ||
+      wiped.has("habits") ||
+      wiped.has("schedules_alerts")
+    ) {
+      setProfile(EMPTY_PROFILE);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -288,6 +333,16 @@ export function BrainDashboard({
             >
               <MessageSquare className="size-3.5" aria-hidden="true" />
               Test Chat
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-testid="brain-open-system-reset"
+              onClick={() => setResetModalOpen(true)}
+              className="rounded-lg border border-danger/40 bg-danger/10 text-danger font-mono text-xs hover:bg-danger/20"
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Reset data
             </Button>
           </div>
         }
@@ -618,7 +673,7 @@ export function BrainDashboard({
 
       {/* Living Self-Training Vault (Compiled Dossier + ChatML SFT / DPO Downloads) */}
       <TrainingVaultCard
-        initialArtifact={initialTrainingArtifact}
+        initialArtifact={trainingArtifact ?? initialTrainingArtifact}
         initialB2Configured={initialB2Configured}
         onCompiled={refreshBrainIngestState}
       />
@@ -635,6 +690,12 @@ export function BrainDashboard({
           setFocusedMemoryId(entry.id);
           setInspectorOpen(true);
         }}
+      />
+
+      <SystemResetModal
+        open={resetModalOpen}
+        onClose={() => setResetModalOpen(false)}
+        onResetComplete={handleResetComplete}
       />
     </div>
   );
