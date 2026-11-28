@@ -34,11 +34,20 @@ import {
   getB2SettingsStatus,
   type B2SecretKind,
 } from "@/server/jarvis/storage/b2-secret-service";
+import {
+  INNGEST_SECRET_KINDS,
+  getInngestSettingsStatus,
+  type InngestSecretKind,
+} from "@/server/jarvis/jobs/inngest-secret-service";
 import { PageHeader } from "@/components/admin/page-header";
 import type {
   SerializedB2FieldStatus,
   SerializedB2SettingsStatus,
 } from "@/components/admin/settings/b2-storage-card";
+import type {
+  SerializedInngestFieldStatus,
+  SerializedInngestSettingsStatus,
+} from "@/components/admin/settings/inngest-keys-card";
 import { SettingsDashboard } from "@/components/admin/settings/settings-dashboard";
 
 export const metadata = {
@@ -47,13 +56,14 @@ export const metadata = {
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const [providers, telegram, upstash, integrations, b2Status] =
+  const [providers, telegram, upstash, integrations, b2Status, inngestStatus] =
     await Promise.all([
       getProviderKeyStatus(),
       getTelegramSettingsStatus(),
       getUpstashSettingsStatus(),
       getIntegrationSettingsStatus(),
       getB2SettingsStatus(),
+      getInngestSettingsStatus(),
     ]);
 
   const serializedFields = {} as Record<B2SecretKind, SerializedB2FieldStatus>;
@@ -69,6 +79,26 @@ export default async function AdminSettingsPage() {
     fields: serializedFields,
   };
 
+  // --- Inngest serialization (Date → ISO string for client boundary) ---
+  const inngestFields = {} as Record<
+    InngestSecretKind,
+    SerializedInngestFieldStatus
+  >;
+  for (const kind of INNGEST_SECRET_KINDS) {
+    const f = inngestStatus.fields[kind];
+    inngestFields[kind] = {
+      ...f,
+      updatedAt: f.updatedAt ? new Date(f.updatedAt).toISOString() : null,
+    };
+  }
+  const initialInngest: SerializedInngestSettingsStatus = {
+    configured: inngestStatus.configured,
+    canSend: inngestStatus.canSend,
+    canVerifyCallbacks: inngestStatus.canVerifyCallbacks,
+    isDevMode: inngestStatus.isDevMode,
+    fields: inngestFields,
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -82,6 +112,7 @@ export default async function AdminSettingsPage() {
         initialUpstash={upstash}
         initialIntegrations={integrations}
         initialB2Status={initialB2Status}
+        initialInngest={initialInngest}
       />
     </div>
   );

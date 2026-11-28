@@ -38,6 +38,11 @@
  */
 
 import { inngest } from "@/inngest/client";
+import {
+  applyInngestConfigToClient,
+  type InngestResolvedConfig,
+  resolveInngestConfigCached,
+} from "@/server/jarvis/jobs/inngest-secret-service";
 import { getPrisma } from "@/server/db/prisma";
 import { executeCronDispatcher } from "../briefing-dispatcher";
 import { getUpstashRedisClient } from "../circuit-breaker";
@@ -336,7 +341,23 @@ export async function dispatchJarvisJob(
   payload: DispatchJobPayload = {},
   deps?: ExecutionRouterDeps,
 ): Promise<DispatchJobResult> {
-  const usage = await getInngestMonthlyUsage(deps);
+  let resolvedCfg: InngestResolvedConfig | null = null;
+  let dbCanSend: boolean;
+  if (deps?.isConfiguredOverride !== undefined) {
+    dbCanSend = deps.isConfiguredOverride;
+  } else {
+    try {
+      resolvedCfg = await resolveInngestConfigCached();
+      dbCanSend = resolvedCfg.canSend;
+    } catch {
+      dbCanSend = isInngestConfigured();
+    }
+  }
+
+  const usage = await getInngestMonthlyUsage({
+    ...deps,
+    isConfiguredOverride: dbCanSend,
+  });
 
   if (jobType === "qstash_tick") {
     const inlineResult = deps?.runInlineFallbackFn
@@ -373,7 +394,15 @@ export async function dispatchJarvisJob(
       };
       const sendRes = deps?.sendEventFn
         ? await deps.sendEventFn({ name: eventName, data: eventData })
-        : await inngest.send({ name: eventName, data: eventData });
+        : await (async () => {
+            try {
+              const cfg = resolvedCfg ?? (await resolveInngestConfigCached());
+              applyInngestConfigToClient(inngest, cfg);
+            } catch {
+              // Fail open — env-sourced keys still work
+            }
+            return inngest.send({ name: eventName, data: eventData });
+          })();
 
       const eventIds =
         sendRes &&

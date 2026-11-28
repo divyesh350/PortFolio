@@ -83,6 +83,10 @@ import {
   B2StorageCard,
   type SerializedB2SettingsStatus,
 } from "@/components/admin/settings/b2-storage-card";
+import {
+  InngestKeysCard,
+  type SerializedInngestSettingsStatus,
+} from "@/components/admin/settings/inngest-keys-card";
 import { RunnerTokenCard } from "@/components/admin/settings/runner-token-card";
 import { formatIstDate } from "@/lib/ist-format";
 
@@ -92,6 +96,7 @@ interface SettingsDashboardProps {
   initialUpstash: UpstashSettingsStatus;
   initialIntegrations: IntegrationSettingsStatus;
   initialB2Status: SerializedB2SettingsStatus;
+  initialInngest: SerializedInngestSettingsStatus;
 }
 
 function getSourceBadge(source: KeySource) {
@@ -123,6 +128,7 @@ function SettingsDashboardBody({
   initialUpstash,
   initialIntegrations,
   initialB2Status,
+  initialInngest,
 }: SettingsDashboardProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1429,6 +1435,7 @@ function SettingsDashboardBody({
           </div>
 
           <div className="space-y-4">
+            <InngestKeysCard initialStatus={initialInngest} />
             <B2StorageCard initialStatus={initialB2Status} />
             <RunnerTokenCard />
           </div>
