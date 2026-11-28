@@ -1,17 +1,19 @@
 /**
  * @file page.tsx
- * @description Server Component route for /admin/finance.
- *              Renders the existing Finance & Career Pipeline dashboard unchanged
- *              while the Money OS redesign stays scheduled for Milestone 3.
+ * @description Server Component route for `/admin/finance` (Money OS).
+ *              Authenticates admin session, loads Money OS cashflow summary, category
+ *              budgets, `goalType: "financial"` goals, recurring commitments, and ledger
+ *              entries on the server, and renders `MoneyOsDashboard`.
  *
  * @responsibilities
- * - Authenticate via requireAdminSession() through getFinanceAndPipelineDataAction().
- * - Fetch initial finance summary and job pipeline metrics on the server.
- * - Render FinanceDashboard client container.
+ * - Enforce admin authentication via `requireAdminSession()`.
+ * - Load `getMoneyOsSnapshot()` on the server.
+ * - Render `MoneyOsDashboard` client workspace (career pipeline lives on `/admin/career`).
  *
  * @dependencies
- * - src/server/actions/jarvis-phase2.actions.ts: getFinanceAndPipelineDataAction
- * - src/components/admin/jarvis/finance-dashboard.tsx: FinanceDashboard container
+ * - src/server/auth/session.ts: requireAdminSession
+ * - src/server/jarvis/life-os/finance-os-service.ts: getMoneyOsSnapshot
+ * - src/components/admin/jarvis/money-os-dashboard.tsx: MoneyOsDashboard
  *
  * @usedBy
  * - Next.js App Router (/admin/finance)
@@ -20,33 +22,39 @@
  * @created 2026-11-28
  */
 
-import { getFinanceAndPipelineDataAction } from "@/server/actions/jarvis-phase2.actions";
-import { FinanceDashboard } from "@/components/admin/jarvis/finance-dashboard";
+import { MoneyOsDashboard } from "@/components/admin/jarvis/money-os-dashboard";
+import { requireAdminSession } from "@/server/auth/session";
+import {
+  getMoneyOsSnapshot,
+  type MoneyOsSnapshot,
+} from "@/server/jarvis/life-os/finance-os-service";
 
 export const metadata = {
-  title: "Finance & Career Pipeline | Admin Dashboard",
+  title: "Finance | JARVIS Life OS",
 };
 
 export default async function AdminFinancePage() {
-  const result = await getFinanceAndPipelineDataAction();
+  await requireAdminSession();
 
-  if (!result.success || !result.data) {
+  let snapshot: MoneyOsSnapshot | null = null;
+  let loadError: string | null = null;
+
+  try {
+    snapshot = await getMoneyOsSnapshot();
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : "Failed to load Money OS.";
+  }
+
+  if (loadError || !snapshot) {
     return (
       <div className="rounded-lg border border-red/40 bg-red/10 p-6 text-red">
         <h2 className="font-display text-xl font-bold uppercase mb-2">
-          Failed to load Finance &amp; Pipeline
+          Failed to load Money OS
         </h2>
-        <p className="text-sm">
-          {result.error || "An error occurred while loading finance data."}
-        </p>
+        <p className="text-sm">{loadError ?? "Finance data unavailable."}</p>
       </div>
     );
   }
 
-  return (
-    <FinanceDashboard
-      initialFinance={result.data.finance}
-      initialFunnelData={result.data.funnelData}
-    />
-  );
+  return <MoneyOsDashboard initialData={snapshot} />;
 }

@@ -355,3 +355,76 @@ ${transcriptText}`;
 
   return { scorecard, markdownReport };
 }
+
+export interface RecentInterviewScorecardItem {
+  key: string;
+  createdAt: Date;
+  overallScore: number;
+  clarityScore: number;
+  technicalDepthScore: number;
+  summaryVerdict: string;
+  strengths: string[];
+  improvements: string[];
+}
+
+/**
+ * Lists recent Commute Mock Interview scorecards stored in `JarvisMessage`
+ * rows (`metadata.kind === "interview_scorecard"`) without leaking message IDs.
+ */
+export async function listRecentInterviewScorecards(
+  limit = 8,
+  prismaOverride?: {
+    jarvisMessage?: {
+      findMany(args?: unknown): Promise<
+        Array<{
+          id: string;
+          createdAt: Date;
+          metadata: unknown;
+        }>
+      >;
+    };
+  },
+): Promise<RecentInterviewScorecardItem[]> {
+  const prisma = prismaOverride ?? getPrisma();
+  if (!prisma.jarvisMessage) return [];
+
+  const rows = await prisma.jarvisMessage.findMany({
+    where: {
+      metadata: {
+        path: ["kind"],
+        equals: "interview_scorecard",
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: Math.max(1, Math.min(25, limit)),
+    select: {
+      id: true,
+      createdAt: true,
+      metadata: true,
+    },
+  });
+
+  const items: RecentInterviewScorecardItem[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const meta =
+      row.metadata && typeof row.metadata === "object"
+        ? (row.metadata as Record<string, unknown>)
+        : null;
+    if (meta?.kind !== "interview_scorecard") continue;
+    const parsed = interviewScorecardSchema.safeParse(meta.scorecard);
+    if (!parsed.success) continue;
+    items.push({
+      key: `${new Date(row.createdAt).toISOString()}-${i}`,
+      createdAt: new Date(row.createdAt),
+      overallScore: parsed.data.overallScore,
+      clarityScore: parsed.data.clarityScore,
+      technicalDepthScore: parsed.data.technicalDepthScore,
+      summaryVerdict: parsed.data.summaryVerdict,
+      strengths: parsed.data.strengths,
+      improvements: parsed.data.improvements,
+    });
+  }
+
+  return items;
+}

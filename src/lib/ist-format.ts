@@ -16,7 +16,8 @@
  * - src/components/admin/jarvis/command-chat.tsx
  * - src/components/admin/jarvis/live-call-drawer.tsx
  * - src/components/admin/jarvis/task-card.tsx
- * - src/components/admin/jarvis/finance-dashboard.tsx
+ * - src/components/admin/jarvis/money-os-dashboard.tsx
+ * - src/components/admin/jarvis/career-pipeline-panel.tsx
  * - src/components/admin/notifications/notification-center.tsx
  * - src/components/admin/brain/test-chat.tsx
  * - src/components/admin/brain/persona-manager.tsx

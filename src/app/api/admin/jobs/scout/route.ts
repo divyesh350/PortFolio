@@ -8,7 +8,7 @@
  * @responsibilities
  * - Enforce admin JWT authentication via `requireAdminSession()`.
  * - Update `JarvisSettings.jobScoutConfig`.
- * - Trigger `runCareerPageJobScout({ forceRun: true })` manually from Finance/Pipeline hub.
+ * - Trigger `runCareerPageJobScout({ forceRun: true })` manually from Career Hub.
  * - Validate `sourceUrl` via `validateCareerPageUrl` before approving any job for local Stagehand runner.
  *
  * @dependencies
@@ -21,7 +21,7 @@
  * - src/server/jarvis/voice-settings-repository: getJarvisSettings, updateJobScoutConfig
  *
  * @usedBy
- * - src/components/admin/jarvis/finance-dashboard.tsx
+ * - src/components/admin/jarvis/career-pipeline-panel.tsx
  *
  * @author Divyesh
  * @created 2026-11-27

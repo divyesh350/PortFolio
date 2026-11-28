@@ -14,7 +14,7 @@
  * - src/server/jarvis/jobs/prep-kit-service.ts: generateJobPrepKit
  *
  * @usedBy
- * - src/components/admin/jarvis/finance-dashboard.tsx
+ * - src/components/admin/jarvis/career-pipeline-panel.tsx
  *
  * @author Divyesh
  * @created 2026-11-27

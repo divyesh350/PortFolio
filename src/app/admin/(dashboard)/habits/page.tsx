@@ -1,17 +1,18 @@
 /**
  * @file page.tsx
- * @description Placeholder shell page for /admin/habits so the LIFE OS rail link never 404s
- *              ahead of the Milestone 3 Habit Studio rollout.
+ * @description Server Component route for `/admin/habits` (Habit Studio).
+ *              Enforces admin authentication, preloads active habits with IST weekly matrix
+ *              and 90-day heatmap on the server, and renders `HabitsDashboard`.
  *
  * @responsibilities
- * - Enforce admin authentication via requireAdminSession().
- * - Render standardized PageHeader and Milestone 3 preview status card.
+ * - Enforce admin authentication via `requireAdminSession()`.
+ * - Load `getHabitsStudioData()` on the server.
+ * - Render `HabitsDashboard` client studio.
  *
  * @dependencies
- * - next/link: Link
  * - src/server/auth/session.ts: requireAdminSession
- * - src/components/admin/page-header.tsx: PageHeader
- * - src/components/ui/button.tsx: Button
+ * - src/server/jarvis/life-os/habits-service.ts: getHabitsStudioData
+ * - src/components/admin/life-os/habits-dashboard.tsx: HabitsDashboard
  *
  * @usedBy
  * - Next.js App Router (/admin/habits)
@@ -20,11 +21,12 @@
  * @created 2026-11-28
  */
 
-import Link from "next/link";
-import { CalendarCheck2 } from "lucide-react";
-import { PageHeader } from "@/components/admin/page-header";
-import { Button } from "@/components/ui/button";
+import { HabitsDashboard } from "@/components/admin/life-os/habits-dashboard";
 import { requireAdminSession } from "@/server/auth/session";
+import {
+  getHabitsStudioData,
+  type HabitsStudioPayload,
+} from "@/server/jarvis/life-os/habits-service";
 
 export const metadata = {
   title: "Habits | JARVIS Life OS",
@@ -33,41 +35,26 @@ export const metadata = {
 export default async function AdminHabitsPage() {
   await requireAdminSession();
 
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        eyebrow="LIFE OS"
-        title="Habits"
-        description="Weekly check-in matrix, 90-day consistency heatmap, and cadence tracking."
-      />
+  let initialData: HabitsStudioPayload | null = null;
+  let loadError: string | null = null;
 
-      <section className="rounded-xl border border-line bg-surface/80 p-6 space-y-4">
-        <div className="flex items-start gap-3">
-          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-gold/30 bg-gold/10 text-gold">
-            <CalendarCheck2 className="size-4" aria-hidden="true" />
-          </span>
-          <div className="space-y-1.5">
-            <h2 className="font-display text-xl font-bold uppercase tracking-tight text-ink">
-              Habit Studio Arrives in Milestone 3
-            </h2>
-            <p className="text-sm text-ink-soft max-w-2xl">
-              The dedicated Habit Studio—with the Monday–Sunday check-in grid,
-              90-day Asia/Kolkata consistency heatmap, and goal-linked habit
-              cadences—arrives with the next milestone. Daily habit logging
-              continues to work inside Command Center today.
-            </p>
-          </div>
-        </div>
+  try {
+    initialData = await getHabitsStudioData();
+  } catch (err) {
+    loadError =
+      err instanceof Error ? err.message : "Failed to load Habit Studio.";
+  }
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-          <Button asChild size="sm">
-            <Link href="/admin/jarvis">Open Center</Link>
-          </Button>
-          <Button asChild variant="ghost" size="sm">
-            <Link href="/admin/goals">View Goals</Link>
-          </Button>
-        </div>
-      </section>
-    </div>
-  );
+  if (loadError || !initialData) {
+    return (
+      <div className="rounded-lg border border-red/40 bg-red/10 p-6 text-red">
+        <h2 className="font-display text-xl font-bold uppercase mb-2">
+          Failed to load Habit Studio
+        </h2>
+        <p className="text-sm">{loadError ?? "Habit data unavailable."}</p>
+      </div>
+    );
+  }
+
+  return <HabitsDashboard initialData={initialData} />;
 }

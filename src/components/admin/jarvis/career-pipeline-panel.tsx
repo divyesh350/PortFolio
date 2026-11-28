@@ -2,7 +2,7 @@
  * @file career-pipeline-panel.tsx
  * @description Upgraded Career Pipeline Funnel, Career Page Job Scout Configurator,
  *              Stagehand Runner Queue Approval toggles, Proof Screenshot Viewer, and
- *              1-Click Tailor Interview Prep Kit drawer rendered on /admin/jarvis/finance.
+ *              1-Click Tailor Interview Prep Kit drawer rendered on /admin/career.
  *
  * @responsibilities
  * - Display Job Scout & Runner KPIs (`Queued`, `Approved`, `Applied Auto`, `Interviews`, `Offers`).
@@ -11,14 +11,14 @@
  * - Generate/view Gemini 4 Hydrogen Interview Prep Kits and uploaded proof screenshots in native `<dialog>`s.
  *
  * @dependencies
- * - react: useEffect, useRef, useState, useTransition
+ * - react: useEffect, useId, useRef, useState, useTransition
  * - lucide-react: Briefcase, Plus
  * - @/components/ui/button, card, input
  * - @/lib/ist-format: formatIstDate
  * - @/server/actions/jarvis-phase2.actions
  *
  * @usedBy
- * - src/components/admin/jarvis/finance-dashboard.tsx
+ * - src/components/admin/jarvis/career-dashboard.tsx
  *
  * @author Divyesh
  * @created 2026-11-27
@@ -26,7 +26,13 @@
 
 "use client";
 
-import React, { useEffect, useRef, useState, useTransition } from "react";
+import React, {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { Briefcase, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -60,15 +66,15 @@ interface CareerPipelinePanelProps {
 function applyStatusBadgeClass(applyStatus?: string): string {
   switch (applyStatus) {
     case "approved_to_apply":
-      return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+      return "border-emerald/40 bg-emerald/15 text-emerald";
     case "queued":
-      return "border-cyan-500/40 bg-cyan-500/15 text-cyan-300";
+      return "border-arc/40 bg-arc/15 text-arc";
     case "applied_auto":
       return "border-gold/50 bg-gold/15 text-gold";
     case "needs_attention":
-      return "border-amber-500/50 bg-amber-500/15 text-amber-300";
+      return "border-amber/50 bg-amber/15 text-amber";
     case "failed":
-      return "border-red/50 bg-red/15 text-red";
+      return "border-rose/50 bg-rose/15 text-rose";
     default:
       return "border-line bg-bg text-mute";
   }
@@ -103,6 +109,8 @@ export function CareerPipelinePanel({
   // Native <dialog> refs & state
   const prepDialogRef = useRef<HTMLDialogElement | null>(null);
   const proofDialogRef = useRef<HTMLDialogElement | null>(null);
+  const prepTitleId = useId();
+  const proofTitleId = useId();
   const [prepKitTarget, setPrepKitTarget] = useState<{
     company: string;
     role: string;
@@ -336,19 +344,19 @@ export function CareerPipelinePanel({
 
       {/* Funnel & Local Runner Metrics Row */}
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-        <div className="rounded-md border border-cyan-500/35 bg-cyan-500/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-cyan-300 uppercase">
+        <div className="rounded-md border border-arc/35 bg-arc/10 p-3 text-center">
+          <span className="block text-[10px] font-mono text-arc uppercase">
             Queued (Scout)
           </span>
-          <span className="font-mono text-lg font-bold text-cyan-200">
+          <span className="font-mono text-lg font-bold text-arc tabular-nums">
             {funnelData.metrics.queued ?? funnelData.metrics.saved}
           </span>
         </div>
-        <div className="rounded-md border border-emerald-500/35 bg-emerald-500/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-emerald-300 uppercase">
+        <div className="rounded-md border border-emerald/35 bg-emerald/10 p-3 text-center">
+          <span className="block text-[10px] font-mono text-emerald uppercase">
             Approved Runner
           </span>
-          <span className="font-mono text-lg font-bold text-emerald-200">
+          <span className="font-mono text-lg font-bold text-emerald tabular-nums">
             {funnelData.metrics.approvedToApply ?? 0}
           </span>
         </div>
@@ -356,15 +364,15 @@ export function CareerPipelinePanel({
           <span className="block text-[10px] font-mono text-gold uppercase">
             Applied ({funnelData.metrics.appliedAuto ?? 0} Auto)
           </span>
-          <span className="font-mono text-lg font-bold text-gold">
+          <span className="font-mono text-lg font-bold text-gold tabular-nums">
             {funnelData.metrics.applied}
           </span>
         </div>
-        <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-amber-300 uppercase">
+        <div className="rounded-md border border-amber/35 bg-amber/10 p-3 text-center">
+          <span className="block text-[10px] font-mono text-amber uppercase">
             Needs Attention
           </span>
-          <span className="font-mono text-lg font-bold text-amber-200">
+          <span className="font-mono text-lg font-bold text-amber tabular-nums">
             {funnelData.metrics.needsAttention ?? 0}
           </span>
         </div>
@@ -584,7 +592,7 @@ export function CareerPipelinePanel({
                       <div className="text-ink font-medium">{app.role}</div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px]">
                         {app.matchScore != null && (
-                          <span className="text-emerald-300 font-bold">
+                          <span className="text-emerald font-bold">
                             {app.matchScore}% match
                           </span>
                         )}
@@ -644,7 +652,7 @@ export function CareerPipelinePanel({
                             onClick={() => void handleToggleRunnerApproval(app)}
                             className={`rounded border px-2 py-0.5 text-[10px] transition ${
                               app.applyStatus === "approved_to_apply"
-                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                ? "border-emerald/40 bg-emerald/15 text-emerald hover:bg-emerald/25"
                                 : "border-line bg-bg text-ink hover:border-gold/50"
                             }`}
                           >
@@ -688,7 +696,7 @@ export function CareerPipelinePanel({
                               });
                               proofDialogRef.current?.showModal();
                             }}
-                            className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[10px] text-emerald-300 hover:bg-emerald-500/20"
+                            className="rounded border border-emerald/40 bg-emerald/10 px-2.5 py-1 text-[10px] text-emerald hover:bg-emerald/20"
                           >
                             View Proof
                           </button>
@@ -706,15 +714,19 @@ export function CareerPipelinePanel({
       {/* Native <dialog> Interview Prep Kit Modal */}
       <dialog
         ref={prepDialogRef}
-        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-bg-elev p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        aria-labelledby={prepTitleId}
+        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75 overscroll-contain"
       >
         {prepKitTarget && (
           <div className="space-y-4">
             <div className="flex items-start justify-between border-b border-line pb-3">
               <div>
-                <h3 className="font-display text-lg font-bold uppercase text-gold">
+                <h1
+                  id={prepTitleId}
+                  className="font-display text-lg font-bold uppercase text-gold"
+                >
                   Interview Prep Kit — {prepKitTarget.company}
-                </h3>
+                </h1>
                 <p className="font-mono text-xs text-mute">
                   {prepKitTarget.role}
                 </p>
@@ -746,7 +758,7 @@ export function CareerPipelinePanel({
                   {prepKitTarget.kit.missingKeywords.map((kw) => (
                     <span
                       key={kw}
-                      className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[10px] text-amber-300"
+                      className="rounded-full border border-amber/40 bg-amber/10 px-2.5 py-0.5 font-mono text-[10px] text-amber"
                     >
                       {kw}
                     </span>
@@ -803,15 +815,19 @@ export function CareerPipelinePanel({
       {/* Native <dialog> Proof Screenshot Modal */}
       <dialog
         ref={proofDialogRef}
-        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-bg-elev p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        aria-labelledby={proofTitleId}
+        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75 overscroll-contain"
       >
         {proofTarget && (
           <div className="space-y-4">
             <div className="flex items-start justify-between border-b border-line pb-3">
               <div>
-                <h3 className="font-display text-lg font-bold uppercase text-ink">
+                <h1
+                  id={proofTitleId}
+                  className="font-display text-lg font-bold uppercase text-ink"
+                >
                   Submission Proof — {proofTarget.company}
-                </h3>
+                </h1>
                 <p className="font-mono text-xs text-mute">
                   {proofTarget.role}
                 </p>

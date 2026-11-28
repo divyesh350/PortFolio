@@ -92,6 +92,17 @@ export type TaskWriteStatus = (typeof TASK_WRITE_STATUSES)[number];
 export const HABIT_CADENCES = ["daily", "weekdays", "custom"] as const;
 export type HabitCadence = (typeof HABIT_CADENCES)[number];
 
+export const HABIT_SHORT_DAYS = [
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+] as const;
+export type HabitShortDay = (typeof HABIT_SHORT_DAYS)[number];
+
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export function slugifyLifeAreaName(name: string): string {
@@ -325,3 +336,47 @@ export type CreateWorkspaceTaskInput = z.input<
 export type UpdateWorkspaceTaskInput = z.input<
   typeof updateWorkspaceTaskSchema
 >;
+
+export const createLifeOsHabitSchema = z.object({
+  name: z.string().trim().min(1, "Habit name is required.").max(100),
+  description: z.string().trim().max(400).nullable().optional(),
+  cadence: z.enum(HABIT_CADENCES).default("daily"),
+  scheduledDays: z.array(z.string().trim().min(1)).max(7).default([]),
+  targetPerWeek: z.number().int().min(1).max(7).optional(),
+  areaId: z.string().trim().min(1).nullable().optional(),
+  goalId: z.string().trim().min(1).nullable().optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const updateLifeOsHabitSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Habit name is required.")
+      .max(100)
+      .optional(),
+    description: z.string().trim().max(400).nullable().optional(),
+    cadence: z.enum(HABIT_CADENCES).optional(),
+    scheduledDays: z.array(z.string().trim().min(1)).max(7).optional(),
+    targetPerWeek: z.number().int().min(1).max(7).optional(),
+    areaId: z.string().trim().min(1).nullable().optional(),
+    goalId: z.string().trim().min(1).nullable().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, {
+    message: "At least one Habit field must be updated.",
+  });
+
+export const logHabitCellSchema = z.object({
+  dateKey: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Date key must be YYYY-MM-DD."),
+  completed: z.boolean(),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export type CreateLifeOsHabitInput = z.input<typeof createLifeOsHabitSchema>;
+export type UpdateLifeOsHabitInput = z.input<typeof updateLifeOsHabitSchema>;
+export type LogHabitCellInput = z.input<typeof logHabitCellSchema>;

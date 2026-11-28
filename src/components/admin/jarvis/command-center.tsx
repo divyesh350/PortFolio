@@ -108,7 +108,7 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
                   className="size-3.5 text-amber"
                   aria-hidden="true"
                 />
-                Finance & Pipeline
+                Finance
                 <ArrowUpRight className="size-3 text-mute" aria-hidden="true" />
               </Button>
             </Link>
