@@ -1453,8 +1453,24 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
       "/admin/jarvis",
     );
     assert.strictEqual(
-      resolveActiveAdminNavHref("/admin/jarvis/finance"),
-      "/admin/jarvis/finance",
+      resolveActiveAdminNavHref("/admin/finance"),
+      "/admin/finance",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/goals"),
+      "/admin/goals",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/workspace"),
+      "/admin/workspace",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/habits"),
+      "/admin/habits",
+    );
+    assert.strictEqual(
+      resolveActiveAdminNavHref("/admin/career"),
+      "/admin/career",
     );
     assert.strictEqual(
       resolveActiveAdminNavHref("/admin/brain"),

@@ -314,7 +314,7 @@ export default async function AdminOverviewPage({
 
         {/* 3. Loan Cleared */}
         <Link
-          href="/admin/jarvis/finance"
+          href="/admin/finance"
           className="group block rounded-xl focus-visible:outline-2 focus-visible:outline-gold"
         >
           <article className="h-full rounded-xl border border-line bg-surface/80 p-4 space-y-2.5 transition-colors group-hover:border-gold/50">

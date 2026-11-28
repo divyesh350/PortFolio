@@ -32,6 +32,10 @@
 
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import {
+  formatOutboundMessage,
+  stripInternalIds,
+} from "./formatters/outbound-formatter";
+import {
   getUpstashRedisClient,
   isCoolingDown,
   setCooldown,
@@ -128,18 +132,14 @@ export const DEFAULT_MURF_VOICE_ID = CURATED_MURF_VOICES[0]!.id; // Gordon
 
 /**
  * Truncates and cleans response text for natural, rapid spoken voice note replies.
- * Strips markdown and caps length at ~350 chars to finish safely within serverless timeouts.
+ * Scrubs internal IDs first, strips markdown/HTML, and caps length at ~350 chars.
  */
 export function sanitizeForSpeech(fullText: string, maxChars = 350): string {
   if (!fullText) return "";
 
-  const text = fullText
-    .replace(/```[\s\S]*?```/g, "Code block omitted.")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/[*#_~>]/g, "")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
+  const scrubbed = stripInternalIds(fullText);
+  const text = formatOutboundMessage(scrubbed, "voice");
+  if (!text) return "";
 
   if (text.length <= maxChars) {
     return text;

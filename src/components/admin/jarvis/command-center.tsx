@@ -98,7 +98,7 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
         description="Streaming transcript, inline approvals, and live command telemetry."
         actions={
           <div className="flex items-center gap-2">
-            <Link href="/admin/jarvis/finance">
+            <Link href="/admin/finance">
               <Button
                 variant="default"
                 size="sm"

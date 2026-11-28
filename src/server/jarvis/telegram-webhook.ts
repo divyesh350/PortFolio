@@ -34,6 +34,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/server/db/prisma";
 import { validateCareerPageUrl } from "./jobs/domain-policy";
+import { buildPendingProposalCard } from "./formatters/telegram-templates";
 import {
   type ChatCompletionResponse,
   getChatMessageById,
@@ -135,7 +136,10 @@ async function dispatchChatResponseToTelegram(
     for (const proposal of result.createdProposals) {
       await sendTelegramMessage(
         chatId,
-        `📝 *Pending Approval*\n${proposal.summary}`,
+        buildPendingProposalCard({
+          kind: proposal.kind,
+          summary: proposal.summary,
+        }),
         options?.prisma,
         {
           replyMarkup: buildProposalReplyMarkup(proposal.id),

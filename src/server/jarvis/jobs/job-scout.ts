@@ -38,6 +38,7 @@
 import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
 import { recordCronRun } from "../cron-log-repository";
+import { buildCareerShortlistCard } from "../formatters/telegram-templates";
 import { scrapeUrlViaFirecrawl, searchWebViaFirecrawl } from "../mcp/firecrawl";
 import {
   resolveProviderKey,
@@ -499,6 +500,7 @@ export async function notifyJobScoutShortlist(
     role: string;
     matchScore: number;
     atsPlatform: string;
+    location?: string | null;
     sourceUrl: string;
   }>,
   sendTelegramFn?: JobScoutDeps["sendTelegramFn"],
@@ -516,7 +518,14 @@ export async function notifyJobScoutShortlist(
     });
 
   for (const q of queuedIds.slice(0, 5)) {
-    const msg = `🎯 Job Scout (${q.matchScore}% match · ${q.atsPlatform})\n${q.role} at ${q.company}\n${q.sourceUrl}`;
+    const msg = buildCareerShortlistCard({
+      company: q.company,
+      role: q.role,
+      matchScore: q.matchScore,
+      atsPlatform: q.atsPlatform,
+      location: q.location ?? null,
+      sourceUrl: q.sourceUrl,
+    });
     const markup: TelegramReplyMarkup = {
       inline_keyboard: [
         [

@@ -1,11 +1,11 @@
 /**
  * @file admin-nav.ts
  * @description Navigation structure and active-link resolution for the Admin Command Deck.
- *              Keeps the fixed admin rail (Overview, Projects, Experience, Skills, Center,
- *              Finance, Brain, Keys, Settings) and highlights only the longest matching href.
+ *              Organizes the fixed admin rail into SITE, LIFE OS, and JARVIS groups
+ *              and highlights only the single longest matching href.
  *
  * @responsibilities
- * - Define SITE and SYSTEMS admin navigation groups.
+ * - Define SITE, LIFE OS, and JARVIS admin navigation groups.
  * - Resolve the single longest matching href for a given pathname (/admin is exact).
  *
  * @dependencies
@@ -43,11 +43,21 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     ],
   },
   {
-    group: "SYSTEMS",
+    group: "LIFE OS",
+    tagline: "second brain & execution",
+    links: [
+      { href: "/admin/goals", label: "Goals" },
+      { href: "/admin/workspace", label: "Workspace" },
+      { href: "/admin/habits", label: "Habits" },
+      { href: "/admin/finance", label: "Finance" },
+      { href: "/admin/career", label: "Career" },
+    ],
+  },
+  {
+    group: "JARVIS",
     tagline: "autonomous operations",
     links: [
       { href: "/admin/jarvis", label: "Center" },
-      { href: "/admin/jarvis/finance", label: "Finance" },
       { href: "/admin/brain", label: "Brain" },
       { href: "/admin/schedules", label: "Schedules" },
       { href: "/admin/settings", label: "Keys" },

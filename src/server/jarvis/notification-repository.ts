@@ -28,6 +28,7 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
+import { formatNotificationFields } from "./formatters/outbound-formatter";
 import {
   getDueReminders,
   type ReminderPrismaClient,
@@ -100,8 +101,9 @@ export async function upsertNotification(
   client?: NotificationPrismaClient,
 ): Promise<{ notification: JarvisNotificationRecord; created: boolean }> {
   const dedupeKey = input.dedupeKey.trim();
-  const title = input.title.trim();
-  const body = input.body.trim();
+  const sanitized = formatNotificationFields(input.title, input.body);
+  const title = sanitized.title;
+  const body = sanitized.body;
   if (!dedupeKey || !title || !body) {
     throw new Error(
       "Notification requires non-empty dedupeKey, title, and body.",
@@ -361,7 +363,7 @@ export async function syncDueRemindersToNotifications(options?: {
     await publishWebReminderNotice(
       {
         id: reminder.id,
-        message: body,
+        message: notification.body,
         dueAt: reminder.dueAt,
         recurrence: reminder.recurrence,
       },

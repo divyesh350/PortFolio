@@ -139,31 +139,93 @@ model JarvisProposal {
   @@index([kind, payloadHash, status])
 }
 
-model LifeGoal {
-  id        String   @id @default(cuid())
-  title     String
-  kind      String
-  target    Float?
-  current   Float?
-  unit      String?
-  note      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([kind])
-}
-
-model HabitDefinition {
+model LifeArea {
   id          String   @id @default(cuid())
-  name        String   @unique
+  slug        String   @unique
+  name        String
+  icon        String   @default("compass")
+  colorToken  String   @default("gold")
   description String?
-  targetDays  Int      @default(7)
-  isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
+  isArchived  Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  goals    LifeGoal[]
+  projects WorkspaceProject[]
+  habits   HabitDefinition[]
+
+  @@index([isArchived, sortOrder])
+}
+
+model LifeGoal {
+  id           String    @id @default(cuid())
+  title        String
+  kind         String
+  target       Float?
+  current      Float?
+  unit         String?
+  note         String?
+  horizon      String    @default("short")
+  goalType     String    @default("numeric")
+  status       String    @default("active")
+  targetDate   DateTime?
+  areaId       String?
+  area         LifeArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  parentGoalId String?
+  parentGoal   LifeGoal? @relation("GoalHierarchy", fields: [parentGoalId], references: [id], onDelete: SetNull)
+  childGoals   LifeGoal[] @relation("GoalHierarchy")
+  projects     WorkspaceProject[]
+  habits       HabitDefinition[]
+  tasks        JarvisTask[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([kind])
+  @@index([horizon, status])
+  @@index([areaId])
+  @@index([parentGoalId])
+}
+
+model WorkspaceProject {
+  id         String       @id @default(cuid())
+  title      String
+  summary    String?
+  status     String       @default("active")
+  priority   String       @default("medium")
+  targetDate DateTime?
+  areaId     String?
+  area       LifeArea?    @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goalId     String?
+  goal       LifeGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  tasks      JarvisTask[]
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([status, areaId])
+  @@index([goalId])
+}
+
+model HabitDefinition {
+  id            String    @id @default(cuid())
+  name          String    @unique
+  description   String?
+  targetDays    Int       @default(7)
+  cadence       String    @default("daily")
+  scheduledDays String[]  @default([])
+  targetPerWeek Int       @default(7)
+  areaId        String?
+  area          LifeArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goalId        String?
+  goal          LifeGoal? @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  isActive      Boolean   @default(true)
+  sortOrder     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
   @@index([isActive, sortOrder])
+  @@index([areaId])
+  @@index([goalId])
 }
 
 model ScheduleWindow {
@@ -186,18 +248,61 @@ model ScheduleWindow {
 }
 
 model JarvisTask {
-  id          String    @id @default(cuid())
-  title       String
-  description String?
-  status      String    @default("pending")
-  priority    String    @default("medium")
-  projectTag  String    @default("personal")
-  dueDate     DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id                 String            @id @default(cuid())
+  title              String
+  description        String?
+  status             String            @default("pending")
+  priority           String            @default("medium")
+  projectTag         String            @default("personal")
+  dueDate            DateTime?
+  estimatedMinutes   Int?
+  workspaceProjectId String?
+  workspaceProject   WorkspaceProject? @relation(fields: [workspaceProjectId], references: [id], onDelete: SetNull)
+  goalId             String?
+  goal               LifeGoal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  subtasks           TaskSubtask[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([status, priority])
   @@index([projectTag])
+  @@index([workspaceProjectId])
+  @@index([goalId])
+}
+
+model TaskSubtask {
+  id          String     @id @default(cuid())
+  taskId      String
+  task        JarvisTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title       String
+  isCompleted Boolean    @default(false)
+  sortOrder   Int        @default(0)
+  createdAt   DateTime   @default(now())
+
+  @@index([taskId, sortOrder])
+}
+
+model FinanceBudget {
+  id                String   @id @default(cuid())
+  category          String   @unique
+  monthlyLimitPaise Int
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model RecurringCommitment {
+  id          String   @id @default(cuid())
+  title       String
+  category    String
+  amountPaise Int
+  dayOfMonth  Int
+  isActive    Boolean  @default(true)
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive, dayOfMonth])
 }
 
 model HabitLog {

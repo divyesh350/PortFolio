@@ -43,6 +43,7 @@ import {
 } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { concat } from "@langchain/core/utils/stream";
+import { ZERO_INTERNAL_ID_PROMPT_RULE } from "../../default-persona";
 import {
   formatCompiledDossierPromptBlock,
   getCachedMasterDossier,
@@ -367,6 +368,7 @@ export async function executeSpecialistNode(
       baseSystemPrompt,
       learnedRulesBlock,
       feedbackBlock,
+      `[OUTPUT RULE]\n${ZERO_INTERNAL_ID_PROMPT_RULE}`,
     ]
       .filter(Boolean)
       .join("\n\n");

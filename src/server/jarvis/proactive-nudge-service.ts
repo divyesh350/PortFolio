@@ -31,6 +31,8 @@
 
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
+import { formatNotificationFields } from "./formatters/outbound-formatter";
+import { buildReminderNudgeCard } from "./formatters/telegram-templates";
 import {
   getTodayHabitsOverview,
   type HabitItemStatus,
@@ -442,9 +444,10 @@ export async function evaluateAndDispatchProactiveNudges(options: {
   const notifications: JarvisNotificationRecord[] = [];
 
   for (const candidate of batch) {
-    const copy =
+    const rawCopy =
       copyByKey.get(candidate.dedupeKey) ??
       buildDeterministicNudgeCopy(candidate);
+    const copy = formatNotificationFields(rawCopy.title, rawCopy.body);
 
     let replyMarkup: TelegramReplyMarkup | undefined;
     let proposalId: string | undefined;
@@ -515,8 +518,12 @@ export async function evaluateAndDispatchProactiveNudges(options: {
     notifications.push(notification);
 
     if (options.myChatId && created) {
-      const icon = candidate.kind === "task_due" ? "📌" : "⚡";
-      const telegramText = `${icon} *${copy.title}*\n\n${copy.body}`;
+      const telegramText = buildReminderNudgeCard({
+        kind: candidate.kind,
+        title: copy.title,
+        body: copy.body,
+        dueTimeIst: candidate.dueLabel ?? null,
+      });
       try {
         const res = await sendFn(
           options.myChatId,

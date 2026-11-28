@@ -35,6 +35,10 @@
 import { getPrisma } from "@/server/db/prisma";
 import { extractAndSaveFactsInline } from "./fact-extraction";
 import {
+  formatOutboundMessage,
+  stripInternalIds,
+} from "./formatters/outbound-formatter";
+import {
   getFinanceSummary,
   type FinanceSummaryData,
 } from "./finance-repository";
@@ -378,10 +382,11 @@ export function applyOutboundReplyGuards(
       "setScheduleWindow",
     ])
   ) {
-    return "I did not save anything to the database in that turn. Repeat the item once more and I will save it.";
+    guarded =
+      "I did not save anything to the database in that turn. Repeat the item once more and I will save it.";
   }
 
-  return guarded;
+  return formatOutboundMessage(guarded, "web");
 }
 
 function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
@@ -1048,7 +1053,7 @@ async function prepareChatTurn(
           ? await getFinanceSummary(proposalClient)
           : undefined;
 
-      const replyText = resolution.ok
+      const rawReplyText = resolution.ok
         ? buildApprovedProposalReply(
             resolution.message,
             financeSummary,
@@ -1056,6 +1061,10 @@ async function prepareChatTurn(
             options?.voiceMode,
           )
         : resolution.message;
+      const replyText = formatOutboundMessage(
+        rawReplyText,
+        options?.voiceMode ? "voice" : "web",
+      );
 
       const persistence = await saveOrDeferTurnMessages({
         prisma,
@@ -1100,13 +1109,17 @@ async function prepareChatTurn(
     }
 
     if (pendingProposals.length > 1) {
-      const replyText = options?.voiceMode
+      const rawReplyText = options?.voiceMode
         ? `You have ${pendingProposals.length} pending proposals, so I did not approve any automatically. Please confirm which one you want from the Approval Queue.`
         : `Multiple proposals are pending, so nothing was approved automatically:\n${pendingProposals
-            .map((p, idx) => `${idx + 1}. ${p.summary}`)
+            .map((p, idx) => `${idx + 1}. ${stripInternalIds(p.summary)}`)
             .join(
               "\n",
             )}\n\nUse the Approval buttons or specify which proposal to execute.`;
+      const replyText = formatOutboundMessage(
+        rawReplyText,
+        options?.voiceMode ? "voice" : "web",
+      );
 
       const persistence = await saveOrDeferTurnMessages({
         prisma,

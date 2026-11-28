@@ -581,6 +581,8 @@ select.jarvis-select:hover:not(:disabled) {
   --color-arc: #38bdf8;
   --color-amber: #f59e0b;
   --color-emerald: #10b981;
+  --color-violet: #a78bfa;
+  --color-rose: #fb7185;
   --color-danger: #ef4444;
   --color-red: #ef4444;
   --color-primary: #ef4444;
@@ -805,6 +807,69 @@ select.jarvis-select:hover:not(:disabled) {
   .notification-toast {
     transition: none;
   }
+}
+
+/* Native top-layer Life OS Slide-Over Drawers & Modals */
+.life-os-drawer,
+.life-os-modal {
+  padding: 0;
+  border: 0;
+  max-width: 100dvw;
+  max-height: 100dvh;
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.life-os-drawer[open] {
+  display: flex;
+  flex-direction: column;
+  margin-block: 0;
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+  inline-size: min(560px, 100dvw);
+  block-size: 100dvh;
+}
+
+.life-os-modal[open] {
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+  inline-size: min(520px, calc(100dvw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+}
+
+.life-os-drawer:modal,
+.life-os-modal:modal {
+  overscroll-behavior: contain;
+}
+
+.life-os-drawer::backdrop,
+.life-os-modal::backdrop {
+  background: rgba(9, 11, 16, 0.72);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .life-os-drawer[open] {
+    animation: live-call-slide-left 220ms ease-out;
+  }
+
+  .life-os-modal[open] {
+    animation: live-call-slide-up 180ms ease-out;
+  }
+}
+
+.life-os-tab {
+  position: relative;
+}
+
+.life-os-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 2px solid var(--color-gold);
 }
 
 @media (max-width: 767px) {

@@ -25,6 +25,7 @@ import {
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
+import { ZERO_INTERNAL_ID_PROMPT_RULE } from "../default-persona";
 import {
   createRoutedChatModel,
   type RoutedInvocationMeta,
@@ -95,7 +96,8 @@ export async function synthesizeAgentResults(
 RULES:
 - Preserve exact numbers, rupee amounts, habit names, and URLs reported by the specialists.
 - Finance proposals are PENDING APPROVAL — state clearly that they are queued for approval and NOT yet written to the ledger unless executeProposal succeeded.
-- Do not repeat tool boilerplate; be crisp and structured.`,
+- Do not repeat tool boilerplate; be crisp and structured.
+- ${ZERO_INTERNAL_ID_PROMPT_RULE}`,
       ),
       new HumanMessage(
         `User request: ${userInput}\n\nSpecialist results JSON:\n${JSON.stringify(compactPayload)}`,

@@ -6,7 +6,7 @@
  *              longest matching active route link and fetches the key count after paint.
  *
  * @responsibilities
- * - Render fixed left rail navigation on desktop with SITE and SYSTEMS groups.
+ * - Render fixed left rail navigation on desktop with SITE, LIFE OS, and JARVIS groups.
  * - Render collapsible top switcher on small screens without duplicate secondary bars.
  * - Highlight only the single longest matching route link (gold left rule + aria-current="page").
  * - Render live arc ring widget and fetch configured AI key count after paint.
@@ -109,7 +109,7 @@ export function AdminShell({
       <div className="admin-command-deck min-h-screen bg-bg text-ink">
         {/* Desktop Fixed Left Rail */}
         <aside
-          className="hidden md:flex md:w-64 md:fixed md:inset-y-0 md:flex-col md:justify-between border-r border-line bg-surface/85 backdrop-blur-md p-6 z-30"
+          className="hidden md:flex md:w-64 md:fixed md:inset-y-0 md:flex-col md:justify-between overflow-y-auto border-r border-line bg-surface/85 backdrop-blur-md p-6 z-30"
           aria-label="Admin command deck sidebar"
         >
           <div className="space-y-8">
@@ -259,7 +259,7 @@ export function AdminShell({
             <nav
               id="admin-mobile-nav"
               aria-label="Mobile admin sections"
-              className="mt-3 pt-3 border-t border-line/60 grid grid-cols-2 gap-4 pb-2"
+              className="mt-3 pt-3 border-t border-line/60 grid grid-cols-2 sm:grid-cols-3 gap-4 pb-2"
             >
               {ADMIN_NAV_GROUPS.map((grp) => (
                 <div key={grp.group} className="space-y-1">

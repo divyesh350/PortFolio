@@ -30,6 +30,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
+import { buildRunnerAlertCard } from "@/server/jarvis/formatters/telegram-templates";
 import { verifyJobRunnerBearerToken } from "@/server/jarvis/jobs/runner-token-service";
 import { resolveTelegramSecret } from "@/server/jarvis/provider-secret-service";
 import {
@@ -174,10 +175,13 @@ export async function POST(
         () => null,
       );
       if (chatId) {
-        const msg =
-          applyStatus === "applied_auto"
-            ? `✅ Applied via Local Runner: ${updated.role} at ${updated.company}${confirmationId ? ` (${confirmationId})` : ""}`
-            : `⏸️ Runner needs attention for ${updated.role} at ${updated.company}: ${noteParts || "CAPTCHA / login gate detected; review tab in Chrome."}`;
+        const msg = buildRunnerAlertCard({
+          status: applyStatus,
+          role: updated.role,
+          company: updated.company,
+          confirmationId,
+          notes: noteParts || null,
+        });
         await sendTelegramMessage(chatId, msg).catch(() => {});
       }
     }

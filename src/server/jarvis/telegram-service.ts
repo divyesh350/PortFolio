@@ -28,6 +28,12 @@
  */
 
 import {
+  formatOutboundMessage,
+  stripInternalIds,
+  stripMarkupToPlainText,
+  stripTelegramHtmlToPlainText,
+} from "./formatters/outbound-formatter";
+import {
   type OptionalProviderPrismaClient,
   resolveTelegramConfig,
   resolveTelegramSecret,
@@ -198,7 +204,7 @@ export async function registerTelegramWebhook(options?: {
 
 /**
  * Sends a text message to a specified Telegram chat, with optional inline keyboard buttons.
- * Attempts Markdown formatting first, falling back to plain text if parsing fails.
+ * Scrubs internal IDs and sends Telegram HTML first, falling back to clean plain text if parsing fails.
  */
 export async function sendTelegramMessage(
   chatId: string | number,
@@ -233,15 +239,20 @@ export async function sendTelegramMessage(
     ? { reply_markup: options.replyMarkup }
     : {};
 
-  // First try with Markdown
+  const htmlText =
+    formatOutboundMessage(text, "telegram") || stripInternalIds(text) || text;
+  const plainFallbackText =
+    stripTelegramHtmlToPlainText(htmlText) || stripInternalIds(text) || text;
+
+  // First try with sanitized Telegram HTML
   try {
     const res = await fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
-        text,
-        parse_mode: "Markdown",
+        text: htmlText,
+        parse_mode: "HTML",
         ...extraPayload,
       }),
     });
@@ -265,13 +276,13 @@ export async function sendTelegramMessage(
     // ignore and fallback
   }
 
-  // Fallback to plain text without parse_mode
+  // Fallback to clean plain text without parse_mode or raw **
   const fallbackRes = await fetchFn(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       chat_id: chatId,
-      text,
+      text: plainFallbackText,
       ...extraPayload,
     }),
   });
@@ -396,6 +407,9 @@ export async function sendTelegramVoice(
   audioBuffer: Buffer,
   caption?: string,
   client?: OptionalProviderPrismaClient,
+  options?: {
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
   const startTime = performance.now();
   const token = await getBotToken(client);
@@ -415,6 +429,7 @@ export async function sendTelegramVoice(
     return { ok: false, error: "missing_token" };
   }
   const url = `https://api.telegram.org/bot${token}/sendVoice`;
+  const fetchFn = options?.fetchImpl ?? fetch;
 
   const formData = new FormData();
   formData.append("chat_id", String(chatId));
@@ -425,10 +440,15 @@ export async function sendTelegramVoice(
   formData.append("voice", audioBlob, "jarvis_voice.mp3");
 
   if (caption) {
-    formData.append("caption", caption.slice(0, 1024));
+    const cleanCaption = stripMarkupToPlainText(caption, {
+      preserveNewlines: true,
+    }).slice(0, 1024);
+    if (cleanCaption) {
+      formData.append("caption", cleanCaption);
+    }
   }
 
-  const res = await fetch(url, {
+  const res = await fetchFn(url, {
     method: "POST",
     body: formData,
   });

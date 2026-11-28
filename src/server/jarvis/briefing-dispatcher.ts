@@ -34,6 +34,10 @@
 import { getPrisma } from "@/server/db/prisma";
 import { WEEKDAYS } from "./categories";
 import {
+  buildReminderNudgeCard,
+  buildScheduleWindowCard,
+} from "./formatters/telegram-templates";
+import {
   type CronRunLogPrismaClient,
   recordCronRun,
 } from "./cron-log-repository";
@@ -220,15 +224,12 @@ export function buildScheduleWindowMessage(
     ? `${window.startTime} – ${window.endTime} IST`
     : `${window.startTime} IST`;
 
-  let text = `🗓️ *JARVIS · ${window.name}*\n\n`;
-  text += `• Days: ${daysLabel}\n`;
-  text += `• Time: ${timeLabel}`;
-
-  if (options?.matchingHabitName) {
-    text += `\n\nDid you complete *${options.matchingHabitName}* today?`;
-  }
-
-  return text;
+  return buildScheduleWindowCard({
+    name: window.name,
+    daysLabel,
+    timeLabel,
+    matchingHabitName: options?.matchingHabitName,
+  });
 }
 
 export interface DispatchResult {
@@ -682,7 +683,26 @@ export async function executeCronDispatcher(options?: {
       }
 
       const body = (reminder.message || reminder.title).trim();
-      const reminderMsg = `⏰ *JARVIS REMINDER*\n\n${body}`;
+      const dueDateObj =
+        reminder.dueAt instanceof Date
+          ? reminder.dueAt
+          : new Date(reminder.dueAt);
+      const dueTimeIst = !Number.isNaN(dueDateObj.getTime())
+        ? `${new Intl.DateTimeFormat("en-IN", {
+            timeZone: "Asia/Kolkata",
+            day: "numeric",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }).format(dueDateObj)} IST`
+        : null;
+      const reminderMsg = buildReminderNudgeCard({
+        kind: "reminder",
+        title: "JARVIS REMINDER",
+        body,
+        dueTimeIst,
+        rationale: reminder.rationale,
+      });
       const publishWebFn =
         options?.publishWebReminderFn ?? publishWebReminderNotice;
       try {
