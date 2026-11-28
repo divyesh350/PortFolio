@@ -3,7 +3,7 @@
 **Backblaze B2 S3 Storage, QStash + Inngest Single-Deploy Pipelines & Living Self-Training Vault**
 
 > [!NOTE]
-> **Cursor Execution Directive:** Implement strictly on top of the shipped v5 codebase ([docs/jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)). Do not rebuild or break existing v5 features (Resume Auto-Sync, `/admin/schedules`, `d3-force` Brain, 3-layer continual adaptation, Career-Page Job Scout, `scripts/job-runner/`, Public Recruiter AI, Commute Mock Interview). Implement sequentially by Milestone (**M1 → M2 → M3**). Zero separate cloud deploys (no Trigger.dev). Preserve Vercel Hobby's 250 MB serverless limit, `sin1` region pinning, and `tests/jarvis-*.test.ts`.
+> **Implementation Status:** Milestones **M1 – M3** plus **Admin Inngest Credential Management** (`/admin/settings` → Integrations → `InngestKeysCard`) are implemented across Next.js App Router, `prisma/migrations/20261128000000_jarvis_v6_b2_inngest_training`, and unit suites `tests/jarvis-v6-m1.test.ts` through `tests/jarvis-v6-m3.test.ts` + `tests/jarvis-inngest-keys.test.ts`. Implement strictly on top of the shipped v5 codebase ([docs/jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)) without rebuilding existing v5 features or breaking Vercel Hobby's 250 MB serverless limit, `sin1` region pinning, or `tests/jarvis-*.test.ts`.
 
 ---
 
@@ -128,11 +128,12 @@ Export typed helpers:
 
 ## 3. Milestone 2: Inngest Single-Deploy Setup + 2-Engine Job Execution Router
 
-### 3.1 Inngest App Router Endpoint (`src/inngest/client.ts` & `src/app/api/inngest/route.ts`)
+### 3.1 Inngest App Router Endpoint (`src/inngest/client.ts` & `src/app/api/inngest/route.ts`) & Encrypted Admin Keys
 
 - Instantiate `export const inngest = new Inngest({ id: "jarvis-command-deck" })`.
-- Serve `GET`, `POST`, `PUT` at `src/app/api/inngest/route.ts` with `export const maxDuration = 60`.
-- **Proxy Verification (`src/proxy.ts`)**: Confirm `/api/inngest` is strictly outside the admin cookie matcher so Inngest Cloud verifies requests natively via `INNGEST_SIGNING_KEY` (and `INNGEST_EVENT_KEY` in Vercel env). Add a unit test verifying `/api/inngest` is never redirected by `src/proxy.ts`.
+- Serve `GET`, `POST`, `PUT` at `src/app/api/inngest/route.ts` with `export const maxDuration = 60`, lazily hydrating `inngest` via `resolveInngestConfigCached()` / `applyInngestConfigToClient()` and memoizing `serve()` handlers per config fingerprint so database-managed keys stay active ahead of `.env`.
+- **Proxy Verification (`src/proxy.ts`)**: Confirm `/api/inngest` is strictly outside the admin cookie matcher so Inngest Cloud verifies requests natively via `INNGEST_SIGNING_KEY` (and `INNGEST_EVENT_KEY` via DB secret or Vercel env fallback). Verified by unit test in `tests/jarvis-v6-m2.test.ts`.
+- **Admin Inngest Keys UI (`/admin/settings` → Integrations Tab)**: `src/server/jarvis/jobs/inngest-secret-service.ts` manages AES-256-GCM encrypted `ProviderSecret` entries (`inngest_event_key`, `inngest_signing_key`, `inngest_signing_key_fallback`, `inngest_dev`) isolated from `CachedProviderKeys` (DB wins over `.env`), backed by `/api/admin/settings/inngest` and `<InngestKeysCard />` (copyable Serve URL, Save, Clear, live `jarvis/health.ping` Event Key test, 60s cache + instant invalidation on save/clear).
 
 ### 3.2 Unified 2-Engine Execution Router (`src/server/jarvis/jobs/execution-router.ts`)
 
@@ -239,16 +240,18 @@ src/server/jarvis/
 │   ├── b2-secret-service.ts                              # AES-256-GCM B2 creds (isolated from CachedProviderKeys)
 │   └── b2-client.ts                                      # S3Client for Backblaze B2 (private bucket, zero per-object ACLs)
 ├── jobs/
-│   └── execution-router.ts                               # 2-engine QStash + Inngest dispatcher + 85% Redis quota failover
+│   ├── execution-router.ts                               # 2-engine QStash + Inngest dispatcher, DB key hydration & 85% Redis quota failover
+│   └── inngest-secret-service.ts                         # AES-256-GCM Inngest keys (DB > .env), 60s cache + invalidation, ping probe
 └── rag/
     ├── dossier-cache.ts                                  # jarvis:hot:dossier:v1 Redis + DB fallback + sanitizer
     └── training-compiler.ts                              # Dossier Markdown + ChatML SFT + DPO JSONL builder + redactSecrets
 
 src/app/api/
-├── inngest/route.ts                                      # GET, POST, PUT Inngest serve() handler (outside src/proxy.ts)
+├── inngest/route.ts                                      # GET, POST, PUT Inngest serve() handler w/ fingerprint cache (outside src/proxy.ts)
 ├── admin/
 │   ├── settings/b2/route.ts                              # GET/POST/DELETE B2 secrets + Test Connection
 │   ├── settings/b2/migrate/route.ts                      # One-time Neon fileBytes/base64 -> B2 backfill
+│   ├── settings/inngest/route.ts                         # GET/POST/DELETE encrypted Inngest keys + Event Key ping test
 │   ├── jobs/[id]/proof/route.ts                          # Authenticated proof JPEG stream (B2 or legacy base64)
 │   └── brain/training/
 │       ├── route.ts                                      # GET latest TrainingArtifact metadata + POST Recompile Now
@@ -259,21 +262,23 @@ src/app/api/
 
 src/components/admin/
 ├── settings/b2-storage-card.tsx                          # B2 creds, Test Connection & Migrate Neon -> B2 UI
+├── settings/inngest-keys-card.tsx                        # Inngest Event/Signing/Dev keys, Copy Serve URL & Ping Test UI
 ├── brain/training-vault-card.tsx                         # Self-Training Vault card, Preview Modal & Sanitized Downloads
-└── (Updated) schedules/schedules-dashboard.tsx, jarvis/career-pipeline-panel.tsx
+└── (Updated) schedules/schedules-dashboard.tsx, jarvis/career-pipeline-panel.tsx, settings/settings-dashboard.tsx
 
 tests/
 ├── jarvis-v6-m1.test.ts                                  # B2 key generation, no-ACL S3 guard, dual-read resume/proof fallback
 ├── jarvis-v6-m2.test.ts                                  # /api/inngest proxy bypass, execution-router 85% failover logic
-└── jarvis-v6-m3.test.ts                                  # SFT/DPO JSONL schema validation, redaction, rupee sanitization, dossier cache
+├── jarvis-v6-m3.test.ts                                  # SFT/DPO JSONL schema validation, redaction, rupee sanitization, dossier cache
+└── jarvis-inngest-keys.test.ts                           # DB-over-.env Inngest precedence, client.options sync, cache invalidation, ping probe
 ```
 
 ---
 
 ## 6. Verification Gates
 
-| Milestone | Scope                                                                                                                                                                                | Verification Gate                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| **M1**    | B2 encrypted secrets, S3 client (no ACL), B2 Settings UI + Neon backfill, dual-read Resumes/Proofs/Brain docs                                                                        | `tests/jarvis-v6-m1.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test`               |
-| **M2**    | Inngest endpoint outside `src/proxy.ts`, 2-engine router + 85% quota failover, step-memoized functions, `/api/cron/jarvis` dispatch, `/admin/schedules` badges & meter               | `tests/jarvis-v6-m2.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test`               |
-| **M3**    | Self-Training compiler (Dossier + SFT + DPO) + B2 snapshots + `TrainingArtifact`, `dossier-cache.ts` + prefix injection + `readSelfDossier`, Training Vault UI & sanitized downloads | `tests/jarvis-v6-m3.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` |
+| Milestone | Scope                                                                                                                                                                                | Verification Gate                                                                                             |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| **M1**    | B2 encrypted secrets, S3 client (no ACL), B2 Settings UI + Neon backfill, dual-read Resumes/Proofs/Brain docs                                                                        | `tests/jarvis-v6-m1.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test`                                      |
+| **M2**    | Inngest endpoint outside `src/proxy.ts`, 2-engine router + 85% quota failover, step-memoized functions, `/api/cron/jarvis` dispatch, `/admin/schedules` badges & meter, DB Key UI    | `tests/jarvis-v6-m2.test.ts`, `tests/jarvis-inngest-keys.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test` |
+| **M3**    | Self-Training compiler (Dossier + SFT + DPO) + B2 snapshots + `TrainingArtifact`, `dossier-cache.ts` + prefix injection + `readSelfDossier`, Training Vault UI & sanitized downloads | `tests/jarvis-v6-m3.test.ts`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`                        |

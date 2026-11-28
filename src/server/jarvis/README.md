@@ -2,17 +2,17 @@
 
 ## Overview
 
-JARVIS is the portfolio admin **operator** and v5 platform engine: **Auto** LangGraph multi-agent orchestration (Groq `qwen/qwen3.8-27b` non-reasoning `voice` primary, clamped Groq `openai/gpt-oss-*` planner/ops, and Gemini 4 Hydrogen specialists) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills and `AgentFeedback` controls, dual-track Web Speech + Groq Whisper live call (with Commute Mock Interview Mode & Gemini scorecard), Murf/Edge twins, tasks/habits/finance, adaptive hybrid RAG with `isPublic` firewalling and 4-tab ingestion, 3-layer continual adaptation, Multimodal Resume Auto-Sync, Scheduled Jobs Hub + `CronRunLog`, Direct Career-Page Job Scout + Prep Kits + encrypted runner token bridge, and sandboxed Public Recruiter AI (`/api/public/ask`). Full docs: [docs/jarvis-v5-prd.md](../../../docs/jarvis-v5-prd.md), [docs/jarvis-system-design.md](../../../docs/jarvis-system-design.md), and [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). Root guide: [README](../../../README.md).
+JARVIS is the portfolio admin **operator** and **v6** platform engine: **Auto** LangGraph multi-agent orchestration (Groq `qwen/qwen3.8-27b` non-reasoning `voice` primary, clamped Groq `openai/gpt-oss-*` planner/ops, and Gemini 4 Hydrogen specialists) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills and `AgentFeedback` controls, dual-track Web Speech + Groq Whisper live call (with Commute Mock Interview Mode & Gemini scorecard), Murf/Edge twins, tasks/habits/finance, adaptive hybrid RAG with `isPublic` firewalling and 4-tab ingestion, 3-layer continual adaptation, **Living Self-Training Vault** (`jarvis-master-dossier.md` + ChatML SFT + DPO JSONL datasets with `jarvis:hot:dossier:v1` prefix caching & `readSelfDossier` tool), private **Backblaze B2** S3 binary offload (`resumes/`, `brain-docs/`, `job-proofs/`, `training/`) with Neon dual-read fallback, single-deploy **QStash + Inngest** 2-engine execution router (`/api/inngest` with DB-encrypted Inngest keys & 85% step-quota failover), Multimodal Resume Auto-Sync, Scheduled Jobs Hub + `CronRunLog`, Direct Career-Page Job Scout + Prep Kits + encrypted runner token bridge, and sandboxed Public Recruiter AI (`/api/public/ask`). Full docs: [docs/jarvis-v6-prd.md](../../../docs/jarvis-v6-prd.md), [docs/jarvis-v5-prd.md](../../../docs/jarvis-v5-prd.md), [docs/jarvis-system-design.md](../../../docs/jarvis-system-design.md), and [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). Root guide: [README](../../../README.md).
 
 ## Responsibilities
 
-- **Orchestration**: `orchestrationMode` **auto** runs `graph/workflow.ts` (pre-router, planner, parallel agents with Layer 1/3 rule+correction injection, conditional synthesizer); **manual** runs `llm-router.ts` fast/reasoning tiers with per-provider model overrides.
+- **Orchestration**: `orchestrationMode` **auto** runs `graph/workflow.ts` (pre-router, planner, parallel agents with Layer 1/3 rule+correction injection, stable `[COMPILED MASTER DOSSIER]` prefix injection for high-context agents, conditional synthesizer); **manual** runs `llm-router.ts` fast/reasoning tiers with per-provider model overrides.
 - **Multi-Provider LLM Routing & Circuit Breaker**: LangChain `createRoutedChatModel()` with `.withFallbacks()`, Redis cooldowns (`cooldown:<provider>:<model>`, exact LA midnight for Gemini daily limits), and `hot-cache.ts` single-`MGET` context loading (`persona`, `profile`, `keys`, `settings`, `rules`, `summary`, Murf usage/cooldown, cooldown map).
-- **Adaptive RAG, 4-Tab Ingestion & Compaction**: Query rewriting, `NeonHybridRetriever` (pgvector + FTS/`pg_trgm` RRF, floor `0.68`, `450`-token cap), `0.80` same-category deduplication & superseding (`ingest-memory.ts`), 4-tab document chunker (`~800` chars w/ `120` overlap via PDF Gemini multimodal, `mammoth` `.docx`, Firecrawl URL, GitHub REST API, and manual text in `brain-ingest-service.ts`), and `02:30 IST` `(category, isPublic)`-partitioned cluster compaction at cosine `>= 0.82` (`memory-compactor.ts`).
-- **3-Layer Continual Adaptation**: Layer 1 `after()` behavioral rule detection (`rule-detector.ts` + `persona-rules-repository.ts` + `jarvis:hot:rules:v1`), Layer 2 `0.80` supersede + nightly compactor, and Layer 3 `AgentFeedback` thumbs/corrections cached under `jarvis:hot:feedback:<agentName>` (`feedback-service.ts`).
-- **Resume Auto-Sync**: Multimodal `gemini-4-hydrogen` PDF parsing (`<= 8 MB`), non-destructive diff against `Project`, `Experience`, `SkillGroup`, transactional sync + portfolio revalidation + public Brain indexing (`resume/resume-service.ts`).
-- **Scheduled Automation & Career Pipeline**: 15m QStash tick, `isPaused` + `systemJobStates` controls, `CronRunLog` audit trail (`schedules-hub-service.ts`, `cron-log-repository.ts`), `08:30 IST` direct-ATS Job Scout (`jobs/job-scout.ts`, strict `jobs/domain-policy.ts` aggregator blocklist), 1-click Prep Kit (`jobs/prep-kit-service.ts`), and Bearer token validation for the isolated MacBook runner (`jobs/runner-token-service.ts`).
-- **Public Firewall & Interview Voice**: `public-recruiter-service.ts` isolates `/api/public/ask` to `isPublic = true` + published CMS rows (`15 req/hr` IP rate limit, `300`c input, `250`t output); `voice/interview-service.ts` runs `< 55`-word spoken engineering mock interviews and post-call Gemini scorecards.
+- **Adaptive RAG, 4-Tab Ingestion & Compaction**: Query rewriting, `NeonHybridRetriever` (pgvector + FTS/`pg_trgm` RRF, floor `0.68`, `450`-token cap), `0.80` same-category deduplication & superseding (`ingest-memory.ts`), 4-tab document chunker (`~800` chars w/ `120` overlap via PDF Gemini multimodal, `mammoth` `.docx`, Firecrawl URL, GitHub REST API, and manual text in `brain-ingest-service.ts`, archiving source files to B2 `brain-docs/`), and `02:30 IST` `(category, isPublic)`-partitioned cluster compaction at cosine `>= 0.82` (`memory-compactor.ts`).
+- **3-Layer Continual Adaptation & Living Self-Training Vault**: Layer 1 `after()` behavioral rule detection (`rule-detector.ts` + `persona-rules-repository.ts` + `jarvis:hot:rules:v1`), Layer 2 `0.80` supersede + nightly compactor, Layer 3 `AgentFeedback` thumbs/corrections (`feedback-service.ts`), plus nightly `03:00 IST` / post-resume-sync **Self-Trainer** (`rag/training-compiler.ts`, `rag/dossier-cache.ts`) synthesizing scrubbed Dossier `.md`, ChatML SFT `.jsonl` (2 synthetic pairs/`PersonaRule`), and DPO `.jsonl` backed to `TrainingArtifact` + B2 + `jarvis:hot:dossier:v1`.
+- **Backblaze B2 Object Storage**: Isolated AES-256-GCM credentials (`storage/b2-secret-service.ts`) and zero-ACL S3 helper (`storage/b2-client.ts`) offloading resumes, Brain docs, proof screenshots, and training snapshots with seamless Neon `fileBytes` / `proofScreenshotBase64` dual-read fallback.
+- **2-Engine Execution Router & Inngest Keys**: Keeps Upstash QStash (`*/15`) for lightweight ticks/briefings/reminders and routes heavy pipelines (`job_scout`, `memory_compactor`, `brain_ingest`, `self_trainer`) to Inngest (`src/inngest/functions/*` via `/api/inngest`), with DB-first encrypted credentials (`jobs/inngest-secret-service.ts`) and automatic inline failover at `>= 85%` (`42,500 / 50,000` steps in `jobs:usage:inngest:<IST YYYY-MM>`).
+- **Resume Auto-Sync, Career Pipeline & Public Firewall**: Multimodal `gemini-4-hydrogen` PDF parsing (`<= 8 MB`), non-destructive diff against `Project`/`Experience`/`SkillGroup`, transactional sync + `/` revalidation + Brain indexing + Self-Trainer dispatch (`resume/resume-service.ts`); direct-ATS Job Scout (`jobs/job-scout.ts`, `jobs/domain-policy.ts`), Prep Kit (`jobs/prep-kit-service.ts`), and Runner Bearer token bridge (`jobs/runner-token-service.ts`); public `/api/public/ask` isolation (`public-recruiter-service.ts`) and `< 55`-word Commute Mock Interview voice mode (`voice/interview-service.ts`).
 
 ## Directory Structure
 
@@ -26,34 +26,41 @@ src/server/jarvis/
 ├── llm-router.ts              # Manual-mode tiered LLM completion & streaming executor
 ├── feedback-service.ts        # Layer 3 AgentFeedback persistence, Redis cache & correction prompt builder
 ├── persona-rules-repository.ts# PersonaRule CRUD, scope lookup & atomic conflict superseding
-├── cron-log-repository.ts     # CronRunLog persistence & latest-run queries for /admin/schedules
-├── schedules-hub-service.ts   # Unified system/window/reminder hub loader, pause toggles & telemetry
+├── cron-log-repository.ts     # CronRunLog persistence (w/ engine tag) & latest-run queries for /admin/schedules
+├── schedules-hub-service.ts   # Unified 5-system/window/reminder hub loader, engine meter, pause toggles & telemetry
 ├── public-recruiter-service.ts# Public Recruiter AI context loader (isPublic = true only) & Redis IP rate limiter
 ├── router/
 │   ├── gemini-hydrogen.ts     # Pinned Gemini 4 (Hydrogen/Argon) & thinking_level mapping
 │   └── model-factory.ts       # LangChain ChatModel .withFallbacks(), gpt-oss clamping, caps & cooldownMap
+├── storage/
+│   ├── b2-secret-service.ts   # AES-256-GCM Backblaze B2 creds (isolated from CachedProviderKeys)
+│   └── b2-client.ts           # Private S3Client for Backblaze B2 (zero ACL headers) & dual-read helpers
 ├── rag/
 │   ├── query-rewriter.ts      # Groq 20B standalone query rewriter with Gemini 4 fallback
 │   ├── hybrid-retriever.ts    # NeonHybridRetriever (pgvector cosine + pg_trgm/ts_rank RRF, <= 450t)
 │   ├── ingest-memory.ts       # after() durable fact extractor & >0.80 same-category supersede
 │   ├── rule-detector.ts       # Layer 1 after() Groq 20B dynamic PersonaRule extraction
 │   ├── memory-compactor.ts    # Nightly 02:30 IST lossless cluster compactor (cosine >= 0.82, partitioned by category+isPublic)
-│   └── brain-ingest-service.ts# 4-tab Brain uploader (PDF Gemini, DOCX mammoth, URL Firecrawl, GitHub, Text) + ~800c chunker
+│   ├── brain-ingest-service.ts# 4-tab Brain uploader (B2 archive + PDF Gemini, DOCX mammoth, URL Firecrawl, GitHub, Text)
+│   ├── dossier-cache.ts       # jarvis:hot:dossier:v1 Redis + TrainingArtifact fallback + financial export sanitizer
+│   └── training-compiler.ts   # Nightly 03:00 IST Dossier Markdown + ChatML SFT + DPO JSONL builder + redactSecrets
 ├── resume/
-│   └── resume-service.ts      # Multimodal Gemini 4 Hydrogen PDF extractor, CMS diff & transactional sync
+│   └── resume-service.ts      # Multimodal Gemini 4 Hydrogen PDF extractor, B2 offload/dual-read, CMS diff & sync
 ├── jobs/
 │   ├── domain-policy.ts       # Direct career/ATS allowlist & aggregator blocklist + canonical urlHash
+│   ├── execution-router.ts    # 2-engine QStash + Inngest dispatcher, DB key hydration & 85% quota failover
+│   ├── inngest-secret-service.ts # AES-256-GCM Inngest keys (DB > .env), 60s cache & Event API health test
 │   ├── job-scout.ts           # Daily 08:30 IST Firecrawl ATS discovery, Gemini scoring & Telegram shortlist
 │   ├── prep-kit-service.ts    # 1-click Gemini JD gap, cold DM & top 5 interview Qs generator
 │   └── runner-token-service.ts# Encrypted job_runner_token (`jvr_...`) storage & timingSafeEqual verification
 ├── graph/
 │   ├── state.ts               # Typed LangGraph Annotation.Root & RouteTrace contract
 │   ├── rolling-summary.ts     # 4-turn ~300-token Redis rolling summary refreshed in after()
-│   ├── tool-slice.ts          # Per-agent scoped LangChain tool bindings over dispatchTool
+│   ├── tool-slice.ts          # Per-agent scoped LangChain tool bindings (incl. readSelfDossier) over dispatchTool
 │   ├── planner.ts             # 0ms pre-router + Groq 20B structured planner (Send fan-out max 4)
 │   ├── synthesizer.ts         # Multi-agent merger (bypassed on 1-task turns)
 │   ├── workflow.ts            # Compiled StateGraph orchestrator
-│   └── agents/                # Voice, Ops, Finance, Research, Brain & Strategy specialist nodes (inject rules + feedback)
+│   └── agents/                # Voice, Ops, Finance, Research, Brain & Strategy specialist nodes
 ├── voice/
 │   ├── voice-twins.ts         # Murf Falcon 2.1 <-> Edge-TTS neural twin map & quota thresholds
 │   ├── tts-router.ts          # Usage-aware Murf monthly quota router (80% amber, 95% Edge failover)
@@ -66,7 +73,7 @@ src/server/jarvis/
 ├── categories.ts              # Task tags, job statuses, finance entry types, weekdays
 ├── profile-repository.ts      # LifeGoal, HabitDefinition, ScheduleWindow (with rationale & isPaused)
 ├── proposal-repository.ts     # JarvisProposal queue, 24h expiry, deduplication & atomic execution
-├── tool-definitions.ts        # Dynamic tool schemas including rationale on schedule/reminder tools & Firecrawl
+├── tool-definitions.ts        # Dynamic tool schemas (incl. rationale & readSelfDossier) & Firecrawl
 ├── tool-orchestrator.ts       # Manual bounded tool loop & shared dispatchTool handler
 ├── mcp/firecrawl.ts           # Short-lived Streamable HTTP Firecrawl MCP client with 15m Redis cache
 ├── voice-service.ts           # Domain-prompted Groq Whisper STT + quota-routed Murf/Edge TTS & live call audio
@@ -87,59 +94,53 @@ src/server/jarvis/
 
 ## Key Files
 
-| File                           | Purpose                                                                     |
-| ------------------------------ | --------------------------------------------------------------------------- |
-| `graph/workflow.ts`            | Compiled LangGraph: pre-router, planner fan-out, agents, synthesizer        |
-| `router/model-factory.ts`      | `createRoutedChatModel()` profiles, fallbacks, IST daily usage counters     |
-| `router/gemini-hydrogen.ts`    | Pinned Gemini 4 id and `thinking_level` mapping                             |
-| `rag/hybrid-retriever.ts`      | Gated hybrid retrieval (vector + lexical RRF)                               |
-| `rag/ingest-memory.ts`         | `after()` fact extraction and >0.80 same-category supersede                 |
-| `rag/rule-detector.ts`         | `after()` Groq 20B dynamic `PersonaRule` extraction & conflict supersede    |
-| `rag/memory-compactor.ts`      | Nightly `02:30 IST` cosine `>= 0.82` lossless cluster compaction            |
-| `rag/brain-ingest-service.ts`  | Unified Files/URL/GitHub/Text `~800`-char RAG chunker + `isPublic` firewall |
-| `feedback-service.ts`          | Explicit thumbs-up/down `AgentFeedback` + Redis correction hot block        |
-| `resume/resume-service.ts`     | Multimodal Gemini 4 Hydrogen PDF parser, safe CMS diff, transactional sync  |
-| `schedules-hub-service.ts`     | Scheduled Jobs Control Center telemetry & `CronRunLog` aggregator           |
-| `jobs/domain-policy.ts`        | Direct career/ATS domain enforcement (blocks aggregators)                   |
-| `jobs/job-scout.ts`            | Daily `08:30 IST` Firecrawl ATS discovery, Gemini scoring & Telegram alerts |
-| `jobs/prep-kit-service.ts`     | 1-click Gemini 4 Hydrogen Tailor Resume & Interview Prep Kit generator      |
-| `jobs/runner-token-service.ts` | Encrypted `JOB_RUNNER_TOKEN` storage & `timingSafeEqual` verification       |
-| `public-recruiter-service.ts`  | Public `/api/public/ask` firewall (`isPublic = true` + 15/hr IP cap)        |
-| `voice/interview-service.ts`   | Hands-free Commute Mock Interview turns & post-call Gemini scorecard        |
-| `voice/tts-router.ts`          | Murf monthly quota, 95% Edge failover, channel-aware routing                |
-| `llm-router.ts`                | **Manual mode only** — fast/reasoning tier cascade                          |
-| `router-config.ts`             | Manual-tier model IDs, base URLs, locked embedding config                   |
-| `circuit-breaker.ts`           | Upstash Redis cooldowns and LA midnight for Gemini dailies                  |
-| `chat-service.ts`              | Proposal intercept, Auto graph vs Manual tool loop switch                   |
-| `tool-orchestrator.ts`         | Manual-mode bounded tool loop and shared `dispatchTool`                     |
-| `embedding.ts`                 | Locked `gemini-embedding-2` REST client (768d)                              |
-| `memory-repository.ts`         | Direct cosine CRUD; hybrid path prefers `rag/hybrid-retriever.ts`           |
-| `persona-repository.ts`        | Persona rollbacks and meta-prompt diffs (`BrainAgent` tool slice)           |
+| File                             | Purpose                                                                           |
+| -------------------------------- | --------------------------------------------------------------------------------- |
+| `graph/workflow.ts`              | Compiled LangGraph: pre-router, planner fan-out, agents, synthesizer              |
+| `router/model-factory.ts`        | `createRoutedChatModel()` profiles, fallbacks, IST daily usage counters           |
+| `router/gemini-hydrogen.ts`      | Pinned Gemini 4 id and `thinking_level` mapping                                   |
+| `storage/b2-client.ts`           | Private Backblaze B2 S3 upload/stream/presign/delete helpers (zero ACL headers)   |
+| `storage/b2-secret-service.ts`   | AES-256-GCM Backblaze B2 credentials & bucket verification                        |
+| `jobs/execution-router.ts`       | 2-engine QStash + Inngest router (`dispatchJarvisJob`), DB hydration & 85% guard  |
+| `jobs/inngest-secret-service.ts` | AES-256-GCM Inngest credentials, 60s cache + invalidation, client hydration, test |
+| `rag/training-compiler.ts`       | Compiles `jarvis-master-dossier.md`, ChatML SFT, and DPO JSONL with redaction     |
+| `rag/dossier-cache.ts`           | `jarvis:hot:dossier:v1` Redis cache, Neon fallback & rupee export sanitizer       |
+| `rag/hybrid-retriever.ts`        | Gated hybrid retrieval (vector + lexical RRF)                                     |
+| `rag/ingest-memory.ts`           | `after()` fact extraction and >0.80 same-category supersede                       |
+| `rag/rule-detector.ts`           | `after()` Groq 20B dynamic `PersonaRule` extraction & conflict supersede          |
+| `rag/memory-compactor.ts`        | Nightly `02:30 IST` cosine `>= 0.82` lossless cluster compaction                  |
+| `rag/brain-ingest-service.ts`    | Unified Files/URL/GitHub/Text `~800`-char RAG chunker + B2 archive                |
+| `feedback-service.ts`            | Explicit thumbs-up/down `AgentFeedback` + Redis correction hot block              |
+| `resume/resume-service.ts`       | Multimodal Gemini 4 Hydrogen PDF parser, B2/Neon dual-read, safe CMS diff & sync  |
+| `schedules-hub-service.ts`       | Scheduled Jobs Control Center (5 system jobs, engine meter & `CronRunLog`)        |
+| `jobs/domain-policy.ts`          | Direct career/ATS domain enforcement (blocks aggregators)                         |
+| `jobs/job-scout.ts`              | Daily `08:30 IST` Firecrawl ATS discovery, Gemini scoring & Telegram alerts       |
+| `jobs/prep-kit-service.ts`       | 1-click Gemini 4 Hydrogen Tailor Resume & Interview Prep Kit generator            |
+| `jobs/runner-token-service.ts`   | Encrypted `JOB_RUNNER_TOKEN` storage & `timingSafeEqual` verification             |
+| `public-recruiter-service.ts`    | Public `/api/public/ask` firewall (`isPublic = true` + 15/hr IP cap)              |
+| `voice/interview-service.ts`     | Hands-free Commute Mock Interview turns & post-call Gemini scorecard              |
+| `voice/tts-router.ts`            | Murf monthly quota, 95% Edge failover, channel-aware routing                      |
+| `llm-router.ts`                  | **Manual mode only** — fast/reasoning tier cascade                                |
+| `router-config.ts`               | Manual-tier model IDs, base URLs, locked embedding config                         |
+| `circuit-breaker.ts`             | Upstash Redis cooldowns and LA midnight for Gemini dailies                        |
+| `chat-service.ts`                | Proposal intercept, Auto graph vs Manual tool loop switch                         |
 
 ## Design Decisions
 
 1. **Auto profile matrix (`router/model-factory.ts`)** — `voice`: Groq `qwen/qwen3.8-27b` (`none`) → `llama-3.1-8b-instant` → Gemini 4 `low` → Mistral → OpenRouter (`maxTokens: 180`, `3500ms`); `ops`: Groq `openai/gpt-oss-20b` (`low`/`hidden`) → Gemini 4 `low` → OpenRouter (`maxTokens: 320`; synthesizer `350`); `finance` / `brain`: Gemini 4 `high` → `gpt-oss-120b`; `research`: Gemini 4 `medium` → `gpt-oss-120b`; `strategy`: Gemini 4 `xhigh` → `gpt-oss-120b`; `planner`: Groq 20B (`maxTokens: 260`, `3500ms`). Single planned tasks bypass the synthesizer.
 2. **Voice low-latency & Mock Interview (`voice-service.ts`, `interview-service.ts`)** — Client Web Speech fast JSON path vs automatic Groq Whisper rescue, `[ASR alternatives]` candidate hints, 0-Neon-query `VoiceAgent` on hot cache, off-critical-path `JarvisMessage` + Murf `INCRBY` writes in `after()`, plus `interviewMode: true` routing for `< 55`-word spoken interview rounds and Gemini 4 Hydrogen scorecards.
-3. **3-Layer Continual Adaptation & Compaction** — Layer 1 `PersonaRule` detection (`after()`) invalidates `jarvis:hot:rules:v1`; Layer 2 `0.80` same-category supersede and `02:30 IST` `(category, isPublic)` cluster compaction (`>= 0.82`) eliminate stale duplicates without bleeding private facts into public docs; Layer 3 `AgentFeedback` caches recent negative corrections per agent under `jarvis:hot:feedback:<agentName>`.
-4. **Public Privacy Firewall & Resume Sync Isolation** — Only Resume Sync (`resume-service.ts`) revalidates public portfolio caches (`resume`, `projects`, `skills`, `experience`, `/`). Unauthenticated routes (`/api/resume`, `/api/public/ask`) read solely `ResumeDocument`, published CMS tables, and `KnowledgeEmbedding` rows with `isPublic = true` — never private memories, finance, habits, tasks, or `PersonaRule`s.
-5. **Local Browser Isolation & Encrypted Runner Bridge** — Playwright/Stagehand packages stay strictly in workspace-excluded `scripts/job-runner/`. Direct career/ATS domain filtering (`domain-policy.ts`) refuses aggregator portals, and `src/proxy.ts` passes Bearer-authenticated `/api/jarvis/jobs/runner/*` requests through to `timingSafeEqual` token validation.
-6. **Manual mode (legacy tiers)** — [`router-config.ts`](router-config.ts) `TIER_ROUTES` (`Fast` vs `Reasoning`) honoring `JarvisSettings.modelPreferences` only when `orchestrationMode === "manual"`.
-7. **Financial safety & Locked vector space** — `FinanceAgent` queues `JarvisProposal` only; ledger writes require `executeProposal` or explicit unambiguous approval. Embeddings stay locked to `gemini-embedding-2` (768d).
+3. **3-Layer Continual Adaptation & Living Self-Training Vault** — Layer 1 `PersonaRule` detection (`after()`) invalidates `jarvis:hot:rules:v1`; Layer 2 `0.80` same-category supersede and `02:30 IST` `(category, isPublic)` cluster compaction (`>= 0.82`) eliminate stale duplicates without leaking private facts; Layer 3 `AgentFeedback` caches recent negative corrections per agent; Nightly `03:00 IST` (and post-resume-sync) compilation synthesizes scrubbed Dossier Markdown (`jarvis:hot:dossier:v1` prefix injected into `StrategyAgent`, `BrainAgent`, Commute Mock Interview, Job Scout, plus on-demand `readSelfDossier`), ChatML SFT, and DPO JSONL with optional rupee/salary export sanitization.
+4. **Private Backblaze B2 Offload with Dual-Read Fallback (`storage/b2-client.ts`)** — Private B2 buckets forbid per-object ACL overrides (`ACL` omitted in every `PutObjectCommand`). Heavy binaries (`resumes/v{N}/`, `brain-docs/{docGroupId}/`, `job-proofs/{jobId}/`, `training/`) upload to B2 when configured, leaving `ResumeDocument.fileBytes` / `proofScreenshotBase64` `null`, while dual-read helpers seamlessly serve legacy Neon blobs if unmigrated or when B2 is unreachable.
+5. **2-Engine Execution Router & DB-First Inngest Hydration (`jobs/execution-router.ts`, `jobs/inngest-secret-service.ts`)** — Upstash QStash `*/15` triggers `/api/cron/jarvis`, dispatching heavy multi-step pipelines (`job_scout`, `memory_compactor`, `brain_ingest`, `self_trainer`) to Inngest (`/api/inngest`) with `jobs:usage:inngest:<IST YYYY-MM>` automatic inline failover at `>= 42,500` steps. Inngest keys stored in Neon override `.env` and are applied onto both `inngest.setEnvVars()` and runtime `client.options` so Inngest SDK per-request `initRequest()` cannot revert DB keys back to env defaults.
+6. **Public Privacy Firewall & Local Browser Isolation** — Unauthenticated routes (`/api/resume`, `/api/public/ask`) read solely `ResumeDocument`, published CMS tables, and `isPublic = true` vectors. Playwright/Stagehand packages stay isolated in `scripts/job-runner/`, enforced by `domain-policy.ts` and `timingSafeEqual` Bearer tokens.
 
 ## Dependencies
 
+- `inngest` — Single-deploy step-memoized durable workflows (`/api/inngest`)
+- `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` — Backblaze B2 S3-compatible private object storage
 - `langchain`, `@langchain/core`, `@langchain/langgraph`, `@langchain/openai`, `@langchain/google-genai` — Auto orchestration and routed chat models
-- `@upstash/redis`, `@upstash/qstash` — Hot cache, cooldowns, rolling summary, feedback cache, public IP rate limits, Murf counters, 15m QStash ticks
+- `@upstash/redis`, `@upstash/qstash` — Hot cache, cooldowns, rolling summary, feedback cache, public IP rate limits, Murf & Inngest counters, 15m QStash ticks
 - `mammoth` — `.docx` plain-text extraction for `/admin/brain` RAG ingestion
 - `openai` — Manual-mode completions and OpenAI-compatible endpoints
 - `pgvector` / `pg_trgm` — Hybrid memory retrieval & cosine indexing on Neon
 - `zod` — Planner schemas, extraction payloads, prep kits, settings & tool args validation
-
----
-
-## v6 Modules Added
-
-- `storage/b2-secret-service.ts` & `storage/b2-client.ts`: Isolated AES-256-GCM Backblaze B2 credentials & private S3-compatible upload/stream/presign/delete helpers (no per-object ACLs).
-- `jobs/execution-router.ts`: Central `dispatchJarvisJob()` router pairing QStash ticks with step-memoized Inngest functions and `jobs:usage:inngest:<IST YYYY-MM>` 85% failover guard.
-- `rag/dossier-cache.ts`: `jarvis:hot:dossier:v1` Redis cache + Postgres `TrainingArtifact` fallback + `[COMPILED MASTER DOSSIER]` prefix formatter + financial export sanitizer.
-- `rag/training-compiler.ts`: Builds `jarvis-master-dossier.md`, ChatML `jarvis-sft-dataset.jsonl`, and `jarvis-dpo-pairs.jsonl` with mandatory `redactSecrets()` pass.

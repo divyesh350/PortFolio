@@ -10,7 +10,8 @@ alwaysApply: true
 - Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there. Public endpoints serving `/` (`GET /api/resume`, `POST /api/public/ask`) strictly enforce the `isPublic = true` + published CMS firewall with zero access to private JARVIS data.
 - Admin panel lives in `src/app/admin` — no 3D canvas, no Lenis, no portfolio motion shell (Note: `/admin/brain` uses interactive `d3-force` + Three.js particle globe inside admin-only views).
 - Personal identity copy is static in `src/config/personal-info.ts` + `PersonalInfoProvider`. Do not store name/tagline in the database.
-- Projects, experience, skill groups, marquee rows, and active `ResumeDocument` are database-backed (Neon Postgres via Prisma 7).
+- Projects, experience, skill groups, marquee rows, and active `ResumeDocument` are database-backed (Neon Postgres via Prisma 7), with heavy binaries (resumes, Brain uploads, runner proofs, training exports) offloaded to private Backblaze B2 (`src/server/jarvis/storage/`) when configured.
+- `/api/inngest` stays strictly outside `src/proxy.ts` admin cookie matching so Inngest Cloud verifies requests natively via its signing key (`inngest-secret-service.ts` / `.env` fallback).
 - **Bundle isolation:** Never import `@browserbasehq/stagehand` or `playwright` into `src/app/` or `src/server/`; local browser automation lives exclusively inside `scripts/job-runner/`.
 
 ## Design system
@@ -23,8 +24,9 @@ alwaysApply: true
 - Next.js 16 App Router, React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`).
 - Three.js for Iron Man GLB at `public/models/iron-man-mark-85.glb`.
 - GSAP + ScrollTrigger + Lenis on portfolio only; use `@gsap/react` and clean up on unmount.
-- Auth: HttpOnly JWT cookie via `jose`, scrypt password hashing, route guard in `src/proxy.ts`.
-- Database: **Neon PostgreSQL** in production; optional local Docker Postgres for dev. Runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set.
+- Auth: HttpOnly JWT cookie via `jose`, scrypt password hashing, route guard in `src/proxy.ts` (never import server-only `pg`/Prisma modules inside `"use client"` cards).
+- Database & Storage: **Neon PostgreSQL** in production (optional local Docker Postgres for dev; runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set) + private **Backblaze B2** S3 storage (zero per-object ACLs).
+- Durable Pipelines: **Upstash QStash** (`*/15` `/api/cron/jarvis`) + single-deploy **Inngest** (`/api/inngest`) coordinated via `execution-router.ts`.
 
 ## Code quality
 
