@@ -517,6 +517,8 @@ progress.jarvis-progress::-moz-progress-bar {
 }
 
 select.jarvis-select {
+  appearance: none;
+  -webkit-appearance: none;
   background-color: var(--color-surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b99a5b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -539,7 +541,6 @@ select.jarvis-select:hover:not(:disabled) {
 }
 
 @supports (appearance: base-select) {
-  select.jarvis-select,
   select.jarvis-select::picker(select) {
     appearance: base-select;
   }
@@ -553,7 +554,7 @@ select.jarvis-select:hover:not(:disabled) {
   }
 
   select.jarvis-select::picker-icon {
-    color: var(--color-gold);
+    display: none;
   }
 
   select.jarvis-select option {
