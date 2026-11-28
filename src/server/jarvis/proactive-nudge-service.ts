@@ -73,15 +73,17 @@ export interface NudgeKolkataClock {
 
 export interface EligibleNudgeCandidate {
   dedupeKey: string;
-  kind: "task_due" | "habit_nudge";
+  kind: "task_due" | "habit_nudge" | "drift";
   priority: "normal" | "high" | "urgent";
   actionHref: string;
-  sourceType: "task" | "habit";
+  sourceType: "task" | "habit" | "goal" | "project";
   sourceId: string;
   task?: TaskRecord;
   habit?: HabitItemStatus;
   isOverdue?: boolean;
   dueLabel?: string;
+  driftTitle?: string;
+  driftDays?: number;
 }
 
 export interface ProactiveNudgeResult {
@@ -181,6 +183,14 @@ function buildDeterministicNudgeCopy(candidate: EligibleNudgeCandidate): {
   title: string;
   body: string;
 } {
+  if (candidate.kind === "drift" && candidate.driftTitle) {
+    const days = candidate.driftDays ?? 7;
+    return {
+      title: `Stalled: ${candidate.driftTitle}`,
+      body: `No activity on "${candidate.driftTitle}" for ${days} days. Book a 45-minute focus block or mark it paused in Life OS.`,
+    };
+  }
+
   if (candidate.kind === "task_due" && candidate.task) {
     const task = candidate.task;
     const dueLabel =
@@ -197,12 +207,19 @@ function buildDeterministicNudgeCopy(candidate: EligibleNudgeCandidate): {
     };
   }
 
-  const habit = candidate.habit!;
-  const streakNote =
-    habit.streak > 0 ? ` (${habit.streak}-day streak active)` : "";
+  if (candidate.kind === "habit_nudge" && candidate.habit) {
+    const habit = candidate.habit;
+    const streakNote =
+      habit.streak > 0 ? ` (${habit.streak}-day streak active)` : "";
+    return {
+      title: `Habit Check-In: ${habit.name}`,
+      body: `${habit.name} is still unlogged today${streakNote}. Log it before midnight IST.`,
+    };
+  }
+
   return {
-    title: `Habit Check-In: ${habit.name}`,
-    body: `${habit.name} is still unlogged today${streakNote}. Log it before midnight IST.`,
+    title: "JARVIS Nudge",
+    body: "Review your active goals and tasks in Command Center.",
   };
 }
 
@@ -253,7 +270,9 @@ async function synthesizeNudgeCopyMap(
     copyByKey.set(c.dedupeKey, buildDeterministicNudgeCopy(c));
   }
 
-  if (candidates.length === 0) {
+  const aiCandidates = candidates.filter((c) => c.kind !== "drift");
+
+  if (aiCandidates.length === 0) {
     return { copyByKey, usedAi: false };
   }
 
@@ -266,7 +285,7 @@ async function synthesizeNudgeCopyMap(
       temperature: 0.2,
     });
 
-    const summaryLines = candidates
+    const summaryLines = aiCandidates
       .map((c) => {
         if (c.kind === "task_due" && c.task) {
           return `- key="${c.dedupeKey}" | type=task_due | title="${c.task.title}" | priority=${c.task.priority} | overdue=${Boolean(c.isOverdue)} | due="${c.dueLabel ?? "today"}"`;
@@ -392,11 +411,30 @@ export async function evaluateAndDispatchProactiveNudges(options: {
       dedupeKey: `habit_nudge:${habit.name}:${clock.kolkataDateStr}`,
       kind: "habit_nudge",
       priority: habit.streak >= 3 ? "high" : "normal",
-      actionHref: "/admin/jarvis",
+      actionHref: "/admin/habits",
       sourceType: "habit",
       sourceId: habit.name,
       habit,
     });
+  }
+
+  try {
+    const { collectDriftCandidates } = await import("./life-os/drift-radar");
+    const driftRows = await collectDriftCandidates(now, prisma as never);
+    for (const drift of driftRows.slice(0, 4)) {
+      rawCandidates.push({
+        dedupeKey: drift.dedupeKey,
+        kind: "drift",
+        priority: drift.driftDays >= 14 ? "high" : "normal",
+        actionHref: drift.actionHref,
+        sourceType: drift.entityType,
+        sourceId: drift.title,
+        driftTitle: drift.title,
+        driftDays: drift.driftDays,
+      });
+    }
+  } catch {
+    // Life OS tables optional during early deploy
   }
 
   if (rawCandidates.length === 0) {

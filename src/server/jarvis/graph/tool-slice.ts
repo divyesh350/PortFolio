@@ -37,15 +37,19 @@ import {
   completeTaskArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
+  decomposeGoalArgsSchema,
   executeProposalArgsSchema,
   getHabitStreakArgsSchema,
   getJarvisTools,
+  getLifeOsSnapshotArgsSchema,
   listJobApplicationsArgsSchema,
   listRemindersArgsSchema,
   listTasksArgsSchema,
   logExpenseArgsSchema,
   logJobApplicationArgsSchema,
   logLoanPaymentArgsSchema,
+  manageLifeAreaArgsSchema,
+  manageWorkspaceProjectArgsSchema,
   proposeGoalUpdateArgsSchema,
   readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
@@ -136,6 +140,14 @@ function getToolZodSchema(
       return scrapeUrlArgsSchema;
     case "readSelfDossier":
       return readSelfDossierArgsSchema;
+    case "manageLifeArea":
+      return manageLifeAreaArgsSchema;
+    case "manageWorkspaceProject":
+      return manageWorkspaceProjectArgsSchema;
+    case "getLifeOsSnapshot":
+      return getLifeOsSnapshotArgsSchema;
+    case "decomposeGoal":
+      return decomposeGoalArgsSchema;
     case "proposePersonaDiff":
       return proposePersonaDiffArgsSchema;
     default:

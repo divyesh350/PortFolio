@@ -133,6 +133,10 @@ export interface CompactProfileCachePayload {
     completedCount: number;
   };
   loanKpi?: LoanTotalsSnapshot;
+  /** Life OS: active goal titles with rollup percent (Milestone 4) */
+  lifeOsGoals?: Array<{ title: string; progressPct: number; horizon: string }>;
+  /** Life OS: active workspace project titles (Milestone 4) */
+  lifeOsProjectTitles?: string[];
 }
 
 export interface LearnedPersonaRuleItem {
@@ -369,6 +373,28 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
     ...(habitsIstDate !== undefined ? { habitsIstDate } : {}),
     ...(pendingTaskCounts !== undefined ? { pendingTaskCounts } : {}),
     ...(loanKpi !== undefined ? { loanKpi } : {}),
+    ...(Array.isArray(obj.lifeOsGoals)
+      ? {
+          lifeOsGoals: (obj.lifeOsGoals as Array<Record<string, unknown>>)
+            .filter(
+              (g) =>
+                typeof g.title === "string" &&
+                typeof g.progressPct === "number",
+            )
+            .map((g) => ({
+              title: String(g.title),
+              progressPct: Number(g.progressPct),
+              horizon: typeof g.horizon === "string" ? g.horizon : "yearly",
+            })),
+        }
+      : {}),
+    ...(Array.isArray(obj.lifeOsProjectTitles)
+      ? {
+          lifeOsProjectTitles: (obj.lifeOsProjectTitles as unknown[]).filter(
+            (t): t is string => typeof t === "string",
+          ),
+        }
+      : {}),
   };
 }
 
@@ -424,11 +450,45 @@ async function loadCompactProfileFromDb(): Promise<CompactProfileCachePayload> {
       completedCount: tasksSummary.completedCount,
     },
     loanKpi: loan,
+    ...(await loadLifeOsHotCacheFields()),
   };
 }
 
 /**
- * Loads all chat/integration provider keys in one Postgres query with env fallback.
+ * Loads active Life OS goal titles with rollup % and project titles for hot cache.
+ */
+async function loadLifeOsHotCacheFields(): Promise<
+  Pick<CompactProfileCachePayload, "lifeOsGoals" | "lifeOsProjectTitles">
+> {
+  try {
+    const { listGoalsTree } = await import("./life-os/life-os-service");
+    const { listWorkspaceProjects } =
+      await import("./life-os/life-os-repository");
+    const [tree, projects] = await Promise.all([
+      listGoalsTree({ horizon: null, areaId: null }).catch(() => ({
+        goals: [],
+        flatGoals: [],
+        areas: [],
+      })),
+      listWorkspaceProjects({ status: "active" }).catch(() => []),
+    ]);
+    const lifeOsGoals = tree.flatGoals
+      .filter((g) => g.status === "active" || g.status === "on_track")
+      .slice(0, 12)
+      .map((g) => ({
+        title: g.title,
+        progressPct: g.progressPct,
+        horizon: g.horizon,
+      }));
+    const lifeOsProjectTitles = projects.slice(0, 12).map((p) => p.title);
+    return { lifeOsGoals, lifeOsProjectTitles };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Resolves provider API keys from DB ciphertext and env fallbacks in one Postgres query.
  * Never logs key material.
  */
 async function loadProviderKeysFromDbAndEnv(): Promise<CachedProviderKeys> {

@@ -89,7 +89,12 @@ import {
 import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import { LiveCallStage } from "./live-call-drawer";
 import { MessageFeedbackControls } from "./message-feedback-controls";
-import { MobileTelemetryStrip } from "./mobile-telemetry-strip";
+import {
+  TodaySnapshot,
+  type TodaySnapshotGoal,
+  type TodaySnapshotTask,
+} from "./today-snapshot";
+import { AssistantMarkdown } from "./assistant-markdown";
 import {
   LiveStreamingRouteBadges,
   type LiveStreamingRouteState,
@@ -110,8 +115,11 @@ interface CommandChatProps {
   finance: FinanceSummaryData;
   habits: HabitItemStatus[];
   tasks: TaskRecord[];
+  lifeOsGoals?: TodaySnapshotGoal[];
+  workspaceOpenTasks?: TodaySnapshotTask[];
   onHabitsUpdated?: (habits: HabitItemStatus[]) => void;
   onTasksUpdated?: (tasks: TaskRecord[]) => void;
+  onWorkspaceTasksUpdated?: (tasks: TodaySnapshotTask[]) => void;
   onFinanceUpdated?: (finance: FinanceSummaryData) => void;
   onProposalsUpdated?: (proposals: JarvisProposalRecord[]) => void;
   onProfileUpdated?: (
@@ -124,11 +132,14 @@ export function CommandChat({
   initialMessages,
   initialWebReminders = [],
   proposals,
-  finance,
+  finance: _finance,
   habits,
-  tasks,
+  tasks: _tasks,
+  lifeOsGoals = [],
+  workspaceOpenTasks = [],
   onHabitsUpdated,
   onTasksUpdated,
+  onWorkspaceTasksUpdated,
   onFinanceUpdated,
   onProposalsUpdated,
   onProfileUpdated,
@@ -1123,7 +1134,11 @@ export function CommandChat({
                               : "bg-bg/90 border border-arc/30 text-ink"
                           }`}
                         >
-                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                          {msg.role === "assistant" ? (
+                            <AssistantMarkdown content={msg.content} />
+                          ) : (
+                            <p className="whitespace-pre-wrap">{msg.content}</p>
+                          )}
                         </div>
 
                         {msg.role === "assistant" && (
@@ -1184,9 +1199,7 @@ export function CommandChat({
 
                       {streamingReply ? (
                         <div className="rounded-xl px-3.5 py-2.5 max-w-xl text-xs leading-relaxed bg-bg/90 border border-arc/35 text-ink">
-                          <p className="whitespace-pre-wrap">
-                            {streamingReply}
-                          </p>
+                          <AssistantMarkdown content={streamingReply} />
                         </div>
                       ) : (
                         activePills.length === 0 && (
@@ -1284,7 +1297,18 @@ export function CommandChat({
       )}
 
       {/* Horizontal telemetry strip on <lg right above composer */}
-      <MobileTelemetryStrip finance={finance} habits={habits} tasks={tasks} />
+      <TodaySnapshot
+        className="lg:hidden mx-3 mb-2"
+        goals={lifeOsGoals}
+        habits={habits}
+        tasks={workspaceOpenTasks}
+        onHabitsUpdated={(next) => onHabitsUpdated?.(next)}
+        onTaskCompleted={(taskId) =>
+          onWorkspaceTasksUpdated?.(
+            workspaceOpenTasks.filter((t) => t.id !== taskId),
+          )
+        }
+      />
 
       {/* Bottom Anchored Composer (hidden while Live Call voice stage is open) */}
       {!isLiveCallOpen && (

@@ -448,6 +448,19 @@ export async function getLifeOsGoalById(
   return prisma.lifeGoal.findUnique({ where: { id: cleanId } });
 }
 
+/**
+ * Returns a flat array of all LifeGoal rows for tool resolution by title.
+ * Wraps listGoalsTree to avoid duplicating DB logic.
+ */
+export async function listLifeOsGoals(
+  options?: { horizon?: string | null; areaId?: string | null },
+  client?: LifeOsServicePrismaClient,
+): Promise<LifeOsGoalRow[]> {
+  const prisma = resolveServiceClient(client);
+  if (!prisma.lifeGoal) return [];
+  return prisma.lifeGoal.findMany({ orderBy: [{ createdAt: "asc" }] });
+}
+
 export async function listGoalsTree(
   options?: {
     horizon?: string | null;

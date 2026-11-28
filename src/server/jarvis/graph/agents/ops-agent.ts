@@ -105,6 +105,10 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "cancelReminder",
     "setScheduleWindow",
     "executeProposal",
+    "manageLifeArea",
+    "manageWorkspaceProject",
+    "getLifeOsSnapshot",
+    "decomposeGoal",
   ],
   loadDomainContext: async (_state, _task, runtime) => {
     const canReadReminders = !runtime.prisma || "reminder" in runtime.prisma;

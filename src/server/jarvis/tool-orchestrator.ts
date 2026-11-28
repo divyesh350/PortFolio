@@ -199,6 +199,74 @@ export async function dispatchTool(
       const isCanonical = (CANONICAL_GOAL_KINDS as readonly string[]).includes(
         cleanKind,
       );
+      const usesLifeOsShape =
+        !isCanonical ||
+        args.horizon !== undefined ||
+        args.goalType !== undefined ||
+        args.areaSlug !== undefined ||
+        args.parentGoalTitle !== undefined ||
+        args.targetDate !== undefined;
+
+      if (usesLifeOsShape) {
+        const { listLifeAreas } = await import("./life-os/life-os-repository");
+        const { createLifeOsGoal, listLifeOsGoals } =
+          await import("./life-os/life-os-service");
+        const { resolveUniqueSlugMatch, resolveUniqueTitleMatch } =
+          await import("./life-os/title-resolver");
+
+        let areaId: string | null = null;
+        if (args.areaSlug) {
+          const areas = await listLifeAreas({}, ctx.prisma as never);
+          const areaMatch = resolveUniqueSlugMatch(args.areaSlug, areas);
+          if (areaMatch.match) {
+            areaId = areaMatch.match.id;
+          } else if (areaMatch.ambiguous) {
+            return {
+              saved: false,
+              error: `Multiple life areas match slug "${args.areaSlug}".`,
+            };
+          }
+        }
+
+        let parentGoalId: string | null = null;
+        if (args.parentGoalTitle) {
+          const goals = await listLifeOsGoals(undefined, ctx.prisma as never);
+          const parentMatch = resolveUniqueTitleMatch(
+            args.parentGoalTitle,
+            goals,
+          );
+          if (parentMatch.match) {
+            parentGoalId = parentMatch.match.id;
+          } else if (parentMatch.ambiguous) {
+            return {
+              saved: false,
+              error: `Multiple goals match "${args.parentGoalTitle}".`,
+            };
+          }
+        }
+
+        const goal = await createLifeOsGoal(
+          {
+            title: args.title,
+            horizon: args.horizon ?? "short",
+            goalType: args.goalType ?? "numeric",
+            target: args.target ?? null,
+            current: args.current ?? null,
+            unit: args.unit ?? null,
+            note: args.note ?? null,
+            targetDate: args.targetDate ?? null,
+            areaId,
+            parentGoalId,
+          },
+          ctx.prisma as never,
+        );
+        ctx.mutatedDomains.add("goals");
+        return {
+          success: true,
+          goal: { title: goal.title, horizon: goal.horizon },
+        };
+      }
+
       const existing = isCanonical
         ? await getLifeGoalByKind(cleanKind, ctx.prisma)
         : null;
@@ -373,6 +441,76 @@ export async function dispatchTool(
 
     case "createTask": {
       const args = createTaskArgsSchema.parse(parsedJson);
+      const { resolveUniqueTitleMatch } =
+        await import("./life-os/title-resolver");
+      const linkNotes: string[] = [];
+      let workspaceProjectId: string | null = null;
+      let goalId: string | null = null;
+
+      if (args.workspaceProjectTitle) {
+        const { listWorkspaceProjects } =
+          await import("./life-os/life-os-repository");
+        const projects = await listWorkspaceProjects({}, ctx.prisma as never);
+        const projectMatch = resolveUniqueTitleMatch(
+          args.workspaceProjectTitle,
+          projects,
+        );
+        if (projectMatch.match) {
+          workspaceProjectId = projectMatch.match.id;
+        } else if (projectMatch.ambiguous) {
+          linkNotes.push(
+            `Multiple projects match "${args.workspaceProjectTitle}"; task saved without a project link.`,
+          );
+        }
+      }
+
+      if (args.goalTitle) {
+        const { listLifeOsGoals } = await import("./life-os/life-os-service");
+        const goals = await listLifeOsGoals(undefined, ctx.prisma as never);
+        const goalMatch = resolveUniqueTitleMatch(args.goalTitle, goals);
+        if (goalMatch.match) {
+          goalId = goalMatch.match.id;
+        } else if (goalMatch.ambiguous) {
+          linkNotes.push(
+            `Multiple goals match "${args.goalTitle}"; task saved without a goal link.`,
+          );
+        }
+      }
+
+      const lifeOsClient = ctx.prisma as {
+        jarvisTask?: unknown;
+      };
+      if (lifeOsClient.jarvisTask) {
+        try {
+          const { createWorkspaceTask } =
+            await import("./life-os/life-os-service");
+          const task = await createWorkspaceTask(
+            {
+              title: args.title,
+              description: args.description ?? null,
+              priority: args.priority ?? "medium",
+              projectTag: args.projectTag ?? "personal",
+              dueDate: args.dueDate ?? null,
+              workspaceProjectId,
+              goalId,
+              subtasks: args.subtasks?.map((s) => ({
+                title: s.title,
+                isCompleted: false,
+              })),
+            },
+            ctx.prisma as never,
+          );
+          ctx.mutatedDomains.add("tasks");
+          return {
+            success: true,
+            task: { title: task.title },
+            ...(linkNotes.length > 0 ? { linkNotes } : {}),
+          };
+        } catch {
+          // fall through to legacy task writer
+        }
+      }
+
       const task = await createTask(
         {
           title: args.title,
@@ -384,7 +522,11 @@ export async function dispatchTool(
         ctx.prisma,
       );
       ctx.mutatedDomains.add("tasks");
-      return { success: true, task };
+      return {
+        success: true,
+        task,
+        ...(linkNotes.length > 0 ? { linkNotes } : {}),
+      };
     }
 
     case "completeTask": {
@@ -718,6 +860,162 @@ export async function dispatchTool(
         section: "full",
         dossier: dossier.slice(0, 12_000),
       };
+    }
+
+    case "manageLifeArea": {
+      const { manageLifeAreaArgsSchema } = await import("./tool-definitions");
+      const args = manageLifeAreaArgsSchema.parse(parsedJson);
+      const { listLifeAreas, createLifeArea } =
+        await import("./life-os/life-os-repository");
+      if (args.action === "list") {
+        const areas = await listLifeAreas({}, ctx.prisma as never);
+        return {
+          areas: areas.map((a) => ({
+            slug: a.slug,
+            name: a.name,
+            icon: a.icon,
+          })),
+        };
+      }
+      if (!args.name) {
+        return { error: "name is required to create a Life Area." };
+      }
+      const area = await createLifeArea(
+        {
+          name: args.name,
+          icon: args.icon ?? "🗂️",
+          description: args.description,
+        },
+        ctx.prisma as never,
+      );
+      ctx.mutatedDomains.add("goals");
+      return { success: true, area: { slug: area.slug, name: area.name } };
+    }
+
+    case "manageWorkspaceProject": {
+      const { manageWorkspaceProjectArgsSchema } =
+        await import("./tool-definitions");
+      const args = manageWorkspaceProjectArgsSchema.parse(parsedJson);
+      const {
+        listWorkspaceProjects,
+        createWorkspaceProject,
+        updateWorkspaceProject,
+      } = await import("./life-os/life-os-repository");
+      const { listLifeOsGoals } = await import("./life-os/life-os-service");
+
+      if (args.action === "list") {
+        const projects = await listWorkspaceProjects({}, ctx.prisma as never);
+        return {
+          projects: projects.map((p) => ({
+            title: p.title,
+            status: p.status,
+            priority: p.priority,
+          })),
+        };
+      }
+      if (!args.title) {
+        return { error: "title is required for create/update." };
+      }
+      // Resolve goalId by title
+      let goalId: string | undefined;
+      if (args.goalTitle) {
+        const goals = await listLifeOsGoals(undefined, ctx.prisma as never);
+        const matches = goals.filter(
+          (g) => g.title.toLowerCase() === args.goalTitle!.toLowerCase(),
+        );
+        if (matches.length === 1) {
+          goalId = matches[0]!.id;
+        } else if (matches.length > 1) {
+          return {
+            error: `Multiple goals match "${args.goalTitle}". Specify a unique title.`,
+          };
+        }
+      }
+      // Resolve areaId by slug
+      let areaId: string | undefined;
+      if (args.areaSlug) {
+        const { listLifeAreas } = await import("./life-os/life-os-repository");
+        const areas = await listLifeAreas({}, ctx.prisma as never);
+        const area = areas.find((a) => a.slug === args.areaSlug);
+        if (area) areaId = area.id;
+      }
+
+      if (args.action === "create") {
+        const project = await createWorkspaceProject(
+          {
+            title: args.title,
+            summary: args.summary,
+            status: (args.status as "active") ?? "active",
+            priority: (args.priority as "medium") ?? "medium",
+            goalId,
+            areaId,
+          },
+          ctx.prisma as never,
+        );
+        ctx.mutatedDomains.add("goals");
+        return { success: true, project: { title: project.title } };
+      }
+      // update: find by title
+      const all = await listWorkspaceProjects({}, ctx.prisma as never);
+      const existing = all.find(
+        (p) => p.title.toLowerCase() === args.title!.toLowerCase(),
+      );
+      if (!existing) {
+        return { error: `No project found with title "${args.title}".` };
+      }
+      await updateWorkspaceProject(
+        existing.id,
+        {
+          summary: args.summary,
+          status: args.status as "active",
+          priority: args.priority as "medium",
+          goalId,
+          areaId,
+        },
+        ctx.prisma as never,
+      );
+      ctx.mutatedDomains.add("goals");
+      return { success: true, updated: args.title };
+    }
+
+    case "getLifeOsSnapshot": {
+      const { getLifeOsSnapshot, formatLifeOsSnapshotText } =
+        await import("./life-os/life-os-snapshot");
+      const snapshot = await getLifeOsSnapshot(ctx.prisma as never);
+      return {
+        ...snapshot,
+        text: formatLifeOsSnapshotText(snapshot),
+      };
+    }
+
+    case "decomposeGoal": {
+      const { decomposeGoalArgsSchema } = await import("./tool-definitions");
+      const args = decomposeGoalArgsSchema.parse(parsedJson);
+      const { listLifeOsGoals } = await import("./life-os/life-os-service");
+      const goals = await listLifeOsGoals(undefined, ctx.prisma as never);
+      const matches = goals.filter(
+        (g) => g.title.toLowerCase() === args.goalTitle.toLowerCase(),
+      );
+      if (matches.length === 0) {
+        return { error: `No goal found with title "${args.goalTitle}".` };
+      }
+      const goal = matches[0]!;
+      const { decomposeGoal } = await import("./life-os/goal-architect");
+      const result = await decomposeGoal(
+        {
+          id: goal.id,
+          title: goal.title,
+          note: goal.note ?? null,
+          horizon: goal.horizon,
+          goalType: goal.goalType,
+          areaId: goal.areaId ?? null,
+        },
+        { prisma: ctx.prisma },
+      );
+      if (result.ok && result.proposal) {
+        ctx.createdProposals.push(result.proposal);
+      }
+      return result;
     }
 
     default:

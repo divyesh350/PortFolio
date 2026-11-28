@@ -60,6 +60,15 @@ import {
 } from "./task-repository";
 import type { ProjectTag } from "./categories";
 
+async function executeGoalBlueprintProposal(
+  payload: Record<string, unknown>,
+  tx: ProposalPrismaClient,
+): Promise<unknown> {
+  const { approveGoalBlueprintPayload } =
+    await import("./life-os/goal-blueprint-executor");
+  return approveGoalBlueprintPayload(payload, tx);
+}
+
 export const PROPOSAL_SOURCES = ["schedule", "chat"] as const;
 export type ProposalSource = (typeof PROPOSAL_SOURCES)[number];
 
@@ -72,6 +81,7 @@ export const PROPOSAL_KINDS = [
   "void_finance_entry",
   "reset_loan_payments",
   "update_goal",
+  "goal_blueprint",
 ] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
@@ -97,6 +107,8 @@ export function mapProposalToDomains(
       return ["tasks"];
     case "create_reminder":
       return ["reminders"];
+    case "goal_blueprint":
+      return ["goals", "tasks", "habits"];
     case "update_goal": {
       const targetType = String(payload?.targetType || "goal");
       if (targetType === "habit") return ["goals", "habits"];
@@ -410,6 +422,10 @@ async function executeProposalPayload(
         tx,
         typeof payload.reason === "string" ? payload.reason : proposal.summary,
       );
+    }
+
+    case "goal_blueprint": {
+      return executeGoalBlueprintProposal(payload, tx);
     }
 
     case "update_goal": {

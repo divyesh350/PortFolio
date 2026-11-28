@@ -837,6 +837,7 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
       );
 
       const proposalId = fake.proposals[0].id;
+      fake.proposals[0].expiresAt = new Date(Date.now() + 3_600_000);
 
       // 2. Forged callback from unauthorized chat ID does not write
       const forgedReq = new Request(
@@ -1038,6 +1039,7 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
       });
 
       const proposalId = fake.proposals[0].id;
+      fake.proposals[0].expiresAt = new Date(Date.now() + 3_600_000);
 
       // Tap "Not yet" -> prop:reject:<id>
       const notYetReq = new Request(

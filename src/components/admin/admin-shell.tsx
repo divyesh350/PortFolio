@@ -42,6 +42,7 @@ import {
   NotificationCenterProvider,
 } from "@/components/admin/notifications/notification-center";
 import { cn } from "@/lib/cn";
+import { QuickCaptureModal } from "@/components/admin/quick-capture-modal";
 
 export const ADMIN_KEYS_UPDATED_EVENT = "jarvis:keys-updated";
 
@@ -60,6 +61,7 @@ export function AdminShell({
 }: AdminShellProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [keysCount, setKeysCount] = useState<number | null>(
     configuredKeysCount ?? null,
   );
@@ -67,6 +69,23 @@ export function AdminShell({
   const activeHref = resolveActiveAdminNavHref(pathname);
   const identityNode = userNameSlot ?? userName ?? "Command Deck";
   const keyCountDisplay = keysCount !== null ? String(keysCount) : "—";
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const isK = event.key.toLowerCase() === "k";
+      if (!isK) return;
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || target?.isContentEditable) {
+        return;
+      }
+      event.preventDefault();
+      setQuickCaptureOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     const handleKeysUpdated = (event: Event) => {
@@ -298,6 +317,10 @@ export function AdminShell({
           </main>
         </div>
       </div>
+      <QuickCaptureModal
+        open={quickCaptureOpen}
+        onOpenChange={setQuickCaptureOpen}
+      />
     </NotificationCenterProvider>
   );
 }

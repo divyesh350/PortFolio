@@ -91,6 +91,9 @@ export async function getJarvisCommandCenterDataAction() {
   try {
     await ensureInitialOnboardingQuestion();
 
+    const { listGoalsTree, listWorkspaceTasks } =
+      await import("@/server/jarvis/life-os/life-os-service");
+
     const [
       tasksSummary,
       habits,
@@ -100,6 +103,8 @@ export async function getJarvisCommandCenterDataAction() {
       scheduleWindows,
       goals,
       webReminders,
+      lifeOsTree,
+      workspaceTasks,
     ] = await Promise.all([
       getTodayTasksSummary(),
       getTodayHabitsOverview(),
@@ -109,7 +114,40 @@ export async function getJarvisCommandCenterDataAction() {
       listScheduleWindows(),
       listLifeGoals(),
       listWebReminderNotices().catch(() => []),
+      listGoalsTree().catch(() => ({
+        flatGoals: [] as Array<{
+          title: string;
+          progressPct: number;
+          status: string;
+        }>,
+      })),
+      listWorkspaceTasks({}).catch(() => []),
     ]);
+
+    const lifeOsActiveGoals = (lifeOsTree.flatGoals ?? [])
+      .filter(
+        (g) =>
+          g.status === "active" ||
+          g.status === "on_track" ||
+          g.status === "at_risk",
+      )
+      .sort((a, b) => b.progressPct - a.progressPct)
+      .slice(0, 6)
+      .map((g) => ({ title: g.title, progressPct: g.progressPct }));
+
+    const workspaceOpenTasks = workspaceTasks
+      .filter(
+        (t) =>
+          t.status === "todo" ||
+          t.status === "in_progress" ||
+          t.status === "backlog",
+      )
+      .slice(0, 12)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        projectTitle: t.project?.title ?? null,
+      }));
 
     return {
       success: true,
@@ -122,6 +160,8 @@ export async function getJarvisCommandCenterDataAction() {
         scheduleWindows,
         goals,
         webReminders,
+        lifeOsActiveGoals,
+        workspaceOpenTasks,
       },
     };
   } catch (error) {
@@ -334,6 +374,58 @@ export async function toggleTaskCompleteAction(
 /**
  * Creates a new task directly from the command center UI.
  */
+/**
+ * Marks a Life OS workspace task completed from Center snapshot.
+ */
+export async function toggleWorkspaceTaskCompleteAction(
+  taskId: string,
+  isCompleted: boolean,
+) {
+  await requireAdminSession();
+
+  try {
+    const { updateWorkspaceTask } =
+      await import("@/server/jarvis/life-os/life-os-service");
+    await updateWorkspaceTask(taskId, {
+      status: isCompleted ? "completed" : "todo",
+    });
+    return { success: true as const };
+  } catch (error) {
+    return {
+      success: false as const,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to update workspace task.",
+    };
+  }
+}
+
+/**
+ * Creates a Life OS goal from quick capture (kind: custom).
+ */
+export async function createLifeOsGoalFromUiAction(input: {
+  title: string;
+  horizon?: "short" | "mid" | "long";
+}) {
+  await requireAdminSession();
+
+  try {
+    const { createLifeOsGoal } =
+      await import("@/server/jarvis/life-os/life-os-service");
+    const goal = await createLifeOsGoal({
+      title: input.title.trim(),
+      horizon: input.horizon ?? "short",
+    });
+    return { success: true as const, goal: { title: goal.title } };
+  } catch (error) {
+    return {
+      success: false as const,
+      error: error instanceof Error ? error.message : "Failed to create goal.",
+    };
+  }
+}
+
 export async function createTaskFromUiAction(
   title: string,
   priority?: "low" | "medium" | "high" | "urgent",

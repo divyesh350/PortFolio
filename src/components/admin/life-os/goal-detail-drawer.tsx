@@ -227,14 +227,18 @@ function GoalInspectorBody({
         method: "POST",
       });
       const payload = (await res.json().catch(() => ({}))) as {
-        message?: string;
+        queued?: boolean;
+        summary?: string;
+        card?: string;
         error?: string;
       };
-      setDecomposeMessage(
-        payload.message ||
-          payload.error ||
-          "JARVIS Goal Architect is not available yet.",
-      );
+      if (payload.queued && payload.summary) {
+        setDecomposeMessage(`Queued for approval: ${payload.summary}`);
+      } else {
+        setDecomposeMessage(
+          payload.error || "Goal Architect could not queue a blueprint.",
+        );
+      }
     } catch {
       setDecomposeMessage("Could not reach Goal Architect endpoint.");
     } finally {

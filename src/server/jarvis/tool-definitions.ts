@@ -674,6 +674,115 @@ export function getJarvisTools(
     {
       type: "function",
       function: {
+        name: "manageLifeArea",
+        description:
+          "Creates a new Life Area or lists existing Life Areas. Areas organize goals, projects, and habits by domain (e.g. Health, Career, Finance).",
+        parameters: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: ["create", "list"],
+              description: "Whether to create a new area or list existing ones",
+            },
+            name: {
+              type: "string",
+              description: "Area name when action=create (e.g. Health, Career)",
+            },
+            icon: {
+              type: "string",
+              description: "Optional emoji icon (e.g. 🏃) for the area",
+            },
+            description: {
+              type: "string",
+              description: "Optional short description of the area",
+            },
+          },
+          required: ["action"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "manageWorkspaceProject",
+        description:
+          "Creates, updates, or lists Workspace Projects. Projects can be linked to a goal by title and an area by slug.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: {
+              type: "string",
+              enum: ["create", "update", "list"],
+              description:
+                "Create a project, update an existing one, or list all",
+            },
+            title: {
+              type: "string",
+              description:
+                "Project title (required for create; identifies project to update)",
+            },
+            summary: {
+              type: "string",
+              description: "Optional short summary of the project",
+            },
+            status: {
+              type: "string",
+              enum: ["active", "paused", "completed", "archived"],
+              description: "Project status",
+            },
+            priority: {
+              type: "string",
+              enum: ["low", "medium", "high", "urgent"],
+              description: "Project priority",
+            },
+            goalTitle: {
+              type: "string",
+              description:
+                "Goal title to link this project to (resolved by title)",
+            },
+            areaSlug: {
+              type: "string",
+              description: "Life Area slug to link this project to",
+            },
+          },
+          required: ["action"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "getLifeOsSnapshot",
+        description:
+          "Returns areas, active goals with rollup percent, active project titles, today's tasks and habits. No internal ids in output.",
+        parameters: {
+          type: "object",
+          properties: {},
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "decomposeGoal",
+        description:
+          "Queues a Goal Blueprint proposal: calls the AI Goal Architect to decompose a named goal into 2-3 projects, 3-5 tasks, and 1-2 habits. Returns the queued summary and card.",
+        parameters: {
+          type: "object",
+          properties: {
+            goalTitle: {
+              type: "string",
+              description: "Title of the Life OS goal to decompose",
+            },
+          },
+          required: ["goalTitle"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "readSelfDossier",
         description:
           "Reads Divyesh's compiled Living Master Dossier (`jarvis-master-dossier.md`) on demand for deep identity rules, career stack, ventures, routines, and learned guardrails.",
@@ -711,6 +820,13 @@ export const saveLifeGoalArgsSchema = z.object({
   current: z.number().finite().nonnegative().optional(),
   unit: z.string().trim().optional(),
   note: z.string().trim().optional(),
+  horizon: z.enum(["short", "mid", "long"]).optional(),
+  goalType: z
+    .enum(["numeric", "financial", "milestone", "habit", "vision"])
+    .optional(),
+  areaSlug: z.string().trim().optional(),
+  parentGoalTitle: z.string().trim().optional(),
+  targetDate: z.string().trim().optional(),
 });
 
 export const addHabitDefinitionArgsSchema = z.object({
@@ -750,6 +866,13 @@ export const proposeGoalUpdateArgsSchema = z.object({
   weekdays: z.array(z.string().trim().min(1)).optional(),
   startTime: z.string().trim().optional(),
   endTime: z.string().trim().optional(),
+  horizon: z.enum(["short", "mid", "long"]).optional(),
+  goalType: z
+    .enum(["numeric", "financial", "milestone", "habit", "vision"])
+    .optional(),
+  areaSlug: z.string().trim().optional(),
+  parentGoalTitle: z.string().trim().optional(),
+  targetDate: z.string().trim().optional(),
 });
 
 export const createTaskArgsSchema = z.object({
@@ -758,6 +881,12 @@ export const createTaskArgsSchema = z.object({
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
   projectTag: z.enum(PROJECT_TAGS).optional(),
   dueDate: z.string().optional(),
+  workspaceProjectTitle: z.string().trim().optional(),
+  goalTitle: z.string().trim().optional(),
+  subtasks: z
+    .array(z.object({ title: z.string().trim().min(1).max(200) }))
+    .max(20)
+    .optional(),
 });
 
 export const completeTaskArgsSchema = z.object({
@@ -853,4 +982,27 @@ export const scrapeUrlArgsSchema = z.object({
 
 export const readSelfDossierArgsSchema = z.object({
   section: z.string().trim().optional(),
+});
+
+export const manageLifeAreaArgsSchema = z.object({
+  action: z.enum(["create", "list"]),
+  name: z.string().trim().min(1).optional(),
+  icon: z.string().trim().optional(),
+  description: z.string().trim().optional(),
+});
+
+export const manageWorkspaceProjectArgsSchema = z.object({
+  action: z.enum(["create", "update", "list"]),
+  title: z.string().trim().optional(),
+  summary: z.string().trim().optional(),
+  status: z.enum(["active", "paused", "completed", "archived"]).optional(),
+  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  goalTitle: z.string().trim().optional(),
+  areaSlug: z.string().trim().optional(),
+});
+
+export const getLifeOsSnapshotArgsSchema = z.object({});
+
+export const decomposeGoalArgsSchema = z.object({
+  goalTitle: z.string().trim().min(1),
 });

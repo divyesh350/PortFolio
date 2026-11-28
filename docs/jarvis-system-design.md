@@ -794,3 +794,16 @@ Runs database-free Node test runner suites (`node --import tsx --test`):
 - `tests/jarvis-v6-m2.test.ts` (`/api/inngest` `src/proxy.ts` bypass, IST step quota key & 65d TTL, 85% / error inline failover, 5-job Schedules telemetry)
 - `tests/jarvis-v6-m3.test.ts` (Master Dossier + ChatML SFT + DPO compiler, secret/DB URI redaction, financial export sanitization, `jarvis:hot:dossier:v1` prefix injection & `readSelfDossier` wiring)
 - `tests/jarvis-inngest-keys.test.ts` (DB-over-`.env` Inngest credentials, `INNGEST_DEV` validation, masked status, `client.options` sync, 60s cache invalidation, and `jarvis/health.ping` probe)
+- `tests/jarvis-v7-m1.test.ts` through `tests/jarvis-v7-m4.test.ts` (outbound formatter id scrubbing, Life OS schema/progress engine, Goals & Workspace APIs, Habits/Finance/Career studios, Goal Architect blueprint Zod, title auto-link ambiguity guard, snapshot text scrubbing, and 7-day drift eligibility)
+
+### 13.4 JARVIS v7 Life OS (Milestone 4 supplement)
+
+| Component           | Path                                                                                   | Role                                                                                       |
+| :------------------ | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| Outbound formatter  | `src/server/jarvis/formatters/outbound-formatter.ts`                                   | Deterministic CUID/id stripping for chat, Telegram, voice, notifications                   |
+| Telegram templates  | `src/server/jarvis/formatters/telegram-templates.ts`                                   | Cards for proposals, nudges (`drift`, `task_due`, `habit_nudge`), briefings                |
+| Life OS persistence | `src/server/jarvis/life-os/*`                                                          | Areas, goals, workspace projects, tasks, habits, finance helpers                           |
+| Goal Architect      | `src/server/jarvis/life-os/goal-architect.ts`                                          | Gemini 4 Hydrogen `high` thinking → validated `goal_blueprint` proposal (no direct writes) |
+| Drift radar         | `src/server/jarvis/life-os/drift-radar.ts` + `proactive-nudge-service.ts`              | One web + Telegram nudge per IST day when goals/projects are inactive ≥ 7 days             |
+| Center UX           | `today-snapshot.tsx`, `assistant-markdown.tsx`, `quick-capture-modal.tsx`              | Decluttered rail, Markdown assistant bubbles, `⌘K` palette                                 |
+| Admin studios       | `/admin/goals`, `/admin/workspace`, `/admin/habits`, `/admin/finance`, `/admin/career` | LIFE OS group in `admin-nav.ts`                                                            |

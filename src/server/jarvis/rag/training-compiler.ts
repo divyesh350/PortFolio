@@ -433,8 +433,12 @@ export async function compileMasterDossierMarkdown(
       ? deps.geminiKeyOverride
       : await resolveProviderKey("gemini").catch(() => null);
 
+  const { buildLifeOsHierarchyMarkdown } =
+    await import("../life-os/dossier-life-os-appendix");
+
   if (!apiKey) {
-    const fallback = buildFallbackMasterDossier(sources);
+    const lifeOsAppendix = await buildLifeOsHierarchyMarkdown();
+    const fallback = buildFallbackMasterDossier(sources) + lifeOsAppendix;
     return {
       dossierMarkdown: fallback,
       dossierTokenCount: estimateTokenCount(fallback),
@@ -563,7 +567,8 @@ ${correctionsText || "- None recorded yet."}`;
       throw new Error("Empty Gemini dossier response.");
     }
 
-    const sanitized = redactTrainingText(rawText);
+    const lifeOsAppendix = await buildLifeOsHierarchyMarkdown();
+    const sanitized = redactTrainingText(rawText + lifeOsAppendix);
     return {
       dossierMarkdown: sanitized,
       dossierTokenCount: estimateTokenCount(sanitized),
@@ -573,7 +578,8 @@ ${correctionsText || "- None recorded yet."}`;
       "[TrainingCompiler] Gemini dossier compile failed, using deterministic fallback:",
       err,
     );
-    const fallback = buildFallbackMasterDossier(sources);
+    const lifeOsAppendix = await buildLifeOsHierarchyMarkdown();
+    const fallback = buildFallbackMasterDossier(sources) + lifeOsAppendix;
     return {
       dossierMarkdown: fallback,
       dossierTokenCount: estimateTokenCount(fallback),

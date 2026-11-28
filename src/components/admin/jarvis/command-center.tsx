@@ -47,9 +47,11 @@ import type {
 } from "@/server/jarvis/task-repository";
 import type { WebReminderNotice } from "@/server/jarvis/web-reminder-inbox";
 import { CommandChat } from "./command-chat";
-import { HabitCard } from "./habit-card";
-import { MetricBars } from "./metric-bars";
-import { TaskCard } from "./task-card";
+import {
+  TodaySnapshot,
+  type TodaySnapshotGoal,
+  type TodaySnapshotTask,
+} from "./today-snapshot";
 
 export interface CommandCenterInitialData {
   tasksSummary: TodayTasksSummary;
@@ -60,6 +62,8 @@ export interface CommandCenterInitialData {
   scheduleWindows: ScheduleWindowRecord[];
   goals: LifeGoalRecord[];
   webReminders?: WebReminderNotice[];
+  lifeOsActiveGoals?: TodaySnapshotGoal[];
+  workspaceOpenTasks?: TodaySnapshotTask[];
 }
 
 interface CommandCenterProps {
@@ -81,6 +85,12 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
     ScheduleWindowRecord[]
   >(initialData.scheduleWindows);
   const [goals, setGoals] = useState<LifeGoalRecord[]>(initialData.goals);
+  const [lifeOsGoals] = useState<TodaySnapshotGoal[]>(
+    initialData.lifeOsActiveGoals ?? [],
+  );
+  const [workspaceTasks, setWorkspaceTasks] = useState<TodaySnapshotTask[]>(
+    initialData.workspaceOpenTasks ?? [],
+  );
 
   const handleProfileUpdated = (
     nextGoals: LifeGoalRecord[],
@@ -137,8 +147,11 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
             finance={finance}
             habits={habits}
             tasks={tasks}
+            lifeOsGoals={lifeOsGoals}
+            workspaceOpenTasks={workspaceTasks}
             onHabitsUpdated={setHabits}
             onTasksUpdated={setTasks}
+            onWorkspaceTasksUpdated={setWorkspaceTasks}
             onFinanceUpdated={setFinance}
             onProposalsUpdated={setProposals}
             onProfileUpdated={handleProfileUpdated}
@@ -150,15 +163,15 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
           data-testid="desktop-telemetry-column"
           className="hidden lg:block lg:col-span-4 space-y-3.5"
         >
-          <MetricBars
-            finance={finance}
-            scheduleWindows={scheduleWindows}
-            goals={goals}
+          <TodaySnapshot
+            goals={lifeOsGoals}
+            habits={habits}
+            tasks={workspaceTasks}
+            onHabitsUpdated={setHabits}
+            onTaskCompleted={(taskId) =>
+              setWorkspaceTasks((prev) => prev.filter((t) => t.id !== taskId))
+            }
           />
-
-          <HabitCard habits={habits} onHabitsUpdated={setHabits} />
-
-          <TaskCard tasks={tasks} onTasksUpdated={setTasks} />
         </div>
       </div>
     </div>
