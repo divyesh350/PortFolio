@@ -6,6 +6,7 @@ import {
   generatePublicRecruiterAnswer,
   hashVisitorIp,
   PUBLIC_ASK_MAX_CHARS,
+  readPublicRecord,
 } from "../src/server/jarvis/public-recruiter-service";
 import {
   buildCommuteInterviewSystemPrompt,
@@ -38,6 +39,24 @@ describe("JARVIS v5 Milestone 4 — Public Recruiter AI & Commute Interview Mode
       counts.get(`jarvis:public:ratelimit:${hashVisitorIp(ip)}`),
       16,
     );
+  });
+
+  it("returns the fallback when a public context query fails", async () => {
+    async function missingTable<T>(): Promise<T> {
+      throw Object.assign(new Error("table does not exist"), { code: "P2021" });
+    }
+
+    const resume = await readPublicRecord(
+      missingTable<{ summaryText: string } | null>(),
+      null,
+    );
+    const projects = await readPublicRecord(
+      Promise.resolve([{ title: "JARVIS OS" }]),
+      [],
+    );
+
+    assert.equal(resume, null);
+    assert.deepEqual(projects, [{ title: "JARVIS OS" }]);
   });
 
   it("isolates public prompt strictly to public facts and fails over cleanly from Groq 429 to Gemini", async () => {

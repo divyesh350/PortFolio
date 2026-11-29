@@ -121,6 +121,25 @@ export interface PublicKnowledgePacket {
 }
 
 /**
+ * Reads one public CMS slice. A missing table or a failed query returns the
+ * fallback so Recruiter AI can still answer from the slices that exist.
+ */
+export async function readPublicRecord<T>(
+  query: Promise<T>,
+  fallback: T,
+): Promise<T> {
+  try {
+    return await query;
+  } catch (err) {
+    console.warn(
+      "[PublicRecruiter] Skipped a public context query:",
+      err instanceof Error ? err.message : err,
+    );
+    return fallback;
+  }
+}
+
+/**
  * Queries ONLY public / published portfolio data + `KnowledgeEmbedding` where `isPublic = true`.
  * Strictly isolated from private personal memory, finance, habits, tasks, reminders, or rules.
  */
@@ -136,43 +155,55 @@ export async function loadStrictPublicContext(
 
   const prisma = getPrisma();
   const [projects, experiences, skillGroups, activeResume] = await Promise.all([
-    prisma.project.findMany({
-      where: { isPublished: true },
-      orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }],
-      take: 12,
-      select: {
-        title: true,
-        summary: true,
-        techStack: true,
-        liveUrl: true,
-        repoUrl: true,
-      },
-    }),
-    prisma.experience.findMany({
-      where: { isPublished: true },
-      orderBy: { sortOrder: "asc" },
-      take: 10,
-      select: {
-        role: true,
-        company: true,
-        period: true,
-        location: true,
-        summary: true,
-        highlights: true,
-        techStack: true,
-      },
-    }),
-    prisma.skillGroup.findMany({
-      where: { isPublished: true },
-      orderBy: { sortOrder: "asc" },
-      take: 10,
-      select: { title: true, items: true },
-    }),
-    prisma.resumeDocument.findFirst({
-      where: { isActive: true },
-      orderBy: { version: "desc" },
-      select: { summaryText: true },
-    }),
+    readPublicRecord(
+      prisma.project.findMany({
+        where: { isPublished: true },
+        orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }],
+        take: 12,
+        select: {
+          title: true,
+          summary: true,
+          techStack: true,
+          liveUrl: true,
+          repoUrl: true,
+        },
+      }),
+      [],
+    ),
+    readPublicRecord(
+      prisma.experience.findMany({
+        where: { isPublished: true },
+        orderBy: { sortOrder: "asc" },
+        take: 10,
+        select: {
+          role: true,
+          company: true,
+          period: true,
+          location: true,
+          summary: true,
+          highlights: true,
+          techStack: true,
+        },
+      }),
+      [],
+    ),
+    readPublicRecord(
+      prisma.skillGroup.findMany({
+        where: { isPublished: true },
+        orderBy: { sortOrder: "asc" },
+        take: 10,
+        select: { title: true, items: true },
+      }),
+      [],
+    ),
+    readPublicRecord(
+      prisma.resumeDocument.findFirst({
+        where: { isActive: true },
+        orderBy: { version: "desc" },
+        select: { summaryText: true },
+      }),
+      null,
+    ),
   ]);
 
   let publicDocs: Array<{
