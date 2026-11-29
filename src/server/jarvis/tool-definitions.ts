@@ -262,7 +262,7 @@ export function getJarvisTools(
       function: {
         name: "createTask",
         description:
-          "Creates a new task requested in chat with projectTag category (career, mezudion, fresh-pallet, personal), priority, and optional dueDate.",
+          "Creates a new task requested in chat, optionally linked to an active Workspace Project (workspaceProjectTitle) or Goal (goalTitle), with domain projectTag (career, mezudion, fresh-pallet, personal), priority, and optional dueDate.",
         parameters: {
           type: "object",
           properties: {
@@ -283,12 +283,22 @@ export function getJarvisTools(
               type: "string",
               enum: PROJECT_TAGS,
               description:
-                "Project domain tag (career, mezudion, fresh-pallet, personal)",
+                "Domain tag ONLY (career, mezudion, fresh-pallet, personal). Never put a workspace project name here; use workspaceProjectTitle instead.",
+            },
+            workspaceProjectTitle: {
+              type: "string",
+              description:
+                "Optional exact title of an active Life OS Workspace Project to link this task to (e.g. ProInfra).",
+            },
+            goalTitle: {
+              type: "string",
+              description:
+                "Optional exact title of a Life OS Goal to link this task to.",
             },
             dueDate: {
               type: "string",
               description:
-                "Optional due date as ISO 8601 date or date-time string (e.g. 2026-11-28 or 2026-11-28T18:00:00+05:30)",
+                "Optional due date as ISO 8601 date or date-time string (e.g. 2026-11-30 or 2026-11-30T18:00:00+05:30)",
             },
           },
           required: ["title"],
@@ -875,19 +885,119 @@ export const proposeGoalUpdateArgsSchema = z.object({
   targetDate: z.string().trim().optional(),
 });
 
-export const createTaskArgsSchema = z.object({
-  title: z.string().min(1),
-  description: z.string().optional(),
-  priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
-  projectTag: z.enum(PROJECT_TAGS).optional(),
-  dueDate: z.string().optional(),
-  workspaceProjectTitle: z.string().trim().optional(),
-  goalTitle: z.string().trim().optional(),
+/**
+ * Normalizes LLM-emitted createTask arguments before Zod validation:
+ * - Drops null/undefined fields so optional schemas do not fail on `null`.
+ * - Lowercases priority strings (e.g. "High" -> "high").
+ * - Moves a non-domain projectTag (e.g. "ProInfra") into workspaceProjectTitle.
+ */
+function preprocessCreateTaskArgs(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return raw;
+  }
+  const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+
+  for (const key of Object.keys(out)) {
+    if (out[key] === null || out[key] === undefined) {
+      delete out[key];
+    }
+  }
+
+  if (typeof out.priority === "string") {
+    const normalizedPriority = out.priority.trim().toLowerCase();
+    if (normalizedPriority) {
+      out.priority = normalizedPriority;
+    } else {
+      delete out.priority;
+    }
+  }
+
+  if (typeof out.workspaceProjectTitle === "string") {
+    const trimmed = out.workspaceProjectTitle.trim();
+    if (trimmed) {
+      out.workspaceProjectTitle = trimmed;
+    } else {
+      delete out.workspaceProjectTitle;
+    }
+  }
+
+  if (typeof out.goalTitle === "string") {
+    const trimmed = out.goalTitle.trim();
+    if (trimmed) {
+      out.goalTitle = trimmed;
+    } else {
+      delete out.goalTitle;
+    }
+  }
+
+  if (typeof out.dueDate === "string" && !out.dueDate.trim()) {
+    delete out.dueDate;
+  }
+
+  if (typeof out.projectTag === "string") {
+    const rawTag = out.projectTag.trim();
+    if (!rawTag) {
+      delete out.projectTag;
+    } else {
+      const lowerTag = rawTag.toLowerCase();
+      if ((PROJECT_TAGS as readonly string[]).includes(lowerTag)) {
+        out.projectTag = lowerTag;
+      } else {
+        delete out.projectTag;
+        if (
+          typeof out.workspaceProjectTitle !== "string" ||
+          !out.workspaceProjectTitle.trim()
+        ) {
+          out.workspaceProjectTitle = rawTag;
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+const createTaskArgsBaseSchema = z.object({
+  title: z.string().min(1).describe("Clear actionable task title"),
+  description: z.string().optional().describe("Optional extra task details"),
+  priority: z
+    .enum(["low", "medium", "high", "urgent"])
+    .optional()
+    .describe("Task priority level"),
+  projectTag: z
+    .enum(PROJECT_TAGS)
+    .optional()
+    .describe(
+      "Domain tag ONLY (career, mezudion, fresh-pallet, personal). Never put a workspace project name here; use workspaceProjectTitle instead.",
+    ),
+  dueDate: z
+    .string()
+    .optional()
+    .describe(
+      "Optional due date as ISO 8601 date or date-time string (e.g. 2026-11-30 or 2026-11-30T18:00:00+05:30)",
+    ),
+  workspaceProjectTitle: z
+    .string()
+    .trim()
+    .optional()
+    .describe(
+      "Optional exact title of an active Life OS Workspace Project to link this task to (e.g. ProInfra).",
+    ),
+  goalTitle: z
+    .string()
+    .trim()
+    .optional()
+    .describe("Optional exact title of a Life OS Goal to link this task to."),
   subtasks: z
     .array(z.object({ title: z.string().trim().min(1).max(200) }))
     .max(20)
     .optional(),
 });
+
+export const createTaskArgsSchema = z.preprocess(
+  preprocessCreateTaskArgs,
+  createTaskArgsBaseSchema,
+);
 
 export const completeTaskArgsSchema = z.object({
   taskId: z.string().optional(),

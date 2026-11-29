@@ -216,6 +216,26 @@ export async function sendTelegramMessage(
   },
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
   const startTime = performance.now();
+
+  const formattedHtml = formatOutboundMessage(text, "telegram").trim();
+  const scrubbedPlain = stripInternalIds(text).trim();
+  const htmlText = formattedHtml || scrubbedPlain;
+  const plainFallbackText =
+    stripTelegramHtmlToPlainText(htmlText).trim() || scrubbedPlain;
+
+  if (!htmlText || !plainFallbackText) {
+    recordApiUsage({
+      surface: "telegram",
+      operation: "send_message",
+      provider: "telegram",
+      model: "sendMessage",
+      latencyMs: 0,
+      statusCode: 400,
+      errorMessage: "empty_message_text",
+    });
+    throw new Error("Telegram sendMessage failed: message text is empty.");
+  }
+
   const token = await getBotToken(client);
   if (!token) {
     console.warn(
@@ -238,11 +258,6 @@ export async function sendTelegramMessage(
   const extraPayload = options?.replyMarkup
     ? { reply_markup: options.replyMarkup }
     : {};
-
-  const htmlText =
-    formatOutboundMessage(text, "telegram") || stripInternalIds(text) || text;
-  const plainFallbackText =
-    stripTelegramHtmlToPlainText(htmlText) || stripInternalIds(text) || text;
 
   // First try with sanitized Telegram HTML
   try {

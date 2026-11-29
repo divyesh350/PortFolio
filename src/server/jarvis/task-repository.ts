@@ -35,6 +35,8 @@ export interface TaskRecord {
   priority: string;
   projectTag: string;
   dueDate: Date | null;
+  workspaceProjectId?: string | null;
+  goalId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,10 +50,137 @@ export interface TaskPrismaClient {
   };
 }
 
-/**
- * Parses an optional ISO date or date-time string into a Date.
- * Plain YYYY-MM-DD dates anchor to 12:00 IST so Asia/Kolkata calendar dates never drift.
- */
+const MONTH_NAME_TO_INDEX: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+const WEEKDAY_NAME_PATTERN =
+  "mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
+const WEEKDAY_PREFIX_PATTERN = `(?:(?:${WEEKDAY_NAME_PATTERN})\\s*,?\\s+)?`;
+const WEEKDAY_SUFFIX_PATTERN = `(?:\\s*,?\\s*(?:${WEEKDAY_NAME_PATTERN}))?`;
+const DAY_MONTH_RE = new RegExp(
+  `^${WEEKDAY_PREFIX_PATTERN}(\\d{1,2})(?:st|nd|rd|th)?\\s+([a-z]+)(?:\\s*,?\\s*(\\d{4}))?${WEEKDAY_SUFFIX_PATTERN}$`,
+  "i",
+);
+const MONTH_DAY_RE = new RegExp(
+  `^${WEEKDAY_PREFIX_PATTERN}([a-z]+)\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?${WEEKDAY_SUFFIX_PATTERN}$`,
+  "i",
+);
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i;
+
+function isValidCalendarDate(
+  year: number,
+  month: number,
+  day: number,
+): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+  );
+}
+
+function getIstTodayParts(referenceNow = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(referenceNow);
+  const year = Number(parts.find((p) => p.type === "year")?.value);
+  const month = Number(parts.find((p) => p.type === "month")?.value);
+  const day = Number(parts.find((p) => p.type === "day")?.value);
+  return { year, month, day };
+}
+
+function resolveNaturalMonthDay(
+  trimmed: string,
+  referenceNow = new Date(),
+): Date | null {
+  let dayStr: string | undefined;
+  let monthName: string | undefined;
+  let yearStr: string | undefined;
+
+  const dmMatch = trimmed.match(DAY_MONTH_RE);
+  if (dmMatch) {
+    dayStr = dmMatch[1];
+    monthName = dmMatch[2];
+    yearStr = dmMatch[3];
+  } else {
+    const mdMatch = trimmed.match(MONTH_DAY_RE);
+    if (mdMatch) {
+      monthName = mdMatch[1];
+      dayStr = mdMatch[2];
+      yearStr = mdMatch[3];
+    }
+  }
+
+  if (!dayStr || !monthName) return null;
+
+  const month = MONTH_NAME_TO_INDEX[monthName.toLowerCase()];
+  if (!month) return null;
+
+  const day = Number.parseInt(dayStr, 10);
+  if (!Number.isInteger(day) || day < 1 || day > 31) {
+    throw new Error(`Invalid dueDate format: "${trimmed}".`);
+  }
+
+  let year: number;
+  if (yearStr) {
+    year = Number.parseInt(yearStr, 10);
+    if (!isValidCalendarDate(year, month, day)) {
+      throw new Error(`Invalid dueDate calendar date: "${trimmed}".`);
+    }
+  } else {
+    if (!isValidCalendarDate(2024, month, day)) {
+      throw new Error(`Invalid dueDate calendar date: "${trimmed}".`);
+    }
+    const today = getIstTodayParts(referenceNow);
+    year = today.year;
+    if (month < today.month || (month === today.month && day < today.day)) {
+      year += 1;
+    }
+    while (!isValidCalendarDate(year, month, day)) {
+      year += 1;
+    }
+  }
+
+  const mm = String(month).padStart(2, "0");
+  const dd = String(day).padStart(2, "0");
+  return new Date(`${year}-${mm}-${dd}T12:00:00+05:30`);
+}
+
 /**
  * Formats a task due date for operator context in Asia/Kolkata (calendar day).
  */
@@ -69,8 +198,14 @@ export function formatTaskDueDateIst(
   }).format(date);
 }
 
+/**
+ * Parses an optional ISO date/date-time string or natural calendar deadline
+ * (e.g. "30 Nov", "30 nov Monday", "November 30", "Monday, November 30") into a Date.
+ * Calendar-only dates anchor to 12:00 IST so Asia/Kolkata calendar dates never drift.
+ */
 export function parseTaskDueDate(
   input?: string | Date | null,
+  referenceNow = new Date(),
 ): Date | undefined {
   if (input === undefined || input === null) return undefined;
   if (input instanceof Date) {
@@ -83,7 +218,14 @@ export function parseTaskDueDate(
   const trimmed = input.trim();
   if (!trimmed) return undefined;
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+  const isoDateMatch = trimmed.match(ISO_DATE_ONLY_RE);
+  if (isoDateMatch) {
+    const year = Number.parseInt(isoDateMatch[1]!, 10);
+    const month = Number.parseInt(isoDateMatch[2]!, 10);
+    const day = Number.parseInt(isoDateMatch[3]!, 10);
+    if (!isValidCalendarDate(year, month, day)) {
+      throw new Error(`Invalid dueDate format: "${input}".`);
+    }
     const anchored = new Date(`${trimmed}T12:00:00+05:30`);
     if (Number.isNaN(anchored.getTime())) {
       throw new Error(`Invalid dueDate format: "${input}".`);
@@ -91,13 +233,29 @@ export function parseTaskDueDate(
     return anchored;
   }
 
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) {
-    throw new Error(
-      `Invalid dueDate format: "${input}". Provide an ISO 8601 date or date-time string.`,
-    );
+  const isoDtMatch = trimmed.match(ISO_DATETIME_RE);
+  if (isoDtMatch) {
+    const year = Number.parseInt(isoDtMatch[1]!, 10);
+    const month = Number.parseInt(isoDtMatch[2]!, 10);
+    const day = Number.parseInt(isoDtMatch[3]!, 10);
+    if (!isValidCalendarDate(year, month, day)) {
+      throw new Error(`Invalid dueDate format: "${input}".`);
+    }
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error(`Invalid dueDate format: "${input}".`);
+    }
+    return parsed;
   }
-  return parsed;
+
+  const natural = resolveNaturalMonthDay(trimmed, referenceNow);
+  if (natural) {
+    return natural;
+  }
+
+  throw new Error(
+    `Invalid dueDate format: "${input}". Provide an ISO 8601 date or date-time string, or a calendar date like "30 Nov".`,
+  );
 }
 
 export async function createTask(
@@ -107,6 +265,8 @@ export async function createTask(
     priority?: "low" | "medium" | "high" | "urgent";
     projectTag?: ProjectTag;
     dueDate?: Date;
+    workspaceProjectId?: string | null;
+    goalId?: string | null;
   },
   client?: TaskPrismaClient,
 ): Promise<TaskRecord> {
@@ -124,6 +284,10 @@ export async function createTask(
       projectTag: input.projectTag || "personal",
       dueDate: input.dueDate || null,
       status: "pending",
+      ...(input.workspaceProjectId !== undefined
+        ? { workspaceProjectId: input.workspaceProjectId }
+        : {}),
+      ...(input.goalId !== undefined ? { goalId: input.goalId } : {}),
     },
   });
 

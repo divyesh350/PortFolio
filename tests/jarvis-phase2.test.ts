@@ -48,6 +48,21 @@ import {
   saveLifeGoalArgsSchema,
   setScheduleWindowArgsSchema,
 } from "../src/server/jarvis/tool-definitions";
+import {
+  formatTaskDueDateIst,
+  parseTaskDueDate,
+} from "../src/server/jarvis/task-repository";
+import {
+  dispatchTool,
+  type ToolExecutionContext,
+} from "../src/server/jarvis/tool-orchestrator";
+import { OPS_AGENT_CONFIG } from "../src/server/jarvis/graph/agents/ops-agent";
+import { sendTelegramMessage } from "../src/server/jarvis/telegram-service";
+import {
+  dispatchChatResponseToTelegram,
+  handleTelegramWebhookRequest,
+  resolveTelegramReplyText,
+} from "../src/server/jarvis/telegram-webhook";
 
 describe("JARVIS Phase 2 Currency Math & Dynamic Schedule Windows", () => {
   it("converts rupees to integer paise accurately and rejects non-positive", () => {
@@ -301,5 +316,433 @@ describe("JARVIS Tool Definitions & Dynamic Habit Schemas", () => {
       status: "interview",
     });
     assert.strictEqual(valid.status, "interview");
+  });
+
+  it("exposes workspaceProjectTitle/goalTitle and normalizes unknown projectTag, nulls, and priority on createTask", () => {
+    const createTool = getJarvisTools([]).find(
+      (t) => t.function.name === "createTask",
+    );
+    const props = (
+      createTool?.function.parameters as {
+        properties: Record<string, { enum?: readonly string[] }>;
+      }
+    ).properties;
+    assert.ok(props.workspaceProjectTitle);
+    assert.ok(props.goalTitle);
+    assert.deepStrictEqual(props.projectTag?.enum, [
+      "career",
+      "mezudion",
+      "fresh-pallet",
+      "personal",
+    ]);
+
+    const normalized = createTaskArgsSchema.parse({
+      title: "Create ProInfra homepage",
+      description: null,
+      priority: "High",
+      projectTag: "ProInfra",
+      dueDate: "Monday, November 30",
+    });
+    assert.strictEqual(normalized.title, "Create ProInfra homepage");
+    assert.strictEqual(normalized.description, undefined);
+    assert.strictEqual(normalized.priority, "high");
+    assert.strictEqual(normalized.projectTag, undefined);
+    assert.strictEqual(normalized.workspaceProjectTitle, "ProInfra");
+
+    const realTag = createTaskArgsSchema.parse({
+      title: "Prep resume",
+      projectTag: "Career",
+      priority: "URGENT",
+    });
+    assert.strictEqual(realTag.projectTag, "career");
+    assert.strictEqual(realTag.workspaceProjectTitle, undefined);
+    assert.strictEqual(realTag.priority, "urgent");
+  });
+});
+
+describe("JARVIS Task Linking, Due Date Parsing & Empty Telegram Guards", () => {
+  it("parses natural deadlines in Asia/Kolkata and rejects garbage dates", () => {
+    const refNov29 = new Date("2026-11-29T11:46:00+05:30");
+
+    const monNov30 = parseTaskDueDate("Monday, November 30", refNov29);
+    assert.ok(monNov30 instanceof Date);
+    assert.strictEqual(
+      monNov30.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+    assert.strictEqual(formatTaskDueDateIst(monNov30), "30 Nov 2026");
+
+    const shortNov30 = parseTaskDueDate("30 nov", refNov29);
+    assert.strictEqual(
+      shortNov30?.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+
+    const trailingWeekday = parseTaskDueDate("30 nov Monday", refNov29);
+    assert.strictEqual(
+      trailingWeekday?.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+    const commaWeekday = parseTaskDueDate("30 Nov, Monday", refNov29);
+    assert.strictEqual(
+      commaWeekday?.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+
+    const monthFirst = parseTaskDueDate("November 30", refNov29);
+    assert.strictEqual(
+      monthFirst?.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+
+    const nextYearJan = parseTaskDueDate("15 Jan", refNov29);
+    assert.strictEqual(
+      nextYearJan?.toISOString(),
+      new Date("2027-01-15T12:00:00+05:30").toISOString(),
+    );
+
+    const isoDate = parseTaskDueDate("2026-11-30", refNov29);
+    assert.strictEqual(
+      isoDate?.toISOString(),
+      new Date("2026-11-30T12:00:00+05:30").toISOString(),
+    );
+
+    assert.throws(() => parseTaskDueDate("hello 1", refNov29));
+    assert.throws(() => parseTaskDueDate("not a real date", refNov29));
+    assert.throws(() => parseTaskDueDate("31 Nov", refNov29));
+    assert.throws(() => parseTaskDueDate("2026-02-30", refNov29));
+  });
+
+  it("links unique active workspace project in createTask and refuses missing project without writing", async () => {
+    const storedTasks: Array<Record<string, unknown>> = [];
+    const projects = [
+      {
+        id: "proj_proinfra",
+        title: "ProInfra",
+        summary: null,
+        status: "active",
+        priority: "high",
+        targetDate: null,
+        areaId: null,
+        goalId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: "proj_portfolio",
+        title: "Portfolio v7",
+        summary: null,
+        status: "active",
+        priority: "medium",
+        targetDate: null,
+        areaId: null,
+        goalId: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+
+    const makeCtx = (): ToolExecutionContext => ({
+      hasUserAnswer: true,
+      prisma: {
+        workspaceProject: {
+          findMany: async () => projects,
+          findUnique: async ({ where }: { where: { id: string } }) =>
+            projects.find((p) => p.id === where.id) ?? null,
+        },
+        jarvisTask: {
+          create: async ({ data }: { data: Record<string, unknown> }) => {
+            const row = {
+              id: `task_${storedTasks.length + 1}`,
+              title: String(data.title),
+              description: (data.description as string | null) ?? null,
+              status: String(data.status ?? "pending"),
+              priority: String(data.priority ?? "medium"),
+              projectTag: String(data.projectTag ?? "personal"),
+              dueDate: (data.dueDate as Date | null) ?? null,
+              estimatedMinutes: null,
+              workspaceProjectId:
+                (data.workspaceProjectId as string | null) ?? null,
+              goalId: (data.goalId as string | null) ?? null,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
+            storedTasks.push(row);
+            return row;
+          },
+          findMany: async () => storedTasks,
+          findFirst: async () => null,
+          update: async () => {
+            throw new Error("unused");
+          },
+        },
+      } as never,
+      createdProposals: [],
+      pendingQuestion: null,
+      mutatedDomains: new Set(),
+      verifiedApprovalExecuted: false,
+    });
+
+    const successCtx = makeCtx();
+    const okRes = (await dispatchTool(
+      "createTask",
+      JSON.stringify({
+        title: "Audit infra routes",
+        description: null,
+        priority: "High",
+        projectTag: "ProInfra",
+        dueDate: "Monday, November 30",
+      }),
+      successCtx,
+    )) as { success?: boolean; task?: { workspaceProjectTitle?: string } };
+
+    assert.strictEqual(okRes.success, true);
+    assert.strictEqual(okRes.task?.workspaceProjectTitle, "ProInfra");
+    assert.strictEqual(storedTasks.length, 1);
+    assert.strictEqual(storedTasks[0]!.workspaceProjectId, "proj_proinfra");
+    assert.strictEqual(storedTasks[0]!.priority, "high");
+    assert.strictEqual(storedTasks[0]!.projectTag, "personal");
+    assert.ok(storedTasks[0]!.dueDate instanceof Date);
+    assert.strictEqual(successCtx.mutatedDomains.has("tasks"), true);
+
+    const failCtx = makeCtx();
+    const errRes = (await dispatchTool(
+      "createTask",
+      JSON.stringify({
+        title: "Missing project task",
+        projectTag: "UnknownProject",
+      }),
+      failCtx,
+    )) as { error?: string };
+
+    assert.ok(errRes.error);
+    assert.ok(errRes.error.includes("ProInfra"));
+    assert.ok(errRes.error.includes("Portfolio v7"));
+    assert.strictEqual(storedTasks.length, 1);
+    assert.strictEqual(failCtx.mutatedDomains.has("tasks"), false);
+  });
+
+  it("injects active workspace projects and linking rule into OpsAgent context/prompt", async () => {
+    const fakeRuntime = {
+      prisma: {
+        lifeGoal: { findMany: async () => [] },
+        habitDefinition: { findMany: async () => [] },
+        habitLog: { findMany: async () => [] },
+        jarvisTask: { findMany: async () => [] },
+        reminder: { findMany: async () => [] },
+        jarvisProposal: { findMany: async () => [] },
+        workspaceProject: {
+          findMany: async () => [
+            { id: "p1", title: "ProInfra", status: "active" },
+          ],
+        },
+      },
+      definedHabitNames: [],
+      maxParallelAgents: 4,
+      ragTopK: 4,
+    };
+
+    const domainContext = await OPS_AGENT_CONFIG.loadDomainContext(
+      {
+        userInput: "Add task under ProInfra",
+        channel: "telegram",
+        recentSummary: "",
+        preRoutedEntry: "planner",
+        tasks: [],
+        activeTask: null,
+        agentResults: [],
+        executedTools: [],
+        createdProposals: [],
+        mutatedDomains: [],
+        verifiedApprovalExecuted: false,
+        pendingQuestion: null,
+        finalResponse: "",
+        synthesizerMeta: null,
+        ragInfo: null,
+      },
+      {
+        id: "t1",
+        agent: "OpsAgent",
+        label: "ops",
+        instruction: "Add task under ProInfra",
+        thinkingLevel: "low",
+        needsRag: false,
+      },
+      fakeRuntime as never,
+    );
+
+    assert.ok(domainContext.includes("Active Workspace Projects:"));
+    assert.ok(domainContext.includes("- ProInfra"));
+
+    const prompt = OPS_AGENT_CONFIG.buildSystemPrompt({
+      state: {
+        userInput: "Add task under ProInfra",
+        channel: "telegram",
+        recentSummary: "",
+      } as never,
+      task: {} as never,
+      runtime: fakeRuntime as never,
+      ragBlock: "",
+      domainContext,
+    });
+
+    assert.ok(prompt.includes("workspaceProjectTitle"));
+    assert.ok(prompt.includes("ProInfra"));
+  });
+
+  it("blocks empty Telegram sends without POSTing and substitutes a plain fallback in webhook", async () => {
+    const origBot = process.env.TELEGRAM_BOT_TOKEN;
+    const origChat = process.env.MY_TELEGRAM_CHAT_ID;
+    const origSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+    process.env.TELEGRAM_BOT_TOKEN = "123456:test-token";
+    process.env.MY_TELEGRAM_CHAT_ID = "777888999";
+    process.env.TELEGRAM_WEBHOOK_SECRET = "secret-123";
+
+    const postedBodies: Array<{ text: string }> = [];
+    const mockFetch = (async (
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      postedBodies.push(
+        JSON.parse(String(init?.body ?? "{}")) as { text: string },
+      );
+      return new Response(
+        JSON.stringify({ ok: true, result: { message_id: 42 } }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const mockProviderPrisma = {
+      providerSecret: {
+        findUnique: async () => null,
+        findMany: async () => [],
+      },
+    };
+
+    try {
+      await assert.rejects(
+        () =>
+          sendTelegramMessage("777888999", "", mockProviderPrisma as never, {
+            fetchImpl: mockFetch,
+          }),
+        /message text is empty/i,
+      );
+      await assert.rejects(
+        () =>
+          sendTelegramMessage(
+            "777888999",
+            "   \n\t  ",
+            mockProviderPrisma as never,
+            { fetchImpl: mockFetch },
+          ),
+        /message text is empty/i,
+      );
+      assert.strictEqual(postedBodies.length, 0);
+
+      assert.strictEqual(
+        resolveTelegramReplyText({
+          reply: "   ",
+          assistantMessageId: "msg_1",
+          provider: "groq",
+          model: "test",
+          latencyMs: 10,
+          extractedFacts: [],
+          retrievedMemories: [],
+          executedTools: [
+            {
+              name: "createTask",
+              args: {},
+              result: {
+                error:
+                  'No active workspace project matches "ProInfra". Active workspace projects: Portfolio.',
+              },
+            },
+          ],
+        }),
+        'No active workspace project matches "ProInfra". Active workspace projects: Portfolio.',
+      );
+
+      assert.strictEqual(
+        resolveTelegramReplyText({
+          reply: "",
+          assistantMessageId: "msg_2",
+          provider: "groq",
+          model: "test",
+          latencyMs: 10,
+          extractedFacts: [],
+          retrievedMemories: [],
+          executedTools: [],
+        }),
+        "I did not save that task.",
+      );
+
+      await dispatchChatResponseToTelegram(
+        "777888999",
+        {
+          reply: "   ",
+          assistantMessageId: "msg_3",
+          provider: "groq",
+          model: "test",
+          latencyMs: 10,
+          extractedFacts: [],
+          retrievedMemories: [],
+          executedTools: [
+            {
+              name: "createTask",
+              args: {},
+              result: { error: "Could not find project ProInfra" },
+            },
+          ],
+        },
+        {
+          prisma: mockProviderPrisma as never,
+          fetchImpl: mockFetch,
+        },
+      );
+      assert.strictEqual(postedBodies.length, 1);
+      assert.strictEqual(
+        postedBodies[0]!.text,
+        "Could not find project ProInfra.",
+      );
+
+      const req = new Request("https://example.com/api/telegram/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-telegram-bot-api-secret-token": "secret-123",
+        },
+        body: JSON.stringify({
+          message: {
+            chat: { id: "777888999" },
+            text: "Add task under ProInfra",
+          },
+        }),
+      });
+      const res = await handleTelegramWebhookRequest(req, {
+        prisma: mockProviderPrisma as never,
+        fetchImpl: mockFetch,
+        submitChatFn: async () => ({
+          reply: "  ",
+          assistantMessageId: "msg_4",
+          provider: "groq",
+          model: "test",
+          latencyMs: 10,
+          extractedFacts: [],
+          retrievedMemories: [],
+          executedTools: [],
+        }),
+      });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(postedBodies.length, 2);
+      assert.strictEqual(postedBodies[1]!.text, "I did not save that task.");
+    } finally {
+      if (origBot !== undefined) process.env.TELEGRAM_BOT_TOKEN = origBot;
+      else delete process.env.TELEGRAM_BOT_TOKEN;
+      if (origChat !== undefined) process.env.MY_TELEGRAM_CHAT_ID = origChat;
+      else delete process.env.MY_TELEGRAM_CHAT_ID;
+      if (origSecret !== undefined)
+        process.env.TELEGRAM_WEBHOOK_SECRET = origSecret;
+      else delete process.env.TELEGRAM_WEBHOOK_SECRET;
+    }
   });
 });

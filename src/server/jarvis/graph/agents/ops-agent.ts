@@ -6,7 +6,9 @@
  */
 
 import type { RunnableConfig } from "@langchain/core/runnables";
+import { stripInternalIds } from "../../formatters/outbound-formatter";
 import { getTodayHabitsOverview } from "../../habit-repository";
+import { listWorkspaceProjects } from "../../life-os/life-os-repository";
 import { listLifeGoals } from "../../profile-repository";
 import {
   type JarvisProposalRecord,
@@ -115,25 +117,39 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     const canReadProposals =
       runtime.pendingProposals === undefined &&
       (!runtime.prisma || "jarvisProposal" in runtime.prisma);
+    const canReadWorkspaceProjects =
+      !runtime.prisma || "workspaceProject" in runtime.prisma;
 
-    const [goals, habits, tasks, reminders, fetchedProposals] =
-      await Promise.all([
-        listLifeGoals(runtime.prisma as never).catch(() => []),
-        getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
-        getTodayTasksSummary(runtime.prisma).catch(() => ({
-          pendingCount: 0,
-          completedCount: 0,
-          tasks: [],
-        })),
-        canReadReminders
-          ? listUpcomingReminders(10, runtime.prisma as never).catch(() => [])
-          : Promise.resolve([]),
-        canReadProposals
-          ? listPendingProposals(runtime.prisma).catch(
-              () => [] as JarvisProposalRecord[],
-            )
-          : Promise.resolve(runtime.pendingProposals ?? []),
-      ]);
+    const [
+      goals,
+      habits,
+      tasks,
+      reminders,
+      fetchedProposals,
+      workspaceProjects,
+    ] = await Promise.all([
+      listLifeGoals(runtime.prisma as never).catch(() => []),
+      getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
+      getTodayTasksSummary(runtime.prisma).catch(() => ({
+        pendingCount: 0,
+        completedCount: 0,
+        tasks: [],
+      })),
+      canReadReminders
+        ? listUpcomingReminders(10, runtime.prisma as never).catch(() => [])
+        : Promise.resolve([]),
+      canReadProposals
+        ? listPendingProposals(runtime.prisma).catch(
+            () => [] as JarvisProposalRecord[],
+          )
+        : Promise.resolve(runtime.pendingProposals ?? []),
+      canReadWorkspaceProjects
+        ? listWorkspaceProjects(
+            { status: "active" },
+            runtime.prisma as never,
+          ).catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
     const pendingProposals = runtime.pendingProposals ?? fetchedProposals;
     const { istNowIso, nextMorningIso } = formatCurrentIstAndNextMorning();
@@ -189,11 +205,23 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
             .join("\n")
         : "- None pending";
 
+    const activeProjectLines =
+      workspaceProjects.length > 0
+        ? workspaceProjects
+            .filter((p) => !p.status || p.status === "active")
+            .map((p) => `- ${stripInternalIds(p.title)}`)
+            .filter((line) => line !== "-")
+            .join("\n")
+        : "- None";
+
     return `Current IST Timestamp: ${istNowIso}
 Next 08:00 Asia/Kolkata: ${nextMorningIso}
 
 Stored LifeGoals:
 ${goalLines}
+
+Active Workspace Projects:
+${activeProjectLines || "- None"}
 
 Today's Habits:
 ${habitLines}
@@ -231,6 +259,7 @@ Tool rules:
 - When the user asks to create/start/track a new habit (e.g. "create a habit for reading book"), call \`addHabitDefinition\` immediately with that name. Do not offer a task instead.
 - Use \`logHabit\` / \`getHabitStreak\` only for configured habits listed below (match exact name if unambiguous).
 - When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once. Use \`listReminders\` or \`cancelReminder\` when asked to check or cancel reminders.
+- For \`createTask\`: put a named Workspace Project (e.g. ProInfra from Active Workspace Projects) in \`workspaceProjectTitle\`, keep \`projectTag\` strictly one of the four domains (\`career\`, \`mezudion\`, \`fresh-pallet\`, \`personal\`), and pass an ISO \`dueDate\` when a deadline is given.
 - Use \`createTask\` (passing \`dueDate\` when a deadline is mentioned), \`completeTask\`, \`listTasks\`, \`logJobApplication\`, \`listJobApplications\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` as needed.
 - Never claim a goal, habit, task, reminder, schedule, or proposal approval succeeded unless its tool returned \`success: true\`, \`proposed: true\`, or \`ok: true\` in this turn.
 - Transcript Integrity Rule: Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.

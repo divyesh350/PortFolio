@@ -355,13 +355,12 @@ export async function runJarvisGraph(
     primaryAgent?.model ??
     "openai/gpt-oss-20b";
 
-  const reply =
-    finalState.finalResponse ||
-    finalState.agentResults
-      .map((r) => r.reply)
-      .filter(Boolean)
-      .join("\n\n") ||
-    "Completed.";
+  const primaryReply = finalState.finalResponse?.trim();
+  const agentReplies = finalState.agentResults
+    .map((r) => r.reply.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const reply = primaryReply || agentReplies || "Completed.";
 
   const routeTrace: RouteTrace = {
     mode: "auto",

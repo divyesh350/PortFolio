@@ -34,6 +34,10 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getPrisma } from "@/server/db/prisma";
 import { validateCareerPageUrl } from "./jobs/domain-policy";
+import {
+  formatOutboundMessage,
+  stripInternalIds,
+} from "./formatters/outbound-formatter";
 import { buildPendingProposalCard } from "./formatters/telegram-templates";
 import {
   type ChatCompletionResponse,
@@ -109,7 +113,42 @@ export function buildProposalReplyMarkup(
   };
 }
 
-async function dispatchChatResponseToTelegram(
+/**
+ * Builds a non-empty plain fallback sentence when the model reply is blank.
+ */
+export function resolveTelegramReplyText(
+  result: ChatCompletionResponse,
+): string {
+  const formatted = formatOutboundMessage(
+    result.reply ?? "",
+    "telegram",
+  ).trim();
+  if (formatted) {
+    return result.reply;
+  }
+
+  const failedTool = [...(result.executedTools ?? [])]
+    .reverse()
+    .find(
+      (t) =>
+        t.result &&
+        typeof t.result === "object" &&
+        typeof (t.result as { error?: unknown }).error === "string" &&
+        (t.result as { error: string }).error.trim().length > 0,
+    );
+
+  if (failedTool) {
+    const rawError = (failedTool.result as { error: string }).error;
+    const cleanError = stripInternalIds(rawError).replace(/\s+/g, " ").trim();
+    if (cleanError) {
+      return /[.!?]$/.test(cleanError) ? cleanError : `${cleanError}.`;
+    }
+  }
+
+  return "I did not save that task.";
+}
+
+export async function dispatchChatResponseToTelegram(
   chatId: string,
   result: ChatCompletionResponse,
   options?: {
@@ -127,7 +166,9 @@ async function dispatchChatResponseToTelegram(
       )
     : undefined;
 
-  await sendTelegramMessage(chatId, result.reply, options?.prisma, {
+  const replyText = resolveTelegramReplyText(result);
+
+  await sendTelegramMessage(chatId, replyText, options?.prisma, {
     replyMarkup,
     fetchImpl: options?.fetchImpl,
   });
@@ -154,12 +195,12 @@ async function dispatchChatResponseToTelegram(
       const synthesizeFn =
         options.synthesizeVoiceFn ?? synthesizeSelectedSpeech;
       const sendVoiceFn = options.sendVoiceFn ?? sendTelegramVoice;
-      const synthesized = await synthesizeFn(result.reply, {
+      const synthesized = await synthesizeFn(replyText, {
         prisma: options.prisma,
         fetchImpl: options.fetchImpl,
         channel: "telegram",
       });
-      const caption = sanitizeForSpeech(result.reply, 180) || undefined;
+      const caption = sanitizeForSpeech(replyText, 180) || undefined;
       await sendVoiceFn(chatId, synthesized.buffer, caption, options?.prisma);
     } catch (voiceErr) {
       console.warn("[Telegram Webhook] Voice synthesis failed:", voiceErr);

@@ -443,71 +443,121 @@ export async function dispatchTool(
       const args = createTaskArgsSchema.parse(parsedJson);
       const { resolveUniqueTitleMatch } =
         await import("./life-os/title-resolver");
-      const linkNotes: string[] = [];
       let workspaceProjectId: string | null = null;
+      let matchedProjectTitle: string | null = null;
       let goalId: string | null = null;
+      let matchedGoalTitle: string | null = null;
 
       if (args.workspaceProjectTitle) {
         const { listWorkspaceProjects } =
           await import("./life-os/life-os-repository");
-        const projects = await listWorkspaceProjects({}, ctx.prisma as never);
+        const projects = await listWorkspaceProjects(
+          { status: "active" },
+          ctx.prisma as never,
+        );
+        const activeProjects = projects.filter(
+          (p) => !p.status || p.status === "active",
+        );
         const projectMatch = resolveUniqueTitleMatch(
           args.workspaceProjectTitle,
-          projects,
+          activeProjects,
         );
         if (projectMatch.match) {
           workspaceProjectId = projectMatch.match.id;
-        } else if (projectMatch.ambiguous) {
-          linkNotes.push(
-            `Multiple projects match "${args.workspaceProjectTitle}"; task saved without a project link.`,
-          );
+          matchedProjectTitle = projectMatch.match.title;
+        } else {
+          const activeTitles = activeProjects
+            .map((p) => p.title.trim())
+            .filter(Boolean);
+          const availableText =
+            activeTitles.length > 0
+              ? `Active workspace projects: ${activeTitles.join(", ")}.`
+              : "There are currently no active workspace projects.";
+          return {
+            error: projectMatch.ambiguous
+              ? `Multiple active workspace projects match "${args.workspaceProjectTitle}". ${availableText} Task was not created.`
+              : `No active workspace project matches "${args.workspaceProjectTitle}". ${availableText} Task was not created.`,
+          };
         }
       }
 
       if (args.goalTitle) {
         const { listLifeOsGoals } = await import("./life-os/life-os-service");
         const goals = await listLifeOsGoals(undefined, ctx.prisma as never);
-        const goalMatch = resolveUniqueTitleMatch(args.goalTitle, goals);
+        const activeGoals = goals.filter(
+          (g) =>
+            !g.status ||
+            g.status === "active" ||
+            g.status === "on_track" ||
+            g.status === "at_risk",
+        );
+        const goalMatch = resolveUniqueTitleMatch(args.goalTitle, activeGoals);
         if (goalMatch.match) {
           goalId = goalMatch.match.id;
-        } else if (goalMatch.ambiguous) {
-          linkNotes.push(
-            `Multiple goals match "${args.goalTitle}"; task saved without a goal link.`,
-          );
+          matchedGoalTitle = goalMatch.match.title;
+        } else {
+          const activeGoalTitles = activeGoals
+            .map((g) => g.title.trim())
+            .filter(Boolean);
+          const availableText =
+            activeGoalTitles.length > 0
+              ? `Active goals: ${activeGoalTitles.join(", ")}.`
+              : "There are currently no active goals.";
+          return {
+            error: goalMatch.ambiguous
+              ? `Multiple active goals match "${args.goalTitle}". ${availableText} Task was not created.`
+              : `No active goal matches "${args.goalTitle}". ${availableText} Task was not created.`,
+          };
         }
       }
 
-      const lifeOsClient = ctx.prisma as {
-        jarvisTask?: unknown;
-      };
-      if (lifeOsClient.jarvisTask) {
+      const parsedDueDate = parseTaskDueDate(args.dueDate);
+      const lifeOsClient = ctx.prisma as { jarvisTask?: unknown } | undefined;
+      if (lifeOsClient?.jarvisTask) {
         try {
-          const { createWorkspaceTask } =
+          const { createWorkspaceTask, LifeOsError } =
             await import("./life-os/life-os-service");
-          const task = await createWorkspaceTask(
-            {
-              title: args.title,
-              description: args.description ?? null,
-              priority: args.priority ?? "medium",
-              projectTag: args.projectTag ?? "personal",
-              dueDate: args.dueDate ?? null,
-              workspaceProjectId,
-              goalId,
-              subtasks: args.subtasks?.map((s) => ({
-                title: s.title,
-                isCompleted: false,
-              })),
-            },
-            ctx.prisma as never,
-          );
-          ctx.mutatedDomains.add("tasks");
-          return {
-            success: true,
-            task: { title: task.title },
-            ...(linkNotes.length > 0 ? { linkNotes } : {}),
-          };
-        } catch {
-          // fall through to legacy task writer
+          try {
+            const task = await createWorkspaceTask(
+              {
+                title: args.title,
+                description: args.description ?? null,
+                priority: args.priority ?? "medium",
+                projectTag: args.projectTag ?? "personal",
+                dueDate: parsedDueDate ?? null,
+                workspaceProjectId,
+                goalId,
+                subtasks: args.subtasks?.map((s) => ({
+                  title: s.title,
+                  isCompleted: false,
+                })),
+              },
+              ctx.prisma as never,
+            );
+            ctx.mutatedDomains.add("tasks");
+            return {
+              success: true,
+              task: {
+                title: task.title,
+                priority: task.priority,
+                projectTag: task.projectTag,
+                dueDate: task.dueDate,
+                ...(matchedProjectTitle
+                  ? { workspaceProjectTitle: matchedProjectTitle }
+                  : {}),
+                ...(matchedGoalTitle ? { goalTitle: matchedGoalTitle } : {}),
+              },
+            };
+          } catch (err) {
+            if (err instanceof LifeOsError) {
+              throw err;
+            }
+            // fall through to legacy task writer for partial test mocks
+          }
+        } catch (err) {
+          if (err instanceof Error && err.name === "LifeOsError") {
+            return { error: err.message };
+          }
         }
       }
 
@@ -517,15 +567,22 @@ export async function dispatchTool(
           description: args.description,
           priority: args.priority,
           projectTag: args.projectTag,
-          dueDate: parseTaskDueDate(args.dueDate),
+          dueDate: parsedDueDate,
+          ...(workspaceProjectId !== null ? { workspaceProjectId } : {}),
+          ...(goalId !== null ? { goalId } : {}),
         },
         ctx.prisma,
       );
       ctx.mutatedDomains.add("tasks");
       return {
         success: true,
-        task,
-        ...(linkNotes.length > 0 ? { linkNotes } : {}),
+        task: {
+          ...task,
+          ...(matchedProjectTitle
+            ? { workspaceProjectTitle: matchedProjectTitle }
+            : {}),
+          ...(matchedGoalTitle ? { goalTitle: matchedGoalTitle } : {}),
+        },
       };
     }
 
