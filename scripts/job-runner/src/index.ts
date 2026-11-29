@@ -10,9 +10,15 @@
  *   JOB_RUNNER_TOKEN="jvr_..." \
  *   pnpm jarvis:apply
  *
+ *   Or set those keys in the repo-root .env (loaded automatically).
+ *
  * @author Divyesh
  * @created 2026-11-27
  */
+
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { runStagehandCareerApplication } from "./ats-applicator.js";
 import { assertAllowedCareerPageUrl } from "./domain-guard.js";
@@ -21,18 +27,68 @@ import { RunnerApiClient } from "./runner-client.js";
 const DEFAULT_MAC_CHROME_PATH =
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+function parseEnvFile(contents: string): Record<string, string> {
+  const values: Record<string, string> = {};
+
+  for (const rawLine of contents.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+
+    const assignment = line.startsWith("export ") ? line.slice(7).trim() : line;
+    const separator = assignment.indexOf("=");
+    if (separator <= 0) continue;
+
+    const key = assignment.slice(0, separator).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+
+    let value = assignment.slice(separator + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (!value) continue;
+    values[key] = value;
+  }
+
+  return values;
+}
+
+/** Load repo-root `.env`, then `.env.local`. Existing shell variables win. */
+function loadRepoEnv(): void {
+  const preexisting = new Set(Object.keys(process.env));
+  const merged: Record<string, string> = {};
+
+  for (const filename of [".env", ".env.local"]) {
+    const path = resolve(REPO_ROOT, filename);
+    if (!existsSync(path)) continue;
+    Object.assign(merged, parseEnvFile(readFileSync(path, "utf8")));
+  }
+
+  for (const [key, value] of Object.entries(merged)) {
+    if (preexisting.has(key)) continue;
+    process.env[key] = value;
+  }
+}
+
 async function main() {
+  loadRepoEnv();
+
   const baseUrl =
     process.env.PORTFOLIO_APP_URL?.trim() ||
     process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
     "http://localhost:3000";
   const token = process.env.JOB_RUNNER_TOKEN?.trim();
 
   if (!token) {
     console.error(
-      "[JARVIS Job Runner] ERROR: Missing JOB_RUNNER_TOKEN environment variable.\n" +
-        "Generate one on /admin/settings -> MacBook Job Runner, then run:\n" +
-        'PORTFOLIO_APP_URL="..." JOB_RUNNER_TOKEN="jvr_..." pnpm jarvis:apply',
+      "[JARVIS Job Runner] ERROR: Missing JOB_RUNNER_TOKEN.\n" +
+        "Generate one on /admin/settings -> MacBook Job Runner, paste it into the repo-root .env as JOB_RUNNER_TOKEN, then run:\n" +
+        "pnpm jarvis:apply",
     );
     process.exit(1);
   }
