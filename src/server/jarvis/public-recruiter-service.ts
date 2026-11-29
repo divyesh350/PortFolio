@@ -346,9 +346,15 @@ export async function generatePublicRecruiterAnswer(
             hasResumePdf: ctx.hasResumePdf,
           };
         }
+        console.warn("[PublicRecruiter] Groq chat returned an empty reply.");
+      } else {
+        console.warn(`[PublicRecruiter] Groq chat failed: HTTP ${res.status}`);
       }
-    } catch {
-      // Fail over cleanly to Gemini
+    } catch (err) {
+      console.warn(
+        "[PublicRecruiter] Groq chat failed:",
+        err instanceof Error ? err.message : err,
+      );
     }
   }
 
@@ -385,7 +391,14 @@ export async function generatePublicRecruiterAnswer(
           hasResumePdf: ctx.hasResumePdf,
         };
       }
+      console.warn("[PublicRecruiter] Gemini chat returned an empty reply.");
+    } else {
+      console.warn(`[PublicRecruiter] Gemini chat failed: HTTP ${res.status}`);
     }
+  } else if (!groqKey) {
+    console.error(
+      "[PublicRecruiter] No Groq or Gemini key could be decrypted or read from the environment.",
+    );
   }
 
   throw new Error("Public recruiter assistant is temporarily unavailable.");
