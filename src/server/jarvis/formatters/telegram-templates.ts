@@ -23,7 +23,140 @@
  * @created 2026-11-28
  */
 
-import { escapeTelegramHtml, stripInternalIds } from "./outbound-formatter";
+import {
+  buildHabitActionChips,
+  buildProposalActionChips,
+  buildTaskActionChips,
+  escapeTelegramHtml,
+  mergeActionChips,
+  sanitizeActionChipLabel,
+  stripInternalIds,
+  type ActionChip,
+} from "./outbound-formatter";
+import type {
+  TelegramFlexibleReplyMarkup,
+  TelegramKeyboardButton,
+} from "../telegram-service";
+
+const TELEGRAM_CALLBACK_MAX_BYTES = 64;
+
+/**
+ * Encodes a habit action callback_data string (`habit:mark:<encoded>` or `habit:unmark:<encoded>`)
+ * strictly within Telegram's 64-byte UTF-8 limit.
+ */
+export function encodeTelegramHabitCallbackData(
+  prefix: "habit:mark:" | "habit:unmark:",
+  habitName: string,
+): string {
+  const clean = stripInternalIds(habitName).replace(/\s+/g, " ").trim();
+  const codepoints = Array.from(clean);
+  while (codepoints.length > 0) {
+    const candidate = codepoints.join("").trimEnd();
+    if (!candidate) break;
+    const encoded = `${prefix}${encodeURIComponent(candidate)}`;
+    if (Buffer.byteLength(encoded, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES) {
+      return encoded;
+    }
+    codepoints.pop();
+  }
+  return `${prefix}habit`;
+}
+
+/**
+ * Decodes `habit:mark:<encoded>` or `habit:unmark:<encoded>` back into a trimmed habit name.
+ */
+export function decodeTelegramHabitCallbackData(
+  prefix: "habit:mark:" | "habit:unmark:",
+  callbackData: string,
+): string {
+  const raw = callbackData.slice(prefix.length);
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw.trim();
+  }
+}
+
+function actionChipToTelegramButton(
+  chip: ActionChip,
+): TelegramKeyboardButton | null {
+  const text = sanitizeActionChipLabel(chip.label, 34);
+  if (!text) return null;
+
+  switch (chip.kind) {
+    case "task_complete": {
+      const data = `task:done:${chip.taskId}`;
+      return Buffer.byteLength(data, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES
+        ? { text, callback_data: data }
+        : null;
+    }
+    case "task_not_done": {
+      const data = `task:todo:${chip.taskId}`;
+      return Buffer.byteLength(data, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES
+        ? { text, callback_data: data }
+        : null;
+    }
+    case "habit_mark":
+      return {
+        text,
+        callback_data: encodeTelegramHabitCallbackData(
+          "habit:mark:",
+          chip.habitName,
+        ),
+      };
+    case "habit_unmark":
+      return {
+        text,
+        callback_data: encodeTelegramHabitCallbackData(
+          "habit:unmark:",
+          chip.habitName,
+        ),
+      };
+    case "proposal_approve": {
+      const data = `prop:approve:${chip.proposalId}`;
+      return Buffer.byteLength(data, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES
+        ? { text, callback_data: data }
+        : null;
+    }
+    case "proposal_reject": {
+      const data = `prop:reject:${chip.proposalId}`;
+      return Buffer.byteLength(data, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES
+        ? { text, callback_data: data }
+        : null;
+    }
+    case "gmail_open_draft":
+      return chip.draftUrl ? { text, url: chip.draftUrl } : null;
+  }
+}
+
+/**
+ * Converts `ActionChip[]` into a scannable Telegram inline keyboard (max 2 buttons per row,
+ * max 6 buttons total) with every `callback_data` guaranteed <= 64 UTF-8 bytes.
+ */
+export function buildActionChipsReplyMarkup(
+  chips: ReadonlyArray<ActionChip>,
+  maxButtons = 6,
+): TelegramFlexibleReplyMarkup | undefined {
+  const deduped = mergeActionChips([chips], maxButtons);
+  const buttons: TelegramKeyboardButton[] = [];
+  for (const chip of deduped) {
+    const btn = actionChipToTelegramButton(chip);
+    if (btn) buttons.push(btn);
+  }
+  if (buttons.length === 0) return undefined;
+
+  const rows: TelegramKeyboardButton[][] = [];
+  for (let i = 0; i < buttons.length; i += 2) {
+    rows.push(buttons.slice(i, i + 2));
+  }
+  return { inline_keyboard: rows };
+}
+
+export {
+  buildHabitActionChips,
+  buildProposalActionChips,
+  buildTaskActionChips,
+};
 
 function safeHtmlText(value: string | null | undefined): string {
   if (!value) return "";

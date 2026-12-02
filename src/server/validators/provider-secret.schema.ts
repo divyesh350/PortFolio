@@ -280,6 +280,15 @@ export const updateJarvisVoiceSettingsSchema = z.object({
   pairedEdgeVoiceId: z.string().trim().min(1).max(128).optional(),
 });
 
+export const updateJarvisPreferredAddressSchema = z.object({
+  preferredAddress: z
+    .string()
+    .trim()
+    .max(40, "Preferred address must be 40 characters or fewer.")
+    .nullable()
+    .optional(),
+});
+
 export const updateJarvisOrchestrationSettingsSchema = z.object({
   orchestrationMode: z.enum(["auto", "manual"]),
   maxParallelAgents: z.number().int().min(1).max(4).optional(),

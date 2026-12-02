@@ -35,13 +35,17 @@ import {
   askUserArgsSchema,
   cancelReminderArgsSchema,
   completeTaskArgsSchema,
+  createCalendarEventArgsSchema,
+  createGmailDraftArgsSchema,
   createReminderArgsSchema,
   createTaskArgsSchema,
   decomposeGoalArgsSchema,
   executeProposalArgsSchema,
+  extractEmailActionItemsArgsSchema,
   getHabitStreakArgsSchema,
   getJarvisTools,
   getLifeOsSnapshotArgsSchema,
+  listCalendarEventsArgsSchema,
   listJobApplicationsArgsSchema,
   listRemindersArgsSchema,
   listTasksArgsSchema,
@@ -50,12 +54,21 @@ import {
   logLoanPaymentArgsSchema,
   manageLifeAreaArgsSchema,
   manageWorkspaceProjectArgsSchema,
+  proposeDeleteCalendarEventArgsSchema,
   proposeGoalUpdateArgsSchema,
+  readEmailThreadArgsSchema,
   readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
   scrapeUrlArgsSchema,
+  searchEmailsArgsSchema,
   setScheduleWindowArgsSchema,
+  syncScheduleWindowsToGoogleCalendarArgsSchema,
+  updateCalendarEventArgsSchema,
+  updateHabitDefinitionArgsSchema,
+  updateLifeGoalArgsSchema,
+  updateTaskArgsSchema,
+  updateWorkspaceProjectArgsSchema,
   voidFinanceEntryArgsSchema,
   webSearchArgsSchema,
 } from "../tool-definitions";
@@ -101,17 +114,26 @@ function getToolZodSchema(
       return listTasksArgsSchema;
     case "logHabit":
       return z.object({
-        habitName:
-          definedHabitNames.length > 0
-            ? z.enum(definedHabitNames as [string, ...string[]])
-            : z.string().trim().min(1),
+        habitName: z
+          .string()
+          .trim()
+          .min(1)
+          .describe(
+            definedHabitNames.length > 0
+              ? `Configured habit name or keywords (${definedHabitNames.join(", ")})`
+              : "Configured habit name or keywords",
+          ),
         completed: z.boolean().optional(),
         notes: z.string().optional(),
       });
     case "getHabitStreak":
       return definedHabitNames.length > 0
         ? z.object({
-            habitName: z.enum(definedHabitNames as [string, ...string[]]),
+            habitName: z
+              .string()
+              .trim()
+              .min(1)
+              .describe(`Configured habit (${definedHabitNames.join(", ")})`),
           })
         : getHabitStreakArgsSchema;
     case "logExpense":
@@ -148,6 +170,32 @@ function getToolZodSchema(
       return getLifeOsSnapshotArgsSchema;
     case "decomposeGoal":
       return decomposeGoalArgsSchema;
+    case "updateTask":
+      return updateTaskArgsSchema;
+    case "updateWorkspaceProject":
+      return updateWorkspaceProjectArgsSchema;
+    case "updateLifeGoal":
+      return updateLifeGoalArgsSchema;
+    case "updateHabitDefinition":
+      return updateHabitDefinitionArgsSchema;
+    case "listCalendarEvents":
+      return listCalendarEventsArgsSchema;
+    case "createCalendarEvent":
+      return createCalendarEventArgsSchema;
+    case "updateCalendarEvent":
+      return updateCalendarEventArgsSchema;
+    case "proposeDeleteCalendarEvent":
+      return proposeDeleteCalendarEventArgsSchema;
+    case "syncScheduleWindowsToGoogleCalendar":
+      return syncScheduleWindowsToGoogleCalendarArgsSchema;
+    case "searchEmails":
+      return searchEmailsArgsSchema;
+    case "readEmailThread":
+      return readEmailThreadArgsSchema;
+    case "createGmailDraft":
+      return createGmailDraftArgsSchema;
+    case "extractEmailActionItems":
+      return extractEmailActionItemsArgsSchema;
     case "proposePersonaDiff":
       return proposePersonaDiffArgsSchema;
     default:

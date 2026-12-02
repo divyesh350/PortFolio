@@ -28,6 +28,10 @@
 
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { END, Send, START, StateGraph } from "@langchain/langgraph";
+import {
+  mergeActionChips,
+  type ActionChip,
+} from "../formatters/outbound-formatter";
 import { runBrainAgentNode } from "./agents/brain-agent";
 import { runFinanceAgentNode } from "./agents/finance-agent";
 import { runOpsAgentNode } from "./agents/ops-agent";
@@ -224,6 +228,7 @@ export interface RunJarvisGraphOutput {
   reply: string;
   executedTools: JarvisGraphStateType["executedTools"];
   createdProposals: JarvisGraphStateType["createdProposals"];
+  actionChips?: ActionChip[];
   mutatedDomains: JarvisGraphStateType["mutatedDomains"];
   verifiedApprovalExecuted: boolean;
   pendingQuestion: JarvisGraphStateType["pendingQuestion"];
@@ -389,10 +394,15 @@ export async function runJarvisGraph(
     sharedPrefixTokens,
   };
 
+  const actionChips = mergeActionChips(
+    finalState.agentResults.map((a) => a.data?.actionChips ?? []),
+  );
+
   return {
     reply,
     executedTools: finalState.executedTools,
     createdProposals: finalState.createdProposals,
+    actionChips,
     mutatedDomains: finalState.mutatedDomains,
     verifiedApprovalExecuted: finalState.verifiedApprovalExecuted,
     pendingQuestion: finalState.pendingQuestion,

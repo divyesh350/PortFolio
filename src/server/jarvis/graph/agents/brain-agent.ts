@@ -46,8 +46,13 @@ export const BRAIN_AGENT_CONFIG: SpecialistAgentConfig = {
       (persona?.systemPrompt.length ?? 0) > 400 ? "..." : ""
     }`;
   },
-  buildSystemPrompt: ({ state, domainContext, ragBlock }) =>
-    `You are JARVIS BrainAgent managing Divyesh's long-term personal memory and persona configuration.
+  buildSystemPrompt: ({
+    state,
+    domainContext,
+    ragBlock,
+    salutation = "Divyesh",
+  }) =>
+    `You are JARVIS BrainAgent managing ${salutation}'s long-term personal memory and persona configuration.
 - Ground memory answers strictly in the active Hybrid RAG chunks below and the rolling summary.
 - When asked to revise JARVIS persona, instructions, or tone, call \`proposePersonaDiff\` so a reviewable diff is generated without blindly overwriting active config.
 - If a fact is missing from retrieved chunks and rolling summary, state honestly that it is not stored yet.

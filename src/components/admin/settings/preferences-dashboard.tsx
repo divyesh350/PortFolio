@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   Trash2,
+  UserCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ import {
   type MurfMonthlyUsageSummary,
   updateJarvisModelPreferencesAction,
   updateJarvisOrchestrationSettingsAction,
+  updateJarvisPreferredAddressAction,
   updateJarvisVoiceSettingsAction,
 } from "@/server/actions/settings.actions";
 import type {
@@ -146,6 +148,9 @@ export function PreferencesDashboard({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeLoading, setActiveLoading] = useState<string | null>(null);
+  const [preferredAddressInput, setPreferredAddressInput] = useState<string>(
+    initialVoiceSettings.preferredAddress ?? "",
+  );
   const [isPending, startTransition] = useTransition();
 
   const connectedProviders = useMemo(
@@ -187,6 +192,36 @@ export function PreferencesDashboard({
     );
     return snap;
   }, [murfUsage.usedChars, voiceSettings.murfMonthlyCharCap]);
+
+  const handlePreferredAddressSave = (overrideValue?: string | null) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setActiveLoading("salutation");
+
+    const raw =
+      overrideValue !== undefined ? overrideValue : preferredAddressInput;
+    const clean = raw?.trim() || null;
+
+    startTransition(async () => {
+      const res = await updateJarvisPreferredAddressAction({
+        preferredAddress: clean,
+      });
+      setActiveLoading(null);
+
+      if (res.success && res.voiceSettings) {
+        setVoiceSettings(res.voiceSettings);
+        setPreferredAddressInput(res.voiceSettings.preferredAddress ?? "");
+        setStatusMessage(
+          res.voiceSettings.preferredAddress
+            ? `Saved preferred salutation: "${res.voiceSettings.preferredAddress}".`
+            : 'Reset salutation to default ("Divyesh").',
+        );
+        router.refresh();
+      } else {
+        setErrorMessage(res.error || "Failed to save preferred salutation.");
+      }
+    });
+  };
 
   const handleVoiceSave = () => {
     setErrorMessage(null);
@@ -363,6 +398,98 @@ export function PreferencesDashboard({
           {errorMessage}
         </div>
       )}
+
+      {/* User Salutation Section */}
+      <section aria-labelledby="salutation-prefs-heading" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div>
+            <h2
+              id="salutation-prefs-heading"
+              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+            >
+              User Salutation
+            </h2>
+            <p className="text-xs font-mono text-mute">
+              How JARVIS addresses you in Web Chat, Telegram briefings, and Live
+              Voice Calls. Also updates automatically if you say &ldquo;Call me
+              Boss&rdquo; in chat.
+            </p>
+          </div>
+          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+            <UserCheck className="size-3" aria-hidden="true" />
+            {voiceSettings.preferredAddress || "Default · Divyesh"}
+          </Badge>
+        </div>
+
+        <Card className="border-line p-5">
+          <form
+            aria-labelledby="salutation-prefs-heading"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handlePreferredAddressSave();
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5">
+              <label
+                htmlFor="prefs-preferred-address"
+                className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+              >
+                Preferred name or title
+              </label>
+              <p
+                id="prefs-preferred-address-hint"
+                className="text-[11px] font-mono text-mute"
+              >
+                Leave blank to default to Divyesh. Maximum 40 characters (e.g.,
+                Boss, Sir, Divyesh).
+              </p>
+              <input
+                id="prefs-preferred-address"
+                name="preferredAddress"
+                type="text"
+                maxLength={40}
+                enterKeyHint="done"
+                autoComplete="nickname"
+                aria-describedby="prefs-preferred-address-hint"
+                placeholder="Boss, Sir, or leave empty for Divyesh"
+                value={preferredAddressInput}
+                onChange={(e) => setPreferredAddressInput(e.target.value)}
+                className="min-h-11 w-full rounded-lg border border-line bg-surface/60 px-3 text-sm font-mono text-ink focus:border-gold focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1 border-t border-line">
+              {voiceSettings.preferredAddress && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={activeLoading === "salutation" && isPending}
+                  onClick={() => handlePreferredAddressSave(null)}
+                  className="bg-surface border border-line text-ink font-mono text-xs min-h-11 hover:bg-line/30"
+                >
+                  Reset to default
+                </Button>
+              )}
+              <Button
+                type="submit"
+                size="sm"
+                data-testid="save-salutation-btn"
+                disabled={activeLoading === "salutation" && isPending}
+                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 min-h-11 px-4"
+              >
+                {activeLoading === "salutation" && isPending ? (
+                  <RefreshCw
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                Save salutation
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </section>
 
       {/* Voice + Murf Monthly Quota Section */}
       <section aria-labelledby="voice-prefs-heading" className="space-y-4">

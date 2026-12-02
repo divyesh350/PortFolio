@@ -31,8 +31,18 @@
 
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
-import { formatNotificationFields } from "./formatters/outbound-formatter";
-import { buildReminderNudgeCard } from "./formatters/telegram-templates";
+import {
+  buildHabitActionChips,
+  buildProposalActionChips,
+  buildTaskActionChips,
+  formatNotificationFields,
+  mergeActionChips,
+  type ActionChip,
+} from "./formatters/outbound-formatter";
+import {
+  buildActionChipsReplyMarkup,
+  buildReminderNudgeCard,
+} from "./formatters/telegram-templates";
 import {
   getTodayHabitsOverview,
   type HabitItemStatus,
@@ -62,6 +72,7 @@ import {
 } from "./task-repository";
 import {
   sendTelegramMessage,
+  type TelegramFlexibleReplyMarkup,
   type TelegramReplyMarkup,
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
@@ -487,33 +498,76 @@ export async function evaluateAndDispatchProactiveNudges(options: {
       buildDeterministicNudgeCopy(candidate);
     const copy = formatNotificationFields(rawCopy.title, rawCopy.body);
 
-    let replyMarkup: TelegramReplyMarkup | undefined;
+    let replyMarkup:
+      TelegramReplyMarkup | TelegramFlexibleReplyMarkup | undefined;
     let proposalId: string | undefined;
+    let actionChips: ActionChip[] = [];
 
-    if (candidate.kind === "habit_nudge" && candidate.habit && proposalClient) {
-      try {
-        const { proposal } = await createProposal(
-          {
-            source: "schedule",
-            kind: "log_habit",
-            summary: `Log habit: ${candidate.habit.name} (${clock.kolkataDateStr})`,
-            payload: {
-              habitName: candidate.habit.name,
-              completed: true,
-              date: clock.kolkataDateStr,
+    if (candidate.kind === "habit_nudge" && candidate.habit) {
+      if (proposalClient) {
+        try {
+          const { proposal } = await createProposal(
+            {
+              source: "schedule",
+              kind: "log_habit",
+              summary: `Log habit: ${candidate.habit.name} (${clock.kolkataDateStr})`,
+              payload: {
+                habitName: candidate.habit.name,
+                completed: true,
+                date: clock.kolkataDateStr,
+              },
+              now,
             },
-            now,
+            proposalClient,
+          );
+          proposalId = proposal.id;
+          replyMarkup = buildProposalReplyMarkup(proposal.id, {
+            approve: "Yes",
+            skip: "Not yet",
+          });
+          actionChips = mergeActionChips([
+            buildProposalActionChips({
+              id: proposal.id,
+              approveLabel: "Yes",
+              rejectLabel: "Not yet",
+            }),
+            buildHabitActionChips(
+              {
+                name: candidate.habit.name,
+                date: clock.kolkataDateStr,
+                completedToday: false,
+              },
+              "pair",
+            ),
+          ]);
+        } catch {
+          actionChips = buildHabitActionChips(
+            {
+              name: candidate.habit.name,
+              date: clock.kolkataDateStr,
+              completedToday: false,
+            },
+            "pair",
+          );
+          replyMarkup = buildActionChipsReplyMarkup(actionChips);
+        }
+      } else {
+        actionChips = buildHabitActionChips(
+          {
+            name: candidate.habit.name,
+            date: clock.kolkataDateStr,
+            completedToday: false,
           },
-          proposalClient,
+          "pair",
         );
-        proposalId = proposal.id;
-        replyMarkup = buildProposalReplyMarkup(proposal.id, {
-          approve: "Yes",
-          skip: "Not yet",
-        });
-      } catch {
-        // Non-fatal: still dispatch text notification cleanly
+        replyMarkup = buildActionChipsReplyMarkup(actionChips);
       }
+    } else if (candidate.kind === "task_due" && candidate.task) {
+      actionChips = buildTaskActionChips(
+        { id: candidate.task.id, title: candidate.task.title },
+        "pair",
+      );
+      replyMarkup = buildActionChipsReplyMarkup(actionChips);
     }
 
     const { notification, created } = await upsertNotification(
@@ -530,6 +584,7 @@ export async function evaluateAndDispatchProactiveNudges(options: {
         metadata: {
           kolkataDateStr: clock.kolkataDateStr,
           ...(proposalId ? { proposalId } : {}),
+          ...(actionChips.length > 0 ? { actionChips } : {}),
           ...(candidate.task
             ? {
                 taskTitle: candidate.task.title,

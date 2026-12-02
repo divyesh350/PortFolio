@@ -472,6 +472,9 @@ model JarvisSettings {
   pairedEdgeVoiceId     String   @default("en-US-ChristopherNeural")
   systemJobStates       Json?
   jobScoutConfig        Json?
+  preferredAddress      String?
+  googleCalendarSyncId  String?
+  googleConnectedEmail  String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 }

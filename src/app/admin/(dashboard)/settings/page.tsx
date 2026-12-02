@@ -39,6 +39,7 @@ import {
   getInngestSettingsStatus,
   type InngestSecretKind,
 } from "@/server/jarvis/jobs/inngest-secret-service";
+import { getGoogleWorkspaceStatus } from "@/server/jarvis/google/google-auth";
 import { PageHeader } from "@/components/admin/page-header";
 import type {
   SerializedB2FieldStatus,
@@ -56,15 +57,23 @@ export const metadata = {
 
 export default async function AdminSettingsPage() {
   await requireAdminSession();
-  const [providers, telegram, upstash, integrations, b2Status, inngestStatus] =
-    await Promise.all([
-      getProviderKeyStatus(),
-      getTelegramSettingsStatus(),
-      getUpstashSettingsStatus(),
-      getIntegrationSettingsStatus(),
-      getB2SettingsStatus(),
-      getInngestSettingsStatus(),
-    ]);
+  const [
+    providers,
+    telegram,
+    upstash,
+    integrations,
+    b2Status,
+    inngestStatus,
+    googleStatus,
+  ] = await Promise.all([
+    getProviderKeyStatus(),
+    getTelegramSettingsStatus(),
+    getUpstashSettingsStatus(),
+    getIntegrationSettingsStatus(),
+    getB2SettingsStatus(),
+    getInngestSettingsStatus(),
+    getGoogleWorkspaceStatus(),
+  ]);
 
   const serializedFields = {} as Record<B2SecretKind, SerializedB2FieldStatus>;
   for (const kind of B2_SECRET_KINDS) {
@@ -113,6 +122,10 @@ export default async function AdminSettingsPage() {
         initialIntegrations={integrations}
         initialB2Status={initialB2Status}
         initialInngest={initialInngest}
+        initialGoogleStatus={{
+          ...googleStatus,
+          scopes: [...googleStatus.scopes],
+        }}
       />
     </div>
   );

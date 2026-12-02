@@ -289,8 +289,9 @@ export function SystemResetModal({
               {(
                 preview?.protectedSummary ?? [
                   "All API keys & integration secrets",
+                  "Google Workspace OAuth tokens & connected email",
                   "Admin login credentials",
-                  "Voice, model & orchestration settings",
+                  "Voice, model, salutation & orchestration settings",
                   "Public portfolio CMS",
                 ]
               ).map((line) => (

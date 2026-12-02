@@ -73,6 +73,7 @@ import {
   updateJarvisModelPreferences,
   updateJarvisOrchestrationSettings,
   updateJarvisSettings,
+  updatePreferredAddress,
 } from "@/server/jarvis/voice-settings-repository";
 import {
   computeMurfQuotaSnapshot,
@@ -90,6 +91,7 @@ import {
   saveUpstashSecretSchema,
   updateJarvisModelPreferencesSchema,
   updateJarvisOrchestrationSettingsSchema,
+  updateJarvisPreferredAddressSchema,
   updateJarvisVoiceSettingsSchema,
 } from "@/server/validators/provider-secret.schema";
 
@@ -659,6 +661,40 @@ export async function updateJarvisOrchestrationSettingsAction(input: {
         err instanceof Error
           ? err.message
           : "Failed to save orchestration settings.",
+    };
+  }
+}
+
+/**
+ * Updates JARVIS v8 user salutation (`preferredAddress`) on JarvisSettings.
+ */
+export async function updateJarvisPreferredAddressAction(input: {
+  preferredAddress: string | null;
+}): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = updateJarvisPreferredAddressSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message ?? "Invalid preferred address.",
+      };
+    }
+
+    await updatePreferredAddress(parsed.data.preferredAddress ?? null);
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save preferred salutation.",
     };
   }
 }

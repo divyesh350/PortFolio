@@ -33,10 +33,16 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
+import {
+  formatUserSalutationPromptBlock,
+  resolveUserSalutation,
+} from "./default-persona";
 import { extractAndSaveFactsInline } from "./fact-extraction";
 import {
   formatOutboundMessage,
+  sanitizeActionChips,
   stripInternalIds,
+  type ActionChip,
 } from "./formatters/outbound-formatter";
 import {
   getFinanceSummary,
@@ -55,8 +61,14 @@ import type {
 import {
   compactProfileToLoanTotals,
   loadJarvisTurnHotContext,
+  type HotCacheRedisClient,
   type HotJarvisTurnContext,
 } from "./hot-cache";
+import {
+  clearPendingActionSlot,
+  getPendingActionSlot,
+  matchPendingSlotCandidate,
+} from "./life-os/entity-resolver";
 import { searchSimilarMemory } from "./memory-repository";
 import { formatINR } from "./money";
 import { getActivePersona } from "./persona-repository";
@@ -73,9 +85,11 @@ import {
   type ProposalPrismaClient,
 } from "./proposal-repository";
 import {
+  dispatchTool,
   executeToolLoop,
   type ExecutedToolRecord,
   type PendingQuestionPrompt,
+  type ToolExecutionContext,
   type ToolLoopStreamHooks,
 } from "./tool-orchestrator";
 import type { LlmMessage, LlmProviderName, MemoryChunk } from "./types";
@@ -94,6 +108,7 @@ export interface ChatQuestionMetadata {
 export interface ChatMessageMetadata {
   question?: ChatQuestionMetadata;
   route?: RouteTrace;
+  actionChips?: ActionChip[];
 }
 
 export interface ChatMessageRecord {
@@ -115,6 +130,7 @@ export interface ChatCompletionResponse {
   executedTools?: ExecutedToolRecord[];
   createdProposals?: JarvisProposalRecord[];
   pendingProposals?: JarvisProposalRecord[];
+  actionChips?: ActionChip[];
   pendingQuestion?: (PendingQuestionPrompt & { messageId: string }) | null;
   mutatedDomains?: MutatedDomain[];
   financeSummary?: FinanceSummaryData;
@@ -187,10 +203,28 @@ const GOAL_SAVE_CLAIM_RE =
   /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:set|saved|updated|changed|recorded|created|configured)\s+(?:your\s+|the\s+|new\s+)?(?:monthly\s+)?(?:income|loan\s+principal|monthly\s+loan|family\s+support|relocation)?\s*(?:targets?|goals?|principal)\b|\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:set|saved|updated|changed|recorded)\s+(?:your\s+|the\s+)?(?:monthly\s+income|income\s+target|loan\s+principal|family\s+support|relocation)\b|\b(?:your|the)\s+(?:monthly\s+)?(?:income|loan\s+principal|monthly\s+loan|family\s+support|relocation)?\s*(?:targets?|goals?|principal)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:set|saved|updated|changed|recorded|created)\b/i;
 
 const GENERIC_CREATE_CLAIM_RE =
-  /^(?:ok(?:ay)?|sure|got\s+it|done|alright)[,!\s]+(?:i(?:'ve| have)\s+)?(?:created|saved|added)(?:\s+(?:it|that))?[.!]*$/i;
+  /^(?:ok(?:ay)?|sure|got\s+it|done|alright)[,!\s]+(?:i(?:'ve| have)\s+)?(?:created|saved|added|updated|logged|marked|completed|scheduled|deleted|drafted)(?:\s+(?:it|that))?[.!]*$/i;
+
+const TASK_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:updated|renamed|reprioritized|rescheduled|completed|finished|marked|checked\s+off|toggled)\b[^.!?\n]{0,60}\b(?:tasks?|todos?|subtasks?|priority|due\s+date|status)\b|\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:completed|finished|marked)\b[^.!?\n]{0,50}\b(?:as\s+)?(?:done|completed?|finished|in[\s_-]progress|urgent|high|medium|low)\b|\b(?:tasks?|subtasks?)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was|were)\s+(?:updated|renamed|reprioritized|rescheduled|completed|finished|marked|checked\s+off|toggled)\b/i;
+
+const HABIT_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:logged|marked|updated|renamed|checked\s+off|recorded)\b[^.!?\n]{0,50}\b(?:habb?its?|streak|cadence|gym|workout)\b|\b(?:habb?its?)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:logged|marked|updated|renamed|recorded)\b|\b(?:i(?:'ve| have)\s+)?logged\s+(?!₹|\d|expense|loan)[a-z][a-z0-9\s]{1,30}(?:for\s+today|habit)?[.!]?$/i;
+
+const PROJECT_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:created|added|updated|renamed|paused|completed|archived)\b[^.!?\n]{0,50}\b(?:workspace\s+)?projects?\b|\b(?:workspace\s+)?projects?\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:created|added|updated|renamed|paused|completed|archived)\b/i;
+
+const CALENDAR_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:scheduled|created|added|updated|rescheduled|moved|deleted|removed|synced)\b[^.!?\n]{0,55}\b(?:calendar\s+events?|calendar|meetings?|appointments?|events?|schedule\s+blocks?)\b|\b(?:calendar\s+events?|meetings?|events?)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:scheduled|created|added|updated|rescheduled|moved|deleted|removed|synced)\b/i;
+
+const GMAIL_DRAFT_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:drafted|created|saved|composed|prepared)\b[^.!?\n]{0,50}\b(?:gmail\s+)?(?:drafts?|emails?|messages?|repl(?:y|ies))\b|\b(?:gmail\s+drafts?|drafts?|emails?)\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:created|saved|drafted|prepared)\b/i;
+
+const REMINDER_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+|we(?:'ve| have)\s+)?(?:cancelled|canceled|deleted|removed|completed)\b[^.!?\n]{0,40}\breminders?\b|\breminders?\b[^.!?\n]{0,40}\b(?:has\s+been|have\s+been|is\s+now|was)\s+(?:cancelled|canceled|deleted|removed|completed)\b/i;
 
 const CLAIM_NEGATION_OR_OFFER_RE =
-  /\b(?:would\s+you\s+like|want\s+me\s+to|shall\s+i|should\s+i|can\s+i|do\s+you\s+want|did\s+not|didn't|was\s+not|wasn't|has\s+not|hasn't|could\s+not|couldn't|cannot|can't|not\s+(?:created|added|saved|set|scheduled|updated)|no\s+(?:task|habb?it|reminder|target|goal)\s+(?:was|has))\b/i;
+  /\b(?:would\s+you\s+like|want\s+me\s+to|shall\s+i|should\s+i|can\s+i|do\s+you\s+want|did\s+not|didn't|was\s+not|wasn't|has\s+not|hasn't|have\s+not|haven't|could\s+not|couldn't|cannot|can't|not\s+(?:yet\s+)?(?:created|added|saved|set|scheduled|updated|completed|marked|logged|deleted|drafted|cancelled|canceled)|no\s+(?:task|habb?it|reminder|target|goal|project|event|draft)\s+(?:was|has))\b/i;
 
 /**
  * Returns true if the message is a bare affirmative ("yes", "approve", "approved", "confirm").
@@ -240,14 +274,40 @@ function hasToolSuccessOrProposal(
 ): boolean {
   return executedTools.some((t) => {
     if (!toolNames.includes(t.name)) return false;
+    if (
+      t.name === "manageWorkspaceProject" &&
+      t.args &&
+      typeof t.args === "object" &&
+      (t.args as { action?: unknown }).action === "list"
+    ) {
+      return false;
+    }
     const result = t.result;
     if (!result || typeof result !== "object") return false;
     const rec = result as {
+      error?: unknown;
       success?: unknown;
       proposed?: unknown;
       ok?: unknown;
+      completed?: unknown;
+      cancelled?: unknown;
+      drafted?: unknown;
+      synced?: unknown;
+      created?: unknown;
+      updated?: unknown;
     };
-    return rec.success === true || rec.proposed === true || rec.ok === true;
+    if (rec.error) return false;
+    return (
+      rec.success === true ||
+      rec.proposed === true ||
+      rec.ok === true ||
+      rec.completed === true ||
+      rec.cancelled === true ||
+      rec.drafted === true ||
+      rec.synced === true ||
+      rec.created === true ||
+      rec.updated === true
+    );
   });
 }
 
@@ -347,12 +407,187 @@ export function guardUnverifiedGoalSaveReply(
     hasToolSuccessOrProposal(executedTools, [
       "saveLifeGoal",
       "proposeGoalUpdate",
+      "updateLifeGoal",
+      "decomposeGoal",
+      "executeProposal",
     ])
   ) {
     return reply;
   }
   if (!hasUnverifiedGoalSaveClaim(reply)) return reply;
   return "I did not save that target. Tell me the target and amount once more and I will save it.";
+}
+
+function stripOrReplaceUnverifiedClaim(
+  reply: string,
+  claimRe: RegExp,
+  executedTools: ExecutedToolRecord[],
+  validTools: readonly string[],
+  fallbackMessage: string,
+): { text: string; triggered: boolean } {
+  if (hasToolSuccessOrProposal(executedTools, validTools)) {
+    return { text: reply, triggered: false };
+  }
+  if (!hasAffirmativeSentenceClaim(reply, claimRe)) {
+    return { text: reply, triggered: false };
+  }
+
+  const sentences = reply
+    .trim()
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const kept = sentences.filter((sentence) => {
+    if (sentence.endsWith("?")) return true;
+    if (CLAIM_NEGATION_OR_OFFER_RE.test(sentence)) return true;
+    return !claimRe.test(sentence);
+  });
+
+  if (kept.length > 0 && kept.join(" ").length >= 12) {
+    return { text: `${kept.join(" ")} ${fallbackMessage}`, triggered: true };
+  }
+  return { text: fallbackMessage, triggered: true };
+}
+
+const ALL_WRITE_TOOLS = [
+  "createTask",
+  "updateTask",
+  "completeTask",
+  "addHabitDefinition",
+  "logHabit",
+  "updateHabitDefinition",
+  "createReminder",
+  "cancelReminder",
+  "saveLifeGoal",
+  "proposeGoalUpdate",
+  "updateLifeGoal",
+  "decomposeGoal",
+  "setScheduleWindow",
+  "manageLifeArea",
+  "manageWorkspaceProject",
+  "updateWorkspaceProject",
+  "logExpense",
+  "logLoanPayment",
+  "voidFinanceEntry",
+  "resetLoanPayments",
+  "executeProposal",
+  "createCalendarEvent",
+  "updateCalendarEvent",
+  "proposeDeleteCalendarEvent",
+  "syncScheduleWindowsToGoogleCalendar",
+  "createGmailDraft",
+  "logJobApplication",
+] as const;
+
+/**
+ * Detects whether an assistant reply claims a mutation happened without a verified tool receipt.
+ */
+export function detectUnverifiedMutationClaim(
+  reply: string,
+  opts: {
+    verifiedApprovalExecuted: boolean;
+    executedTools: ExecutedToolRecord[];
+  },
+): string | null {
+  if (!opts.verifiedApprovalExecuted && hasUnverifiedApprovalClaim(reply)) {
+    return "approval";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, ["createTask"]) &&
+    hasUnverifiedTaskCreateClaim(reply)
+  ) {
+    return "task_create";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "updateTask",
+      "completeTask",
+      "createTask",
+      "executeProposal",
+    ]) &&
+    hasAffirmativeSentenceClaim(reply, TASK_MUTATION_CLAIM_RE)
+  ) {
+    return "task_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, ["addHabitDefinition"]) &&
+    hasUnverifiedHabitCreateClaim(reply)
+  ) {
+    return "habit_create";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "logHabit",
+      "updateHabitDefinition",
+      "addHabitDefinition",
+      "executeProposal",
+    ]) &&
+    hasAffirmativeSentenceClaim(reply, HABIT_MUTATION_CLAIM_RE)
+  ) {
+    return "habit_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, ["createReminder"]) &&
+    hasUnverifiedReminderCreateClaim(reply)
+  ) {
+    return "reminder_create";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "cancelReminder",
+      "createReminder",
+    ]) &&
+    hasAffirmativeSentenceClaim(reply, REMINDER_MUTATION_CLAIM_RE)
+  ) {
+    return "reminder_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "saveLifeGoal",
+      "proposeGoalUpdate",
+      "updateLifeGoal",
+      "decomposeGoal",
+      "executeProposal",
+    ]) &&
+    hasUnverifiedGoalSaveClaim(reply)
+  ) {
+    return "goal_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "manageWorkspaceProject",
+      "updateWorkspaceProject",
+    ]) &&
+    hasAffirmativeSentenceClaim(reply, PROJECT_MUTATION_CLAIM_RE)
+  ) {
+    return "project_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, [
+      "createCalendarEvent",
+      "updateCalendarEvent",
+      "proposeDeleteCalendarEvent",
+      "syncScheduleWindowsToGoogleCalendar",
+      "setScheduleWindow",
+      "executeProposal",
+    ]) &&
+    hasAffirmativeSentenceClaim(reply, CALENDAR_MUTATION_CLAIM_RE)
+  ) {
+    return "calendar_mutation";
+  }
+  if (
+    !hasToolSuccessOrProposal(opts.executedTools, ["createGmailDraft"]) &&
+    hasAffirmativeSentenceClaim(reply, GMAIL_DRAFT_CLAIM_RE)
+  ) {
+    return "gmail_draft";
+  }
+  if (
+    GENERIC_CREATE_CLAIM_RE.test(reply.trim()) &&
+    !hasToolSuccessOrProposal(opts.executedTools, ALL_WRITE_TOOLS)
+  ) {
+    return "generic_mutation";
+  }
+  return null;
 }
 
 export function applyOutboundReplyGuards(
@@ -371,19 +606,72 @@ export function applyOutboundReplyGuards(
   guarded = guardUnverifiedReminderCreateReply(guarded, opts.executedTools);
   guarded = guardUnverifiedGoalSaveReply(guarded, opts.executedTools);
 
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    TASK_MUTATION_CLAIM_RE,
+    opts.executedTools,
+    ["updateTask", "completeTask", "createTask", "executeProposal"],
+    "I did not update or complete that task in the database yet. Tell me the task title and exact change.",
+  ).text;
+
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    HABIT_MUTATION_CLAIM_RE,
+    opts.executedTools,
+    [
+      "logHabit",
+      "updateHabitDefinition",
+      "addHabitDefinition",
+      "executeProposal",
+    ],
+    "I did not log or update that habit yet. Tell me which habit to update.",
+  ).text;
+
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    REMINDER_MUTATION_CLAIM_RE,
+    opts.executedTools,
+    ["cancelReminder", "createReminder"],
+    "I did not change that reminder yet. Tell me which reminder to update.",
+  ).text;
+
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    PROJECT_MUTATION_CLAIM_RE,
+    opts.executedTools,
+    ["manageWorkspaceProject", "updateWorkspaceProject"],
+    "I did not create or update that project yet. Tell me the project title and changes.",
+  ).text;
+
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    CALENDAR_MUTATION_CLAIM_RE,
+    opts.executedTools,
+    [
+      "createCalendarEvent",
+      "updateCalendarEvent",
+      "proposeDeleteCalendarEvent",
+      "syncScheduleWindowsToGoogleCalendar",
+      "setScheduleWindow",
+      "executeProposal",
+    ],
+    "I did not change your calendar yet. Tell me the event details and I will update it.",
+  ).text;
+
+  guarded = stripOrReplaceUnverifiedClaim(
+    guarded,
+    GMAIL_DRAFT_CLAIM_RE,
+    opts.executedTools,
+    ["createGmailDraft"],
+    "I did not create a Gmail draft yet. Tell me the recipient and message details to draft it.",
+  ).text;
+
   if (
     GENERIC_CREATE_CLAIM_RE.test(guarded.trim()) &&
-    !hasToolSuccessOrProposal(opts.executedTools, [
-      "createTask",
-      "addHabitDefinition",
-      "createReminder",
-      "saveLifeGoal",
-      "proposeGoalUpdate",
-      "setScheduleWindow",
-    ])
+    !hasToolSuccessOrProposal(opts.executedTools, ALL_WRITE_TOOLS)
   ) {
     guarded =
-      "I did not save anything to the database in that turn. Repeat the item once more and I will save it.";
+      "I did not save anything to the database in that turn. Repeat the item and update you want, and I will execute it.";
   }
 
   return formatOutboundMessage(guarded, "web");
@@ -427,13 +715,16 @@ function parseMessageMetadata(raw: unknown): ChatMessageMetadata | null {
     }
   }
 
-  if (!question && !route) {
+  const actionChips = sanitizeActionChips(obj.actionChips);
+
+  if (!question && !route && actionChips.length === 0) {
     return null;
   }
 
   return {
     ...(question ? { question } : {}),
     ...(route ? { route } : {}),
+    ...(actionChips.length > 0 ? { actionChips } : {}),
   };
 }
 
@@ -794,6 +1085,10 @@ export interface ChatSubmissionOptions {
   forceAutoMode?: boolean;
   /** Pre-loaded Redis/DB hot context (skips redundant MGET and JarvisSettings read). */
   hotContext?: HotJarvisTurnContext | null;
+  /** Optional Redis override for `jarvis:pending-slot:<channel>` in tests. */
+  pendingSlotRedis?: HotCacheRedisClient | null;
+  /** Enables single forced-tool retry even when `runGraphFn` is injected (for tests). */
+  enableHallucinationRetry?: boolean;
   /** Ephemeral phonetic candidate hint for LLM/agents; never persisted to JarvisMessage. */
   asrAlternativesHint?: string;
   /** Upfront assistant message UUID when deferring DB inserts off the critical path. */
@@ -1027,6 +1322,157 @@ async function prepareChatTurn(
 
   if (latestMsg && hasUnansweredAskUser) {
     await markQuestionMessageAnswered(latestMsg.id, prisma);
+  }
+
+  const resolvedChannel: JarvisChannel =
+    options?.channel ?? (options?.voiceMode ? "voice" : "web");
+
+  // Pending slot disambiguation intercept (JARVIS v8 M1.3)
+  if (!proposalClient || options?.pendingSlotRedis !== undefined) {
+    const pendingSlot = await getPendingActionSlot(
+      resolvedChannel,
+      options?.pendingSlotRedis,
+    );
+    if (pendingSlot) {
+      if (
+        PROPOSAL_NEGATION_OR_REJECT_RE.test(cleanInput) &&
+        cleanInput.split(/\s+/).length <= 5
+      ) {
+        await clearPendingActionSlot(
+          resolvedChannel,
+          options?.pendingSlotRedis,
+        );
+        const replyText = formatOutboundMessage(
+          "Cancelled that pending selection. Nothing was changed.",
+          options?.voiceMode ? "voice" : "web",
+        );
+        const persistence = await saveOrDeferTurnMessages({
+          prisma,
+          userContent: cleanInput,
+          assistantContent: replyText,
+          assistantMessageId: upfrontAssistantId,
+          deferPersistence: options?.deferPersistence,
+        });
+        return {
+          kind: "intercepted",
+          cleanInput,
+          response: {
+            reply: replyText,
+            assistantMessageId: persistence.assistantMessageId,
+            provider: "system",
+            model: "pending-slot",
+            latencyMs: Math.round(performance.now() - startTime),
+            extractedFacts: [],
+            retrievedMemories: [],
+            executedTools: [],
+            createdProposals: [],
+            pendingQuestion: null,
+            mutatedDomains: [],
+            ...(persistence.persistTurnFn
+              ? { persistTurnFn: persistence.persistTurnFn }
+              : {}),
+          },
+        };
+      }
+
+      const matched = matchPendingSlotCandidate(cleanInput, pendingSlot);
+      await clearPendingActionSlot(resolvedChannel, options?.pendingSlotRedis);
+
+      if (matched) {
+        const slotToolCtx: ToolExecutionContext = {
+          hasUserAnswer: true,
+          channel: resolvedChannel,
+          prisma: proposalClient,
+          hotContext,
+          pendingSlotRedis: options?.pendingSlotRedis,
+          createdProposals: [],
+          actionChips: [],
+          pendingQuestion: null,
+          mutatedDomains: new Set<MutatedDomain>(),
+          verifiedApprovalExecuted: false,
+        };
+        const toolArgs: Record<string, unknown> = {
+          ...(pendingSlot.partialArgs ?? {}),
+        };
+        if (pendingSlot.toolName === "completeTask") {
+          toolArgs.taskId = matched.id;
+        } else if (pendingSlot.toolName === "logHabit") {
+          toolArgs.habitName = matched.title;
+        } else if (pendingSlot.toolName === "updateHabitDefinition") {
+          toolArgs.habitQuery = matched.title;
+        } else {
+          toolArgs.queryOrId = matched.id;
+        }
+
+        const slotResult = await dispatchTool(
+          pendingSlot.toolName,
+          JSON.stringify(toolArgs),
+          slotToolCtx,
+        );
+        const executedTool: ExecutedToolRecord = {
+          name: pendingSlot.toolName,
+          args: toolArgs,
+          result: slotResult,
+        };
+        const slotResObj = (
+          slotResult && typeof slotResult === "object" ? slotResult : {}
+        ) as {
+          proposed?: boolean;
+          summary?: string;
+          message?: string;
+          error?: string;
+        };
+        const rawSlotReply = slotResObj.error
+          ? slotResObj.error
+          : slotResObj.proposed
+            ? `Queued proposal for **${matched.title}**: ${slotResObj.summary ?? "awaiting approval"}.`
+            : pendingSlot.toolName === "completeTask"
+              ? `Marked **${matched.title}** as completed.`
+              : pendingSlot.toolName === "logHabit"
+                ? `Logged **${matched.title}** for today.`
+                : `Updated **${matched.title}**.`;
+        const replyText = formatOutboundMessage(
+          rawSlotReply,
+          options?.voiceMode ? "voice" : "web",
+        );
+        const slotActionChips = sanitizeActionChips(slotToolCtx.actionChips);
+
+        const persistence = await saveOrDeferTurnMessages({
+          prisma,
+          userContent: cleanInput,
+          assistantContent: replyText,
+          assistantMessageId: upfrontAssistantId,
+          ...(slotActionChips.length > 0
+            ? { assistantMetadata: { actionChips: slotActionChips } }
+            : {}),
+          deferPersistence: options?.deferPersistence,
+        });
+
+        return {
+          kind: "intercepted",
+          cleanInput,
+          response: {
+            reply: replyText,
+            assistantMessageId: persistence.assistantMessageId,
+            provider: "system",
+            model: "pending-slot",
+            latencyMs: Math.round(performance.now() - startTime),
+            extractedFacts: [],
+            retrievedMemories: [],
+            executedTools: [executedTool],
+            createdProposals: slotToolCtx.createdProposals,
+            ...(slotActionChips.length > 0
+              ? { actionChips: slotActionChips }
+              : {}),
+            pendingQuestion: null,
+            mutatedDomains: Array.from(slotToolCtx.mutatedDomains),
+            ...(persistence.persistTurnFn
+              ? { persistTurnFn: persistence.persistTurnFn }
+              : {}),
+          },
+        };
+      }
+    }
   }
 
   // Shared approval intercept ahead of LLM / LangGraph (skipped when answering an open askUser prompt)
@@ -1316,10 +1762,16 @@ async function prepareChatTurn(
 
   const orderedHistory = recentRaw.slice().reverse();
 
+  const manualSalutation = resolveUserSalutation(hotContext ?? jarvisSettings);
+
   const outboundMessages: LlmMessage[] = [
     {
       role: "system",
       content: activePersonaPrompt,
+    },
+    {
+      role: "system",
+      content: formatUserSalutationPromptBlock(manualSalutation),
     },
     {
       role: "system",
@@ -1330,8 +1782,7 @@ async function prepareChatTurn(
   if (options?.voiceMode) {
     outboundMessages.push({
       role: "system",
-      content:
-        "[VOICE MODE] You are speaking aloud on a live voice call. Respond conversationally in at most 3 to 4 crisp spoken sentences. Never use raw markdown, bullet lists, tables, code blocks, or emojis. Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.",
+      content: `[VOICE MODE] You are speaking aloud on a live voice call with ${manualSalutation}. Respond conversationally in at most 3 to 4 crisp spoken sentences. Never use raw markdown, bullet lists, tables, code blocks, or emojis. Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask ${manualSalutation} to confirm.`,
     });
   }
 
@@ -1385,32 +1836,61 @@ async function runAutoModeTurn(
   options?: ChatSubmissionOptions,
 ): Promise<Omit<ChatCompletionResponse, "extractedFacts">> {
   const runGraph = options?.runGraphFn ?? runJarvisGraph;
-  const graphResult = await runGraph({
+  const runtimeContext = {
+    prisma: prepared.proposalClient,
+    hotContext: prepared.hotContext,
+    pendingSlotRedis: options?.pendingSlotRedis,
+    pendingProposals: prepared.pendingProposals,
+    resolvedKeys: prepared.resolvedKeys,
+    firecrawlApiKey: prepared.firecrawlApiKey,
+    definedHabitNames: prepared.definedHabitNames,
+    maxParallelAgents: prepared.maxParallelAgents,
+    ragTopK: prepared.ragTopK,
+    asrAlternativesHint: options?.asrAlternativesHint,
+    signal: options?.signal,
+    streamHooks: mergedHooks,
+  };
+
+  let graphResult = await runGraph({
     userInput: prepared.cleanInput,
     channel: prepared.channel,
     recentMessages: prepared.recentMessages,
-    runtimeContext: {
-      prisma: prepared.proposalClient,
-      hotContext: prepared.hotContext,
-      pendingProposals: prepared.pendingProposals,
-      resolvedKeys: prepared.resolvedKeys,
-      firecrawlApiKey: prepared.firecrawlApiKey,
-      definedHabitNames: prepared.definedHabitNames,
-      maxParallelAgents: prepared.maxParallelAgents,
-      ragTopK: prepared.ragTopK,
-      asrAlternativesHint: options?.asrAlternativesHint,
-      signal: options?.signal,
-      streamHooks: mergedHooks,
-    },
+    runtimeContext,
   });
+
+  const claimViolation = detectUnverifiedMutationClaim(graphResult.reply, {
+    verifiedApprovalExecuted: graphResult.verifiedApprovalExecuted,
+    executedTools: graphResult.executedTools,
+  });
+
+  const shouldRetryForToolReceipt =
+    Boolean(claimViolation) &&
+    (!options?.runGraphFn || Boolean(options?.enableHallucinationRetry)) &&
+    graphResult.executedTools.length === 0 &&
+    !graphResult.pendingQuestion;
+
+  if (shouldRetryForToolReceipt) {
+    const retried = await runGraph({
+      userInput: `${prepared.cleanInput}\n\n[SYSTEM RETRY — TOOL RECEIPT REQUIRED] Your previous draft claimed a mutation succeeded (${claimViolation}), but zero matching write tools executed. Call the exact tool right now to execute the mutation or ask concisely what to update without claiming completion.`,
+      channel: prepared.channel,
+      recentMessages: prepared.recentMessages,
+      runtimeContext,
+    }).catch(() => null);
+    if (retried) {
+      graphResult = retried;
+    }
+  }
 
   const replyText = applyOutboundReplyGuards(graphResult.reply, {
     verifiedApprovalExecuted: graphResult.verifiedApprovalExecuted,
     executedTools: graphResult.executedTools,
   });
 
+  const actionChips = sanitizeActionChips(graphResult.actionChips);
+
   const assistantMetadata: Record<string, unknown> = {
     route: graphResult.routeTrace,
+    ...(actionChips.length > 0 ? { actionChips } : {}),
     ...(graphResult.pendingQuestion
       ? {
           question: {
@@ -1453,6 +1933,7 @@ async function runAutoModeTurn(
     retrievedMemories: [],
     executedTools: graphResult.executedTools,
     createdProposals: graphResult.createdProposals,
+    ...(actionChips.length > 0 ? { actionChips } : {}),
     ...(pendingProposals ? { pendingProposals } : {}),
     pendingQuestion: graphResult.pendingQuestion
       ? {
@@ -1479,17 +1960,24 @@ async function persistTurnOutcome(
     executedTools: loopResult.executedTools,
   });
 
-  const assistantMetadata = loopResult.pendingQuestion
-    ? {
-        question: {
-          text: loopResult.pendingQuestion.question,
-          options: loopResult.pendingQuestion.options,
-          ...(loopResult.pendingQuestion.topic
-            ? { topic: loopResult.pendingQuestion.topic }
+  const actionChips = sanitizeActionChips(loopResult.actionChips);
+  const assistantMetadata =
+    loopResult.pendingQuestion || actionChips.length > 0
+      ? {
+          ...(loopResult.pendingQuestion
+            ? {
+                question: {
+                  text: loopResult.pendingQuestion.question,
+                  options: loopResult.pendingQuestion.options,
+                  ...(loopResult.pendingQuestion.topic
+                    ? { topic: loopResult.pendingQuestion.topic }
+                    : {}),
+                },
+              }
             : {}),
-        },
-      }
-    : undefined;
+          ...(actionChips.length > 0 ? { actionChips } : {}),
+        }
+      : undefined;
 
   const assistantMessageId = options?.assistantMessageId ?? crypto.randomUUID();
   const [persistence, financeSummary, pendingProposals] = await Promise.all([
@@ -1521,6 +2009,7 @@ async function persistTurnOutcome(
     retrievedMemories: prepared.retrievedMemories,
     executedTools: loopResult.executedTools,
     createdProposals: loopResult.createdProposals,
+    ...(actionChips.length > 0 ? { actionChips } : {}),
     ...(pendingProposals ? { pendingProposals } : {}),
     pendingQuestion: loopResult.pendingQuestion
       ? {

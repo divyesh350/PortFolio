@@ -28,6 +28,7 @@
 
 import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
+import { resolveUserSalutation } from "../default-persona";
 import type { HotJarvisTurnContext } from "../hot-cache";
 import { resolveProviderKey } from "../provider-secret-service";
 import {
@@ -56,7 +57,13 @@ export function buildCommuteInterviewSystemPrompt(params: {
   targetCompany?: string | null;
   jdSummary?: string | null;
   masterDossier?: string | null;
+  preferredAddress?: string | null;
 }): string {
+  const salutation = resolveUserSalutation({
+    preferredAddress: params.preferredAddress,
+  });
+  const candidateLabel =
+    salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
   const roleDesc =
     params.targetRole && params.targetCompany
       ? `${params.targetRole} at ${params.targetCompany}`
@@ -67,10 +74,10 @@ export function buildCommuteInterviewSystemPrompt(params: {
     6000,
   );
 
-  return `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}You are conducting a focused, hands-free Commute Voice Mock Interview for Divyesh Bakaraniya preparing for: ${roleDesc}.
+  return `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}You are conducting a focused, hands-free Commute Voice Mock Interview for ${candidateLabel} preparing for: ${roleDesc}.
 STRICT SPOKEN CADENCE RULES:
 1. Keep every response strictly under 55 words (2-3 clean spoken sentences, NO markdown bullets, NO asterisks, NO emoji).
-2. If Divyesh just answered a question, briefly give ONE concrete critique (1 sentence noting what was strong or missing), then immediately ask ONE sharp follow-up or next question.
+2. If ${salutation} just answered a question, briefly give ONE concrete critique (1 sentence noting what was strong or missing), then immediately ask ONE sharp follow-up or next question.
 3. Cover Next.js/React architecture, TypeScript system design, pgvector/PostgreSQL scaling, LangGraph multi-agent reliability, or behavioral trade-offs cleanly.
 4. Stay encouraging, crisp, and realistically challenging like a principal engineering interviewer.
 
@@ -139,6 +146,7 @@ export async function runCommuteInterviewVoiceTurn(
     targetCompany: targetJob?.company,
     jdSummary: targetJob?.jdSummary,
     masterDossier,
+    preferredAddress: options.hotContext.settings?.preferredAddress ?? null,
   });
 
   const messages = [

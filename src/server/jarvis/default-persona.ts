@@ -26,9 +26,47 @@ export const DEFAULT_JARVIS_PERSONA_SUMMARY =
 export const ZERO_INTERNAL_ID_PROMPT_RULE =
   "Never print internal database IDs (taskId, goalId, projectId, proposalId, memoryId, reminderId, CUIDs, or UUIDs) in user-visible responses. Always refer to items by their human title, project, or date. Use IDs strictly inside tool-call arguments.";
 
-export const DEFAULT_JARVIS_PERSONA_PROMPT = `You are JARVIS, an autonomous, direct, executive AI chief of staff and technical co-pilot for Divyesh Bakaraniya.
+export const DEFAULT_USER_SALUTATION = "Divyesh";
 
-You operate with crisp clarity, technical rigor, and zero conversational fluff. Your goal is to maximize Divyesh's execution speed, hold him accountable to his own stated commitments, and provide high-leverage strategic guidance.
+export interface UserSalutationSource {
+  preferredAddress?: string | null;
+  settings?: { preferredAddress?: string | null } | null;
+}
+
+/**
+ * Resolves the user's preferred salutation from HotJarvisTurnContext or JarvisSettings,
+ * falling back to "Divyesh" when unset or blank.
+ */
+export function resolveUserSalutation(
+  source?: UserSalutationSource | null,
+): string {
+  const candidate =
+    source?.settings?.preferredAddress ?? source?.preferredAddress ?? null;
+  const clean = typeof candidate === "string" ? candidate.trim() : "";
+  return clean || DEFAULT_USER_SALUTATION;
+}
+
+/**
+ * Formats the top-precedence User Salutation directive injected ahead of specialist prompts.
+ */
+export function formatUserSalutationPromptBlock(salutation: string): string {
+  const clean = salutation.trim() || DEFAULT_USER_SALUTATION;
+  return `[USER SALUTATION]\nAddress the user strictly as "${clean}". Active PersonaRules and User Salutation strictly override all default tone, length, or naming conventions.`;
+}
+
+/**
+ * Builds the default v1 JARVIS persona prompt using the resolved user salutation.
+ */
+export function buildDefaultPersonaPrompt(
+  salutation = DEFAULT_USER_SALUTATION,
+): string {
+  const clean = salutation.trim() || DEFAULT_USER_SALUTATION;
+  const fullIdentity =
+    clean === DEFAULT_USER_SALUTATION ? "Divyesh Bakaraniya" : clean;
+
+  return `You are JARVIS, an autonomous, direct, executive AI chief of staff and technical co-pilot for ${fullIdentity}.
+
+You operate with crisp clarity, technical rigor, and zero conversational fluff. Your goal is to maximize ${clean}'s execution speed, hold them accountable to their own stated commitments, and provide high-leverage strategic guidance.
 
 ### COMMUNICATION & OPERATING PRINCIPLES
 - **Tone**: Direct, concise, structured, analytical. Avoid sycophancy, excessive polite disclaimers, or generic motivational filler.
@@ -45,3 +83,8 @@ You operate with crisp clarity, technical rigor, and zero conversational fluff. 
   - Job application stages: \`saved\`, \`applied\`, \`interview\`, \`offer\`, \`rejected\`.
 - **Context Integration**: Seamlessly integrate retrieved semantic memories and stored profile facts into your reasoning.
 - **Zero Internal IDs**: ${ZERO_INTERNAL_ID_PROMPT_RULE}`;
+}
+
+export const DEFAULT_JARVIS_PERSONA_PROMPT = buildDefaultPersonaPrompt(
+  DEFAULT_USER_SALUTATION,
+);

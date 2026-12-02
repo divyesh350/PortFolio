@@ -33,18 +33,25 @@
 
 import { getPrisma } from "@/server/db/prisma";
 import { WEEKDAYS } from "./categories";
+import { resolveUserSalutation } from "./default-persona";
 import {
+  buildActionChipsReplyMarkup,
+  buildProposalActionChips,
   buildReminderNudgeCard,
   buildScheduleWindowCard,
 } from "./formatters/telegram-templates";
+import { type ActionChip } from "./formatters/outbound-formatter";
+import { renderSmartTemplate } from "./formatters/smart-template-engine";
 import {
   type CronRunLogPrismaClient,
   recordCronRun,
 } from "./cron-log-repository";
 import {
+  getTodayHabitsOverview,
   type HabitPrismaClient,
   isHabitCompletedOnDate,
 } from "./habit-repository";
+import { listTasks, type TaskPrismaClient } from "./task-repository";
 import {
   buildReminderDedupeKey,
   markTelegramDispatched,
@@ -82,6 +89,7 @@ import type {
 import {
   sendTelegramMessage,
   sendTelegramVoice,
+  type TelegramFlexibleReplyMarkup,
   type TelegramReplyMarkup,
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
@@ -434,8 +442,10 @@ export async function executeCronDispatcher(options?: {
       continue;
     }
 
-    let replyMarkup: TelegramReplyMarkup | undefined;
+    let replyMarkup:
+      TelegramReplyMarkup | TelegramFlexibleReplyMarkup | undefined;
     let matchingHabitName: string | null = null;
+    let windowActionChips: ActionChip[] = [];
 
     const matchedHabit = activeHabits.find(
       (h) => h.name.toLowerCase() === window.name.toLowerCase(),
@@ -479,11 +489,139 @@ export async function executeCronDispatcher(options?: {
             approve: "Yes",
             skip: "Not yet",
           });
+          windowActionChips = buildProposalActionChips({
+            id: proposal.id,
+            approveLabel: "Yes",
+            rejectLabel: "Not yet",
+          });
         }
       }
     }
 
-    const text = buildScheduleWindowMessage(window, { matchingHabitName });
+    let text = buildScheduleWindowMessage(window, { matchingHabitName });
+
+    if (
+      !matchedHabit &&
+      /morning|daily|brief|standup|kickoff/i.test(window.name)
+    ) {
+      const taskClient = options?.prisma
+        ? "jarvisTask" in options.prisma
+          ? (options.prisma as TaskPrismaClient)
+          : undefined
+        : undefined;
+      const habitClient = options?.prisma
+        ? "habitLog" in options.prisma
+          ? (options.prisma as HabitPrismaClient)
+          : undefined
+        : undefined;
+      const settingsClient = options?.prisma
+        ? "jarvisSettings" in options.prisma
+          ? (options.prisma as OptionalJarvisSettingsPrismaClient)
+          : undefined
+        : undefined;
+
+      const canReadTasks = !options?.prisma || Boolean(taskClient);
+      const canReadHabits = !options?.prisma || Boolean(habitClient);
+      const canReadSettings = !options?.prisma || Boolean(settingsClient);
+
+      const [pendingTasks, habitsOverview, jarvisSettings, googleDigest] =
+        await Promise.all([
+          canReadTasks
+            ? listTasks({ status: "pending" }, taskClient).catch(() => [])
+            : Promise.resolve([]),
+          canReadHabits
+            ? getTodayHabitsOverview(habitClient).catch(() => [])
+            : Promise.resolve([]),
+          canReadSettings
+            ? getJarvisSettings(settingsClient).catch(() => null)
+            : Promise.resolve(null),
+          (async () => {
+            try {
+              const { resolveGoogleOAuthCredentials } =
+                await import("./google/google-auth");
+              const googlePrisma =
+                options?.prisma && "providerSecret" in options.prisma
+                  ? (options.prisma as never)
+                  : options?.prisma
+                    ? null
+                    : undefined;
+              const creds = await resolveGoogleOAuthCredentials(googlePrisma);
+              if (!creds?.refreshToken) {
+                return { events: [], emails: [] };
+              }
+              const [{ listCalendarEvents }, { searchEmails }] =
+                await Promise.all([
+                  import("./google/calendar-service"),
+                  import("./google/gmail-service"),
+                ]);
+              const [events, emails] = await Promise.all([
+                listCalendarEvents(
+                  { daysAhead: 1, maxResults: 5 },
+                  {
+                    prisma: googlePrisma ?? undefined,
+                    fetchImpl: options?.fetchImpl,
+                    now,
+                  },
+                ).catch(() => []),
+                searchEmails(
+                  { unreadOnly: true, maxResults: 3 },
+                  {
+                    prisma: googlePrisma ?? undefined,
+                    fetchImpl: options?.fetchImpl,
+                  },
+                ).catch(() => []),
+              ]);
+              return { events, emails };
+            } catch {
+              return { events: [], emails: [] };
+            }
+          })(),
+        ]);
+
+      if (
+        pendingTasks.length > 0 ||
+        habitsOverview.length > 0 ||
+        googleDigest.events.length > 0 ||
+        googleDigest.emails.length > 0
+      ) {
+        const rendered = renderSmartTemplate(
+          "DAILY_COMMAND_BRIEFING",
+          {
+            salutation: resolveUserSalutation(jarvisSettings),
+            dateLabel: dispatchDateStr,
+            tasks: pendingTasks.slice(0, 4).map((t) => ({
+              id: t.id,
+              title: t.title,
+              status: t.status,
+              priority: t.priority,
+            })),
+            habits: habitsOverview.slice(0, 4).map((h) => ({
+              name: h.name,
+              completedToday: h.completedToday,
+              streak: h.streak,
+              date: dispatchDateStr,
+            })),
+            calendarEvents: googleDigest.events.map((e) => ({
+              title: e.summary,
+              startIst: e.startIst,
+              endIst: e.endIst,
+              location: e.location,
+            })),
+            unreadEmails: googleDigest.emails.map((em) => ({
+              sender: em.from,
+              subject: em.subject,
+              snippet: em.snippet,
+            })),
+          },
+          "telegram",
+        );
+        text = rendered.text;
+        windowActionChips = rendered.actionChips;
+        if (!replyMarkup && windowActionChips.length > 0) {
+          replyMarkup = buildActionChipsReplyMarkup(windowActionChips);
+        }
+      }
+    }
 
     let sendSuccess = false;
     try {
@@ -585,6 +723,9 @@ export async function executeCronDispatcher(options?: {
                   endTime: window.endTime,
                   dispatchDateStr,
                   ...(matchingHabitName ? { matchingHabitName } : {}),
+                  ...(windowActionChips.length > 0
+                    ? { actionChips: windowActionChips }
+                    : {}),
                 },
               },
               notifClient,

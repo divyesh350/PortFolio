@@ -38,6 +38,7 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
+import { resolveUserSalutation } from "../default-persona";
 import { recordCronRun, type CronRunEngine } from "../cron-log-repository";
 import { getActivePersona } from "../persona-repository";
 import {
@@ -89,6 +90,7 @@ export interface TrainingFeedbackSample {
 export interface TrainingSourcesPayload {
   nextVersion: number;
   paused: boolean;
+  preferredAddress?: string | null;
   persona: {
     version: number;
     systemPrompt: string;
@@ -323,6 +325,7 @@ export async function gatherTrainingSources(): Promise<TrainingSourcesPayload> {
   return {
     nextVersion: (latestArtifact?.version ?? 0) + 1,
     paused: Boolean(settings?.systemJobStates?.selfTrainerPaused),
+    preferredAddress: settings?.preferredAddress ?? null,
     persona: persona
       ? {
           version: persona.version,
@@ -374,12 +377,18 @@ export function buildFallbackMasterDossier(
     .map((m) => `- ${m.content}`)
     .join("\n");
 
+  const salutation = resolveUserSalutation({
+    preferredAddress: sources.preferredAddress,
+  });
+  const ownerLabel =
+    salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
+
   const rulesBlock =
     sources.personaRules.length > 0
       ? sources.personaRules
           .map((r) => `- [${r.scope}] ${r.ruleText}`)
           .join("\n")
-      : "- Deliver concise, metric-grounded answers calibrated to Divyesh Bakaraniya.";
+      : `- Deliver concise, metric-grounded answers calibrated to ${ownerLabel}.`;
 
   const correctionsBlock = sources.feedbackSamples
     .filter((f) => f.rating === -1 && f.correction?.trim())
@@ -391,7 +400,7 @@ export function buildFallbackMasterDossier(
     "# Identity & Operating Rules",
     sources.persona?.systemPrompt
       ? sources.persona.systemPrompt.slice(0, 1200)
-      : "Divyesh Bakaraniya — Full-Stack & AI Engineer.",
+      : `${ownerLabel} — Full-Stack & AI Engineer.`,
     personalMems ||
       "- Focused on high-leverage engineering, career velocity, and clean execution.",
     "",
@@ -466,7 +475,14 @@ export async function compileMasterDossierMarkdown(
     .map((f) => `- [${f.agentName}] ${f.correction!.trim()}`)
     .join("\n");
 
-  const prompt = `Synthesize a dense, contradiction-free Master Reference Dossier (target 1,500 to 2,500 tokens) for Divyesh Bakaraniya's personal AI operator JARVIS.
+  const salutation = resolveUserSalutation({
+    preferredAddress: sources.preferredAddress,
+  });
+  const ownerLabel =
+    salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
+
+  const prompt = `Synthesize a dense, contradiction-free Master Reference Dossier (target 1,500 to 2,500 tokens) for ${ownerLabel}'s personal AI operator JARVIS.
+Address the user as "${salutation}" where applicable.
 
 Use ONLY these exact 5 top-level Markdown headings in order:
 # Identity & Operating Rules
@@ -591,6 +607,7 @@ async function generateGoldenCorrectionReply(
   sample: TrainingFeedbackSample,
   dossierExcerpt: string,
   deps?: CompilerLlmDeps,
+  salutation = "Divyesh",
 ): Promise<string> {
   const correction = (sample.correction ?? "").trim();
   const fallbackGolden = correction
@@ -627,7 +644,7 @@ ${sample.userPrompt}
 Rejected Assistant Reply:
 ${sample.assistantReply}
 
-Required Correction from Divyesh:
+Required Correction from ${salutation}:
 ${correction}`;
 
     const res = await fetchImpl(endpoint, {
@@ -698,6 +715,7 @@ ${correction}`;
 function buildSyntheticPairsForRule(
   rule: { id: string; ruleText: string; scope: string },
   systemPrompt: string,
+  salutation = "Divyesh",
 ): ChatMlSftRecord[] {
   const scopeLabel = rule.scope === "global" ? "general" : rule.scope;
   const cleanRule = rule.ruleText.trim();
@@ -708,7 +726,7 @@ function buildSyntheticPairsForRule(
         { role: "system", content: systemPrompt },
         {
           role: "user",
-          content: `Before answering this ${scopeLabel} task, confirm how you apply Divyesh's standing rule.`,
+          content: `Before answering this ${scopeLabel} task, confirm how you apply ${salutation}'s standing rule.`,
         },
         {
           role: "assistant",
@@ -759,8 +777,13 @@ export async function compileSftAndDpoDatasets(
   dossierMarkdown: string,
   deps?: CompilerLlmDeps,
 ): Promise<CompiledDatasetsOutput> {
+  const salutation = resolveUserSalutation({
+    preferredAddress: sources.preferredAddress,
+  });
+  const ownerLabel =
+    salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
   const systemAnchor = redactTrainingText(
-    `You are JARVIS, Divyesh Bakaraniya's personal AI operator. Grounds:\n${dossierMarkdown.slice(0, 1400)}`,
+    `You are JARVIS, ${ownerLabel}'s personal AI operator. Address the user as "${salutation}". Grounds:\n${dossierMarkdown.slice(0, 1400)}`,
   );
 
   const sftRecords: ChatMlSftRecord[] = [];
@@ -784,7 +807,12 @@ export async function compileSftAndDpoDatasets(
     if (sample.rating === -1 && sample.correction?.trim()) {
       const goldenReply =
         rewriteCount < MAX_REWRITES_PER_RUN
-          ? await generateGoldenCorrectionReply(sample, dossierMarkdown, deps)
+          ? await generateGoldenCorrectionReply(
+              sample,
+              dossierMarkdown,
+              deps,
+              salutation,
+            )
           : `Adjusted per correction (${sample.correction.trim()}): ${sample.assistantReply}`;
       if (rewriteCount < MAX_REWRITES_PER_RUN) rewriteCount++;
 
@@ -809,7 +837,11 @@ export async function compileSftAndDpoDatasets(
   }
 
   for (const rule of sources.personaRules) {
-    for (const pair of buildSyntheticPairsForRule(rule, systemAnchor)) {
+    for (const pair of buildSyntheticPairsForRule(
+      rule,
+      systemAnchor,
+      salutation,
+    )) {
       sftRecords.push(redactChatMlRecord(pair));
     }
   }

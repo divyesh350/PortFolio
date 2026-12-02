@@ -82,6 +82,7 @@ export const PROPOSAL_KINDS = [
   "reset_loan_payments",
   "update_goal",
   "goal_blueprint",
+  "delete_calendar_event",
 ] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
@@ -106,6 +107,7 @@ export function mapProposalToDomains(
     case "create_task":
       return ["tasks"];
     case "create_reminder":
+    case "delete_calendar_event":
       return ["reminders"];
     case "goal_blueprint":
       return ["goals", "tasks", "habits"];
@@ -428,6 +430,21 @@ async function executeProposalPayload(
       return executeGoalBlueprintProposal(payload, tx);
     }
 
+    case "delete_calendar_event": {
+      const { executeApprovedDeleteCalendarEvent } =
+        await import("./google/calendar-service");
+      return executeApprovedDeleteCalendarEvent(
+        {
+          eventId: String(payload.eventId || ""),
+          calendarId:
+            typeof payload.calendarId === "string"
+              ? payload.calendarId
+              : "primary",
+        },
+        { prisma: tx as never },
+      );
+    }
+
     case "update_goal": {
       const targetType = String(payload.targetType || "goal");
       if (targetType === "habit") {
@@ -468,6 +485,47 @@ async function executeProposalPayload(
                 : undefined,
           },
           tx,
+        );
+      }
+
+      if (targetType === "life_os_goal" && typeof payload.id === "string") {
+        const { updateLifeOsGoal } = await import("./life-os/life-os-service");
+        return updateLifeOsGoal(
+          payload.id,
+          {
+            ...(typeof payload.title === "string"
+              ? { title: payload.title }
+              : {}),
+            ...(payload.target !== undefined
+              ? {
+                  target:
+                    typeof payload.target === "number" ? payload.target : null,
+                }
+              : {}),
+            ...(payload.targetDate !== undefined
+              ? {
+                  targetDate:
+                    typeof payload.targetDate === "string"
+                      ? payload.targetDate
+                      : null,
+                }
+              : {}),
+            ...(typeof payload.status === "string"
+              ? {
+                  status: payload.status as
+                    "active" | "on_track" | "at_risk" | "paused" | "completed",
+                }
+              : {}),
+            ...(payload.current !== undefined
+              ? {
+                  current:
+                    typeof payload.current === "number"
+                      ? payload.current
+                      : null,
+                }
+              : {}),
+          },
+          tx as never,
         );
       }
 

@@ -503,3 +503,289 @@ export function formatOutboundMessage(
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// v8 ActionChip Contract & Sanitized Builders (Zero Internal DB IDs in Labels)
+// ---------------------------------------------------------------------------
+
+export interface TaskActionChip {
+  id: string;
+  kind: "task_complete" | "task_not_done";
+  label: string;
+  taskId: string;
+  taskTitle: string;
+  completed: boolean;
+}
+
+export interface HabitActionChip {
+  id: string;
+  kind: "habit_mark" | "habit_unmark";
+  label: string;
+  habitName: string;
+  date: string;
+  completed: boolean;
+}
+
+export interface ProposalActionChip {
+  id: string;
+  kind: "proposal_approve" | "proposal_reject";
+  label: string;
+  proposalId: string;
+}
+
+export interface GmailDraftActionChip {
+  id: string;
+  kind: "gmail_open_draft";
+  label: string;
+  draftUrl: string;
+}
+
+export type ActionChip =
+  TaskActionChip | HabitActionChip | ProposalActionChip | GmailDraftActionChip;
+
+/**
+ * Returns today's calendar date in `Asia/Kolkata` formatted as `YYYY-MM-DD`.
+ */
+export function getTodayIstDateKey(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Sanitizes an ActionChip display label: strips any internal IDs, normalizes whitespace,
+ * and caps length cleanly for Web pills and Telegram inline keyboard buttons.
+ */
+export function sanitizeActionChipLabel(rawLabel: string, maxLen = 40): string {
+  const cleaned = stripInternalIds(rawLabel).replace(/\s+/g, " ").trim();
+  if (!cleaned) return "Action";
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+function buildShortEntityTag(rawTitle: string, maxLen = 22): string {
+  const cleaned = stripInternalIds(rawTitle).replace(/\s+/g, " ").trim();
+  if (!cleaned) return "item";
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+/**
+ * Builds interactive Task completion / undo chips (`task_complete`, `task_not_done`)
+ * with human-only labels and zero internal IDs exposed in button copy.
+ */
+export function buildTaskActionChips(
+  task: { id: string; title: string; status?: string },
+  mode: "open" | "completed" | "pair" = "pair",
+): TaskActionChip[] {
+  const id = task.id.trim();
+  const title = stripInternalIds(task.title).trim();
+  if (!id || !title) return [];
+
+  const shortTitle = buildShortEntityTag(title, 22);
+  const chips: TaskActionChip[] = [];
+
+  if (mode === "open" || mode === "pair") {
+    chips.push({
+      id: `task_complete:${id}`,
+      kind: "task_complete",
+      label: sanitizeActionChipLabel(`✓ Done · ${shortTitle}`),
+      taskId: id,
+      taskTitle: title,
+      completed: true,
+    });
+  }
+  if (mode === "completed" || mode === "pair") {
+    chips.push({
+      id: `task_not_done:${id}`,
+      kind: "task_not_done",
+      label: sanitizeActionChipLabel(
+        mode === "completed"
+          ? `↩ Undo · ${shortTitle}`
+          : `Not yet · ${shortTitle}`,
+      ),
+      taskId: id,
+      taskTitle: title,
+      completed: false,
+    });
+  }
+  return chips;
+}
+
+/**
+ * Builds interactive Habit check-in / undo chips (`habit_mark`, `habit_unmark`).
+ */
+export function buildHabitActionChips(
+  habit: { name: string; date?: string; completedToday?: boolean },
+  mode: "open" | "logged" | "pair" = "pair",
+): HabitActionChip[] {
+  const name = stripInternalIds(habit.name).trim();
+  if (!name) return [];
+  const date = habit.date?.trim() || getTodayIstDateKey();
+  const shortName = buildShortEntityTag(name, 20);
+  const slugKey = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  const chips: HabitActionChip[] = [];
+
+  if (mode === "open" || mode === "pair") {
+    chips.push({
+      id: `habit_mark:${slugKey}:${date}`,
+      kind: "habit_mark",
+      label: sanitizeActionChipLabel(`✓ Mark · ${shortName}`),
+      habitName: name,
+      date,
+      completed: true,
+    });
+  }
+  if (mode === "logged" || mode === "pair") {
+    chips.push({
+      id: `habit_unmark:${slugKey}:${date}`,
+      kind: "habit_unmark",
+      label: sanitizeActionChipLabel(
+        mode === "logged" ? `↩ Undo · ${shortName}` : `Not yet · ${shortName}`,
+      ),
+      habitName: name,
+      date,
+      completed: false,
+    });
+  }
+  return chips;
+}
+
+/**
+ * Builds Approve / Reject ActionChips backed by an existing `JarvisProposal` ID.
+ */
+export function buildProposalActionChips(proposal: {
+  id: string;
+  approveLabel?: string;
+  rejectLabel?: string;
+}): ProposalActionChip[] {
+  const id = proposal.id.trim();
+  if (!id) return [];
+  return [
+    {
+      id: `proposal_approve:${id}`,
+      kind: "proposal_approve",
+      label: sanitizeActionChipLabel(proposal.approveLabel ?? "Approve", 24),
+      proposalId: id,
+    },
+    {
+      id: `proposal_reject:${id}`,
+      kind: "proposal_reject",
+      label: sanitizeActionChipLabel(proposal.rejectLabel ?? "Not yet", 24),
+      proposalId: id,
+    },
+  ];
+}
+
+/**
+ * Builds a Web/Telegram link chip opening a Gmail draft in Gmail UI (never sends email).
+ */
+export function buildGmailDraftActionChip(
+  draftUrl: string,
+  label = "Open Gmail Draft",
+): GmailDraftActionChip {
+  const safeUrl = draftUrl.trim() || "https://mail.google.com/mail/u/0/#drafts";
+  return {
+    id: `gmail_open_draft:${safeUrl.slice(-24)}`,
+    kind: "gmail_open_draft",
+    label: sanitizeActionChipLabel(label, 32),
+    draftUrl: safeUrl,
+  };
+}
+
+/**
+ * Deduplicates and caps ActionChip lists while preserving order.
+ */
+export function mergeActionChips(
+  groups: ReadonlyArray<ReadonlyArray<ActionChip>>,
+  maxChips = 10,
+): ActionChip[] {
+  const seen = new Set<string>();
+  const out: ActionChip[] = [];
+  for (const group of groups) {
+    for (const chip of group) {
+      if (!chip || !chip.id || seen.has(chip.id)) continue;
+      seen.add(chip.id);
+      out.push({
+        ...chip,
+        label: sanitizeActionChipLabel(chip.label),
+      });
+      if (out.length >= maxChips) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * Validates unknown metadata payloads (DB JSON, SSE payloads, notification metadata)
+ * into clean, ID-safe `ActionChip[]` arrays.
+ */
+export function sanitizeActionChips(raw: unknown): ActionChip[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: ActionChip[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const id = typeof obj.id === "string" ? obj.id.trim() : "";
+    const kind = obj.kind;
+    const rawLabel = typeof obj.label === "string" ? obj.label : "";
+    if (!id || !rawLabel) continue;
+    const label = sanitizeActionChipLabel(rawLabel);
+
+    if (
+      (kind === "task_complete" || kind === "task_not_done") &&
+      typeof obj.taskId === "string" &&
+      typeof obj.taskTitle === "string"
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        taskId: obj.taskId,
+        taskTitle: stripInternalIds(obj.taskTitle),
+        completed: kind === "task_complete",
+      });
+    } else if (
+      (kind === "habit_mark" || kind === "habit_unmark") &&
+      typeof obj.habitName === "string" &&
+      typeof obj.date === "string"
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        habitName: stripInternalIds(obj.habitName),
+        date: obj.date,
+        completed: kind === "habit_mark",
+      });
+    } else if (
+      (kind === "proposal_approve" || kind === "proposal_reject") &&
+      typeof obj.proposalId === "string"
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        proposalId: obj.proposalId,
+      });
+    } else if (
+      kind === "gmail_open_draft" &&
+      typeof obj.draftUrl === "string"
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        draftUrl: obj.draftUrl,
+      });
+    }
+  }
+  return mergeActionChips([valid]);
+}

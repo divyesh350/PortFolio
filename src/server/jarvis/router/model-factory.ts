@@ -146,6 +146,15 @@ export const PROFILE_DEFAULT_TIMEOUT_MS: Partial<
   planner: 3500,
 };
 
+export const PROFILE_DEFAULT_TEMPERATURE: Partial<
+  Record<AgentModelProfile, number>
+> = {
+  ops: 0.1,
+  finance: 0.1,
+  brain: 0.1,
+  research: 0.1,
+};
+
 export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
   {
     voice: [
@@ -184,15 +193,15 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
     ],
     ops: [
       {
-        provider: "groq",
-        model: GROQ_20B,
-        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
-      },
-      {
         provider: "gemini",
         model: GEMINI_4_PINNED_MODEL,
         baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
         thinkingLevel: "low",
+      },
+      {
+        provider: "groq",
+        model: GROQ_20B,
+        baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
       },
       {
         provider: "openrouter",
@@ -914,6 +923,8 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     options?.maxTokens ?? PROFILE_DEFAULT_MAX_TOKENS[profile];
   const resolvedTimeoutMs =
     options?.timeoutMs ?? PROFILE_DEFAULT_TIMEOUT_MS[profile];
+  const resolvedTemperature =
+    options?.temperature ?? PROFILE_DEFAULT_TEMPERATURE[profile];
 
   const baseSpecs = getRoutedProfileCandidates(profile).map((spec) =>
     spec.provider === "gemini" && options?.thinkingLevelOverride
@@ -966,7 +977,7 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
   const wrappedRunnables: RoutedChatRunnable<TOutput>[] = activeSpecs.map(
     ({ spec, apiKey }) => {
       const baseModel = buildModelFn(spec, apiKey, {
-        temperature: options?.temperature,
+        temperature: resolvedTemperature,
         maxTokens: resolvedMaxTokens,
         streaming: options?.streaming,
         timeoutMs: resolvedTimeoutMs,

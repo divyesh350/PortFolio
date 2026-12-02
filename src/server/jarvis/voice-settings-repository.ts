@@ -76,6 +76,9 @@ export interface JarvisSettingsRecord {
   pairedEdgeVoiceId: string;
   systemJobStates?: SystemJobStates;
   jobScoutConfig?: JobScoutConfig;
+  preferredAddress?: string | null;
+  googleCalendarSyncId?: string | null;
+  googleConnectedEmail?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -94,6 +97,9 @@ export interface JarvisSettingsRowShape {
   pairedEdgeVoiceId?: string | null;
   systemJobStates?: unknown;
   jobScoutConfig?: unknown;
+  preferredAddress?: string | null;
+  googleCalendarSyncId?: string | null;
+  googleConnectedEmail?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -129,6 +135,9 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsRecord = {
   pairedEdgeVoiceId: DEFAULT_EDGE_PAIRED_VOICE_ID,
   systemJobStates: { ...DEFAULT_SYSTEM_JOB_STATES },
   jobScoutConfig: { ...DEFAULT_JOB_SCOUT_CONFIG },
+  preferredAddress: null,
+  googleCalendarSyncId: null,
+  googleConnectedEmail: null,
 };
 
 function parseSystemJobStates(raw: unknown): SystemJobStates {
@@ -213,6 +222,12 @@ function parseModelPreferences(raw: unknown): ModelPreferences | null {
   return raw as ModelPreferences;
 }
 
+function normalizeOptionalString(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export function parseJarvisSettingsRecord(
   raw: unknown,
 ): JarvisSettingsRecord | null {
@@ -244,6 +259,9 @@ export function parseJarvisSettingsRecord(
         : DEFAULT_EDGE_PAIRED_VOICE_ID,
     systemJobStates: parseSystemJobStates(row.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
+    preferredAddress: normalizeOptionalString(row.preferredAddress),
+    googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
+    googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
   };
 }
 
@@ -268,6 +286,9 @@ function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
       row.pairedEdgeVoiceId?.trim() || DEFAULT_EDGE_PAIRED_VOICE_ID,
     systemJobStates: parseSystemJobStates(row.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
+    preferredAddress: normalizeOptionalString(row.preferredAddress),
+    googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
+    googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -326,6 +347,13 @@ function buildPreservedDefaults(existing: JarvisSettingsRowShape | null) {
       existing?.pairedEdgeVoiceId?.trim() || DEFAULT_EDGE_PAIRED_VOICE_ID,
     systemJobStates: parseSystemJobStates(existing?.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(existing?.jobScoutConfig),
+    preferredAddress: normalizeOptionalString(existing?.preferredAddress),
+    googleCalendarSyncId: normalizeOptionalString(
+      existing?.googleCalendarSyncId,
+    ),
+    googleConnectedEmail: normalizeOptionalString(
+      existing?.googleConnectedEmail,
+    ),
   };
 }
 
@@ -593,6 +621,108 @@ export async function updateJobScoutConfig(
       id: "default",
       ...base,
       jobScoutConfig: nextConfig,
+    },
+  });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
+
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates preferred user salutation (e.g., "Boss", "Sir", or null for default) on JarvisSettings.
+ */
+export async function updatePreferredAddress(
+  preferredAddress: string | null,
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+  const normalized = normalizeOptionalString(preferredAddress);
+
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: {
+      ...base,
+      preferredAddress: normalized,
+      updatedAt: new Date(),
+    },
+    create: {
+      id: "default",
+      ...base,
+      preferredAddress: normalized,
+    },
+  });
+
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
+
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates Google Workspace connection email and optional "JARVIS OS" secondary Calendar sync ID.
+ */
+export async function updateGoogleWorkspaceSettings(
+  patch: {
+    googleConnectedEmail?: string | null;
+    googleCalendarSyncId?: string | null;
+  },
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+  const nextEmail =
+    patch.googleConnectedEmail !== undefined
+      ? normalizeOptionalString(patch.googleConnectedEmail)
+      : base.googleConnectedEmail;
+  const nextCalendarSyncId =
+    patch.googleCalendarSyncId !== undefined
+      ? normalizeOptionalString(patch.googleCalendarSyncId)
+      : base.googleCalendarSyncId;
+
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: {
+      ...base,
+      googleConnectedEmail: nextEmail,
+      googleCalendarSyncId: nextCalendarSyncId,
+      updatedAt: new Date(),
+    },
+    create: {
+      id: "default",
+      ...base,
+      googleConnectedEmail: nextEmail,
+      googleCalendarSyncId: nextCalendarSyncId,
     },
   });
 

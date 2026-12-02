@@ -38,6 +38,7 @@ import {
   BellRing,
   Check,
   Clock,
+  ExternalLink,
   Loader2,
   PhoneCall,
   X,
@@ -72,6 +73,10 @@ import type {
 } from "@/server/jarvis/proposal-repository";
 import type { TaskRecord } from "@/server/jarvis/task-repository";
 import type { WebReminderNotice } from "@/server/jarvis/web-reminder-inbox";
+import {
+  sanitizeActionChips,
+  type ActionChip,
+} from "@/server/jarvis/formatters/outbound-formatter";
 import type {
   RouteTrace,
   SpecialistAgentName,
@@ -165,6 +170,17 @@ export function CommandChat({
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(
     null,
   );
+  const [quickActionState, setQuickActionState] = useState<
+    Record<
+      string,
+      {
+        loading?: boolean;
+        settled?: ActionChip;
+        statusLabel?: string;
+        error?: string;
+      }
+    >
+  >({});
   const [isLiveCallOpen, setIsLiveCallOpen] = useState(false);
   const mountedNowMs = useMountedNowMs();
 
@@ -266,6 +282,11 @@ export function CommandChat({
         getTodayTasksSummaryAction().then((tasksRes) => {
           if (tasksRes.success && tasksRes.tasksSummary) {
             onTasksUpdated?.(tasksRes.tasksSummary.tasks);
+            onWorkspaceTasksUpdated?.(
+              tasksRes.tasksSummary.tasks
+                .filter((t) => t.status !== "done" && t.status !== "completed")
+                .map((t) => ({ id: t.id, title: t.title, projectTitle: null })),
+            );
           }
         }),
       );
@@ -310,8 +331,108 @@ export function CommandChat({
       window.dispatchEvent(new CustomEvent(ADMIN_NOTIFICATIONS_UPDATED_EVENT));
     }
 
+    if (mutatedDomains.length > 0) {
+      window.dispatchEvent(
+        new CustomEvent(ADMIN_DOMAINS_UPDATED_EVENT, {
+          detail: { domains: mutatedDomains },
+        }),
+      );
+    }
+
     if (otherRefreshes.length > 0) {
       Promise.all(otherRefreshes).catch(() => {});
+    }
+  };
+
+  const handleQuickActionChipClick = async (
+    messageId: string,
+    chip: ActionChip,
+  ) => {
+    if (chip.kind === "gmail_open_draft") return;
+    const slotKey = `${messageId}:${chip.id}`;
+    setQuickActionState((prev) => ({
+      ...prev,
+      [slotKey]: { ...prev[slotKey], loading: true, error: undefined },
+    }));
+
+    let payload: Record<string, unknown>;
+    if (chip.kind === "task_complete" || chip.kind === "task_not_done") {
+      payload = { kind: chip.kind, taskId: chip.taskId };
+    } else if (chip.kind === "habit_mark" || chip.kind === "habit_unmark") {
+      payload = { kind: chip.kind, habitName: chip.habitName, date: chip.date };
+    } else if (
+      chip.kind === "proposal_approve" ||
+      chip.kind === "proposal_reject"
+    ) {
+      payload = { kind: chip.kind, proposalId: chip.proposalId };
+    } else {
+      return;
+    }
+
+    try {
+      const res = await fetch("/api/jarvis/actions/quick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        statusLabel?: string;
+        mutatedDomains?: MutatedDomain[];
+        nextChip?: ActionChip;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !json?.ok) {
+        setQuickActionState((prev) => ({
+          ...prev,
+          [slotKey]: {
+            ...prev[slotKey],
+            loading: false,
+            error: json?.error ?? "Action failed.",
+          },
+        }));
+        return;
+      }
+
+      if (chip.kind === "task_complete") {
+        onWorkspaceTasksUpdated?.(
+          workspaceOpenTasks.filter((t) => t.id !== chip.taskId),
+        );
+      } else if (chip.kind === "habit_mark" || chip.kind === "habit_unmark") {
+        onHabitsUpdated?.(
+          habits.map((h) =>
+            h.name.toLowerCase() === chip.habitName.toLowerCase()
+              ? { ...h, completedToday: chip.completed }
+              : h,
+          ),
+        );
+      }
+
+      setQuickActionState((prev) => ({
+        ...prev,
+        [slotKey]: {
+          loading: false,
+          settled: json.nextChip ?? chip,
+          statusLabel: json.statusLabel ?? "Updated.",
+        },
+      }));
+
+      if (
+        Array.isArray(json.mutatedDomains) &&
+        json.mutatedDomains.length > 0
+      ) {
+        syncDomains(json.mutatedDomains);
+      }
+    } catch (err) {
+      setQuickActionState((prev) => ({
+        ...prev,
+        [slotKey]: {
+          ...prev[slotKey],
+          loading: false,
+          error: err instanceof Error ? err.message : "Network error.",
+        },
+      }));
     }
   };
 
@@ -766,13 +887,14 @@ export function CommandChat({
             pendingQ &&
             typeof pendingQ.question === "string" &&
             Array.isArray(pendingQ.options);
+          const actionChips = sanitizeActionChips(data.actionChips);
 
           const finalizedAssistant: ChatMessageRecord = {
             id: assistantId,
             role: "assistant",
             content: reply,
             metadata:
-              hasQuestion || routeTrace
+              hasQuestion || routeTrace || actionChips.length > 0
                 ? {
                     ...(hasQuestion
                       ? {
@@ -784,6 +906,7 @@ export function CommandChat({
                         }
                       : {}),
                     ...(routeTrace ? { route: routeTrace } : {}),
+                    ...(actionChips.length > 0 ? { actionChips } : {}),
                   }
                 : null,
             createdAt: new Date(),
@@ -1149,6 +1272,102 @@ export function CommandChat({
                             }
                           />
                         )}
+
+                        {msg.role === "assistant" &&
+                          Array.isArray(msg.metadata?.actionChips) &&
+                          msg.metadata.actionChips.length > 0 &&
+                          (() => {
+                            const pendingPropIds = new Set(
+                              proposals.map((p) => p.id),
+                            );
+                            const chipsList = msg.metadata?.actionChips ?? [];
+                            const visibleChips = chipsList.filter(
+                              (c) =>
+                                (c.kind !== "proposal_approve" &&
+                                  c.kind !== "proposal_reject") ||
+                                !pendingPropIds.has(c.proposalId),
+                            );
+                            if (visibleChips.length === 0) return null;
+
+                            return (
+                              <div
+                                role="group"
+                                aria-label="Quick actions"
+                                data-testid="message-action-chips"
+                                className="flex flex-wrap items-center gap-1.5 mt-2 max-w-xl"
+                              >
+                                {visibleChips.map((rawChip) => {
+                                  const slotKey = `${msg.id}:${rawChip.id}`;
+                                  const slotState = quickActionState[slotKey];
+                                  const activeChip =
+                                    slotState?.settled ?? rawChip;
+                                  const isBusy = Boolean(slotState?.loading);
+
+                                  if (activeChip.kind === "gmail_open_draft") {
+                                    return (
+                                      <a
+                                        key={slotKey}
+                                        href={activeChip.draftUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        data-testid="action-chip-link"
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-arc/50 bg-arc/10 px-3 py-1 text-[11px] font-mono text-arc hover:bg-arc/20 transition-colors focus-visible:outline-2 focus-visible:outline-arc"
+                                      >
+                                        <ExternalLink
+                                          className="size-3"
+                                          aria-hidden="true"
+                                        />
+                                        {activeChip.label}
+                                      </a>
+                                    );
+                                  }
+
+                                  const isUndoVariant =
+                                    activeChip.kind === "task_not_done" ||
+                                    activeChip.kind === "habit_unmark" ||
+                                    activeChip.kind === "proposal_reject";
+                                  const isSettled = Boolean(slotState?.settled);
+
+                                  return (
+                                    <Button
+                                      key={slotKey}
+                                      type="button"
+                                      size="sm"
+                                      disabled={isBusy}
+                                      data-testid="action-chip"
+                                      aria-pressed={isSettled}
+                                      onClick={() =>
+                                        void handleQuickActionChipClick(
+                                          msg.id,
+                                          activeChip,
+                                        )
+                                      }
+                                      className={
+                                        isSettled
+                                          ? "h-7 rounded-full border border-emerald/55 bg-emerald/15 px-3 font-mono text-[11px] text-emerald hover:bg-emerald/25 transition-colors gap-1.5"
+                                          : isUndoVariant
+                                            ? "h-7 rounded-full border border-line bg-surface px-3 font-mono text-[11px] text-ink-soft hover:border-amber/60 hover:text-amber transition-colors gap-1.5"
+                                            : "h-7 rounded-full border border-arc/50 bg-arc/10 px-3 font-mono text-[11px] text-arc hover:bg-arc/20 transition-colors gap-1.5"
+                                      }
+                                    >
+                                      {isBusy ? (
+                                        <Loader2
+                                          className="size-3 animate-spin"
+                                          aria-hidden="true"
+                                        />
+                                      ) : isSettled ? (
+                                        <Check
+                                          className="size-3"
+                                          aria-hidden="true"
+                                        />
+                                      ) : null}
+                                      <span>{activeChip.label}</span>
+                                    </Button>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()}
 
                         {showOptions && (
                           <div

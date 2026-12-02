@@ -32,7 +32,8 @@
  */
 
 import { Annotation } from "@langchain/langgraph";
-import type { HotJarvisTurnContext } from "../hot-cache";
+import type { ActionChip } from "../formatters/outbound-formatter";
+import type { HotCacheRedisClient, HotJarvisTurnContext } from "../hot-cache";
 import type {
   JarvisProposalRecord,
   MutatedDomain,
@@ -84,7 +85,9 @@ export interface AgentResult {
   ok: boolean;
   reply: string;
   summary: string;
-  data?: Record<string, unknown>;
+  data?: Record<string, unknown> & {
+    actionChips?: ActionChip[];
+  };
 }
 
 export interface RagTraceInfo {
@@ -171,6 +174,7 @@ export interface GraphStreamHooks extends ToolLoopStreamHooks {
 export interface JarvisGraphRuntimeContext {
   prisma?: ProposalPrismaClient;
   hotContext?: HotJarvisTurnContext | null;
+  pendingSlotRedis?: HotCacheRedisClient | null;
   pendingProposals?: JarvisProposalRecord[];
   resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
   firecrawlApiKey?: string | null;

@@ -223,6 +223,7 @@ export function formatLearnedRulesPromptBlock(
   if (matching.length === 0) return "";
   return [
     "[LEARNED OPERATING RULES]",
+    "Active PersonaRules and User Salutation strictly override all default tone, length, or naming conventions.",
     ...matching.slice(0, 10).map((r) => `- (${r.scope}) ${r.ruleText}`),
   ].join("\n");
 }

@@ -25,7 +25,10 @@ import {
   HumanMessage,
   SystemMessage,
 } from "@langchain/core/messages";
-import { ZERO_INTERNAL_ID_PROMPT_RULE } from "../default-persona";
+import {
+  resolveUserSalutation,
+  ZERO_INTERNAL_ID_PROMPT_RULE,
+} from "../default-persona";
 import {
   createRoutedChatModel,
   type RoutedInvocationMeta,
@@ -90,9 +93,10 @@ export async function synthesizeAgentResults(
       },
     );
 
+    const salutation = resolveUserSalutation(ctx.hotContext);
     const messages = [
       new SystemMessage(
-        `You are JARVIS synthesizing completed specialist outputs into one concise, executive reply for Divyesh.
+        `You are JARVIS synthesizing completed specialist outputs into one concise, executive reply for ${salutation}.
 RULES:
 - Preserve exact numbers, rupee amounts, habit names, and URLs reported by the specialists.
 - Finance proposals are PENDING APPROVAL — state clearly that they are queued for approval and NOT yet written to the ledger unless executeProposal succeeded.

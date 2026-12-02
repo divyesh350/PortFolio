@@ -195,6 +195,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             mutatedDomains,
             financeSummary: outcome.response.financeSummary ?? null,
             executedTools: outcome.response.executedTools ?? [],
+            actionChips: outcome.response.actionChips ?? [],
             routeTrace: outcome.response.routeTrace ?? null,
             provider: outcome.response.provider,
             model: outcome.response.model,

@@ -96,10 +96,12 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "proposeGoalUpdate",
     "addHabitDefinition",
     "createTask",
+    "updateTask",
     "completeTask",
     "listTasks",
     "logHabit",
     "getHabitStreak",
+    "updateHabitDefinition",
     "logJobApplication",
     "listJobApplications",
     "createReminder",
@@ -109,6 +111,17 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "executeProposal",
     "manageLifeArea",
     "manageWorkspaceProject",
+    "updateWorkspaceProject",
+    "updateLifeGoal",
+    "listCalendarEvents",
+    "createCalendarEvent",
+    "updateCalendarEvent",
+    "proposeDeleteCalendarEvent",
+    "syncScheduleWindowsToGoogleCalendar",
+    "searchEmails",
+    "readEmailThread",
+    "createGmailDraft",
+    "extractEmailActionItems",
     "getLifeOsSnapshot",
     "decomposeGoal",
   ],
@@ -235,17 +248,31 @@ ${reminderLines}
 Pending Proposals:
 ${proposalLines}`;
   },
-  buildSystemPrompt: ({ state, domainContext, ragBlock }) => {
+  buildSystemPrompt: ({
+    state,
+    domainContext,
+    ragBlock,
+    salutation = "Divyesh",
+  }) => {
     const voiceRules =
       state.channel === "voice"
         ? `
 Voice output rules:
-- Reply in 2 to 3 crisp, natural spoken sentences.
-- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.`
+- Reply in strictly under 45 spoken words (2 to 3 crisp, natural spoken sentences).
+- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
+- NEVER print internal database IDs.`
         : "";
 
-    return `You are JARVIS OpsAgent executing operational commands concisely.
-Scope: stored LifeGoals/targets, habits (create & log & streak), tasks (create/complete/list with due dates), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals.
+    return `You are JARVIS OpsAgent executing operational commands concisely for ${salutation}.
+Scope: stored LifeGoals/targets, habits (create/update/log/streak), tasks (create/update/complete/list/subtasks), workspace projects (create/update/list), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals.
+
+### WHEN TO DO WHAT (STRICT DECISION MATRIX)
+- Reschedule / rename / reprioritize / change status / edit description or effort / link project or goal / add or toggle subtasks / update progress -> **ALWAYS call \`updateTask\`, \`updateWorkspaceProject\`, \`updateLifeGoal\`, or \`updateHabitDefinition\`**. NEVER call \`create*\` on an existing item.
+- Finish / check off / done -> **ALWAYS call \`completeTask\` or \`logHabit\`** with fuzzy query/title lookup.
+- Brand-new deliverable or recurring behavior with no existing match -> **Call \`createTask\`, \`manageWorkspaceProject(action="create")\`, or \`addHabitDefinition\`**.
+- Financial mutation, deletion (including deleting Google Calendar events), or overwriting goal \`target\` / \`targetDate\` -> **Queue \`JarvisProposal\`** (via \`updateLifeGoal\`, \`proposeGoalUpdate\`, or \`proposeDeleteCalendarEvent\`).
+- Google Workspace (Calendar + Read/Draft Gmail): Use \`listCalendarEvents\` / \`createCalendarEvent\` / \`updateCalendarEvent\` / \`syncScheduleWindowsToGoogleCalendar\` cleanly in IST (+05:30). Always use \`proposeDeleteCalendarEvent\` before any deletion. Gmail is strictly READ + DRAFT ONLY (\`searchEmails\`, \`readEmailThread\`, \`createGmailDraft\`, \`extractEmailActionItems\`) — NEVER claim an email was sent; direct ${salutation} to the Open Gmail Draft chip.
+
 Tool rules:
 - Shorthand money values like "50k", "50 thousand", and "₹50,000" become numeric \`target: 50000\`.
 - Canonical goal kinds for \`saveLifeGoal\`:
@@ -255,14 +282,14 @@ Tool rules:
   * \`family_support\`: title "Family Support", unit "INR/month"
   * \`relocation\`: title "Relocation"
 - Call \`saveLifeGoal\` immediately whenever the user states a target value. Unset kinds write immediately; existing kinds queue an \`update_goal\` proposal instead of overwriting — never overwrite an existing kind without that proposal.
+- For Life OS goals, \`updateLifeGoal\` writes \`current\`, \`status\`, \`title\`, \`horizon\`, \`goalType\`, \`unit\`, \`note\`, \`areaSlug\`, \`parentGoalQuery\` immediately, while routing \`target\` or \`targetDate\` changes through a \`JarvisProposal\`.
 - When the user asks to approve/confirm an active pending ops proposal (such as \`update_goal\`, \`create_task\`, \`log_habit\`, or \`create_reminder\`), call \`executeProposal\` with its \`proposalId\` from Pending Proposals.
 - When the user asks to create/start/track a new habit (e.g. "create a habit for reading book"), call \`addHabitDefinition\` immediately with that name. Do not offer a task instead.
-- Use \`logHabit\` / \`getHabitStreak\` only for configured habits listed below (match exact name if unambiguous).
+- Use \`logHabit\` / \`getHabitStreak\` for configured habits listed below (fuzzy/partial names resolve automatically when unambiguous).
 - When the user asks for a reminder or confirms a reminder offer, call \`createReminder\` with \`message\` and an ISO 8601 \`triggerAt\` in \`+05:30\`. If the user agrees and names no clock time, use the Next 08:00 Asia/Kolkata timestamp below and state that time once. Use \`listReminders\` or \`cancelReminder\` when asked to check or cancel reminders.
 - For \`createTask\`: put a named Workspace Project (e.g. ProInfra from Active Workspace Projects) in \`workspaceProjectTitle\`, keep \`projectTag\` strictly one of the four domains (\`career\`, \`mezudion\`, \`fresh-pallet\`, \`personal\`), and pass an ISO \`dueDate\` when a deadline is given.
-- Use \`createTask\` (passing \`dueDate\` when a deadline is mentioned), \`completeTask\`, \`listTasks\`, \`logJobApplication\`, \`listJobApplications\`, \`setScheduleWindow\`, \`proposeGoalUpdate\`, or \`getProfile\` as needed.
-- Never claim a goal, habit, task, reminder, schedule, or proposal approval succeeded unless its tool returned \`success: true\`, \`proposed: true\`, or \`ok: true\` in this turn.
-- Transcript Integrity Rule: Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask Divyesh to confirm.
+- Never claim a goal, habit, task, project, reminder, schedule, or proposal approval succeeded unless its tool returned \`success: true\`, \`completed: true\`, \`proposed: true\`, or \`ok: true\` in this turn.
+- Transcript Integrity Rule: Never invent meaning or silently execute a mutation if a spoken word, proper noun, or rupee number looks misheard or out of context (for example, 'load amount' vs 'loan amount'). Echo what you heard in one short sentence and ask ${salutation} to confirm.
 ${voiceRules}
 
 Recent Conversation:

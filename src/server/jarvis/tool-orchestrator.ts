@@ -32,12 +32,28 @@
  * @created 2026-11-24
  */
 
+import {
+  buildHabitActionChips,
+  buildTaskActionChips,
+  mergeActionChips,
+  type ActionChip,
+} from "./formatters/outbound-formatter";
 import { getFinanceSummary } from "./finance-repository";
+import type { HotCacheRedisClient, HotJarvisTurnContext } from "./hot-cache";
 import {
   getHabitStreak,
-  logHabitEntry,
+  getTodayHabitsOverview,
   resolveDefinedHabitName,
 } from "./habit-repository";
+import {
+  executeFuzzyCompleteTaskTool,
+  executeFuzzyLogHabitTool,
+  executeUpdateHabitDefinitionTool,
+  executeUpdateLifeGoalTool,
+  executeUpdateTaskTool,
+  executeUpdateWorkspaceProjectTool,
+  maybeDeduplicateCreateTask,
+} from "./life-os/ops-patch-tools";
 import {
   getJobFunnelMetrics,
   listJobApplications,
@@ -71,13 +87,7 @@ import {
   createReminder,
   listReminders,
 } from "./reminder-repository";
-import {
-  completeTask,
-  completeTaskByTitle,
-  createTask,
-  listTasks,
-  parseTaskDueDate,
-} from "./task-repository";
+import { createTask, listTasks, parseTaskDueDate } from "./task-repository";
 import {
   addHabitDefinitionArgsSchema,
   askUserArgsSchema,
@@ -129,6 +139,7 @@ export interface ToolLoopResult {
   reply: string;
   executedTools: ExecutedToolRecord[];
   createdProposals: JarvisProposalRecord[];
+  actionChips?: ActionChip[];
   pendingQuestion: PendingQuestionPrompt | null;
   mutatedDomains: MutatedDomain[];
   verifiedApprovalExecuted: boolean;
@@ -141,12 +152,26 @@ export interface ToolExecutionContext {
   hasUserAnswer: boolean;
   channel?: "web" | "voice" | "telegram";
   prisma?: ProposalPrismaClient;
+  hotContext?: HotJarvisTurnContext | null;
+  pendingSlotRedis?: HotCacheRedisClient | null;
   firecrawlApiKey?: string | null;
   masterDossierOverride?: string | null;
   createdProposals: JarvisProposalRecord[];
+  actionChips?: ActionChip[];
   pendingQuestion: PendingQuestionPrompt | null;
   mutatedDomains: Set<MutatedDomain>;
   verifiedApprovalExecuted: boolean;
+}
+
+/**
+ * Safely appends deduplicated ActionChips onto a tool execution context.
+ */
+export function appendContextActionChips(
+  ctx: ToolExecutionContext,
+  chips: ReadonlyArray<ActionChip>,
+): void {
+  if (chips.length === 0) return;
+  ctx.actionChips = mergeActionChips([ctx.actionChips ?? [], chips]);
 }
 
 /**
@@ -512,6 +537,25 @@ export async function dispatchTool(
       }
 
       const parsedDueDate = parseTaskDueDate(args.dueDate);
+      const deduped = await maybeDeduplicateCreateTask(
+        {
+          title: args.title,
+          description: args.description,
+          priority: args.priority,
+          projectTag: args.projectTag,
+          dueDate: parsedDueDate,
+          workspaceProjectId,
+          goalId,
+          matchedProjectTitle,
+          matchedGoalTitle,
+          subtasks: args.subtasks,
+        },
+        ctx,
+      );
+      if (deduped !== null) {
+        return deduped;
+      }
+
       const lifeOsClient = ctx.prisma as { jarvisTask?: unknown } | undefined;
       if (lifeOsClient?.jarvisTask) {
         try {
@@ -535,6 +579,15 @@ export async function dispatchTool(
               ctx.prisma as never,
             );
             ctx.mutatedDomains.add("tasks");
+            if (task.id) {
+              appendContextActionChips(
+                ctx,
+                buildTaskActionChips(
+                  { id: task.id, title: task.title },
+                  "pair",
+                ),
+              );
+            }
             return {
               success: true,
               task: {
@@ -574,6 +627,12 @@ export async function dispatchTool(
         ctx.prisma,
       );
       ctx.mutatedDomains.add("tasks");
+      if (task.id) {
+        appendContextActionChips(
+          ctx,
+          buildTaskActionChips({ id: task.id, title: task.title }, "pair"),
+        );
+      }
       return {
         success: true,
         task: {
@@ -588,41 +647,33 @@ export async function dispatchTool(
 
     case "completeTask": {
       const args = completeTaskArgsSchema.parse(parsedJson);
-      if (args.taskId) {
-        const task = await completeTask(args.taskId, ctx.prisma);
-        ctx.mutatedDomains.add("tasks");
-        return { success: true, task };
-      }
-      if (args.query) {
-        const res = await completeTaskByTitle(args.query, ctx.prisma);
-        if (res.completed) {
-          ctx.mutatedDomains.add("tasks");
-        }
-        return res;
-      }
-      return {
-        success: false,
-        error: "Either taskId or query must be provided.",
-      };
+      return executeFuzzyCompleteTaskTool(args, ctx);
     }
 
     case "listTasks": {
       const args = listTasksArgsSchema.parse(parsedJson);
       const tasks = await listTasks(args, ctx.prisma);
+      appendContextActionChips(
+        ctx,
+        tasks.slice(0, 4).flatMap((t) => {
+          const isDone = t.status === "done" || t.status === "completed";
+          const mode = isDone
+            ? "completed"
+            : tasks.length === 1
+              ? "pair"
+              : "open";
+          return buildTaskActionChips(
+            { id: t.id, title: t.title, status: t.status },
+            mode,
+          );
+        }),
+      );
       return { success: true, count: tasks.length, tasks };
     }
 
     case "logHabit": {
       const args = logHabitArgsSchema.parse(parsedJson);
-      const habit = await logHabitEntry(args, ctx.prisma);
-      const streak = await getHabitStreak(habit.habitName, ctx.prisma);
-      ctx.mutatedDomains.add("habits");
-      return {
-        success: true,
-        habitName: habit.habitName,
-        completed: habit.completed,
-        streak,
-      };
+      return executeFuzzyLogHabitTool(args, ctx);
     }
 
     case "getHabitStreak": {
@@ -632,6 +683,10 @@ export async function dispatchTool(
         ctx.prisma,
       );
       const streak = await getHabitStreak(habitName, ctx.prisma);
+      appendContextActionChips(
+        ctx,
+        buildHabitActionChips({ name: habitName }, "pair"),
+      );
       return { habitName, streak };
     }
 
@@ -806,7 +861,7 @@ export async function dispatchTool(
           source,
           rationale:
             args.rationale?.trim() ||
-            `Created via ${source} to remind Divyesh: ${args.message.trim().slice(0, 120)}`,
+            `Created via ${source} reminder: ${args.message.trim().slice(0, 120)}`,
         },
         ctx.prisma,
       );
@@ -1038,7 +1093,25 @@ export async function dispatchTool(
     case "getLifeOsSnapshot": {
       const { getLifeOsSnapshot, formatLifeOsSnapshotText } =
         await import("./life-os/life-os-snapshot");
-      const snapshot = await getLifeOsSnapshot(ctx.prisma as never);
+      const [snapshot, openTasks, todayHabits] = await Promise.all([
+        getLifeOsSnapshot(ctx.prisma as never),
+        listTasks({ status: "pending" }, ctx.prisma).catch(() => []),
+        getTodayHabitsOverview(ctx.prisma).catch(() => []),
+      ]);
+      appendContextActionChips(ctx, [
+        ...openTasks
+          .slice(0, 3)
+          .flatMap((t) =>
+            buildTaskActionChips(
+              { id: t.id, title: t.title, status: t.status },
+              "open",
+            ),
+          ),
+        ...todayHabits
+          .filter((h) => !h.completedToday)
+          .slice(0, 3)
+          .flatMap((h) => buildHabitActionChips({ name: h.name }, "open")),
+      ]);
       return {
         ...snapshot,
         text: formatLifeOsSnapshotText(snapshot),
@@ -1073,6 +1146,273 @@ export async function dispatchTool(
         ctx.createdProposals.push(result.proposal);
       }
       return result;
+    }
+
+    case "updateTask": {
+      return executeUpdateTaskTool(parsedJson, ctx);
+    }
+
+    case "updateWorkspaceProject": {
+      return executeUpdateWorkspaceProjectTool(parsedJson, ctx);
+    }
+
+    case "updateLifeGoal": {
+      return executeUpdateLifeGoalTool(parsedJson, ctx);
+    }
+
+    case "updateHabitDefinition": {
+      return executeUpdateHabitDefinitionTool(parsedJson, ctx);
+    }
+
+    case "listCalendarEvents": {
+      const { listCalendarEventsArgsSchema } =
+        await import("./tool-definitions");
+      const args = listCalendarEventsArgsSchema.parse(parsedJson);
+      try {
+        const { listCalendarEvents } =
+          await import("./google/calendar-service");
+        const events = await listCalendarEvents(args, {
+          prisma: ctx.prisma as never,
+        });
+        return {
+          success: true,
+          count: events.length,
+          events: events.map((e) => ({
+            summary: e.summary,
+            startIst: e.startIst,
+            endIst: e.endIst,
+            ...(e.location ? { location: e.location } : {}),
+          })),
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed loading calendar events.",
+        };
+      }
+    }
+
+    case "createCalendarEvent": {
+      const { createCalendarEventArgsSchema } =
+        await import("./tool-definitions");
+      const args = createCalendarEventArgsSchema.parse(parsedJson);
+      try {
+        const { createCalendarEvent } =
+          await import("./google/calendar-service");
+        const created = await createCalendarEvent(args, {
+          prisma: ctx.prisma as never,
+        });
+        ctx.mutatedDomains.add("reminders");
+        return {
+          ok: true,
+          success: true,
+          event: {
+            summary: created.event.summary,
+            startIst: created.event.startIst,
+            endIst: created.event.endIst,
+            ...(created.event.location
+              ? { location: created.event.location }
+              : {}),
+          },
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed creating calendar event.",
+        };
+      }
+    }
+
+    case "updateCalendarEvent": {
+      const { updateCalendarEventArgsSchema } =
+        await import("./tool-definitions");
+      const args = updateCalendarEventArgsSchema.parse(parsedJson);
+      try {
+        const { updateCalendarEvent } =
+          await import("./google/calendar-service");
+        const updated = await updateCalendarEvent(args, {
+          prisma: ctx.prisma as never,
+        });
+        if (!updated.ok) return { error: updated.error };
+        ctx.mutatedDomains.add("reminders");
+        return {
+          ok: true,
+          success: true,
+          event: {
+            summary: updated.event.summary,
+            startIst: updated.event.startIst,
+            endIst: updated.event.endIst,
+          },
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed updating calendar event.",
+        };
+      }
+    }
+
+    case "proposeDeleteCalendarEvent": {
+      const { proposeDeleteCalendarEventArgsSchema } =
+        await import("./tool-definitions");
+      const args = proposeDeleteCalendarEventArgsSchema.parse(parsedJson);
+      try {
+        const { proposeDeleteCalendarEvent } =
+          await import("./google/calendar-service");
+        const res = await proposeDeleteCalendarEvent(args, {
+          prisma: ctx.prisma as never,
+        });
+        if (!res.proposed) return { error: res.error };
+        ctx.createdProposals.push(res.proposal);
+        return {
+          proposed: true,
+          proposalId: res.proposal.id,
+          summary: res.proposal.summary,
+          message:
+            "Queued calendar event deletion proposal awaiting user approval. Nothing deleted yet.",
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed queueing calendar event deletion.",
+        };
+      }
+    }
+
+    case "syncScheduleWindowsToGoogleCalendar": {
+      try {
+        const { syncScheduleWindowsToGoogleCalendar } =
+          await import("./google/calendar-service");
+        const syncRes = await syncScheduleWindowsToGoogleCalendar({
+          prisma: ctx.prisma as never,
+        });
+        ctx.mutatedDomains.add("reminders");
+        return {
+          ok: true,
+          success: true,
+          syncedCount: syncRes.syncedCount,
+          createdCount: syncRes.createdCount,
+          updatedCount: syncRes.updatedCount,
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed syncing ScheduleWindows to Google Calendar.",
+        };
+      }
+    }
+
+    case "searchEmails": {
+      const { searchEmailsArgsSchema } = await import("./tool-definitions");
+      const args = searchEmailsArgsSchema.parse(parsedJson);
+      try {
+        const { searchEmails } = await import("./google/gmail-service");
+        const emails = await searchEmails(args, {
+          prisma: ctx.prisma as never,
+        });
+        return {
+          success: true,
+          count: emails.length,
+          emails: emails.map((e) => ({
+            handle: e.handle,
+            from: e.from,
+            subject: e.subject,
+            dateLabel: e.dateLabel,
+            snippet: e.snippet,
+            isUnread: e.isUnread,
+          })),
+        };
+      } catch (err) {
+        return {
+          error: err instanceof Error ? err.message : "Gmail search failed.",
+        };
+      }
+    }
+
+    case "readEmailThread": {
+      const { readEmailThreadArgsSchema } = await import("./tool-definitions");
+      const args = readEmailThreadArgsSchema.parse(parsedJson);
+      try {
+        const { readEmailThread } = await import("./google/gmail-service");
+        const thread = await readEmailThread(args, {
+          prisma: ctx.prisma as never,
+        });
+        if (!thread) {
+          return {
+            error: `No email thread found matching "${args.threadIdOrQuery}".`,
+          };
+        }
+        return {
+          success: true,
+          subject: thread.subject,
+          participants: thread.participants,
+          messageCount: thread.messageCount,
+          body: thread.body,
+          truncated: thread.truncated,
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error ? err.message : "Failed reading email thread.",
+        };
+      }
+    }
+
+    case "createGmailDraft": {
+      const { createGmailDraftArgsSchema } = await import("./tool-definitions");
+      const args = createGmailDraftArgsSchema.parse(parsedJson);
+      try {
+        const { createGmailDraft } = await import("./google/gmail-service");
+        const receipt = await createGmailDraft(args, {
+          prisma: ctx.prisma as never,
+        });
+        appendContextActionChips(ctx, [receipt.actionChip]);
+        return {
+          ok: true,
+          success: true,
+          to: receipt.to,
+          subject: receipt.subject,
+          draftUrl: receipt.draftUrl,
+          message:
+            "Saved Gmail draft only (not sent). Use the Open Gmail Draft chip to review and send.",
+        };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error ? err.message : "Failed creating Gmail draft.",
+        };
+      }
+    }
+
+    case "extractEmailActionItems": {
+      const { extractEmailActionItemsArgsSchema } =
+        await import("./tool-definitions");
+      const args = extractEmailActionItemsArgsSchema.parse(parsedJson);
+      try {
+        const { extractEmailActionItems } =
+          await import("./google/gmail-service");
+        const items = await extractEmailActionItems(args, {
+          prisma: ctx.prisma as never,
+        });
+        return { success: true, count: items.length, actionItems: items };
+      } catch (err) {
+        return {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed extracting email action items.",
+        };
+      }
     }
 
     default:
@@ -1113,6 +1453,7 @@ export async function executeToolLoop(
     prisma: options?.prisma,
     firecrawlApiKey: options?.firecrawlApiKey,
     createdProposals: [],
+    actionChips: [],
     pendingQuestion: null,
     mutatedDomains: new Set<MutatedDomain>(),
     verifiedApprovalExecuted: false,
@@ -1165,6 +1506,7 @@ export async function executeToolLoop(
         reply: completion.content,
         executedTools,
         createdProposals: ctx.createdProposals,
+        actionChips: ctx.actionChips ?? [],
         pendingQuestion: ctx.pendingQuestion,
         mutatedDomains: Array.from(ctx.mutatedDomains),
         verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,
@@ -1253,6 +1595,7 @@ export async function executeToolLoop(
         reply,
         executedTools,
         createdProposals: ctx.createdProposals,
+        actionChips: ctx.actionChips ?? [],
         pendingQuestion: ctx.pendingQuestion,
         mutatedDomains: Array.from(ctx.mutatedDomains),
         verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,
@@ -1273,6 +1616,7 @@ export async function executeToolLoop(
     reply: finalCompletion.content,
     executedTools,
     createdProposals: ctx.createdProposals,
+    actionChips: ctx.actionChips ?? [],
     pendingQuestion: ctx.pendingQuestion,
     mutatedDomains: Array.from(ctx.mutatedDomains),
     verifiedApprovalExecuted: ctx.verifiedApprovalExecuted,

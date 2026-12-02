@@ -639,14 +639,14 @@ describe("JARVIS v4: LangGraph Orchestrator, Pre-Router & Modes", () => {
     assert.equal(routed?.tasks[0]?.agent, "OpsAgent");
   });
 
-  it("keeps voice chit-chat and task read queries on VoiceAgent", () => {
+  it("keeps voice chit-chat on VoiceAgent while routing voice task read queries to tool-capable OpsAgent", () => {
     const chat = preRouteTurn("How are you?", "voice", []);
     assert.equal(chat?.entry, "pre_router_voice");
     assert.equal(chat?.tasks[0]?.agent, "VoiceAgent");
 
     const status = preRouteTurn("What tasks do I have?", "voice", []);
-    assert.equal(status?.entry, "pre_router_voice");
-    assert.equal(status?.tasks[0]?.agent, "VoiceAgent");
+    assert.equal(status?.entry, "pre_router_ops");
+    assert.equal(status?.tasks[0]?.agent, "OpsAgent");
   });
 
   it("replaces unverified task-create claims when createTask did not run", () => {
@@ -1154,7 +1154,7 @@ describe("JARVIS Goal Commands, Guards, Voice Endpointing & Reminder Inbox", () 
     assert.equal(mixedPlan[1]?.agent, "FinanceAgent");
   });
 
-  it("pre-routes voice habit-create and reminder writes to OpsAgent while keeping habit reads on VoiceAgent", () => {
+  it("pre-routes voice habit-create, habit-read, and reminder turns to tool-capable OpsAgent", () => {
     const habitCreate = preRouteTurn(
       "create a habit for reading book",
       "voice",
@@ -1180,8 +1180,8 @@ describe("JARVIS Goal Commands, Guards, Voice Endpointing & Reminder Inbox", () 
     assert.equal(reminderCreate?.tasks[0]?.agent, "OpsAgent");
 
     const habitRead = preRouteTurn("What habits do I have?", "voice", []);
-    assert.equal(habitRead?.entry, "pre_router_voice");
-    assert.equal(habitRead?.tasks[0]?.agent, "VoiceAgent");
+    assert.equal(habitRead?.entry, "pre_router_ops");
+    assert.equal(habitRead?.tasks[0]?.agent, "OpsAgent");
   });
 
   it("binds voice 'yes' with a recent reminder offer to OpsAgent and keeps bare 'yes' without an offer on VoiceAgent", () => {

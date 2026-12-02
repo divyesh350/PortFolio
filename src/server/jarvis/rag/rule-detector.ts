@@ -37,18 +37,43 @@ import {
 } from "../persona-rules-repository";
 import { createRoutedChatModel } from "../router/model-factory";
 import type { LlmProviderName } from "../types";
+import {
+  type OptionalJarvisSettingsPrismaClient,
+  updatePreferredAddress,
+} from "../voice-settings-repository";
 
 const ruleDetectionSchema = z.object({
   detected: z.boolean(),
   ruleText: z.string().trim().max(260).optional(),
   scope: z.enum(PERSONA_RULE_SCOPES).default("global"),
   supersedeRuleIds: z.array(z.string()).default([]),
+  preferredAddress: z.string().trim().max(40).nullable().optional(),
 });
 
 export type RuleDetectionOutput = z.infer<typeof ruleDetectionSchema>;
 
 const RULE_SIGNAL_REGEX =
-  /\b(always|never|from now on|stop reminding|don't remind|do not remind|prefer|instead of|reply in|speak in|hindi|gujarati|hinglish|shorter|brief|concise|bullet|inr|rupee|currency|tone|commute|strictly|no emojis)\b/i;
+  /\b(always|never|from now on|stop reminding|don't remind|do not remind|prefer|instead of|reply in|speak in|call me|address me|refer to me|preferred name|hindi|gujarati|hinglish|shorter|brief|concise|bullet|inr|rupee|currency|tone|commute|strictly|no emojis)\b/i;
+
+const SALUTATION_EXTRACT_RE =
+  /(?:call\s+me|address\s+me\s+as|refer\s+to\s+me\s+as|preferred\s+name\s+is)\s+["']?([A-Za-z][A-Za-z0-9 .'-]{0,30})["']?/i;
+
+const SALUTATION_STOP_SPLIT_RE =
+  /\s+(?:instead|when|during|from\s+now\s+on|please|every|in\s+chat|on\s+voice|on\s+telegram|and\s+always|because)\b/i;
+
+/**
+ * Extracts a clean user salutation preference (e.g. "Boss", "Sir") when explicitly stated.
+ */
+export function extractPreferredAddressFromText(text: string): string | null {
+  const match = text.match(SALUTATION_EXTRACT_RE);
+  if (!match?.[1]) return null;
+  let candidate = match[1].split(SALUTATION_STOP_SPLIT_RE)[0] ?? match[1];
+  candidate = candidate.replace(/[.,!?;:"']+$/g, "").trim();
+  if (!candidate || candidate.length > 40) return null;
+  const lower = candidate.toLowerCase();
+  if (lower === "jarvis" || lower === "back" || lower === "later") return null;
+  return candidate;
+}
 
 export function looksLikeBehavioralRuleSignal(text: string): boolean {
   const clean = text.trim();
@@ -76,14 +101,18 @@ export async function detectAndPersistPersonaRule(
   userMessage: string,
   assistantReply: string,
   deps?: DetectRuleDeps,
-): Promise<{ savedRule: PersonaRuleRecord | null; supersededCount: number }> {
+): Promise<{
+  savedRule: PersonaRuleRecord | null;
+  supersededCount: number;
+  preferredAddress?: string | null;
+}> {
   const cleanUser = userMessage.trim();
   if (!cleanUser) {
-    return { savedRule: null, supersededCount: 0 };
+    return { savedRule: null, supersededCount: 0, preferredAddress: null };
   }
 
   if (!deps?.skipHeuristic && !looksLikeBehavioralRuleSignal(cleanUser)) {
-    return { savedRule: null, supersededCount: 0 };
+    return { savedRule: null, supersededCount: 0, preferredAddress: null };
   }
 
   const activeRules = await listPersonaRules(
@@ -120,7 +149,8 @@ export async function detectAndPersistPersonaRule(
       });
 
       const sys = new SystemMessage(
-        `You detect ONLY explicit, durable user behavioral/formatting/communication preferences or standing operating instructions ("Always reply concisely", "Answer in Hindi during commute", "Stop reminding me about X"). Do NOT record one-off tasks, facts, or questions.
+        `You detect ONLY explicit, durable user behavioral/formatting/communication preferences or standing operating instructions ("Always reply concisely", "Answer in Hindi during commute", "Stop reminding me about X", "Call me Boss"). Do NOT record one-off tasks, facts, or questions.
+If the user explicitly states how JARVIS should address them (e.g. "Call me Boss", "Address me as Sir"), set preferredAddress to that short name/title (<= 40 chars) AND record a global PersonaRule.
 If a new preference contradicts any existing active rule ID below, include those IDs in supersedeRuleIds.
 Choose scope: global | ops | finance | voice | briefing | jobs.
 
@@ -134,51 +164,77 @@ ${ruleListText}`,
     }
   } catch (err) {
     console.warn("[RuleDetector] Detection skipped:", err);
-    return { savedRule: null, supersededCount: 0 };
+    return { savedRule: null, supersededCount: 0, preferredAddress: null };
+  }
+
+  const resolvedAddress =
+    detectedResult.preferredAddress?.trim() ||
+    extractPreferredAddressFromText(cleanUser);
+  let addressPersisted = false;
+  if (resolvedAddress) {
+    const canPersistSettings =
+      !deps?.prismaOverride ||
+      (typeof deps.prismaOverride === "object" &&
+        deps.prismaOverride !== null &&
+        "jarvisSettings" in deps.prismaOverride);
+    if (canPersistSettings) {
+      await updatePreferredAddress(
+        resolvedAddress,
+        deps?.prismaOverride as OptionalJarvisSettingsPrismaClient | undefined,
+      ).catch(() => {});
+      addressPersisted = true;
+    }
   }
 
   const cleanRuleText = detectedResult.ruleText?.trim();
-  if (!detectedResult.detected || !cleanRuleText) {
-    return { savedRule: null, supersededCount: 0 };
+  let savedRule: PersonaRuleRecord | null = null;
+  let supersededCount = 0;
+
+  if (detectedResult.detected && cleanRuleText) {
+    const duplicateExists = activeRules.some(
+      (r) =>
+        r.ruleText.trim().toLowerCase() === cleanRuleText.toLowerCase() &&
+        r.scope === detectedResult.scope,
+    );
+    if (!duplicateExists) {
+      const validActiveIds = new Set(activeRules.map((r) => r.id));
+      const toSupersede = (detectedResult.supersedeRuleIds ?? []).filter((id) =>
+        validActiveIds.has(id),
+      );
+      savedRule = await createPersonaRuleWithSupersede(
+        {
+          ruleText: cleanRuleText,
+          scope: detectedResult.scope as PersonaRuleScope,
+          sourceMessageId: deps?.sourceMessageId ?? null,
+          supersededRuleIds: toSupersede,
+        },
+        deps?.prismaOverride,
+      );
+      supersededCount = toSupersede.length;
+    }
   }
 
-  const duplicateExists = activeRules.some(
-    (r) =>
-      r.ruleText.trim().toLowerCase() === cleanRuleText.toLowerCase() &&
-      r.scope === detectedResult.scope,
-  );
-  if (duplicateExists) {
-    return { savedRule: null, supersededCount: 0 };
-  }
-
-  const validActiveIds = new Set(activeRules.map((r) => r.id));
-  const toSupersede = detectedResult.supersedeRuleIds.filter((id) =>
-    validActiveIds.has(id),
-  );
-
-  const savedRule = await createPersonaRuleWithSupersede(
-    {
-      ruleText: cleanRuleText,
-      scope: detectedResult.scope as PersonaRuleScope,
-      sourceMessageId: deps?.sourceMessageId ?? null,
-      supersededRuleIds: toSupersede,
-    },
-    deps?.prismaOverride,
-  );
-
-  if (deps?.invalidateCachesFn) {
-    await deps.invalidateCachesFn().catch(() => {});
-  } else {
-    const { invalidatePersonaHotCache, invalidateRulesHotCache } =
-      await import("../hot-cache");
-    await Promise.all([
-      invalidateRulesHotCache(),
-      invalidatePersonaHotCache(),
-    ]).catch(() => {});
+  if (savedRule || addressPersisted) {
+    if (deps?.invalidateCachesFn) {
+      await deps.invalidateCachesFn().catch(() => {});
+    } else {
+      const {
+        invalidatePersonaHotCache,
+        invalidateRulesHotCache,
+        invalidateSettingsHotCache,
+      } = await import("../hot-cache");
+      await Promise.all([
+        ...(savedRule
+          ? [invalidateRulesHotCache(), invalidatePersonaHotCache()]
+          : []),
+        ...(addressPersisted ? [invalidateSettingsHotCache()] : []),
+      ]).catch(() => {});
+    }
   }
 
   return {
     savedRule,
-    supersededCount: toSupersede.length,
+    supersededCount,
+    preferredAddress: resolvedAddress ?? null,
   };
 }

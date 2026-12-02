@@ -43,7 +43,11 @@ import {
 } from "@langchain/core/messages";
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { concat } from "@langchain/core/utils/stream";
-import { ZERO_INTERNAL_ID_PROMPT_RULE } from "../../default-persona";
+import {
+  formatUserSalutationPromptBlock,
+  resolveUserSalutation,
+  ZERO_INTERNAL_ID_PROMPT_RULE,
+} from "../../default-persona";
 import {
   formatCompiledDossierPromptBlock,
   getCachedMasterDossier,
@@ -91,6 +95,7 @@ export interface SpecialistAgentConfig {
     runtime: JarvisGraphRuntimeContext;
     ragBlock: string;
     domainContext: string;
+    salutation?: string;
   }) => string;
   loadDomainContext: (
     state: JarvisGraphStateType,
@@ -279,9 +284,12 @@ export async function executeSpecialistNode(
     hasUserAnswer: true,
     channel: state.channel,
     prisma: runtime.prisma,
+    hotContext: runtime.hotContext,
+    pendingSlotRedis: runtime.pendingSlotRedis,
     firecrawlApiKey: runtime.firecrawlApiKey,
     masterDossierOverride: runtime.masterDossierOverride,
     createdProposals: [],
+    actionChips: [],
     pendingQuestion: null,
     mutatedDomains: new Set<MutatedDomain>(),
     verifiedApprovalExecuted: false,
@@ -333,12 +341,15 @@ export async function executeSpecialistNode(
       thinkingLevel: task.thinkingLevel,
     });
 
+    const salutation = resolveUserSalutation(runtime.hotContext);
+    const salutationBlock = formatUserSalutationPromptBlock(salutation);
     const baseSystemPrompt = spec.buildSystemPrompt({
       state,
       task,
       runtime,
       ragBlock,
       domainContext,
+      salutation,
     });
     const dossierText = spec.includeMasterDossier
       ? runtime.masterDossierOverride !== undefined
@@ -365,8 +376,9 @@ export async function executeSpecialistNode(
     );
     const systemPrompt = [
       dossierPrefix,
-      baseSystemPrompt,
+      salutationBlock,
       learnedRulesBlock,
+      baseSystemPrompt,
       feedbackBlock,
       `[OUTPUT RULE]\n${ZERO_INTERNAL_ID_PROMPT_RULE}`,
     ]
@@ -492,7 +504,9 @@ export async function executeSpecialistNode(
     ok,
     reply,
     summary: reply.slice(0, 260),
-    ...(executedTools.length > 0 || toolCtx.createdProposals.length > 0
+    ...(executedTools.length > 0 ||
+    toolCtx.createdProposals.length > 0 ||
+    (toolCtx.actionChips?.length ?? 0) > 0
       ? {
           data: {
             tools: executedTools.map((t) => ({
@@ -500,6 +514,9 @@ export async function executeSpecialistNode(
               result: t.result,
             })),
             proposalsCreated: toolCtx.createdProposals.map((p) => p.summary),
+            ...(toolCtx.actionChips && toolCtx.actionChips.length > 0
+              ? { actionChips: toolCtx.actionChips }
+              : {}),
           },
         }
       : {}),

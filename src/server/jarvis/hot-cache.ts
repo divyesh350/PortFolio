@@ -115,6 +115,20 @@ export interface HotCacheRedisClient {
   del(...keys: string[]): Promise<unknown>;
 }
 
+export interface CompactEntityIndexEntry {
+  id: string;
+  title: string;
+  status: string;
+  parentTitle?: string | null;
+}
+
+export interface CompactEntityIndex {
+  tasks: CompactEntityIndexEntry[];
+  projects: CompactEntityIndexEntry[];
+  goals: CompactEntityIndexEntry[];
+  habits: CompactEntityIndexEntry[];
+}
+
 export interface CompactProfileCachePayload {
   goals: LifeGoalRecord[];
   habits: HabitDefinitionRecord[];
@@ -137,6 +151,8 @@ export interface CompactProfileCachePayload {
   lifeOsGoals?: Array<{ title: string; progressPct: number; horizon: string }>;
   /** Life OS: active workspace project titles (Milestone 4) */
   lifeOsProjectTitles?: string[];
+  /** JARVIS v8: compact entity index for fuzzy lookup without extra DB queries */
+  entityIndex?: CompactEntityIndex;
 }
 
 export interface LearnedPersonaRuleItem {
@@ -251,6 +267,33 @@ function parseCachedRules(raw: unknown): LearnedPersonaRuleItem[] | null {
     .filter((item) => Boolean(item.id && item.ruleText));
 }
 
+function parseEntityIndexEntries(raw: unknown): CompactEntityIndexEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object"),
+    )
+    .map((item) => ({
+      id: typeof item.id === "string" ? item.id : "",
+      title: typeof item.title === "string" ? item.title : "",
+      status: typeof item.status === "string" ? item.status : "active",
+      parentTitle:
+        typeof item.parentTitle === "string" ? item.parentTitle : null,
+    }))
+    .filter((item) => Boolean(item.id && item.title));
+}
+
+function parseEntityIndex(raw: unknown): CompactEntityIndex | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  return {
+    tasks: parseEntityIndexEntries(obj.tasks),
+    projects: parseEntityIndexEntries(obj.projects),
+    goals: parseEntityIndexEntries(obj.goals),
+    habits: parseEntityIndexEntries(obj.habits),
+  };
+}
+
 function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
   const obj = parseJsonValue<Record<string, unknown>>(raw);
   if (
@@ -352,6 +395,8 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
       ? (rawLoanKpi as LoanTotalsSnapshot)
       : undefined;
 
+  const entityIndex = parseEntityIndex(obj.entityIndex);
+
   return {
     goals,
     habits,
@@ -395,6 +440,7 @@ function parseCachedProfile(raw: unknown): CompactProfileCachePayload | null {
           ),
         }
       : {}),
+    ...(entityIndex !== undefined ? { entityIndex } : {}),
   };
 }
 
@@ -432,6 +478,11 @@ async function loadCompactProfileFromDb(): Promise<CompactProfileCachePayload> {
     ],
   );
 
+  const lifeOsFields = await loadLifeOsHotCacheFields(
+    tasksSummary.tasks,
+    snapshot.habits,
+  );
+
   return {
     goals: snapshot.goals,
     habits: snapshot.habits,
@@ -450,15 +501,26 @@ async function loadCompactProfileFromDb(): Promise<CompactProfileCachePayload> {
       completedCount: tasksSummary.completedCount,
     },
     loanKpi: loan,
-    ...(await loadLifeOsHotCacheFields()),
+    ...lifeOsFields,
   };
 }
 
 /**
- * Loads active Life OS goal titles with rollup % and project titles for hot cache.
+ * Loads active Life OS goal titles with rollup %, project titles, and compact entityIndex for hot cache.
  */
-async function loadLifeOsHotCacheFields(): Promise<
-  Pick<CompactProfileCachePayload, "lifeOsGoals" | "lifeOsProjectTitles">
+async function loadLifeOsHotCacheFields(
+  tasks: Array<{
+    id: string;
+    title: string;
+    status: string;
+    workspaceProjectId?: string | null;
+  }> = [],
+  habits: HabitDefinitionRecord[] = [],
+): Promise<
+  Pick<
+    CompactProfileCachePayload,
+    "lifeOsGoals" | "lifeOsProjectTitles" | "entityIndex"
+  >
 > {
   try {
     const { listGoalsTree } = await import("./life-os/life-os-service");
@@ -470,8 +532,12 @@ async function loadLifeOsHotCacheFields(): Promise<
         flatGoals: [],
         areas: [],
       })),
-      listWorkspaceProjects({ status: "active" }).catch(() => []),
+      listWorkspaceProjects({}).catch(() => []),
     ]);
+    const activeProjects = projects.filter(
+      (p) => !p.status || p.status === "active",
+    );
+    const projectTitleById = new Map(projects.map((p) => [p.id, p.title]));
     const lifeOsGoals = tree.flatGoals
       .filter((g) => g.status === "active" || g.status === "on_track")
       .slice(0, 12)
@@ -480,8 +546,34 @@ async function loadLifeOsHotCacheFields(): Promise<
         progressPct: g.progressPct,
         horizon: g.horizon,
       }));
-    const lifeOsProjectTitles = projects.slice(0, 12).map((p) => p.title);
-    return { lifeOsGoals, lifeOsProjectTitles };
+    const lifeOsProjectTitles = activeProjects.slice(0, 12).map((p) => p.title);
+    const entityIndex: CompactEntityIndex = {
+      tasks: tasks.slice(0, 35).map((t) => ({
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        parentTitle: t.workspaceProjectId
+          ? (projectTitleById.get(t.workspaceProjectId) ?? null)
+          : null,
+      })),
+      projects: projects.slice(0, 25).map((p) => ({
+        id: p.id,
+        title: p.title,
+        status: p.status,
+      })),
+      goals: tree.flatGoals.slice(0, 25).map((g) => ({
+        id: g.id,
+        title: g.title,
+        status: g.status,
+        parentTitle: g.parentGoalTitle ?? null,
+      })),
+      habits: habits.slice(0, 25).map((h) => ({
+        id: h.id,
+        title: h.name,
+        status: h.isActive ? "active" : "inactive",
+      })),
+    };
+    return { lifeOsGoals, lifeOsProjectTitles, entityIndex };
   } catch {
     return {};
   }

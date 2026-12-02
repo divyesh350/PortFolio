@@ -88,6 +88,10 @@ import {
   type SerializedInngestSettingsStatus,
 } from "@/components/admin/settings/inngest-keys-card";
 import { RunnerTokenCard } from "@/components/admin/settings/runner-token-card";
+import {
+  GoogleWorkspaceCard,
+  type SerializedGoogleWorkspaceStatus,
+} from "@/components/admin/settings/google-workspace-card";
 import { formatIstDate } from "@/lib/ist-format";
 
 interface SettingsDashboardProps {
@@ -97,6 +101,7 @@ interface SettingsDashboardProps {
   initialIntegrations: IntegrationSettingsStatus;
   initialB2Status: SerializedB2SettingsStatus;
   initialInngest: SerializedInngestSettingsStatus;
+  initialGoogleStatus: SerializedGoogleWorkspaceStatus;
 }
 
 function getSourceBadge(source: KeySource) {
@@ -129,6 +134,7 @@ function SettingsDashboardBody({
   initialIntegrations,
   initialB2Status,
   initialInngest,
+  initialGoogleStatus,
 }: SettingsDashboardProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -1435,6 +1441,7 @@ function SettingsDashboardBody({
           </div>
 
           <div className="space-y-4">
+            <GoogleWorkspaceCard initialStatus={initialGoogleStatus} />
             <InngestKeysCard initialStatus={initialInngest} />
             <B2StorageCard initialStatus={initialB2Status} />
             <RunnerTokenCard />

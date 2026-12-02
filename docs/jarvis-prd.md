@@ -1,6 +1,6 @@
-# JARVIS Status PRD (Baseline + v4 + v5 + v6)
+# JARVIS Status PRD (Baseline + v4 through v8)
 
-Current implementation score, credential boundaries, LLM routing order, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. For the full specs, see [jarvis-v6-prd.md](./jarvis-v6-prd.md), [jarvis-v5-prd.md](./jarvis-v5-prd.md), and [jarvis-system-design.md](./jarvis-system-design.md).
+Current implementation score, credential boundaries, LLM routing order, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. For the full specs, see [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v7-prd.md](./jarvis-v7-prd.md), [jarvis-v6-prd.md](./jarvis-v6-prd.md), [jarvis-v5-prd.md](./jarvis-v5-prd.md), and [jarvis-system-design.md](./jarvis-system-design.md).
 
 ## Score against the brief
 
@@ -23,9 +23,9 @@ Added in this pass (1 of 2 remaining brief items):
 - **Mistral**: Mistral Small 4 (`mistral-small-2603`) via Mistral's OpenAI-compatible endpoint (`https://api.mistral.ai/openai/v1`) as fallback 2 on both fast and reasoning tiers, immediately before OpenRouter. Uses the existing `openai` SDK with no extra provider SDK, plus encrypted key storage on `/admin/settings`.
 - **Telegram on `/admin/settings`**: Bot token (`telegram_bot`), allowed chat id (`telegram_chat`), and webhook secret (`telegram_webhook`) are stored encrypted in `ProviderSecret` and added or updated exclusively on `/admin/settings` (falling back to legacy env vars only while no DB row exists).
 
-### Not done (1 of 12 remaining; intentionally deferred)
+### Original brief item now shipped in v8
 
-- **Gmail integration**: Not built in this repository (no OAuth callback, no mail reading, no draft creation). This matches the brief's "you can do this later" decision and the standing rule that JARVIS never sends email autonomously. When implemented later, it will use `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REDIRECT_URI` with `gmail.readonly` and `gmail.compose` scopes restricted to your testing account; JARVIS may draft, and only you send.
+- **Google Calendar & Gmail**: Built on `/admin/settings` → Integrations (`GoogleWorkspaceCard`). OAuth2 uses encrypted `google_client_id`, `google_client_secret`, and `google_refresh_token` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` as env fallback). Scopes are `calendar`, `gmail.modify`, and `userinfo.email`. JARVIS may list, create, and update calendar events, read threads, and create drafts. It never requests `gmail.send` and never calls `/messages/send`. You open the Gmail draft and send it yourself.
 
 > [!NOTE]
 > Infrastructure differences from generic `.env` templates: this repository runs on **Neon Postgres** (not a local `jarvis` database unless Docker is started), uses **Upstash Redis REST** for distributed rate-limit cooldowns (managed on `/admin/settings` with env fallback), and **Upstash QStash** for the 15-minute JARVIS dispatcher on Vercel Hobby (also on `/admin/settings`). There is no `REDIS_URL` or BullMQ worker queue.
@@ -41,7 +41,7 @@ Default **`orchestrationMode` = `auto`** (`JarvisSettings` in Postgres, edited o
 
 **Auto path (summary):**
 
-1. **Pre-router (0 tokens)** — single pending proposal + `yes`/`approve` commits in DB; voice channel → `VoiceAgent`; simple habit/task regex → `OpsAgent`.
+1. **Pre-router (0 tokens)** — single pending proposal + `yes`/`approve` commits in DB; pure voice chit-chat → `VoiceAgent`; habit/task writes and (since v8) voice action or query intents → `OpsAgent` or `FinanceAgent`.
 2. **Planner** — Groq `openai/gpt-oss-20b` structured output decomposes into 1..**4** tasks (`maxParallelAgents`, clamped in Preferences); LangGraph `Send()` runs specialists in parallel.
 
 - **Specialists** — `VoiceAgent` (non-reasoning Groq `qwen/qwen3.8-27b` with `reasoning_effort: "none"` → `llama-3.1-8b-instant` → Gemini 4 `low`, 0 Neon queries on hot-cache hit), `OpsAgent`, `FinanceAgent`, `ResearchAgent`, `BrainAgent`, `StrategyAgent` with scoped tools only. `openai/gpt-oss-*` models clamp `reasoning_effort: "low"` and `reasoning_format: "hidden"`; per-profile `maxTokens` caps (`voice: 180`, `planner: 260`, `ops: 320`, `synthesizer: 350`) and `3500ms` failover timeouts on `voice`/`planner` prevent multi-second hangs (`router/model-factory.ts`).
@@ -77,6 +77,24 @@ See [jarvis-v6-prd.md](./jarvis-v6-prd.md) across Milestones M1–M3 plus DB Inn
 - **Living Self-Training Vault (`M3`):** Nightly `03:00 IST`, post-resume-sync, or manual compilation (`training-compiler.ts`) builds `jarvis-master-dossier.md` (`gemini-4-hydrogen` `xhigh`), ChatML SFT JSONL (incl. 2 pairs/`PersonaRule`), and DPO JSONL — scrubbed via `redactSecrets()` into `TrainingArtifact` + B2 + `jarvis:hot:dossier:v1` (`1800s` TTL). Injects `[COMPILED MASTER DOSSIER]` prefix into `StrategyAgent`, `BrainAgent`, Commute Mock Interviewer, and Job Scout (leaving `VoiceAgent`/`OpsAgent` lean, with on-demand `readSelfDossier` tool), and exposes `/admin/brain` `TrainingVaultCard` with preview modal + `?sanitized=1` rupee/salary stripping downloads.
 - **v6 Unit Tests:** `tests/jarvis-v6-m1.test.ts` through `tests/jarvis-v6-m3.test.ts` and `tests/jarvis-inngest-keys.test.ts`.
 
+## JARVIS v7 Life OS (shipped)
+
+See [jarvis-v7-prd.md](./jarvis-v7-prd.md). Areas, typed goals, private workspace projects, tasks and subtasks, habits, Money OS, and Career live under the **LIFE OS** nav group (`/admin/goals`, `/admin/workspace`, `/admin/habits`, `/admin/finance`, `/admin/career`). Goal Architect proposals, title-based linking, a 7-day drift nudge, and the Center Today Snapshot ship with the universal outbound formatter (`outbound-formatter.ts`) so chat, Telegram, voice, and notifications never print internal IDs.
+
+- **v7 Unit Tests:** `tests/jarvis-v7-m1.test.ts` through `tests/jarvis-v7-m4.test.ts`.
+
+## JARVIS v8 reliability & workspace (shipped)
+
+See [jarvis-v8-prd.md](./jarvis-v8-prd.md). Additive migration `20261201000000_jarvis_v8_reliability_workspace_comms` adds `preferredAddress`, `googleCalendarSyncId`, and `googleConnectedEmail` on `JarvisSettings`.
+
+- **Anti-hallucination & voice routing:** `ops` candidate #1 is `gemini-4-hydrogen` (`thinkingLevel: "low"`, temperature `0.1`). Tool-calling profiles `finance`, `brain`, and `research` also default to temperature `0.1`. Voice turns that ask to change or read tasks, habits, goals, projects, money, calendar, or mail route to a tool-capable specialist (`voiceMode`, under 45 spoken words). `applyOutboundReplyGuards()` strips past-tense mutation claims that have no successful tool in the turn and may force one tool retry.
+- **Salutation:** `preferredAddress` is editable on `/admin/preferences` and written when `rule-detector.ts` hears "call me Boss" / "address me as Sir". `[USER SALUTATION]` and `[LEARNED OPERATING RULES]` sit above the specialist base prompt and override default naming.
+- **Fuzzy resolver & patch tools:** `entity-resolver.ts` scores normalized titles (strong match `>= 0.62` with a `0.15` gap; ambiguous matches `>= 0.50` store `jarvis:pending-slot:<channel>` for 600s). `updateTask`, `updateWorkspaceProject`, `updateLifeGoal`, and `updateHabitDefinition` patch existing rows. Goal `target` / `targetDate` changes still queue a `JarvisProposal`.
+- **ActionChips & templates:** `smart-template-engine.ts` formats briefings, task boards, habit cards, goal bars, finance tables, and ad-hoc checklists for Web Markdown and Telegram HTML. Chips persist on `JarvisMessage.metadata`. Telegram handles `task:done`, `task:todo`, `habit:mark`, and `habit:unmark`. Web pills call `POST /api/jarvis/actions/quick` and refresh Today Snapshot. Duplicate taps share `jarvis:idempotency:<sha256>` (60s).
+- **Google Workspace:** `src/server/jarvis/google/` uses `fetch` + `jose` (no `googleapis` package). Access tokens cache at `jarvis:google:access-token:v1` (3000s). Calendar deletes queue `delete_calendar_event`. Optional `ScheduleWindow` sync writes a secondary "JARVIS OS" calendar. Morning briefings include today's events and unread priority mail when Google is connected.
+- **Selective reset:** Existing `SystemResetModal` on `/admin/preferences` and `/admin/brain`. Confirmation phrase stays `RESET`. `GET /api/admin/system/reset/preview` aliases the preview. Reset cannot delete `ProviderSecret`, `JarvisSettings`, admin auth, public CMS, or the Google access-token cache. Resetting chat also deletes the three pending-slot keys.
+- **v8 Unit Tests:** `tests/jarvis-v8-m1.test.ts` through `tests/jarvis-v8-m4.test.ts`, plus `tests/jarvis-reset.test.ts`.
+
 ## Route order — Manual mode only
 
 When **`orchestrationMode` = `manual`**, both tiers use the `openai` SDK with 429/503 cooldown failover (`circuit-breaker.ts`):
@@ -104,6 +122,7 @@ Infrastructure secrets stay in `.env.local` and Vercel Project Environment Varia
 | `job_runner_token` (`JOB_RUNNER_TOKEN`)                                                                  | Required only to run local MacBook Stagehand applications (`pnpm jarvis:apply`).                                     | Generated via **Keys → Integrations → MacBook Job Runner** (`/admin/settings`); stored encrypted as `job_runner_token` in `ProviderSecret` and passed locally via `JOB_RUNNER_TOKEN` env var.                                                                         |
 | Backblaze B2 keys (`B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID`, `B2_APP_KEY`)                   | Required for offloading heavy resumes, Brain docs, runner proofs, and training snapshots off Neon.                   | Configured on **Keys → Integrations → Backblaze B2 Storage** (`/admin/settings`, AES-256-GCM DB > `.env` fallback). Private bucket; zero per-object ACL overrides.                                                                                                    |
 | Inngest keys (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_SIGNING_KEY_FALLBACK`, `INNGEST_DEV`) | Required for durable Inngest workflows (`/api/inngest` + `dispatchJarvisJob`); fails over cleanly inline when unset. | Configured on **Keys → Integrations → Inngest Durable Pipelines** (`/admin/settings`, AES-256-GCM DB > `.env` fallback) or Vercel env. Syncs `/api/inngest` with native Inngest signing verification.                                                                 |
+| Google Workspace (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`)                    | Required only for Calendar and read/draft Gmail.                                                                     | **Keys → Integrations → Google Workspace**. OAuth connect stores the refresh token encrypted. Scopes exclude `gmail.send`. Access token caches in Redis for 3000s.                                                                                                    |
 | `CRON_SECRET`                                                                                            | Optional manual trigger. Stays in environment.                                                                       | Authorizes `GET /api/cron/jarvis` with `Authorization: Bearer …`. Production ticks use QStash `POST` + signing keys from **Keys → Upstash**.                                                                                                                          |
 | QStash token & signing keys                                                                              | Required for production cron on Hobby. **Edited on `/admin/settings` → Upstash.**                                    | [console.upstash.com](https://console.upstash.com) → QStash: token + current/next signing keys. Saving the token on public HTTPS registers `*/15` on `/api/cron/jarvis`. Env `QSTASH_*` vars are fallback only.                                                       |
 | `AUTH_SECRET`                                                                                            | Required (32+ characters). Stays in environment.                                                                     | Signs admin session JWTs, derives AES-256-GCM encryption for `ProviderSecret`, and salts public Recruiter AI IP rate-limit hashes.                                                                                                                                    |
@@ -112,7 +131,7 @@ Infrastructure secrets stay in `.env.local` and Vercel Project Environment Varia
 
 ### Telegram, Runner, B2 & Inngest-on-Keys isolation rules
 
-- `telegram_bot`, `telegram_chat`, `telegram_webhook`, `job_runner_token`, `b2_*`, and `inngest_*` secrets are stored encrypted in `ProviderSecret` using AES-256-GCM (`provider-encryption.ts`).
+- `telegram_bot`, `telegram_chat`, `telegram_webhook`, `job_runner_token`, `b2_*`, `inngest_*`, and `google_client_id` / `google_client_secret` / `google_refresh_token` secrets are stored encrypted in `ProviderSecret` using AES-256-GCM (`provider-encryption.ts`). Google credentials are resolved by `google-auth.ts`, not by the AI key hot cache.
 - They are excluded from `AI_PROVIDERS` and `INTEGRATION_SECRET_KINDS` (`CachedProviderKeys` / `jarvis:hot:keys:v1`) so the LLM router never treats them as model providers, hot chat turn MGET payloads stay compact, and the Overview ArcRing meter remains out of 4 AI keys.
 - **Masking rule**: Sensitive tokens/keys expose only `source`, `lastFour`, and `updatedAt` after save/generation; non-sensitive metadata (`telegram_chat`, `b2_endpoint`, `b2_region`, `b2_bucket`, `inngest_dev`) displays cleanly after decryption so operators can verify active config.
 - **Precedence rule**: Runtime services ([telegram-service.ts](../src/server/jarvis/telegram-service.ts), [webhook/route.ts](../src/app/api/telegram/webhook/route.ts), [briefing-dispatcher.ts](../src/server/jarvis/briefing-dispatcher.ts), [b2-secret-service.ts](../src/server/jarvis/storage/b2-secret-service.ts), [inngest-secret-service.ts](../src/server/jarvis/jobs/inngest-secret-service.ts)) resolve database rows first, falling back to env vars only when no database row exists. Inngest keys also update `inngest.options` and invalidate the 60s config cache immediately on save/clear.
@@ -120,6 +139,5 @@ Infrastructure secrets stay in `.env.local` and Vercel Project Environment Varia
 
 ## Not in this repo
 
-- **Gmail integration**: No OAuth callback, no `gmail.readonly` inbox scan, no `gmail.compose` draft creation.
 - **BullMQ / Trigger.dev / `REDIS_URL` workers**: Scheduled pulses use Upstash QStash (`POST /api/cron/jarvis` every 15 minutes), heavy multi-step workflows run in single-deploy Inngest (`/api/inngest` with `>= 85%` quota inline failover via `execution-router.ts`), and cooldowns use Upstash Redis REST with in-memory fallback. No separate Trigger.dev or BullMQ worker deploy exists.
-- **Autonomous send / bypass**: JARVIS never sends external emails autonomously, never scrapes or submits on banned aggregator portals (LinkedIn/Naukri/Apna/Indeed/Glassdoor/Internshala), and never bypasses CAPTCHAs or login OTPs in the local Stagehand runner.
+- **Autonomous send / bypass**: JARVIS never sends external emails autonomously (`gmail.send` and `/messages/send` are rejected), never scrapes or submits on banned aggregator portals (LinkedIn/Naukri/Apna/Indeed/Glassdoor/Internshala), and never bypasses CAPTCHAs or login OTPs in the local Stagehand runner.

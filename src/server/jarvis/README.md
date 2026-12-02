@@ -2,7 +2,7 @@
 
 ## Overview
 
-JARVIS is the portfolio admin **operator** and **v6** platform engine: **Auto** LangGraph multi-agent orchestration (Groq `qwen/qwen3.8-27b` non-reasoning `voice` primary, clamped Groq `openai/gpt-oss-*` planner/ops, and Gemini 4 Hydrogen specialists) or **Manual** tiered `llm-router.ts`, streaming Command Deck chat with route pills and `AgentFeedback` controls, dual-track Web Speech + Groq Whisper live call (with Commute Mock Interview Mode & Gemini scorecard), Murf/Edge twins, tasks/habits/finance, adaptive hybrid RAG with `isPublic` firewalling and 4-tab ingestion, 3-layer continual adaptation, **Living Self-Training Vault** (`jarvis-master-dossier.md` + ChatML SFT + DPO JSONL datasets with `jarvis:hot:dossier:v1` prefix caching & `readSelfDossier` tool), private **Backblaze B2** S3 binary offload (`resumes/`, `brain-docs/`, `job-proofs/`, `training/`) with Neon dual-read fallback, single-deploy **QStash + Inngest** 2-engine execution router (`/api/inngest` with DB-encrypted Inngest keys & 85% step-quota failover), Multimodal Resume Auto-Sync, Scheduled Jobs Hub + `CronRunLog`, Direct Career-Page Job Scout + Prep Kits + encrypted runner token bridge, and sandboxed Public Recruiter AI (`/api/public/ask`). Full docs: [docs/jarvis-v6-prd.md](../../../docs/jarvis-v6-prd.md), [docs/jarvis-v5-prd.md](../../../docs/jarvis-v5-prd.md), [docs/jarvis-system-design.md](../../../docs/jarvis-system-design.md), and [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). Root guide: [README](../../../README.md).
+JARVIS is the portfolio admin **operator** through **v8**: **Auto** LangGraph multi-agent orchestration (Groq `qwen/qwen3.8-27b` non-reasoning `voice` primary, `gemini-4-hydrogen` at temperature `0.1` for `ops`, clamped Groq `openai/gpt-oss-20b` planner, and Gemini 4 Hydrogen specialists) or **Manual** tiered `llm-router.ts`. v8 adds fuzzy entity resolution, full-field Life OS patch tools, dynamic `preferredAddress`, Web and Telegram ActionChips, a Smart Template Engine, and Google Calendar plus read/draft-only Gmail. The module also covers streaming Command Deck chat with route pills and `AgentFeedback`, dual-track Web Speech + Groq Whisper live call (Commute Mock Interview & Gemini scorecard), Murf/Edge twins, Life OS tasks/habits/finance, adaptive hybrid RAG with `isPublic` firewalling and 4-tab ingestion, 3-layer continual adaptation, **Living Self-Training Vault**, private **Backblaze B2** offload, and the **QStash + Inngest** router. Full docs: [docs/jarvis-v8-prd.md](../../../docs/jarvis-v8-prd.md), [docs/jarvis-v7-prd.md](../../../docs/jarvis-v7-prd.md), [docs/jarvis-v6-prd.md](../../../docs/jarvis-v6-prd.md), [docs/jarvis-system-design.md](../../../docs/jarvis-system-design.md), and [docs/jarvis-prd.md](../../../docs/jarvis-prd.md). Root guide: [README](../../../README.md).
 
 ## Responsibilities
 
@@ -53,6 +53,19 @@ src/server/jarvis/
 │   ├── job-scout.ts           # Daily 08:30 IST Firecrawl ATS discovery, Gemini scoring & Telegram shortlist
 │   ├── prep-kit-service.ts    # 1-click Gemini JD gap, cold DM & top 5 interview Qs generator
 │   └── runner-token-service.ts# Encrypted job_runner_token (`jvr_...`) storage & timingSafeEqual verification
+├── formatters/
+│   ├── outbound-formatter.ts    # Zero-ID sanitizer, ActionChip contract, channel formatting
+│   ├── smart-template-engine.ts # v8 Web Markdown / Telegram HTML card catalog
+│   └── telegram-templates.ts    # HTML cards and ActionChip inline keyboards
+├── google/
+│   ├── google-auth.ts           # OAuth2 vault, scope guard (no gmail.send), Redis access token
+│   ├── calendar-service.ts      # Calendar CRUD, propose-delete, ScheduleWindow sync
+│   └── gmail-service.ts         # Inbox search, thread read, draft create (never send)
+├── life-os/                     # v7 areas, goals, habits, finance, plus v8:
+│   ├── entity-resolver.ts       # Fuzzy title match + jarvis:pending-slot:<channel>
+│   ├── ops-patch-tools.ts       # updateTask / updateWorkspaceProject / updateLifeGoal / updateHabitDefinition
+│   └── quick-action-service.ts  # Web ActionChip executor and 60s idempotency
+├── system-reset-service.ts      # Selective reset; secrets, settings, and public CMS stay locked
 ├── graph/
 │   ├── state.ts               # Typed LangGraph Annotation.Root & RouteTrace contract
 │   ├── rolling-summary.ts     # 4-turn ~300-token Redis rolling summary refreshed in after()
@@ -84,7 +97,7 @@ src/server/jarvis/
 ├── proactive-nudge-service.ts # IST daily-deduped AI nudges for due tasks & unlogged habits
 ├── briefing-dispatcher.ts     # 15m IST ScheduleWindow tick, isPaused guards, CronRunLog & dual-channel alerts
 ├── telegram-service.ts        # Bot API client with inline keyboards & callback answers
-├── telegram-webhook.ts        # Inbound message, voice, prop:/opt:/job: callback_query handler
+├── telegram-webhook.ts        # Inbound message, voice, prop:/opt:/job:/task:/habit: callbacks
 ├── usage-aggregate.ts         # Usage bucket stats & Auto-vs-Manual token efficiency math
 ├── usage-repository.ts        # LlmUsageLog, Redis daily request counts & Murf quota overview
 ├── chat-service.ts            # Proposal gate intercept + Auto LangGraph / Manual loop switcher
@@ -127,7 +140,7 @@ src/server/jarvis/
 
 ## Design Decisions
 
-1. **Auto profile matrix (`router/model-factory.ts`)** — `voice`: Groq `qwen/qwen3.8-27b` (`none`) → `llama-3.1-8b-instant` → Gemini 4 `low` → Mistral → OpenRouter (`maxTokens: 180`, `3500ms`); `ops`: Groq `openai/gpt-oss-20b` (`low`/`hidden`) → Gemini 4 `low` → OpenRouter (`maxTokens: 320`; synthesizer `350`); `finance` / `brain`: Gemini 4 `high` → `gpt-oss-120b`; `research`: Gemini 4 `medium` → `gpt-oss-120b`; `strategy`: Gemini 4 `xhigh` → `gpt-oss-120b`; `planner`: Groq 20B (`maxTokens: 260`, `3500ms`). Single planned tasks bypass the synthesizer.
+1. **Auto profile matrix (`router/model-factory.ts`)** — `voice`: Groq `qwen/qwen3.8-27b` (`none`) → `llama-3.1-8b-instant` → Gemini 4 `low` → Mistral → OpenRouter (`maxTokens: 180`, `3500ms`); `ops`: Gemini 4 Hydrogen `low` at temperature `0.1` → Groq `openai/gpt-oss-20b` (`low`/`hidden`) → OpenRouter (`maxTokens: 320`; synthesizer `350`); `finance` / `brain` / `research` default temperature `0.1`; `finance` / `brain`: Gemini 4 `high` → `gpt-oss-120b`; `research`: Gemini 4 `medium` → `gpt-oss-120b`; `strategy`: Gemini 4 `xhigh` → `gpt-oss-120b`; `planner`: Groq 20B (`maxTokens: 260`, `3500ms`). Single planned tasks bypass the synthesizer. Voice action and query turns use `OpsAgent` or `FinanceAgent` with `voiceMode` instead of the zero-tool `VoiceAgent`.
 2. **Voice low-latency & Mock Interview (`voice-service.ts`, `interview-service.ts`)** — Client Web Speech fast JSON path vs automatic Groq Whisper rescue, `[ASR alternatives]` candidate hints, 0-Neon-query `VoiceAgent` on hot cache, off-critical-path `JarvisMessage` + Murf `INCRBY` writes in `after()`, plus `interviewMode: true` routing for `< 55`-word spoken interview rounds and Gemini 4 Hydrogen scorecards.
 3. **3-Layer Continual Adaptation & Living Self-Training Vault** — Layer 1 `PersonaRule` detection (`after()`) invalidates `jarvis:hot:rules:v1`; Layer 2 `0.80` same-category supersede and `02:30 IST` `(category, isPublic)` cluster compaction (`>= 0.82`) eliminate stale duplicates without leaking private facts; Layer 3 `AgentFeedback` caches recent negative corrections per agent; Nightly `03:00 IST` (and post-resume-sync) compilation synthesizes scrubbed Dossier Markdown (`jarvis:hot:dossier:v1` prefix injected into `StrategyAgent`, `BrainAgent`, Commute Mock Interview, Job Scout, plus on-demand `readSelfDossier`), ChatML SFT, and DPO JSONL with optional rupee/salary export sanitization.
 4. **Private Backblaze B2 Offload with Dual-Read Fallback (`storage/b2-client.ts`)** — Private B2 buckets forbid per-object ACL overrides (`ACL` omitted in every `PutObjectCommand`). Heavy binaries (`resumes/v{N}/`, `brain-docs/{docGroupId}/`, `job-proofs/{jobId}/`, `training/`) upload to B2 when configured, leaving `ResumeDocument.fileBytes` / `proofScreenshotBase64` `null`, while dual-read helpers seamlessly serve legacy Neon blobs if unmigrated or when B2 is unreachable.

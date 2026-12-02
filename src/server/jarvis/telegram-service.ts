@@ -45,8 +45,19 @@ export interface TelegramInlineButton {
   callback_data: string;
 }
 
+export interface TelegramUrlButton {
+  text: string;
+  url: string;
+}
+
+export type TelegramKeyboardButton = TelegramInlineButton | TelegramUrlButton;
+
 export interface TelegramReplyMarkup {
   inline_keyboard: TelegramInlineButton[][];
+}
+
+export interface TelegramFlexibleReplyMarkup {
+  inline_keyboard: TelegramKeyboardButton[][];
 }
 
 async function getBotToken(
@@ -211,7 +222,7 @@ export async function sendTelegramMessage(
   text: string,
   client?: OptionalProviderPrismaClient,
   options?: {
-    replyMarkup?: TelegramReplyMarkup;
+    replyMarkup?: TelegramReplyMarkup | TelegramFlexibleReplyMarkup;
     fetchImpl?: typeof fetch;
   },
 ): Promise<{ ok: boolean; messageId?: number; error?: string }> {
@@ -384,7 +395,7 @@ export async function answerTelegramCallbackQuery(
 export async function editTelegramMessageReplyMarkup(
   chatId: string | number,
   messageId: number,
-  replyMarkup?: TelegramReplyMarkup,
+  replyMarkup?: TelegramReplyMarkup | TelegramFlexibleReplyMarkup,
   client?: OptionalProviderPrismaClient,
   options?: {
     fetchImpl?: typeof fetch;

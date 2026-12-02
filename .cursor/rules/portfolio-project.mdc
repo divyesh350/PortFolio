@@ -27,6 +27,7 @@ alwaysApply: true
 - Auth: HttpOnly JWT cookie via `jose`, scrypt password hashing, route guard in `src/proxy.ts` (never import server-only `pg`/Prisma modules inside `"use client"` cards).
 - Database & Storage: **Neon PostgreSQL** in production (optional local Docker Postgres for dev; runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set) + private **Backblaze B2** S3 storage (zero per-object ACLs).
 - Durable Pipelines: **Upstash QStash** (`*/15` `/api/cron/jarvis`) + single-deploy **Inngest** (`/api/inngest`) coordinated via `execution-router.ts`.
+- JARVIS v8 stays inside `src/server/jarvis` and admin routes: fuzzy resolver, ActionChips, and Google Calendar/Gmail (`gmail.send` is forbidden). Public `/` still has zero access to private Life OS or Google tokens.
 
 ## Code quality
 

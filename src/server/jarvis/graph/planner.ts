@@ -60,16 +60,16 @@ export const plannerOutputSchema = z.object({
 
 const MULTI_CLAUSE_RE = /\b(and|also|then)\b|(?<!\d),(?!\d)|[;+&]/i;
 const MONEY_OR_PROPOSAL_RE =
-  /[₹$]|\b(rs|inr|rupees?|expense|spent|paid|loan|emi|budget|cost|price|void|reset|approve|approved|confirm|confirmed|execute|finance|balance|summary)\b/i;
+  /[₹$]|\b(rs|inr|rupees?|expense|spent|paid|loan|emi|budget|cost|price|void|reset|approve|approved|confirm|confirmed|execute|finance|financial|balance|ledger)\b/i;
 const RESEARCH_VERB_RE =
   /\b(search|look\s*up|google|find\s+online|scrape|docs?|documentation|latest|news|browse|url|https?:)\b/i;
 const BRAIN_OR_STRATEGY_RE =
   /\b(strategy|review|career|interview|remember|memory|persona|brain|goal|roadmap|system\s+design|why|history|compare|advice|what\s+did\s+we)\b/i;
 const SINGLE_OPS_ACTION_RE =
-  /^(?:please\s+)?(?:log|mark|complete|finish|done|check|add|create|remind|set|start|track|schedule|block|cancel|delete|remove)\b/i;
+  /^(?:please\s+)?(?:log|mark|complete|finish|done|check|add|create|update|rename|reprioritize|reschedule|edit|change|move|sync|draft|remind|set|start|track|schedule|block|cancel|delete|remove)\b/i;
 const HABIT_SUFFIX_RE = /\b(?:done|completed|logged)\b$/i;
-const VOICE_OPS_READ_RE =
-  /\b(?:what|which|how\s+many|list|show|tell\s+me)\b[\s\S]{0,40}\b(?:tasks?|todos?|habb?its?)\b|\b(?:tasks?|todos?|habb?its?)\b[\s\S]{0,40}\b(?:do\s+i\s+have|are\s+there|pending|left)\b/i;
+const VOICE_TOOL_INTENT_RE =
+  /\b(tasks?|todos?|habb?its?|projects?|goals?|remind(?:ers?)?|schedules?|calendar|events?|meetings?|emails?|gmail|inbox|drafts?|complete|completed|log|logged|add|added|update|updated|rename|reprioritize|reschedule|status|summary)\b/i;
 const SHORT_CONFIRMATION_RE =
   /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|please|go\s+ahead|do\s+it|add\s+it|create\s+it|save\s+it|set\s+it|schedule\s+it)(?:[\s,]+(?:please|go\s+ahead|do\s+it|jarvis))?)[.!\s]*$/i;
 const RECENT_OFFER_TOPIC_RE =
@@ -184,10 +184,6 @@ function isOpsWriteCommand(
   clean: string,
   definedHabitNames: string[],
 ): boolean {
-  if (VOICE_OPS_READ_RE.test(clean)) {
-    return false;
-  }
-
   if (REMINDER_COMMAND_OR_QUERY_RE.test(clean)) {
     return true;
   }
@@ -212,13 +208,13 @@ function isOpsWriteCommand(
     lower.includes(h.toLowerCase()),
   );
   const hasOpsNoun =
-    /\b(tasks?|todos?|habb?its?|reminders?|remind|gym|workout|schedules?|windows?|routines?|time\s*blocks?)\b/i.test(
+    /\b(tasks?|todos?|habb?its?|projects?|goals?|reminders?|remind|gym|workout|schedules?|windows?|routines?|time\s*blocks?|calendar|events?|meetings?|emails?|gmail|drafts?)\b/i.test(
       clean,
     ) || matchesHabitName;
   const hasWriteVerb =
     SINGLE_OPS_ACTION_RE.test(clean) ||
     /\bremind\s+me\s+to\b/i.test(clean) ||
-    /\b(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:create|add|make|schedule|block|set|start|track|log|mark|complete|finish|cancel|delete|remove)\b/i.test(
+    /\b(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:create|add|make|update|rename|reprioritize|reschedule|edit|change|move|sync|draft|schedule|block|set|start|track|log|mark|complete|finish|cancel|delete|remove)\b/i.test(
       clean,
     );
 
@@ -395,6 +391,7 @@ export function preRouteTurn(
         matchesTargetSlot(clean) ||
         isContextualTargetUpdate(clean, recentSummary) ||
         isOpsWriteCommand(clean, definedHabitNames) ||
+        VOICE_TOOL_INTENT_RE.test(clean) ||
         MONEY_OR_PROPOSAL_RE.test(clean) ||
         RESEARCH_VERB_RE.test(clean) ||
         BRAIN_OR_STRATEGY_RE.test(clean);
@@ -505,9 +502,34 @@ export function preRouteTurn(
     if (
       MONEY_OR_PROPOSAL_RE.test(clean) ||
       RESEARCH_VERB_RE.test(clean) ||
-      BRAIN_OR_STRATEGY_RE.test(clean)
+      (BRAIN_OR_STRATEGY_RE.test(clean) && !VOICE_TOOL_INTENT_RE.test(clean))
     ) {
       return null;
+    }
+
+    if (
+      BRAIN_OR_STRATEGY_RE.test(clean) &&
+      /\b(strategy|review|career|interview|remember|memory|persona|brain|roadmap|advice|what\s+did\s+we)\b/i.test(
+        clean,
+      )
+    ) {
+      return null;
+    }
+
+    if (VOICE_TOOL_INTENT_RE.test(clean)) {
+      return {
+        entry: "pre_router_ops",
+        tasks: [
+          {
+            id: taskId,
+            agent: "OpsAgent",
+            label: defaultLabelForTask("OpsAgent", clean),
+            instruction: clean,
+            thinkingLevel: "low",
+            needsRag: false,
+          },
+        ],
+      };
     }
 
     return {

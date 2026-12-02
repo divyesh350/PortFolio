@@ -50,9 +50,16 @@ export const PROTECTED_PRISMA_DELEGATES = [
 export const PROTECTED_REDIS_KEY_PATTERNS = [
   "jarvis:hot:keys:v1",
   "jarvis:hot:settings:v1",
+  "jarvis:google:access-token:v1",
   "cooldown:",
   "voice:usage:murf:",
   "jobs:usage:inngest:",
+] as const;
+
+export const PENDING_SLOT_REDIS_KEYS = [
+  "jarvis:pending-slot:web",
+  "jarvis:pending-slot:telegram",
+  "jarvis:pending-slot:voice",
 ] as const;
 
 export const RESET_CATEGORY_KEYS = [
@@ -244,7 +251,7 @@ export function buildRedisKeysForCategories(
   const keys: string[] = [];
 
   if (set.has("chat_proposals")) {
-    keys.push(JARVIS_ROLLING_SUMMARY_KEY);
+    keys.push(JARVIS_ROLLING_SUMMARY_KEY, ...PENDING_SLOT_REDIS_KEYS);
   }
   if (set.has("persona_rules")) {
     keys.push(JARVIS_HOT_PERSONA_KEY, JARVIS_HOT_RULES_KEY);
@@ -382,8 +389,9 @@ export async function getSystemResetPreview(
     categories,
     protectedSummary: [
       "All API keys & integration secrets",
+      "Google Workspace OAuth tokens & connected email",
       "Admin login credentials",
-      "Voice, model & orchestration settings",
+      "Voice, model, salutation & orchestration settings",
       "Public portfolio CMS (projects, experience, skills)",
     ],
   };

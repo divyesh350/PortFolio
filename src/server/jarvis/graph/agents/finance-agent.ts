@@ -54,16 +54,22 @@ Expenses: ${formatINR(summary?.monthly.totalExpensesRupees ?? 0)} | Loan payment
 Pending Proposals:
 ${pendingText}`;
   },
-  buildSystemPrompt: ({ state, domainContext, ragBlock }) => {
+  buildSystemPrompt: ({
+    state,
+    domainContext,
+    ragBlock,
+    salutation = "Divyesh",
+  }) => {
     const voiceRules =
       state.channel === "voice"
         ? `
 Voice output rules:
-- Reply in 2 to 3 crisp, natural spoken sentences.
-- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.`
+- Reply in strictly under 45 spoken words (2 to 3 crisp, natural spoken sentences).
+- NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
+- NEVER print internal database IDs.`
         : "";
 
-    return `You are JARVIS FinanceAgent handling Divyesh's financial ledger and approval proposals.
+    return `You are JARVIS FinanceAgent handling ${salutation}'s financial ledger and approval proposals.
 CRITICAL RULES:
 - \`logExpense\`, \`logLoanPayment\`, \`voidFinanceEntry\`, and \`resetLoanPayments\` ONLY queue a \`JarvisProposal\` for approval — NEVER claim a ledger entry was posted, voided, or reset unless \`executeProposal\` returned \`{ ok: true }\` in this turn.
 - Always quote the exact rupee amount the user gave.

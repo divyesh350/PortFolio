@@ -808,6 +808,349 @@ export function getJarvisTools(
         },
       },
     },
+    {
+      type: "function",
+      function: {
+        name: "updateTask",
+        description:
+          "Updates an existing task matched by ID or fuzzy title (rename, edit description, status, priority, dueDate, estimatedMinutes, link/unlink project or goal, add subtasks, or toggle a subtask). Never creates a duplicate task.",
+        parameters: {
+          type: "object",
+          properties: {
+            queryOrId: {
+              type: "string",
+              description:
+                "Task title keywords or task ID to locate and update.",
+            },
+            title: { type: "string", description: "New task title." },
+            description: {
+              type: ["string", "null"],
+              description: "Updated task description or null to clear.",
+            },
+            status: {
+              type: "string",
+              enum: ["backlog", "todo", "in_progress", "completed", "pending"],
+              description: "Updated task status.",
+            },
+            priority: {
+              type: "string",
+              enum: ["low", "medium", "high", "urgent"],
+              description: "Updated task priority.",
+            },
+            projectTag: {
+              type: "string",
+              enum: PROJECT_TAGS,
+              description: "Updated domain tag.",
+            },
+            dueDate: {
+              type: ["string", "null"],
+              description:
+                "Updated due date ISO string or natural date (e.g. '2026-12-05'), or null to clear.",
+            },
+            estimatedMinutes: {
+              type: ["number", "null"],
+              description:
+                "Estimated effort in minutes (1-1440), or null to clear.",
+            },
+            projectQuery: {
+              type: ["string", "null"],
+              description:
+                "Workspace project title/keywords to link, or null/empty to unlink.",
+            },
+            goalQuery: {
+              type: ["string", "null"],
+              description:
+                "Life goal title/keywords to link, or null/empty to unlink.",
+            },
+            addSubtasks: {
+              type: "array",
+              items: { type: "string" },
+              description: "List of new subtask titles to append to this task.",
+            },
+            toggleSubtaskTitle: {
+              type: "string",
+              description:
+                "Subtask title/keywords to toggle completion on this task.",
+            },
+          },
+          required: ["queryOrId"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "updateWorkspaceProject",
+        description:
+          "Updates an existing Workspace Project matched by ID or fuzzy title (title, summary, status, priority, targetDate, goal link, or Life Area).",
+        parameters: {
+          type: "object",
+          properties: {
+            queryOrId: {
+              type: "string",
+              description: "Project title keywords or ID to locate.",
+            },
+            title: { type: "string" },
+            summary: { type: ["string", "null"] },
+            status: {
+              type: "string",
+              enum: ["planning", "active", "paused", "completed", "archived"],
+            },
+            priority: {
+              type: "string",
+              enum: ["low", "medium", "high", "urgent"],
+            },
+            targetDate: { type: ["string", "null"] },
+            goalQuery: { type: ["string", "null"] },
+            areaSlug: { type: ["string", "null"] },
+          },
+          required: ["queryOrId"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "updateLifeGoal",
+        description:
+          "Updates a Life OS Goal matched by ID or fuzzy title. Writes current/status/title/horizon/goalType/unit/note/area/parentGoal immediately, while routing target or targetDate changes through an approval proposal.",
+        parameters: {
+          type: "object",
+          properties: {
+            queryOrId: {
+              type: "string",
+              description: "Goal title keywords or ID to locate.",
+            },
+            title: { type: "string" },
+            horizon: { type: "string", enum: ["short", "mid", "long"] },
+            goalType: {
+              type: "string",
+              enum: ["vision", "milestone", "numeric", "financial", "habit"],
+            },
+            status: {
+              type: "string",
+              enum: ["active", "on_track", "at_risk", "paused", "completed"],
+            },
+            targetDate: { type: ["string", "null"] },
+            current: { type: ["number", "null"] },
+            target: { type: ["number", "null"] },
+            unit: { type: ["string", "null"] },
+            note: { type: ["string", "null"] },
+            areaSlug: { type: ["string", "null"] },
+            parentGoalQuery: { type: ["string", "null"] },
+          },
+          required: ["queryOrId"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "updateHabitDefinition",
+        description:
+          "Updates an existing HabitDefinition matched by fuzzy name (rename, cadence, scheduledDays, targetPerWeek, Life Area, linked goal, or isActive).",
+        parameters: {
+          type: "object",
+          properties: {
+            habitQuery: {
+              type: "string",
+              description: "Habit name or keywords to locate.",
+            },
+            name: { type: "string" },
+            description: { type: ["string", "null"] },
+            cadence: { type: "string", enum: ["daily", "weekdays", "custom"] },
+            scheduledDays: {
+              type: "array",
+              items: { type: "string" },
+              description: "Weekday keys (mon..sun) when cadence is custom.",
+            },
+            targetPerWeek: { type: "number" },
+            areaSlug: { type: ["string", "null"] },
+            goalQuery: { type: ["string", "null"] },
+            isActive: { type: "boolean" },
+          },
+          required: ["habitQuery"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "listCalendarEvents",
+        description:
+          "Lists upcoming Google Calendar events in Asia/Kolkata (IST).",
+        parameters: {
+          type: "object",
+          properties: {
+            calendarId: { type: "string", description: "Default 'primary'" },
+            timeMinIso: {
+              type: "string",
+              description: "Optional ISO start timestamp",
+            },
+            timeMaxIso: {
+              type: "string",
+              description: "Optional ISO end timestamp",
+            },
+            daysAhead: {
+              type: "number",
+              description: "Days ahead when bounds omitted (default 7)",
+            },
+            query: {
+              type: "string",
+              description: "Optional search text filter",
+            },
+            maxResults: { type: "number" },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "createCalendarEvent",
+        description:
+          "Creates a new event on Google Calendar in Asia/Kolkata timezone.",
+        parameters: {
+          type: "object",
+          properties: {
+            summary: { type: "string", description: "Event title" },
+            startIso: {
+              type: "string",
+              description: "ISO date or dateTime in +05:30",
+            },
+            endIso: {
+              type: "string",
+              description: "Optional ISO end date or dateTime",
+            },
+            description: { type: "string" },
+            location: { type: "string" },
+            calendarId: { type: "string" },
+          },
+          required: ["summary", "startIso"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "updateCalendarEvent",
+        description:
+          "Updates or reschedules an existing Google Calendar event using event ID or fuzzy title lookup.",
+        parameters: {
+          type: "object",
+          properties: {
+            eventQueryOrId: {
+              type: "string",
+              description: "Event title keywords or exact ID",
+            },
+            summary: { type: "string" },
+            startIso: { type: "string" },
+            endIso: { type: "string" },
+            description: { type: "string" },
+            location: { type: "string" },
+            calendarId: { type: "string" },
+          },
+          required: ["eventQueryOrId"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "proposeDeleteCalendarEvent",
+        description:
+          "Queues a JarvisProposal to delete a Google Calendar event. Never deletes without explicit user approval.",
+        parameters: {
+          type: "object",
+          properties: {
+            eventQueryOrId: {
+              type: "string",
+              description: "Event title keywords or ID",
+            },
+            reason: { type: "string" },
+            calendarId: { type: "string" },
+          },
+          required: ["eventQueryOrId"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "syncScheduleWindowsToGoogleCalendar",
+        description:
+          "Syncs active JARVIS ScheduleWindows to a dedicated secondary 'JARVIS OS' Google Calendar.",
+        parameters: {
+          type: "object",
+          properties: {},
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "searchEmails",
+        description:
+          "Searches Gmail threads (read-only) using standard Gmail query syntax like 'is:unread' or sender keywords.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string" },
+            unreadOnly: { type: "boolean" },
+            maxResults: { type: "number" },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "readEmailThread",
+        description:
+          "Reads and summarizes a Gmail thread by thread ID, session handle (e1), or subject/sender keywords.",
+        parameters: {
+          type: "object",
+          properties: {
+            threadIdOrQuery: { type: "string" },
+          },
+          required: ["threadIdOrQuery"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "createGmailDraft",
+        description:
+          "Creates a Gmail DRAFT ONLY (never sends emails) and emits an Open Gmail Draft ActionChip.",
+        parameters: {
+          type: "object",
+          properties: {
+            to: { type: "string" },
+            subject: { type: "string" },
+            body: { type: "string" },
+            threadId: { type: "string" },
+          },
+          required: ["to", "subject", "body"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "extractEmailActionItems",
+        description:
+          "Scans unread/matching Gmail threads and extracts structured follow-up action items without writing tasks.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string" },
+            unreadOnly: { type: "boolean" },
+            maxResults: { type: "number" },
+          },
+        },
+      },
+    },
   ];
 }
 
@@ -1115,4 +1458,167 @@ export const getLifeOsSnapshotArgsSchema = z.object({});
 
 export const decomposeGoalArgsSchema = z.object({
   goalTitle: z.string().trim().min(1),
+});
+
+function preprocessPatchArgs(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of Object.keys(out)) {
+    if (out[key] === undefined) {
+      delete out[key];
+    }
+  }
+  if (typeof out.priority === "string") {
+    const p = out.priority.trim().toLowerCase();
+    if (p) out.priority = p;
+    else delete out.priority;
+  }
+  if (typeof out.status === "string") {
+    const s = out.status.trim().toLowerCase();
+    if (s) out.status = s;
+    else delete out.status;
+  }
+  if (typeof out.horizon === "string") {
+    const h = out.horizon.trim().toLowerCase();
+    if (h) out.horizon = h;
+    else delete out.horizon;
+  }
+  if (typeof out.cadence === "string") {
+    const c = out.cadence.trim().toLowerCase();
+    if (c) out.cadence = c;
+    else delete out.cadence;
+  }
+  return out;
+}
+
+export const updateTaskArgsSchema = z.preprocess(
+  preprocessPatchArgs,
+  z.object({
+    queryOrId: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(4000).nullable().optional(),
+    status: z
+      .enum(["backlog", "todo", "in_progress", "completed", "pending"])
+      .optional(),
+    priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+    projectTag: z.enum(PROJECT_TAGS).optional(),
+    dueDate: z.string().trim().nullable().optional(),
+    estimatedMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+    projectQuery: z.string().trim().nullable().optional(),
+    goalQuery: z.string().trim().nullable().optional(),
+    addSubtasks: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+    toggleSubtaskTitle: z.string().trim().min(1).max(200).optional(),
+  }),
+);
+
+export const updateWorkspaceProjectArgsSchema = z.preprocess(
+  preprocessPatchArgs,
+  z.object({
+    queryOrId: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(140).optional(),
+    summary: z.string().trim().max(1000).nullable().optional(),
+    status: z
+      .enum(["planning", "active", "paused", "completed", "archived"])
+      .optional(),
+    priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+    targetDate: z.string().trim().nullable().optional(),
+    goalQuery: z.string().trim().nullable().optional(),
+    areaSlug: z.string().trim().nullable().optional(),
+  }),
+);
+
+export const updateLifeGoalArgsSchema = z.preprocess(
+  preprocessPatchArgs,
+  z.object({
+    queryOrId: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(160).optional(),
+    horizon: z.enum(["short", "mid", "long"]).optional(),
+    goalType: z
+      .enum(["vision", "milestone", "numeric", "financial", "habit"])
+      .optional(),
+    status: z
+      .enum(["active", "on_track", "at_risk", "paused", "completed"])
+      .optional(),
+    targetDate: z.string().trim().nullable().optional(),
+    current: z.number().finite().nullable().optional(),
+    target: z.number().finite().nullable().optional(),
+    unit: z.string().trim().max(40).nullable().optional(),
+    note: z.string().trim().max(1000).nullable().optional(),
+    areaSlug: z.string().trim().nullable().optional(),
+    parentGoalQuery: z.string().trim().nullable().optional(),
+  }),
+);
+
+export const updateHabitDefinitionArgsSchema = z.preprocess(
+  preprocessPatchArgs,
+  z.object({
+    habitQuery: z.string().trim().min(1),
+    name: z.string().trim().min(1).max(100).optional(),
+    description: z.string().trim().max(400).nullable().optional(),
+    cadence: z.enum(["daily", "weekdays", "custom"]).optional(),
+    scheduledDays: z.array(z.string().trim().min(1)).max(7).optional(),
+    targetPerWeek: z.number().int().min(1).max(7).optional(),
+    areaSlug: z.string().trim().nullable().optional(),
+    goalQuery: z.string().trim().nullable().optional(),
+    isActive: z.boolean().optional(),
+  }),
+);
+
+export const listCalendarEventsArgsSchema = z.object({
+  calendarId: z.string().trim().optional(),
+  timeMinIso: z.string().trim().optional(),
+  timeMaxIso: z.string().trim().optional(),
+  daysAhead: z.number().int().min(1).max(60).optional(),
+  query: z.string().trim().optional(),
+  maxResults: z.number().int().min(1).max(30).optional(),
+});
+
+export const createCalendarEventArgsSchema = z.object({
+  summary: z.string().trim().min(1).max(200),
+  startIso: z.string().trim().min(4),
+  endIso: z.string().trim().min(4).optional(),
+  description: z.string().trim().max(2000).optional(),
+  location: z.string().trim().max(300).optional(),
+  calendarId: z.string().trim().optional(),
+});
+
+export const updateCalendarEventArgsSchema = z.object({
+  eventQueryOrId: z.string().trim().min(1),
+  summary: z.string().trim().min(1).max(200).optional(),
+  startIso: z.string().trim().min(4).optional(),
+  endIso: z.string().trim().min(4).optional(),
+  description: z.string().trim().max(2000).optional(),
+  location: z.string().trim().max(300).optional(),
+  calendarId: z.string().trim().optional(),
+});
+
+export const proposeDeleteCalendarEventArgsSchema = z.object({
+  eventQueryOrId: z.string().trim().min(1),
+  reason: z.string().trim().max(300).optional(),
+  calendarId: z.string().trim().optional(),
+});
+
+export const syncScheduleWindowsToGoogleCalendarArgsSchema = z.object({});
+
+export const searchEmailsArgsSchema = z.object({
+  query: z.string().trim().optional(),
+  unreadOnly: z.boolean().optional(),
+  maxResults: z.number().int().min(1).max(8).optional(),
+});
+
+export const readEmailThreadArgsSchema = z.object({
+  threadIdOrQuery: z.string().trim().min(1),
+});
+
+export const createGmailDraftArgsSchema = z.object({
+  to: z.string().trim().min(3),
+  subject: z.string().trim().min(1).max(250),
+  body: z.string().trim().min(1).max(8000),
+  threadId: z.string().trim().optional(),
+});
+
+export const extractEmailActionItemsArgsSchema = z.object({
+  query: z.string().trim().optional(),
+  unreadOnly: z.boolean().optional(),
+  maxResults: z.number().int().min(1).max(8).optional(),
 });
