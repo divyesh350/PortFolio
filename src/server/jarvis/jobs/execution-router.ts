@@ -103,7 +103,8 @@ export interface InngestUsageRedisClient {
 }
 
 export interface DispatchJobPayload {
-  triggerSource?: "qstash" | "manual" | "api" | "resume_sync";
+  triggerSource?:
+    "qstash" | "manual" | "api" | "resume_sync" | "ingest_threshold";
   forceRun?: boolean;
   istDate?: string;
   windowId?: string;

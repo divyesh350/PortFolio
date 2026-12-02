@@ -25,13 +25,15 @@ export function ConfirmDialog({
     <Dialog>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent title={title}>
-        <p className="mb-6 text-sm text-ink-body">{description}</p>
+        <p className="mb-6 text-sm text-[var(--cd-muted,#9b9ba3)]">
+          {description}
+        </p>
         <div className="flex justify-end gap-2">
           <DialogClose asChild>
             <Button variant="ghost">Cancel</Button>
           </DialogClose>
           <DialogClose asChild>
-            <Button variant="primary" onClick={onConfirm}>
+            <Button variant="danger" onClick={onConfirm}>
               Confirm
             </Button>
           </DialogClose>

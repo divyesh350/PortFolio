@@ -205,6 +205,7 @@ async function defaultVectorSearch(
         (1 - (embedding <=> ${vectorStr}::vector)) AS similarity
       FROM "KnowledgeEmbedding"
       WHERE "isActive" = true
+        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
         AND "embeddingModel" = ${model}
         AND embedding IS NOT NULL
         AND category = ${category}
@@ -223,6 +224,7 @@ async function defaultVectorSearch(
       (1 - (embedding <=> ${vectorStr}::vector)) AS similarity
     FROM "KnowledgeEmbedding"
     WHERE "isActive" = true
+      AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
       AND "embeddingModel" = ${model}
       AND embedding IS NOT NULL
     ORDER BY (embedding <=> ${vectorStr}::vector) ASC
@@ -254,6 +256,7 @@ async function defaultLexicalSearch(
         ) AS "lexicalScore"
       FROM "KnowledgeEmbedding"
       WHERE "isActive" = true
+        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
         AND "embeddingModel" = ${model}
         AND embedding IS NOT NULL
         AND category = ${category}
@@ -281,6 +284,7 @@ async function defaultLexicalSearch(
       ) AS "lexicalScore"
     FROM "KnowledgeEmbedding"
     WHERE "isActive" = true
+      AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
       AND "embeddingModel" = ${model}
       AND embedding IS NOT NULL
       AND (

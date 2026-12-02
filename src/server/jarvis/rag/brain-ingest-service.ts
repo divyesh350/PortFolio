@@ -458,11 +458,12 @@ export async function ingestBrainSource(params: {
         vectorLiteral,
       });
     } else if (prisma) {
+      const autoTitle = chunkLabel.slice(0, 80);
       await prisma.$executeRaw`
         INSERT INTO "KnowledgeEmbedding"
-          (id, content, category, title, "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
+          (id, content, category, title, "autoTitle", "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
         VALUES
-          (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${params.sourceType}, ${params.sourceRef ?? null}, ${b2ObjectKey}, ${ingestStatus}, ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
+          (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${autoTitle}, ${params.sourceType}, ${params.sourceRef ?? null}, ${b2ObjectKey}, ${ingestStatus}, ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
       `;
     }
 
@@ -505,12 +506,13 @@ export async function embedBrainChunksBatch(params: {
     const vector = await generateGeminiEmbedding(chunkBody);
     const id = randomUUID();
     const vectorLiteral = formatVectorForPg(vector);
+    const autoTitle = chunkLabel.slice(0, 80);
 
     await prisma.$executeRaw`
       INSERT INTO "KnowledgeEmbedding"
-        (id, content, category, title, "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
+        (id, content, category, title, "autoTitle", "sourceType", "sourceRef", "b2ObjectKey", "ingestStatus", "isPublic", "embeddingModel", dimensions, "isActive", "updatedAt", embedding)
       VALUES
-        (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${params.sourceType}, ${params.sourceRef ?? null}, ${params.b2ObjectKey ?? null}, 'ready', ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
+        (${id}, ${chunkBody}, ${params.category}, ${chunkLabel}, ${autoTitle}, ${params.sourceType}, ${params.sourceRef ?? null}, ${params.b2ObjectKey ?? null}, 'ready', ${params.isPublic}, ${LOCKED_EMBEDDING_CONFIG.model}, ${LOCKED_EMBEDDING_CONFIG.dimensions}, true, NOW(), ${vectorLiteral}::vector)
     `;
     insertedIds.push(id);
   }

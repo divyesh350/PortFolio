@@ -613,6 +613,27 @@ export async function updateJarvisVoiceSettingsAction(input: {
       };
     }
 
+    if (
+      parsed.data.activeVoiceProvider === "murf" &&
+      parsed.data.activeVoiceId &&
+      parsed.data.pairedEdgeVoiceId
+    ) {
+      const { validateVoiceTwinPairing } =
+        await import("@/server/jarvis/voice/voice-twins");
+      const check = validateVoiceTwinPairing(
+        parsed.data.activeVoiceId,
+        parsed.data.pairedEdgeVoiceId,
+      );
+      if (!check.valid) {
+        return {
+          success: false,
+          error:
+            check.reason ??
+            `Fallback twin must match ${parsed.data.activeVoiceId}'s gender and language.`,
+        };
+      }
+    }
+
     await updateJarvisSettings(parsed.data);
     const loaded = await loadSanitizedSettings();
     return {

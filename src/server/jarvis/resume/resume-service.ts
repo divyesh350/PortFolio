@@ -158,12 +158,24 @@ export const resumeExtractSchema = z.object({
 
 export type ResumeExtractPayload = z.infer<typeof resumeExtractSchema>;
 
-export type DiffStatus = "new" | "updated" | "unchanged";
+import {
+  computeExperienceExternalKey,
+  computeExperienceHighlightsHash,
+  computeProjectContentHash,
+  computeProjectExternalKey,
+  findPossibleProjectMatches,
+} from "../content-integrity";
+
+export type DiffStatus = "new" | "updated" | "unchanged" | "possible_match";
 
 export interface ProjectDiffItem {
   key: string;
+  externalKey: string;
   status: DiffStatus;
   existingId: string | null;
+  possibleMatchId?: string | null;
+  possibleMatchTitle?: string | null;
+  possibleMatchReason?: string | null;
   title: string;
   proposedSummary: string;
   existingSummary: string | null;
@@ -177,6 +189,7 @@ export interface ProjectDiffItem {
 
 export interface ExperienceDiffItem {
   key: string;
+  externalKey: string;
   status: DiffStatus;
   existingId: string | null;
   company: string;
@@ -188,6 +201,7 @@ export interface ExperienceDiffItem {
   isCurrent: boolean;
   proposedHighlights: string[];
   existingHighlights: string[];
+  proposedHighlightsHash: string;
 }
 
 export interface SkillGroupDiffItem {
@@ -210,6 +224,8 @@ export interface ResumeSyncSelection {
   projectKeys?: string[];
   experienceKeys?: string[];
   skillGroupKeys?: string[];
+  /** Optional map of diff item key -> existing Project/Experience ID chosen via Merge UI. */
+  mergeTargets?: Record<string, string>;
   activatePdf?: boolean;
 }
 
@@ -474,6 +490,8 @@ export async function computeResumePortfolioDiff(
     projects: Array<{
       id: string;
       slug: string;
+      externalKey?: string | null;
+      contentHash?: string | null;
       title: string;
       summary: string;
       techStack: string[];
@@ -482,6 +500,8 @@ export async function computeResumePortfolioDiff(
     }>;
     experiences: Array<{
       id: string;
+      externalKey?: string | null;
+      highlightsHash?: string | null;
       role: string;
       company: string;
       location: string;
@@ -512,10 +532,13 @@ export async function computeResumePortfolioDiff(
   const projectsDiff: ProjectDiffItem[] = parsed.projects.map((p, idx) => {
     const normTitle = normalizeCompareKey(p.title);
     const normSlug = slugify(p.title);
+    const externalKey = computeProjectExternalKey(p.title, normSlug);
     const existing =
       live.projects.find(
         (ep) =>
-          normalizeCompareKey(ep.title) === normTitle || ep.slug === normSlug,
+          (ep.externalKey && ep.externalKey === externalKey) ||
+          normalizeCompareKey(ep.title) === normTitle ||
+          ep.slug === normSlug,
       ) ?? null;
 
     const proposedSummary = p.description
@@ -526,8 +549,17 @@ export async function computeResumePortfolioDiff(
 
     const proposedLiveUrl = normalizeUrlValue(p.liveUrl);
     const proposedRepoUrl = normalizeUrlValue(p.repoUrl);
+    const proposedContentHash = computeProjectContentHash({
+      title: p.title,
+      summary: proposedSummary,
+      techStack: p.techStack,
+    });
 
     let status: DiffStatus = "new";
+    let possibleMatchId: string | null = null;
+    let possibleMatchTitle: string | null = null;
+    let possibleMatchReason: string | null = null;
+
     if (existing) {
       const summaryChanged =
         normalizeCompareKey(existing.summary) !==
@@ -540,16 +572,39 @@ export async function computeResumePortfolioDiff(
         Boolean(proposedLiveUrl) && proposedLiveUrl !== existing.liveUrl;
       const repoUrlChanged =
         Boolean(proposedRepoUrl) && proposedRepoUrl !== existing.repoUrl;
+      const hashChanged =
+        Boolean(existing.contentHash) &&
+        existing.contentHash !== proposedContentHash;
       status =
-        summaryChanged || stackChanged || liveUrlChanged || repoUrlChanged
+        summaryChanged ||
+        stackChanged ||
+        liveUrlChanged ||
+        repoUrlChanged ||
+        hashChanged
           ? "updated"
           : "unchanged";
+    } else {
+      const fuzzy = findPossibleProjectMatches(
+        { title: p.title, techStack: p.techStack },
+        live.projects,
+        0.55,
+      );
+      if (fuzzy.length > 0) {
+        status = "possible_match";
+        possibleMatchId = fuzzy[0]!.candidate.id;
+        possibleMatchTitle = fuzzy[0]!.candidate.title;
+        possibleMatchReason = fuzzy[0]!.reason;
+      }
     }
 
     return {
       key: `proj:${idx}:${normSlug || idx}`,
+      externalKey,
       status,
       existingId: existing?.id ?? null,
+      possibleMatchId,
+      possibleMatchTitle,
+      possibleMatchReason,
       title: p.title,
       proposedSummary,
       existingSummary: existing?.summary ?? null,
@@ -567,7 +622,25 @@ export async function computeResumePortfolioDiff(
     (e, idx) => {
       const normCompany = normalizeCompareKey(e.company);
       const normRole = normalizeCompareKey(e.role);
+      const proposedPeriod = `${e.startDate} – ${e.endDate}`;
+      const proposedLocation = e.location?.trim() || "Remote";
+      const externalKey = computeExperienceExternalKey(
+        e.company,
+        e.role,
+        proposedPeriod,
+      );
+      const companyRoleExternalPrefix = computeExperienceExternalKey(
+        e.company,
+        e.role,
+      );
+
       const existing =
+        live.experiences.find(
+          (ee) =>
+            ee.externalKey === externalKey ||
+            (ee.externalKey &&
+              ee.externalKey.startsWith(companyRoleExternalPrefix)),
+        ) ??
         live.experiences.find(
           (ee) =>
             normalizeCompareKey(ee.company) === normCompany &&
@@ -580,9 +653,10 @@ export async function computeResumePortfolioDiff(
         ) ??
         null;
 
-      const proposedPeriod = `${e.startDate} – ${e.endDate}`;
-      const proposedLocation = e.location?.trim() || "Remote";
       const isCurrent = /present|current/i.test(e.endDate);
+      const proposedHighlightsHash = computeExperienceHighlightsHash(
+        e.highlights,
+      );
 
       let status: DiffStatus = "new";
       if (existing) {
@@ -591,18 +665,25 @@ export async function computeResumePortfolioDiff(
           normalizeCompareKey(proposedPeriod);
         const roleChanged =
           normalizeCompareKey(existing.role) !== normalizeCompareKey(e.role);
-        const highlightsChanged = !sameStringArrayIgnoreOrder(
-          existing.highlights,
-          e.highlights,
-        );
+        const locationChanged =
+          Boolean(e.location?.trim()) &&
+          normalizeCompareKey(existing.location) !==
+            normalizeCompareKey(proposedLocation);
+        const existingHighlightsHash =
+          existing.highlightsHash ??
+          computeExperienceHighlightsHash(existing.highlights);
+        const highlightsChanged =
+          existing.highlights.length !== e.highlights.length ||
+          existingHighlightsHash !== proposedHighlightsHash;
         status =
-          periodChanged || roleChanged || highlightsChanged
+          periodChanged || roleChanged || locationChanged || highlightsChanged
             ? "updated"
             : "unchanged";
       }
 
       return {
         key: `exp:${idx}:${slugify(e.company)}-${slugify(e.role)}`,
+        externalKey,
         status,
         existingId: existing?.id ?? null,
         company: e.company,
@@ -614,6 +695,7 @@ export async function computeResumePortfolioDiff(
         isCurrent,
         proposedHighlights: e.highlights,
         existingHighlights: existing?.highlights ?? [],
+        proposedHighlightsHash,
       };
     },
   );
@@ -831,6 +913,8 @@ export async function syncResumeToPortfolio(
       select: {
         id: true,
         slug: true,
+        externalKey: true,
+        contentHash: true,
         title: true,
         summary: true,
         techStack: true,
@@ -841,6 +925,8 @@ export async function syncResumeToPortfolio(
     prisma.experience.findMany({
       select: {
         id: true,
+        externalKey: true,
+        highlightsHash: true,
         role: true,
         company: true,
         location: true,
@@ -890,16 +976,27 @@ export async function syncResumeToPortfolio(
 
     for (const item of diff.projects) {
       if (!selectedProjKeys.has(item.key)) continue;
-      if (item.existingId) {
+      const targetId =
+        selection.mergeTargets?.[item.key] ?? item.existingId ?? null;
+      const nextStack =
+        item.proposedTechStack.length > 0
+          ? item.proposedTechStack
+          : item.existingTechStack;
+      const nextHash = computeProjectContentHash({
+        title: item.title,
+        summary: item.proposedSummary,
+        techStack: nextStack,
+      });
+
+      if (targetId) {
         await tx.project.update({
-          where: { id: item.existingId },
+          where: { id: targetId },
           data: {
             title: item.title,
+            externalKey: item.externalKey,
+            contentHash: nextHash,
             summary: item.proposedSummary,
-            techStack:
-              item.proposedTechStack.length > 0
-                ? item.proposedTechStack
-                : item.existingTechStack,
+            techStack: nextStack,
             // Preserve existing liveUrl / repoUrl when parsed resume didn't provide one
             ...(item.proposedLiveUrl ? { liveUrl: item.proposedLiveUrl } : {}),
             ...(item.proposedRepoUrl ? { repoUrl: item.proposedRepoUrl } : {}),
@@ -918,6 +1015,8 @@ export async function syncResumeToPortfolio(
           data: {
             title: item.title,
             slug: uniqueSlug,
+            externalKey: item.externalKey,
+            contentHash: nextHash,
             summary: item.proposedSummary,
             techStack: item.proposedTechStack,
             liveUrl: item.proposedLiveUrl,
@@ -939,24 +1038,32 @@ export async function syncResumeToPortfolio(
 
     for (const item of diff.experience) {
       if (!selectedExpKeys.has(item.key)) continue;
+      const nextHighlights =
+        item.proposedHighlights.length > 0
+          ? item.proposedHighlights
+          : item.existingHighlights;
+      const nextHighlightsHash =
+        computeExperienceHighlightsHash(nextHighlights);
+
       if (item.existingId) {
         await tx.experience.update({
           where: { id: item.existingId },
           data: {
+            externalKey: item.externalKey,
+            highlightsHash: nextHighlightsHash,
             role: item.role,
             company: item.company,
             location: item.proposedLocation,
             period: item.proposedPeriod,
             isCurrent: item.isCurrent,
-            highlights:
-              item.proposedHighlights.length > 0
-                ? item.proposedHighlights
-                : item.existingHighlights,
+            highlights: nextHighlights,
           },
         });
       } else {
         await tx.experience.create({
           data: {
+            externalKey: item.externalKey,
+            highlightsHash: nextHighlightsHash,
             role: item.role,
             company: item.company,
             location: item.proposedLocation,

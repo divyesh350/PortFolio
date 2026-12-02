@@ -1675,6 +1675,85 @@ async function prepareChatTurn(
       definedHabitNames = loadedProfile?.habits.map((h) => h.name) ?? [];
     }
 
+    if (!options?.runGraphFn) {
+      const lastAssistantMessage = orderedHistory
+        .slice()
+        .reverse()
+        .find(
+          (m) => m.role === "assistant" && m.content.trim().length > 0,
+        )?.content;
+      const { classifyTurnIntent, resolveFollowUpWithContext } =
+        await import("./graph/planner");
+      const followUp = resolveFollowUpWithContext(
+        cleanInput,
+        lastAssistantMessage ? `JARVIS: ${lastAssistantMessage}` : "",
+        lastAssistantMessage,
+      );
+      const routeClass = classifyTurnIntent(followUp.resolvedInput, {
+        channel,
+        recentSummary: lastAssistantMessage,
+        lastAssistantMessage,
+        pendingProposalsCount: pendingProposals.length,
+        hasPendingQuestion: hasUnansweredAskUser,
+        definedHabitNames,
+      });
+
+      if (routeClass === "state-query") {
+        const { answerStateQuery } = await import("./state-query-service");
+        const answer = await answerStateQuery(followUp.resolvedInput, {
+          channel: channel === "voice" ? "voice" : "web",
+          prisma: proposalClient as never,
+          hotContext,
+          recentSummary: lastAssistantMessage ?? "",
+        });
+        const actionChips = sanitizeActionChips(answer.actionChips);
+        const stateRouteTrace: RouteTrace = {
+          mode: "auto",
+          channel,
+          entry: "state_query",
+          routeClass: "state-query",
+          plan: [],
+          agents: [],
+          synthesizer: { used: false },
+          sharedPrefixTokens: 0,
+        };
+        const assistantMetadata: Record<string, unknown> = {
+          route: stateRouteTrace,
+          ...(actionChips.length > 0 ? { actionChips } : {}),
+        };
+        const persistence = await saveOrDeferTurnMessages({
+          prisma,
+          userContent: cleanInput,
+          assistantContent: answer.reply,
+          assistantMessageId: upfrontAssistantId,
+          assistantMetadata,
+          deferPersistence: options?.deferPersistence,
+        });
+        return {
+          kind: "intercepted",
+          cleanInput,
+          response: {
+            reply: answer.reply,
+            assistantMessageId: persistence.assistantMessageId,
+            provider: "system",
+            model: "state-query",
+            latencyMs: Math.round(performance.now() - startTime),
+            extractedFacts: [],
+            retrievedMemories: [],
+            executedTools: [],
+            createdProposals: [],
+            ...(actionChips.length > 0 ? { actionChips } : {}),
+            pendingQuestion: null,
+            mutatedDomains: [],
+            routeTrace: stateRouteTrace,
+            ...(persistence.persistTurnFn
+              ? { persistTurnFn: persistence.persistTurnFn }
+              : {}),
+          },
+        };
+      }
+    }
+
     return {
       kind: "auto_ready",
       cleanInput,
@@ -2041,6 +2120,9 @@ export async function streamChatSubmission(
 }> {
   const prepared = await prepareChatTurn(userText, options);
   if (prepared.kind === "intercepted") {
+    if (prepared.response.reply) {
+      streamHooks.onToken?.(prepared.response.reply);
+    }
     return {
       response: prepared.response,
       cleanInput: prepared.cleanInput,

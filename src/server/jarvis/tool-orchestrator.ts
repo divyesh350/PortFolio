@@ -270,6 +270,31 @@ export async function dispatchTool(
           }
         }
 
+        const existingGoals = await listLifeOsGoals(
+          undefined,
+          ctx.prisma as never,
+        );
+        const { findNearDuplicateEntity } = await import("./content-integrity");
+        const dupGoal = findNearDuplicateEntity(args.title, existingGoals);
+        if (
+          dupGoal &&
+          !(parsedJson as { confirmDuplicate?: boolean }).confirmDuplicate
+        ) {
+          ctx.pendingQuestion = {
+            question: `You already have a goal titled "${dupGoal.match.title}". Update that goal instead of creating a duplicate?`,
+            options: [
+              `Update "${dupGoal.match.title}"`,
+              "Create new goal anyway",
+            ],
+            topic: "goal_duplicate",
+          };
+          return {
+            needsConfirmation: true,
+            duplicateOf: dupGoal.match.title,
+            error: `Near-duplicate goal "${dupGoal.match.title}" already exists. Ask the user before creating a duplicate.`,
+          };
+        }
+
         const goal = await createLifeOsGoal(
           {
             title: args.title,
@@ -1053,6 +1078,31 @@ export async function dispatchTool(
       }
 
       if (args.action === "create") {
+        const existingProjects = await listWorkspaceProjects(
+          {},
+          ctx.prisma as never,
+        );
+        const { findNearDuplicateEntity } = await import("./content-integrity");
+        const dupProj = findNearDuplicateEntity(args.title, existingProjects);
+        if (
+          dupProj &&
+          !(parsedJson as { confirmDuplicate?: boolean }).confirmDuplicate
+        ) {
+          ctx.pendingQuestion = {
+            question: `A project titled "${dupProj.match.title}" already exists. Update it instead of creating a duplicate?`,
+            options: [
+              `Update "${dupProj.match.title}"`,
+              "Create new project anyway",
+            ],
+            topic: "project_duplicate",
+          };
+          return {
+            needsConfirmation: true,
+            duplicateOf: dupProj.match.title,
+            error: `Near-duplicate project "${dupProj.match.title}" already exists. Ask the user before creating a duplicate.`,
+          };
+        }
+
         const project = await createWorkspaceProject(
           {
             title: args.title,

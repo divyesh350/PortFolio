@@ -80,7 +80,7 @@ import {
 import { redactSecrets } from "../redaction";
 import { PROVIDER_ENDPOINTS } from "../router-config";
 import { LlmRouterError, type LlmProviderName } from "../types";
-import { recordApiUsage } from "../usage-log";
+import { classifyErrorKind, recordApiUsage } from "../usage-log";
 import {
   GEMINI_4_PINNED_MODEL,
   resolveGeminiThinkingLevel,
@@ -130,6 +130,43 @@ const GROQ_QWEN_3_8_27B = "qwen/qwen3.8-27b";
 const GROQ_LLAMA_3_1_8B = "llama-3.1-8b-instant";
 const GROQ_20B = "openai/gpt-oss-20b";
 const GROQ_120B = "openai/gpt-oss-120b";
+
+/**
+ * Only these models may invoke state-mutating tools (`WRITE_TOOLS`).
+ * Small/free OpenRouter and smaller fast models are strictly read-only/chat-only.
+ */
+export const WRITE_SAFE_MODELS = [
+  GEMINI_4_PINNED_MODEL,
+  GROQ_120B,
+  MISTRAL_SMALL_4,
+] as const;
+
+export function isReadOnlyFreeModel(
+  candidate: Pick<RoutedCandidateSpec, "provider" | "model">,
+): boolean {
+  return (
+    candidate.provider === "openrouter" ||
+    candidate.model === "openrouter/free" ||
+    candidate.model.endsWith(":free")
+  );
+}
+
+export function isWriteSafeModel(
+  candidate: Pick<RoutedCandidateSpec, "provider" | "model">,
+): boolean {
+  if (isReadOnlyFreeModel(candidate)) return false;
+  return (WRITE_SAFE_MODELS as readonly string[]).includes(candidate.model);
+}
+
+export class NoWriteSafeModelError extends LlmRouterError {
+  constructor(
+    message = "All write-safe AI models are currently unavailable or cooling down.",
+    details?: unknown,
+  ) {
+    super(message, "NO_WRITE_SAFE_MODEL", details);
+    this.name = "NoWriteSafeModelError";
+  }
+}
 
 export const PROFILE_DEFAULT_MAX_TOKENS: Partial<
   Record<AgentModelProfile, number>
@@ -200,18 +237,13 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
       },
       {
         provider: "groq",
-        model: GROQ_20B,
+        model: GROQ_120B,
         baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
       },
       {
-        provider: "openrouter",
-        model: OPENROUTER_GEMMA4_FREE,
-        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
-      },
-      {
-        provider: "openrouter",
-        model: OPENROUTER_AUTO_FREE,
-        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
       },
     ],
     finance: [
@@ -230,16 +262,6 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
         provider: "mistral",
         model: MISTRAL_SMALL_4,
         baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
-      },
-      {
-        provider: "openrouter",
-        model: OPENROUTER_GEMMA4_FREE,
-        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
-      },
-      {
-        provider: "openrouter",
-        model: OPENROUTER_AUTO_FREE,
-        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
       },
     ],
     brain: [
@@ -518,6 +540,8 @@ export interface RoutedChatModelOptions<TStructured = unknown> {
   timeoutMs?: number;
   agentName?: string;
   streaming?: boolean;
+  /** Restricts candidates strictly to `WRITE_SAFE_MODELS` (never free/unreliable tool callers). */
+  requireWriteSafe?: boolean;
   onMeta?: (meta: RoutedInvocationMeta) => void;
   // Unit-test dependency overrides:
   isCoolingDownFn?: typeof isCoolingDown;
@@ -662,6 +686,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       totalTokens: 0,
       latencyMs,
       statusCode,
+      errorKind: classifyErrorKind(err, statusCode),
       errorMessage: getSafeErrorSummary(statusCode, err),
     });
 
@@ -926,11 +951,14 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
   const resolvedTemperature =
     options?.temperature ?? PROFILE_DEFAULT_TEMPERATURE[profile];
 
-  const baseSpecs = getRoutedProfileCandidates(profile).map((spec) =>
+  const unfilteredSpecs = getRoutedProfileCandidates(profile).map((spec) =>
     spec.provider === "gemini" && options?.thinkingLevelOverride
       ? { ...spec, thinkingLevel: options.thinkingLevelOverride }
       : spec,
   );
+  const baseSpecs = options?.requireWriteSafe
+    ? unfilteredSpecs.filter((spec) => isWriteSafeModel(spec))
+    : unfilteredSpecs;
 
   const activeSpecs: Array<{ spec: RoutedCandidateSpec; apiKey: string }> = [];
   let configuredCount = 0;
@@ -959,6 +987,14 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
   }
 
   if (activeSpecs.length === 0) {
+    if (options?.requireWriteSafe) {
+      throw new NoWriteSafeModelError(
+        configuredCount === 0
+          ? "No write-safe AI model key is configured. Add Gemini, Groq (120B), or Mistral in Connections."
+          : "All write-safe AI models are currently cooling down. Please wait a moment or ask a read-only question.",
+        { configuredCount, coolingCount },
+      );
+    }
     if (configuredCount === 0) {
       throw new LlmRouterError(
         "No AI providers are currently configured. Add keys on /admin/settings.",

@@ -52,12 +52,17 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function diffBadgeClass(status: "new" | "updated" | "unchanged"): string {
+function diffBadgeClass(
+  status: "new" | "updated" | "unchanged" | "possible_match",
+): string {
   if (status === "new") {
     return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
   }
   if (status === "updated") {
     return "border-gold/50 bg-gold/15 text-gold";
+  }
+  if (status === "possible_match") {
+    return "border-amber-500/50 bg-amber-500/15 text-amber-300";
   }
   return "border-line bg-bg text-mute";
 }
@@ -66,17 +71,17 @@ function buildDefaultSelection(diff: ResumePortfolioDiff | null) {
   return {
     projects: new Set(
       diff?.projects
-        .filter((item) => item.status !== "unchanged")
+        .filter((item) => item.status === "new" || item.status === "updated")
         .map((item) => item.key) ?? [],
     ),
     experience: new Set(
       diff?.experience
-        .filter((item) => item.status !== "unchanged")
+        .filter((item) => item.status === "new" || item.status === "updated")
         .map((item) => item.key) ?? [],
     ),
     skills: new Set(
       diff?.skills
-        .filter((item) => item.status !== "unchanged")
+        .filter((item) => item.status === "new" || item.status === "updated")
         .map((item) => item.key) ?? [],
     ),
   };

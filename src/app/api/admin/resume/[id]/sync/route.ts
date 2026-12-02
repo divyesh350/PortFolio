@@ -42,6 +42,7 @@ const syncSelectionSchema = z.object({
   projectKeys: z.array(z.string()).default([]),
   experienceKeys: z.array(z.string()).default([]),
   skillGroupKeys: z.array(z.string()).default([]),
+  mergeTargets: z.record(z.string(), z.string()).optional(),
   activatePdf: z.boolean().default(true),
 });
 

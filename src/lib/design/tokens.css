@@ -1,0 +1,90 @@
+/**
+ * JARVIS Command Deck v9 Design System Tokens
+ * Strictly scoped to `.admin-command-deck` under `/admin/**` so public portfolio
+ * styling and typography remain 100% isolated.
+ */
+
+.admin-command-deck {
+  /* Core v9 Palette (WCAG AA compliant contrast on dark surfaces) */
+  --cd-bg: #0b0b0c;
+  --cd-surface: #111113;
+  --cd-surface-2: #17171b;
+  --cd-line: #222226;
+  --cd-line-strong: #2e2e33;
+
+  --cd-text: #e9e9e7;
+  --cd-muted: #9b9ba3;
+  --cd-faint: #7d7d86;
+
+  --cd-btn-bg: #ececea;
+  --cd-btn-ink: #0b0b0c;
+
+  --cd-signal: #f5a524;
+  --cd-ok: #4ade80;
+  --cd-bad: #f87171;
+
+  /* Map legacy semantic tokens used across existing /admin/* sub-screens seamlessly */
+  --color-bg: var(--cd-bg);
+  --color-surface: var(--cd-surface);
+  --color-surface-elevated: var(--cd-surface-2);
+  --color-line: var(--cd-line);
+  --color-ink: var(--cd-text);
+  --color-ink-body: #d6d6d2;
+  --color-mute: var(--cd-muted);
+  --color-faint: var(--cd-faint);
+  --color-gold: var(--cd-signal);
+  --color-emerald: var(--cd-ok);
+  --color-danger: var(--cd-bad);
+  --color-arc: #38bdf8;
+  --color-red: #f87171;
+
+  /* Fonts */
+  --cd-font-sans:
+    var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --cd-font-mono:
+    var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --cd-font-serif: var(--font-instrument-serif), Georgia, serif;
+
+  font-family: var(--cd-font-sans);
+  background-color: var(--cd-bg);
+  color: var(--cd-text);
+  font-feature-settings:
+    "ss01" on,
+    "cv02" on;
+  -webkit-font-smoothing: antialiased;
+}
+
+.admin-command-deck .font-serif-editorial {
+  font-family: var(--cd-font-serif);
+}
+
+.admin-command-deck .font-mono,
+.admin-command-deck code,
+.admin-command-deck kbd {
+  font-family: var(--cd-font-mono);
+}
+
+.admin-command-deck .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-command-deck :focus-visible {
+  outline: 2px solid var(--cd-signal);
+  outline-offset: 2px;
+}
+
+/* Subtle dark scrollbar for desktop thread / rail */
+.admin-command-deck ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-command-deck ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-command-deck ::-webkit-scrollbar-thumb {
+  background: var(--cd-line-strong);
+  border-radius: 9999px;
+}

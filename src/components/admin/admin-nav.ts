@@ -1,95 +1,192 @@
 /**
  * @file admin-nav.ts
- * @description Navigation structure and active-link resolution for the Admin Command Deck.
- *              Organizes the fixed admin rail into SITE, LIFE OS, and JARVIS groups
- *              and highlights only the single longest matching href.
+ * @description Canonical navigation tree and longest-prefix active route resolver
+ *              for JARVIS Command Deck v9 (`/admin/**`).
  *
  * @responsibilities
- * - Define SITE, LIFE OS, and JARVIS admin navigation groups.
- * - Resolve the single longest matching href for a given pathname (/admin is exact).
+ * - Define Command, Workspace, and System navigation groups with chord hints.
+ * - Resolve exact active navigation href without leaving `/admin` highlighted on sub-routes.
  *
  * @dependencies
- * - None
+ * - None (pure config)
  *
  * @usedBy
+ * - src/components/shell/Sidebar.tsx
  * - src/components/admin/admin-shell.tsx
- * - tests/jarvis-operator.test.ts
+ * - src/components/ui/command-palette.tsx
+ * - src/components/admin/quick-capture-modal.tsx
  *
  * @author Divyesh
- * @created 2026-11-25
+ * @created 2026-11-24
  */
 
 export interface AdminNavLink {
   href: string;
   label: string;
+  description?: string;
+  shortcut?: string;
+  iconName?:
+    | "today"
+    | "chat"
+    | "goals"
+    | "tasks"
+    | "habits"
+    | "money"
+    | "career"
+    | "brain"
+    | "automations"
+    | "resume"
+    | "content"
+    | "connections"
+    | "preferences";
 }
 
 export interface AdminNavGroup {
-  group: string;
-  tagline: string;
+  label: string;
   links: readonly AdminNavLink[];
 }
 
 export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
   {
-    group: "SITE",
-    tagline: "one instrument, then the work",
+    label: "Command",
     links: [
-      { href: "/admin", label: "Overview" },
-      { href: "/admin/projects", label: "Projects" },
-      { href: "/admin/experience", label: "Experience" },
-      { href: "/admin/skills", label: "Skills" },
-      { href: "/admin/resume", label: "Resume" },
+      {
+        href: "/admin",
+        label: "Today",
+        description: "Daily brief, open tasks, habits, and goals",
+        shortcut: "g t",
+        iconName: "today",
+      },
+      {
+        href: "/admin/chat",
+        label: "Chat",
+        description: "JARVIS assistant & Live Voice Call",
+        shortcut: "g c",
+        iconName: "chat",
+      },
     ],
   },
   {
-    group: "LIFE OS",
-    tagline: "second brain & execution",
+    label: "Workspace",
     links: [
-      { href: "/admin/goals", label: "Goals" },
-      { href: "/admin/workspace", label: "Workspace" },
-      { href: "/admin/habits", label: "Habits" },
-      { href: "/admin/finance", label: "Finance" },
-      { href: "/admin/career", label: "Career" },
+      {
+        href: "/admin/goals",
+        label: "Goals",
+        description: "Short, mid, and long-horizon goals",
+        shortcut: "g o",
+        iconName: "goals",
+      },
+      {
+        href: "/admin/workspace",
+        label: "Tasks",
+        description: "Active backlog & project tasks",
+        shortcut: "g k",
+        iconName: "tasks",
+      },
+      {
+        href: "/admin/habits",
+        label: "Habits",
+        description: "Daily check-ins and streaks",
+        shortcut: "g h",
+        iconName: "habits",
+      },
+      {
+        href: "/admin/finance",
+        label: "Money",
+        description: "Loan payoff, expenses, and cashflow",
+        shortcut: "g m",
+        iconName: "money",
+      },
+      {
+        href: "/admin/career",
+        label: "Career",
+        description: "Job scout pipeline & applications",
+        iconName: "career",
+      },
     ],
   },
   {
-    group: "JARVIS",
-    tagline: "autonomous operations",
+    label: "System",
     links: [
-      { href: "/admin/jarvis", label: "Center" },
-      { href: "/admin/brain", label: "Brain" },
-      { href: "/admin/schedules", label: "Schedules" },
-      { href: "/admin/settings", label: "Keys" },
-      { href: "/admin/preferences", label: "Settings" },
+      {
+        href: "/admin/brain",
+        label: "Brain",
+        description: "Knowledge vault & memory graph",
+        shortcut: "g b",
+        iconName: "brain",
+      },
+      {
+        href: "/admin/schedules",
+        label: "Automations",
+        description: "Schedules, nudges & cron execution",
+        shortcut: "g a",
+        iconName: "automations",
+      },
+      {
+        href: "/admin/resume",
+        label: "Resume",
+        description: "PDF versions & portfolio sync",
+        iconName: "resume",
+      },
+      {
+        href: "/admin/projects",
+        label: "Content",
+        description: "Projects, experience & skills CMS",
+        iconName: "content",
+      },
+      {
+        href: "/admin/settings",
+        label: "Connections",
+        description: "AI keys, Google, Telegram & storage",
+        shortcut: "g s",
+        iconName: "connections",
+      },
+      {
+        href: "/admin/preferences",
+        label: "Preferences",
+        description: "Persona, salutation & voice twins",
+        shortcut: "g p",
+        iconName: "preferences",
+      },
     ],
   },
-] as const;
+];
+
+const LEGACY_COMPAT_ROUTES: readonly string[] = [
+  "/admin/jarvis",
+  "/admin/experience",
+  "/admin/skills",
+];
 
 /**
- * Returns the single longest matching nav href for the current pathname.
- * `/admin` matches only `/admin` exactly; nested routes match their longest ancestor/exact href.
+ * Resolves the longest matching admin nav href for a pathname so nested routes
+ * (e.g. `/admin/finance`) never leave `/admin` highlighted.
  */
 export function resolveActiveAdminNavHref(
   pathname: string | null | undefined,
   groups: readonly AdminNavGroup[] = ADMIN_NAV_GROUPS,
 ): string | null {
-  if (!pathname) return null;
-  const normalized =
-    pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const clean = pathname?.trim();
+  if (!clean) return null;
 
-  let bestHref: string | null = null;
-  for (const grp of groups) {
-    for (const link of grp.links) {
-      const isMatch =
-        link.href === "/admin"
-          ? normalized === "/admin"
-          : normalized === link.href || normalized.startsWith(link.href + "/");
-      if (isMatch && (!bestHref || link.href.length > bestHref.length)) {
-        bestHref = link.href;
-      }
+  const normalized =
+    clean.length > 1 && clean.endsWith("/") ? clean.slice(0, -1) : clean;
+
+  const candidates = [
+    ...groups.flatMap((g) => g.links.map((l) => l.href)),
+    ...LEGACY_COMPAT_ROUTES,
+  ];
+
+  let bestMatch: string | null = null;
+  for (const href of candidates) {
+    const matches =
+      href === "/admin"
+        ? normalized === "/admin"
+        : normalized === href || normalized.startsWith(`${href}/`);
+    if (matches && (!bestMatch || href.length > bestMatch.length)) {
+      bestMatch = href;
     }
   }
 
-  return bestHref;
+  return bestMatch;
 }

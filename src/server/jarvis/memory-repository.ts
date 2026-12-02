@@ -29,12 +29,19 @@ import { randomUUID } from "node:crypto";
 
 import { getPrisma } from "@/server/db/prisma";
 import { formatVectorForPg, generateGeminiEmbedding } from "./embedding";
+import { classifyMemoryItem, type MemoryKindValue } from "./rag/memory-hygiene";
 import type { MemoryChunk } from "./types";
 
 export interface KnowledgeMemoryItem {
   id: string;
+  title?: string | null;
+  autoTitle?: string | null;
   content: string;
   category: string;
+  kind?: MemoryKindValue;
+  expiresAt?: Date | null;
+  entityKey?: string | null;
+  isPublic?: boolean;
   embeddingModel: string;
   dimensions: number;
   isActive: boolean;
@@ -87,6 +94,7 @@ export async function searchSimilarMemory(
       (embedding <=> ${vectorStr}::vector) AS distance
     FROM "KnowledgeEmbedding"
     WHERE "isActive" = true
+      AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
       AND "embeddingModel" = 'gemini-embedding-2'
       AND embedding IS NOT NULL
     ORDER BY distance ASC
@@ -116,6 +124,7 @@ export async function listMemoryEntries(options?: {
 
   if (!options?.includeInactive) {
     where.isActive = true;
+    where.OR = [{ expiresAt: null }, { expiresAt: { gt: new Date() } }];
   }
 
   if (options?.category && options.category !== "all") {
@@ -133,8 +142,14 @@ export async function listMemoryEntries(options?: {
     where,
     select: {
       id: true,
+      title: true,
+      autoTitle: true,
       content: true,
       category: true,
+      kind: true,
+      expiresAt: true,
+      entityKey: true,
+      isPublic: true,
       embeddingModel: true,
       dimensions: true,
       isActive: true,
@@ -170,6 +185,7 @@ export async function addMemoryEntry(
   const vector = await generateGeminiEmbedding(cleanContent);
   const vectorStr = formatVectorForPg(vector);
   const id = `mem_${randomUUID().replace(/-/g, "")}`;
+  const hygiene = classifyMemoryItem(cleanContent, cleanCategory);
 
   const prisma = getPrisma();
 
@@ -177,8 +193,13 @@ export async function addMemoryEntry(
   await prisma.$executeRaw`
     INSERT INTO "KnowledgeEmbedding" (
       "id",
+      "title",
+      "autoTitle",
       "content",
       "category",
+      "kind",
+      "expiresAt",
+      "entityKey",
       "embeddingModel",
       "dimensions",
       "isActive",
@@ -187,8 +208,13 @@ export async function addMemoryEntry(
       "updatedAt"
     ) VALUES (
       ${id},
+      ${hygiene.autoTitle},
+      ${hygiene.autoTitle},
       ${cleanContent},
       ${cleanCategory},
+      ${hygiene.kind}::"MemoryKind",
+      ${hygiene.expiresAt},
+      ${hygiene.entityKey},
       'gemini-embedding-2',
       768,
       true,
@@ -224,6 +250,7 @@ export async function updateMemoryEntry(
   // 1. Generate new embedding first
   const vector = await generateGeminiEmbedding(cleanContent);
   const vectorStr = formatVectorForPg(vector);
+  const hygiene = classifyMemoryItem(cleanContent, cleanCategory);
 
   const prisma = getPrisma();
 
@@ -232,6 +259,10 @@ export async function updateMemoryEntry(
     UPDATE "KnowledgeEmbedding"
     SET "content" = ${cleanContent},
         "category" = ${cleanCategory},
+        "autoTitle" = ${hygiene.autoTitle},
+        "kind" = ${hygiene.kind}::"MemoryKind",
+        "expiresAt" = ${hygiene.expiresAt},
+        "entityKey" = ${hygiene.entityKey},
         "embedding" = ${vectorStr}::vector,
         "updatedAt" = NOW()
     WHERE "id" = ${id};

@@ -63,6 +63,9 @@ import {
 import {
   type AgentModelProfile,
   createRoutedChatModel,
+  isReadOnlyFreeModel,
+  isWriteSafeModel,
+  NoWriteSafeModelError,
   type RoutedInvocationMeta,
 } from "../../router/model-factory";
 import type { MutatedDomain } from "../../proposal-repository";
@@ -74,7 +77,7 @@ import {
   buildReadToolDigest,
   isBareCompletedReply,
 } from "../tool-result-digest";
-import { buildScopedAgentTools } from "../tool-slice";
+import { buildScopedAgentTools, isWriteToolName } from "../tool-slice";
 import type {
   AgentResult,
   JarvisGraphRuntimeContext,
@@ -298,9 +301,16 @@ export async function executeSpecialistNode(
     mutatedDomains: new Set<MutatedDomain>(),
     verifiedApprovalExecuted: false,
   };
+  const effectiveAllowedTools = (task as { readOnly?: boolean }).readOnly
+    ? spec.allowedTools.filter((name) => !isWriteToolName(name))
+    : spec.allowedTools;
+  const requiresWriteSafe = effectiveAllowedTools.some((name) =>
+    isWriteToolName(name),
+  );
+
   const executedTools: ExecutedToolRecord[] = [];
   const { tools, executeByName } = buildScopedAgentTools(
-    spec.allowedTools,
+    effectiveAllowedTools,
     runtime.definedHabitNames,
     toolCtx,
     executedTools,
@@ -325,6 +335,7 @@ export async function executeSpecialistNode(
         tools: tools.length > 0 ? tools : undefined,
         thinkingLevelOverride: task.thinkingLevel,
         streaming: shouldStreamTokens,
+        requireWriteSafe: requiresWriteSafe,
         onMeta: (meta: RoutedInvocationMeta) => {
           usedProvider = meta.provider;
           usedModel = meta.model;
@@ -448,7 +459,33 @@ export async function executeSpecialistNode(
 
       for (let i = 0; i < toolCalls.length; i++) {
         const tc = toolCalls[i]!;
-        const result = await executeByName(tc.name, tc.args);
+        const modelIdentity = {
+          provider: usedProvider as RoutedInvocationMeta["provider"],
+          model: usedModel,
+        };
+        const isBlockedWrite =
+          isWriteToolName(tc.name) &&
+          (isReadOnlyFreeModel(modelIdentity) ||
+            (!runtime.createModelFn && !isWriteSafeModel(modelIdentity)));
+
+        let result: unknown;
+        if (isBlockedWrite) {
+          result = {
+            error: `Write tool "${tc.name}" is blocked for non-write-safe model "${usedModel}".`,
+            blockedByWriteSafe: true,
+          };
+          runtime.streamHooks?.onToolStart?.(tc.name);
+          runtime.streamHooks?.onToolDone?.(tc.name, 0, false);
+          executedTools.push({
+            name: tc.name,
+            args: tc.args,
+            result,
+            latencyMs: 0,
+          });
+        } else {
+          result = await executeByName(tc.name, tc.args);
+        }
+
         messages.push(
           new ToolMessage({
             content: JSON.stringify(result),
@@ -521,9 +558,11 @@ export async function executeSpecialistNode(
   } catch (err) {
     ok = false;
     reply =
-      err instanceof Error
-        ? `${spec.agentName} error: ${err.message}`
-        : `${spec.agentName} failed to complete.`;
+      err instanceof NoWriteSafeModelError
+        ? err.message
+        : err instanceof Error
+          ? `${spec.agentName} error: ${err.message}`
+          : `${spec.agentName} failed to complete.`;
     if (shouldStreamTokens) {
       runtime.streamHooks?.onToken?.(reply);
     }

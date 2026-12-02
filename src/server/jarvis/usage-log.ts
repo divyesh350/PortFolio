@@ -64,6 +64,93 @@ export type UsageOperation = (typeof USAGE_OPERATIONS)[number];
 export const USAGE_BACKENDS = ["provider", "redis", "memory"] as const;
 export type UsageBackend = (typeof USAGE_BACKENDS)[number];
 
+export const ERROR_KINDS = [
+  "rate_limit",
+  "server_5xx",
+  "timeout",
+  "auth",
+  "schema_invalid",
+  "tool_error",
+] as const;
+export type ErrorKind = (typeof ERROR_KINDS)[number];
+
+/**
+ * Classifies an outbound/LLM call failure into one of the canonical v9 `errorKind` buckets.
+ * Returns `null` when `statusCode` indicates success (2xx/3xx) and no explicit error text is given.
+ */
+export function classifyErrorKind(
+  errOrMessage: unknown,
+  statusCode?: number,
+): ErrorKind | null {
+  const isFailureStatus =
+    typeof statusCode === "number" && (statusCode >= 400 || statusCode === 0);
+  const rawMessage =
+    errOrMessage instanceof Error
+      ? `${errOrMessage.name} ${errOrMessage.message}`
+      : typeof errOrMessage === "string"
+        ? errOrMessage
+        : "";
+  const msg = rawMessage.trim();
+
+  if (!isFailureStatus && !msg) {
+    return null;
+  }
+
+  if (
+    statusCode === 401 ||
+    statusCode === 403 ||
+    /\b(401|403)\b|unauthorized|forbidden|invalid.?api.?key|authentication|permission.?denied/i.test(
+      msg,
+    )
+  ) {
+    return "auth";
+  }
+
+  if (
+    statusCode === 429 ||
+    /\b429\b|rate.?limit|quota|resource_exhausted|too many requests/i.test(msg)
+  ) {
+    return "rate_limit";
+  }
+
+  if (
+    statusCode === 408 ||
+    statusCode === 504 ||
+    /\btimed? ?out\b|\btimeout\b|\babort(ed)?\b|etimedout|econnreset/i.test(msg)
+  ) {
+    return "timeout";
+  }
+
+  if (
+    /schema|structured.?output|zod|json.?parse|invalid_json|validation/i.test(
+      msg,
+    )
+  ) {
+    return "schema_invalid";
+  }
+
+  if (
+    /tool.?error|tool_use_failed|function.?call|tool.?failed|write.?safe/i.test(
+      msg,
+    )
+  ) {
+    return "tool_error";
+  }
+
+  if (
+    (typeof statusCode === "number" &&
+      statusCode >= 500 &&
+      statusCode <= 599) ||
+    /\b50[0234]\b|service unavailable|bad gateway|overloaded|internal server error/i.test(
+      msg,
+    )
+  ) {
+    return "server_5xx";
+  }
+
+  return isFailureStatus ? "tool_error" : null;
+}
+
 export interface RecordApiUsageInput {
   surface: UsageSurface;
   operation: UsageOperation;
@@ -80,6 +167,7 @@ export interface RecordApiUsageInput {
   totalTokens?: number;
   latencyMs: number;
   statusCode: number;
+  errorKind?: ErrorKind | null;
   errorMessage?: string;
 }
 
@@ -140,8 +228,95 @@ export function setUsageLoggerForTests(
   afterSchedulerOverride = afterScheduler ?? null;
 }
 
+const LLM_ERROR_ALERT_COOLDOWN_KEY = "jarvis:alert:llm_error_rate:1h";
+const LLM_ERROR_ALERT_THRESHOLD = 0.1;
+const LLM_ERROR_ALERT_MIN_CALLS = 10;
+
+export function shouldTriggerHourlyErrorRateAlert(stats: {
+  totalCalls: number;
+  errorCalls: number;
+}): boolean {
+  if (stats.totalCalls < LLM_ERROR_ALERT_MIN_CALLS) return false;
+  return stats.errorCalls / stats.totalCalls > LLM_ERROR_ALERT_THRESHOLD;
+}
+
+async function maybeAlertHighLlmErrorRate(
+  prisma: ReturnType<typeof getPrisma>,
+): Promise<void> {
+  try {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const recentRows = await prisma.llmUsageLog.findMany({
+      where: {
+        surface: "chat",
+        createdAt: { gte: oneHourAgo },
+      },
+      select: {
+        statusCode: true,
+        provider: true,
+        errorKind: true,
+      },
+      take: 500,
+    });
+
+    const totalCalls = recentRows.length;
+    const failedRows = recentRows.filter(
+      (r) => r.statusCode < 200 || r.statusCode >= 300,
+    );
+    if (
+      !shouldTriggerHourlyErrorRateAlert({
+        totalCalls,
+        errorCalls: failedRows.length,
+      })
+    ) {
+      return;
+    }
+
+    const { getUpstashRedisClient } = await import("./circuit-breaker");
+    const redis = await getUpstashRedisClient().catch(() => null);
+    if (redis) {
+      const alreadySent = await redis
+        .get(LLM_ERROR_ALERT_COOLDOWN_KEY)
+        .catch(() => null);
+      if (alreadySent) return;
+      await redis
+        .set(LLM_ERROR_ALERT_COOLDOWN_KEY, "1", { ex: 3600 })
+        .catch(() => {});
+    }
+
+    const countsByProviderKind = new Map<string, number>();
+    for (const row of failedRows) {
+      const key = `${row.provider}:${row.errorKind ?? "unknown"}`;
+      countsByProviderKind.set(key, (countsByProviderKind.get(key) ?? 0) + 1);
+    }
+    const topBreakdown = Array.from(countsByProviderKind.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([k, count]) => `${k} (${count})`)
+      .join(", ");
+
+    const pct = Math.round((failedRows.length / totalCalls) * 1000) / 10;
+    const { resolveTelegramConfig } = await import("./provider-secret-service");
+    const tgConfig = await resolveTelegramConfig().catch(() => null);
+    if (!tgConfig?.chatId) return;
+
+    const { sendTelegramMessage } = await import("./telegram-service");
+    await sendTelegramMessage(
+      tgConfig.chatId,
+      `⚠️ JARVIS LLM Error Alert\n1h error rate: ${pct}% (${failedRows.length}/${totalCalls} calls)\nTop failures: ${topBreakdown || "unspecified"}`,
+    ).catch(() => {});
+  } catch {
+    // Telemetry alert must never throw inside background usage logging
+  }
+}
+
 async function persistApiUsage(data: RecordApiUsageInput): Promise<void> {
   const tasks: Promise<unknown>[] = [];
+  const resolvedErrorKind =
+    data.errorKind !== undefined
+      ? data.errorKind
+      : data.statusCode >= 400 || data.statusCode === 0
+        ? classifyErrorKind(data.errorMessage, data.statusCode)
+        : null;
 
   tasks.push(
     (async () => {
@@ -167,9 +342,17 @@ async function persistApiUsage(data: RecordApiUsageInput): Promise<void> {
             totalTokens: data.totalTokens ?? promptTokens + completionTokens,
             latencyMs: data.latencyMs,
             statusCode: data.statusCode,
+            errorKind: resolvedErrorKind,
             errorMessage: data.errorMessage,
           },
         });
+
+        if (
+          data.surface === "chat" &&
+          (data.statusCode >= 400 || data.statusCode === 0)
+        ) {
+          await maybeAlertHighLlmErrorRate(prisma);
+        }
       } catch (err) {
         console.error("[JARVIS UsageLog] Failed to record usage:", err);
       }

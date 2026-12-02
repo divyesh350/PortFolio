@@ -230,6 +230,7 @@ export async function findMemoryCompactionClusters(options?: {
           embedding::text AS "vectorText"
         FROM "KnowledgeEmbedding"
         WHERE "isActive" = true
+          AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
           AND "ingestStatus" = 'ready'
           AND embedding IS NOT NULL
         ORDER BY "createdAt" DESC

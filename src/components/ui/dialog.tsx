@@ -20,19 +20,22 @@ export function DialogContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/70" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px]" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 w-[min(92vw,640px)] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-surface p-6 text-ink shadow-2xl",
+          "admin-command-deck fixed top-1/2 left-1/2 z-50 w-[min(92vw,640px)] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] p-6 text-[var(--cd-text,#e9e9e7)] shadow-2xl focus:outline-none",
           className,
         )}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <DialogPrimitive.Title className="font-display text-xl uppercase text-gold">
+        <div className="mb-4 flex items-center justify-between gap-4">
+          <DialogPrimitive.Title className="text-[15px] font-semibold tracking-tight text-[var(--cd-text,#e9e9e7)]">
             {title}
           </DialogPrimitive.Title>
-          <DialogPrimitive.Close className="text-mute hover:text-ink">
-            <X className="h-5 w-5" />
+          <DialogPrimitive.Close
+            aria-label="Close dialog"
+            className="rounded-md p-1 text-[var(--cd-muted,#9b9ba3)] hover:bg-[var(--cd-surface-2,#17171b)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
           </DialogPrimitive.Close>
         </div>
         {children}

@@ -100,7 +100,10 @@ export class LlmRouterError extends Error {
   constructor(
     message: string,
     public readonly code:
-      "NO_PROVIDERS_AVAILABLE" | "ALL_CANDIDATES_FAILED" | "INVALID_RESPONSE",
+      | "NO_PROVIDERS_AVAILABLE"
+      | "ALL_CANDIDATES_FAILED"
+      | "INVALID_RESPONSE"
+      | "NO_WRITE_SAFE_MODEL",
     public readonly details?: unknown,
   ) {
     super(message);

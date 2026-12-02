@@ -8,10 +8,12 @@ import { getPrisma } from "@/server/db/prisma";
 import { getUpstashRedisClient, isCoolingDown } from "./circuit-breaker";
 import { PROVIDER_SOFT_DAILY_CAPS } from "./router/model-factory";
 import {
+  aggregateUsageErrors,
   aggregateUsageRows,
   computeDailyEfficiencyStats,
   getIstDayBounds,
   type DailyProviderCountItem,
+  type UsageErrorsBreakdownResult,
   type UsageLogRow,
   type UsageOverviewResult,
   type UsageRange,
@@ -191,4 +193,38 @@ export async function getApiUsageOverview(
       warningLevel: quota.warningLevel,
     },
   };
+}
+
+/**
+ * Returns drillable LLM/infra errors grouped by `(provider, errorKind)` for the given window.
+ */
+export async function getApiUsageErrorsBreakdown(options?: {
+  range?: string;
+  provider?: string;
+}): Promise<UsageErrorsBreakdownResult> {
+  const range = parseUsageRange(options?.range);
+  const prisma = getPrisma();
+  const now = new Date();
+  const istTodayStart = getIstDayBounds(now).start;
+  const rangeStart =
+    range === "today"
+      ? istTodayStart
+      : range === "7d"
+        ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+        : null;
+
+  const where = {
+    ...(rangeStart ? { createdAt: { gte: rangeStart } } : {}),
+    ...(options?.provider?.trim()
+      ? { provider: options.provider.trim().toLowerCase() }
+      : {}),
+  };
+
+  const rows = await prisma.llmUsageLog.findMany({
+    where,
+    orderBy: { createdAt: "desc" },
+    take: range === "all" ? 5000 : 2000,
+  });
+
+  return aggregateUsageErrors(rows as UsageLogRow[], range, now);
 }

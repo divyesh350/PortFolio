@@ -203,6 +203,9 @@ export async function POST(request: NextRequest): Promise<Response> {
             executedTools: outcome.response.executedTools ?? [],
             actionChips: outcome.response.actionChips ?? [],
             routeTrace: outcome.response.routeTrace ?? null,
+            route_class:
+              outcome.response.routeTrace?.routeClass ??
+              (outcome.response.model === "state-query" ? "state-query" : null),
             provider: outcome.response.provider,
             model: outcome.response.model,
             latencyMs: outcome.response.latencyMs,

@@ -588,9 +588,9 @@ export function preRouteTurn(
  */
 export function splitAndPlanLocally(
   userInput: string,
-  maxParallelAgents = 4,
+  maxParallelAgents = 2,
 ): PlannedTask[] {
-  const cap = Math.max(1, Math.min(4, maxParallelAgents));
+  const cap = Math.max(1, Math.min(2, maxParallelAgents));
   const rawClauses = userInput
     .split(/\s*(?:(?<!\d),(?!\d)|;|\band\b|\bthen\b)\s*/i)
     .map((c) => c.trim())
@@ -700,17 +700,256 @@ export function tryResearchFollowUpRoute(
   };
 }
 
+export type TurnRouteClass =
+  "state-query" | "single-write" | "approval" | "chit-chat" | "multi-intent";
+
+export interface ClassifyTurnIntentOptions {
+  channel?: JarvisChannel;
+  recentSummary?: string;
+  lastAssistantMessage?: string;
+  pendingProposalsCount?: number;
+  hasPendingQuestion?: boolean;
+  hasPendingSlot?: boolean;
+  definedHabitNames?: string[];
+}
+
+export interface FollowUpResolution {
+  resolvedInput: string;
+  usedCarryOver: boolean;
+  followUpType?: "detail_request" | "affirmative_offer" | "entity_reference";
+}
+
+const EXTERNAL_TOOL_OR_WEB_RE =
+  /\b(?:search\s+(?:web|online|google|for)|look\s+up|scrape|https?:\/\/|google\s+calendar|calendar\s+events?|unread\s+(?:emails?|gmails?|messages?)|inbox|emails?\s+from|gmail)\b/i;
+
+const EXPLICIT_WRITE_OR_MUTATION_RE =
+  /\b(?:add|create|new)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:tasks?|todos?|habb?its?|reminders?|goals?|projects?|events?|meetings?|drafts?|notes?|memories?|facts?)\b|\bremind\s+me\b|\b(?:complete|finish|mark|check\s+off|toggle|close|reopen|delete|remove|cancel|archive|void|reset|draft|compose|reply|send|schedule|reschedule|move|rename|update|change|edit|modify)\s+(?:the\s+|this\s+|that\s+|my\s+|a\s+)?(?:tasks?|todos?|habb?its?|reminders?|goals?|projects?|targets?|income|loan|events?|meetings?|drafts?|emails?|entries?|payments?|priority|status|due\s+date|it|that)\b|\bmark\s+(?:[a-z0-9\s]{1,40})\s+(?:as\s+)?(?:done|completed?|urgent|high|medium|low|in[\s_-]progress)\b|\b(?:set|update|change)\s+(?:my\s+|the\s+)?(?:income(?:\s+target)?|loan(?:\s+principal)?|monthly\s+(?:loan|income|target|family)|family\s+support|relocation)\b|\b(?:i\s+)?(?:spent|paid|logged|bought|earned|received)\s+(?:₹|rs\.?|inr)?\s*\d|\b(?:log|logged|record)\s+(?:expense|loan|payment|habb?it|gym|workout)\b/i;
+
+const DETAIL_FOLLOWUP_RE =
+  /\b(?:with\s+(?:complete|full)\s+details?|with\s+(?:the\s+)?(?:task|goal|habit|project)\s+names?|show\s+(?:the\s+)?names?|give\s+me\s+(?:all\s+)?details?|full\s+list|which\s+ones?)\b/i;
+
+const PRONOUN_ENTITY_RE =
+  /\b(?:mark\s+(?:it|that|this)|update\s+(?:it|that|its)|delete\s+(?:it|that)|remove\s+(?:it|that)|cancel\s+(?:it|that)|change\s+its|make\s+it|first\s+one|second\s+one)\b/i;
+
+const STATE_READ_NOUN_RE =
+  /\b(?:tasks?|todos?|to[\s_-]?do|backlog|habb?its?|streaks?|goals?|targets?|milestones?|loan|debt|finance|financial|expenses?|spending|income|cashflow|money|schedules?|windows?|services?|health|uptime|errors?|setup|what\s+(?:and\s+)?all\s+(?:we|i)\s+have|complete\s+details|with\s+the\s+task\s+name|overview|full\s+status|snapshot|summary)\b/i;
+
+const STATE_READ_QUESTION_RE =
+  /\b(?:what|which|how\s+many|list|show|tell\s+me|check|give\s+me|overview|summary|status|brief|progress|remaining|left|pending|open|today)\b/i;
+
+const PURE_CHITCHAT_RE =
+  /^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening|night)|how\s+are\s+you(?:\s+doing)?|what'?s\s+up|thanks?|thank\s+you|cool|nice|great|ok(?:ay)?|got\s+it|who\s+are\s+you|what\s+can\s+you\s+do|bye)[!.?,\s]*$/i;
+
+const SHORT_APPROVAL_WORDS_RE =
+  /^(?:(?:yes|yeah|yep|yup|ok(?:ay)?|sure)[,!\s]+)?(?:yes|yeah|yep|yup|ok(?:ay)?|sure|approve(?:\s+(?:it|that|this|all|first|second|\d+))?|confirm(?:\s+(?:it|that))?|go\s+ahead|do\s+it|reject|cancel|skip|no(?:\s+thanks)?)[!.?,\s]*$/i;
+
+const STRATEGY_OR_MEMORY_RE =
+  /\b(?:strategy|review|career|interview|system\s+design|roadmap|remember|memory|memories|persona|brain|advice|what\s+did\s+we)\b/i;
+
+function extractLastJarvisLine(recentSummary: string): string {
+  const lines = recentSummary
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (/^jarvis:/i.test(line)) {
+      return line.replace(/^jarvis:\s*/i, "").trim();
+    }
+  }
+  return "";
+}
+
 /**
- * Plans specialist subtasks using Groq 20B structured output (Gemini 4 low fallback,
- * then deterministic local clause splitter).
+ * Resolves ambiguous short follow-ups ("with complete details...", "yes", "mark it done")
+ * by carrying over the previous assistant message / recent summary topic without
+ * splitting conversational clauses across multiple agents.
+ */
+export function resolveFollowUpWithContext(
+  userInput: string,
+  recentSummary: string,
+  lastAssistantMessage?: string,
+): FollowUpResolution {
+  const clean = userInput.trim();
+  const prior =
+    lastAssistantMessage?.trim() || extractLastJarvisLine(recentSummary);
+
+  if (!clean || !prior) {
+    return { resolvedInput: clean, usedCarryOver: false };
+  }
+
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+
+  if (DETAIL_FOLLOWUP_RE.test(clean)) {
+    const mentionsTopic =
+      /\b(tasks?|todos?|goals?|habb?its?|money|expenses?|loan|what\s+(?:and\s+)?all)\b/i.test(
+        clean,
+      );
+    if (mentionsTopic) {
+      return {
+        resolvedInput: clean,
+        usedCarryOver: true,
+        followUpType: "detail_request",
+      };
+    }
+
+    const priorTopics: string[] = [];
+    if (/\btasks?\b/i.test(prior)) priorTopics.push("tasks");
+    if (/\bhabb?its?\b/i.test(prior)) priorTopics.push("habits");
+    if (/\bgoals?\b/i.test(prior)) priorTopics.push("goals");
+    if (/\b(loan|expense|money|income)\b/i.test(prior))
+      priorTopics.push("money");
+    const suffix =
+      priorTopics.length > 0 ? priorTopics.join(", ") : "tasks, habits, goals";
+    return {
+      resolvedInput: `${clean} for ${suffix}`,
+      usedCarryOver: true,
+      followUpType: "detail_request",
+    };
+  }
+
+  if (
+    wordCount <= 6 &&
+    SHORT_APPROVAL_WORDS_RE.test(clean) &&
+    (/\?$/.test(prior) ||
+      /\b(?:would\s+you\s+like|shall\s+i|want\s+me\s+to|confirm|approve)\b/i.test(
+        prior,
+      ))
+  ) {
+    // Keep bare affirmative exact so preRouteTurn / isBareAffirmative match cleanly;
+    // prior assistant offer is already supplied in recentSummary.
+    return {
+      resolvedInput: clean,
+      usedCarryOver: true,
+      followUpType: "affirmative_offer",
+    };
+  }
+
+  if (wordCount <= 12 && PRONOUN_ENTITY_RE.test(clean)) {
+    return {
+      resolvedInput: `${clean}\n[Prior assistant context: ${prior.slice(0, 220)}]`,
+      usedCarryOver: true,
+      followUpType: "entity_reference",
+    };
+  }
+
+  return { resolvedInput: clean, usedCarryOver: false };
+}
+
+/**
+ * Deterministic 0-token turn intent classifier (`state-query | single-write | approval | chit-chat | multi-intent`)
+ * preventing conversational read queries from fanning out into multi-agent writes.
+ */
+export function classifyTurnIntent(
+  userInput: string,
+  opts?: ClassifyTurnIntentOptions,
+): TurnRouteClass {
+  const clean = userInput.trim();
+  if (!clean) return "chit-chat";
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  const hasPendingProposals = (opts?.pendingProposalsCount ?? 0) > 0;
+  const hasInteractivePrompt = Boolean(
+    opts?.hasPendingQuestion || opts?.hasPendingSlot,
+  );
+
+  // 1. Approval / disambiguation selection
+  if (
+    (hasPendingProposals && SHORT_APPROVAL_WORDS_RE.test(clean)) ||
+    /\b(?:approve|reject|confirm)\s+(?:proposal|pending|change|expense|payment)\b/i.test(
+      clean,
+    ) ||
+    (hasInteractivePrompt &&
+      wordCount <= 6 &&
+      SHORT_APPROVAL_WORDS_RE.test(clean))
+  ) {
+    return "approval";
+  }
+
+  // 2. External read / web research / calendar / Gmail cannot be answered by SQL-only StateQueryService
+  const hasExternalWebOrOAuth = EXTERNAL_TOOL_OR_WEB_RE.test(clean);
+
+  // 3. Explicit write / mutation intent check
+  const hasExplicitWrite = EXPLICIT_WRITE_OR_MUTATION_RE.test(clean);
+  const definedHabits = opts?.definedHabitNames ?? [];
+  const lower = clean.toLowerCase();
+  const hasHabitLogCommand =
+    definedHabits.some(
+      (h) => h.trim().length > 0 && lower.includes(h.trim().toLowerCase()),
+    ) &&
+    /\b(?:did|done|completed?|logged?|finished?|skip(?:ped)?)\b/i.test(clean);
+
+  const anyWrite = hasExplicitWrite || hasHabitLogCommand;
+
+  // 4. Multi-intent: check if >= 2 genuinely independent action/domain clauses exist
+  if (!STATE_READ_NOUN_RE.test(clean) || anyWrite || hasExternalWebOrOAuth) {
+    const withoutReadModifiers = clean
+      .replace(DETAIL_FOLLOWUP_RE, "")
+      .replace(/\bwhat\s+and\s+all\b/gi, "what")
+      .trim();
+    const candidateClauses = withoutReadModifiers
+      .split(/\s*(?:(?<!\d),(?!\d)|;|\band\b|\bthen\b)\s*/i)
+      .map((c) => c.trim())
+      .filter((c) => c.length >= 3);
+
+    let actionClauseCount = 0;
+    for (const clause of candidateClauses) {
+      if (
+        EXPLICIT_WRITE_OR_MUTATION_RE.test(clause) ||
+        EXTERNAL_TOOL_OR_WEB_RE.test(clause) ||
+        MONEY_OR_PROPOSAL_RE.test(clause) ||
+        STRATEGY_OR_MEMORY_RE.test(clause)
+      ) {
+        actionClauseCount++;
+      }
+    }
+    if (actionClauseCount >= 2) {
+      return "multi-intent";
+    }
+  }
+
+  // 5. Pure deterministic SQL read-only state query
+  if (
+    !anyWrite &&
+    !hasExternalWebOrOAuth &&
+    !STRATEGY_OR_MEMORY_RE.test(clean) &&
+    (STATE_READ_NOUN_RE.test(clean) || DETAIL_FOLLOWUP_RE.test(clean)) &&
+    (STATE_READ_QUESTION_RE.test(clean) ||
+      DETAIL_FOLLOWUP_RE.test(clean) ||
+      wordCount <= 12)
+  ) {
+    return "state-query";
+  }
+
+  // 6. Pure chit-chat
+  if (
+    !anyWrite &&
+    !hasExternalWebOrOAuth &&
+    !STRATEGY_OR_MEMORY_RE.test(clean) &&
+    !STATE_READ_NOUN_RE.test(clean) &&
+    (PURE_CHITCHAT_RE.test(clean) || (wordCount <= 7 && !/\d/.test(clean)))
+  ) {
+    return "chit-chat";
+  }
+
+  return "single-write";
+}
+
+/**
+ * Plans specialist subtasks using Groq structured output (Gemini 4 low fallback,
+ * then deterministic local clause splitter), capped at 2 parallel agents in production.
  */
 export async function planTurnTasks(
   userInput: string,
   recentSummary: string,
   ctx: JarvisGraphRuntimeContext,
 ): Promise<{ entry: RouteEntryMode; tasks: PlannedTask[] }> {
+  const followUp = resolveFollowUpWithContext(userInput, recentSummary);
+  const resolvedInput = followUp.resolvedInput;
+
   const pre = preRouteTurn(
-    userInput,
+    resolvedInput,
     "web",
     ctx.definedHabitNames,
     recentSummary,
@@ -720,16 +959,45 @@ export async function planTurnTasks(
     return pre;
   }
 
-  const researchFollowUp = tryResearchFollowUpRoute(userInput, recentSummary);
+  const routeClass = classifyTurnIntent(resolvedInput, {
+    channel: "web",
+    recentSummary,
+    pendingProposalsCount: ctx.pendingProposals?.length ?? 0,
+    definedHabitNames: ctx.definedHabitNames,
+  });
+
+  if (routeClass === "state-query" && !ctx.plannerFn) {
+    return {
+      entry: "state_query",
+      tasks: [
+        {
+          id: "task_state_1",
+          agent: "OpsAgent",
+          label: "State query",
+          instruction: resolvedInput,
+          thinkingLevel: "low",
+          needsRag: false,
+          readOnly: true,
+        },
+      ],
+    };
+  }
+
+  const researchFollowUp = tryResearchFollowUpRoute(
+    resolvedInput,
+    recentSummary,
+  );
   if (researchFollowUp) {
     return researchFollowUp;
   }
 
-  const maxParallel = Math.max(1, Math.min(4, ctx.maxParallelAgents || 4));
+  const maxParallel = ctx.plannerFn
+    ? Math.max(1, Math.min(4, ctx.maxParallelAgents || 4))
+    : Math.max(1, Math.min(2, ctx.maxParallelAgents || 2));
 
   if (ctx.plannerFn) {
     const custom = await ctx.plannerFn({
-      userInput,
+      userInput: resolvedInput,
       recentSummary,
       maxParallelAgents: maxParallel,
       pendingProposals: ctx.pendingProposals,
@@ -755,8 +1023,8 @@ Available specialists:
 - StrategyAgent (thinkingLevel: "xhigh"): Sunday review, career prep, Mezudion strategy, system design, multi-domain advice. ALWAYS needsRag: true.
 
 Rules:
+- Return 1 task unless the user genuinely requested 2 independent actions in different domains (hard max ${maxParallel}). Never split a single question or conversational follow-up into multiple subtasks.
 - Stored targets, new habits, tasks, reminders, schedules, job applications, and ops proposal approvals belong to OpsAgent. Ledger writes and finance proposal approvals stay on FinanceAgent.
-- Split independent domains into parallel tasks (e.g. set target + log habit + expense -> separate tasks).
 - Set needsRag: false for transactional tasks, targets, expenses, habits, and pure web search.
 - Set needsRag: true ONLY when historical memory or personal background is needed.${pendingBlock}`;
 
@@ -774,8 +1042,8 @@ Rules:
       new SystemMessage(systemPrompt),
       new HumanMessage(
         recentSummary
-          ? `Recent summary:\n${recentSummary}\n\nUser input: ${userInput}`
-          : userInput,
+          ? `Recent summary:\n${recentSummary}\n\nUser input: ${resolvedInput}`
+          : resolvedInput,
       ),
     ])) as z.infer<typeof plannerOutputSchema>;
 
@@ -791,6 +1059,6 @@ Rules:
 
   return {
     entry: "planner",
-    tasks: splitAndPlanLocally(userInput, maxParallel),
+    tasks: splitAndPlanLocally(resolvedInput, maxParallel),
   };
 }

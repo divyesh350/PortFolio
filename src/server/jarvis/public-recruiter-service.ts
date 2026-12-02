@@ -219,6 +219,7 @@ export async function loadStrictPublicContext(
       FROM "KnowledgeEmbedding"
       WHERE "isActive" = true
         AND "isPublic" = true
+        AND ("expiresAt" IS NULL OR "expiresAt" > NOW())
         AND "embeddingModel" = ${LOCKED_EMBEDDING_CONFIG.model}
         AND embedding IS NOT NULL
       ORDER BY embedding <=> ${vecLit}::vector ASC
@@ -227,7 +228,11 @@ export async function loadStrictPublicContext(
   } catch {
     publicDocs = await prisma.knowledgeEmbedding
       .findMany({
-        where: { isActive: true, isPublic: true },
+        where: {
+          isActive: true,
+          isPublic: true,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+        },
         orderBy: { createdAt: "desc" },
         take: 4,
         select: { title: true, content: true, category: true },

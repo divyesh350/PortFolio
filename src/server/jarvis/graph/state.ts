@@ -62,7 +62,11 @@ export type SpecialistAgentName =
   | "BrainAgent"
   | "StrategyAgent";
 
-export type RouteEntryMode = "pre_router_voice" | "pre_router_ops" | "planner";
+export type TurnRouteClass =
+  "state-query" | "single-write" | "approval" | "chit-chat" | "multi-intent";
+
+export type RouteEntryMode =
+  "pre_router_voice" | "pre_router_ops" | "planner" | "state_query";
 
 export interface PlannedTask {
   id: string;
@@ -71,6 +75,7 @@ export interface PlannedTask {
   instruction: string;
   thinkingLevel: ThinkingLevel;
   needsRag: boolean;
+  readOnly?: boolean;
 }
 
 export interface AgentResult {
@@ -110,6 +115,7 @@ export interface RouteTrace {
   mode: "auto";
   channel: JarvisChannel;
   entry: RouteEntryMode;
+  routeClass?: TurnRouteClass;
   plan: Array<{
     id: string;
     agent: SpecialistAgentName;

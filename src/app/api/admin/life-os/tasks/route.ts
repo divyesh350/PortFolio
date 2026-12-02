@@ -27,6 +27,7 @@ import {
   jsonNoStore,
   requireLifeOsAdmin,
 } from "@/server/jarvis/life-os/api-helpers";
+import { findNearDuplicateEntity } from "@/server/jarvis/content-integrity";
 import {
   createWorkspaceTask,
   listWorkspaceTasks,
@@ -60,8 +61,36 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = await req.json().catch(() => null);
-    const task = await createWorkspaceTask(body);
+    const body = (await req.json().catch(() => null)) as
+      (Record<string, unknown> & { confirmDuplicate?: boolean }) | null;
+    if (
+      body &&
+      typeof body.title === "string" &&
+      body.title.trim() &&
+      !body.confirmDuplicate
+    ) {
+      const existing = await listWorkspaceTasks().catch(() => []);
+      const openTasks = existing.filter((t) => t.status !== "completed");
+      const dup = findNearDuplicateEntity(body.title, openTasks);
+      if (dup) {
+        return jsonNoStore(
+          {
+            error: `An open task titled "${dup.match.title}" already exists.`,
+            warning: "possible_duplicate",
+            duplicate: {
+              id: dup.match.id,
+              title: dup.match.title,
+              status: dup.match.status,
+              score: dup.score,
+            },
+          },
+          409,
+        );
+      }
+    }
+    const task = await createWorkspaceTask(
+      (body ?? {}) as Parameters<typeof createWorkspaceTask>[0],
+    );
     return jsonNoStore({ task }, 201);
   } catch (err) {
     return handleLifeOsError(err, "POST /api/admin/life-os/tasks");

@@ -79,6 +79,65 @@ import {
 } from "../tool-orchestrator";
 import type { GraphStreamHooks } from "./state";
 
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "askUser",
+  "getProfile",
+  "getFinanceSummary",
+  "listTasks",
+  "getHabitStreak",
+  "listJobApplications",
+  "listReminders",
+  "webSearch",
+  "scrapeUrl",
+  "readSelfDossier",
+  "getLifeOsSnapshot",
+  "listCalendarEvents",
+  "searchEmails",
+  "readEmailThread",
+  "extractEmailActionItems",
+]);
+
+export const WRITE_TOOLS: ReadonlySet<string> = new Set([
+  "saveLifeGoal",
+  "addHabitDefinition",
+  "setScheduleWindow",
+  "proposeGoalUpdate",
+  "createTask",
+  "completeTask",
+  "logHabit",
+  "logExpense",
+  "logLoanPayment",
+  "voidFinanceEntry",
+  "resetLoanPayments",
+  "executeProposal",
+  "logJobApplication",
+  "createReminder",
+  "cancelReminder",
+  "manageLifeArea",
+  "manageWorkspaceProject",
+  "decomposeGoal",
+  "updateTask",
+  "updateWorkspaceProject",
+  "updateLifeGoal",
+  "updateHabitDefinition",
+  "createCalendarEvent",
+  "updateCalendarEvent",
+  "proposeDeleteCalendarEvent",
+  "syncScheduleWindowsToGoogleCalendar",
+  "createGmailDraft",
+  "proposePersonaDiff",
+]);
+
+/**
+ * Returns true if a tool mutates state, queues a proposal, or drafts external actions.
+ */
+export function isWriteToolName(toolName: string): boolean {
+  if (WRITE_TOOLS.has(toolName)) return true;
+  if (READ_ONLY_TOOLS.has(toolName)) return false;
+  // Fail-closed: treat any unknown newly added tool as write-gated until explicitly classified read-only.
+  return true;
+}
+
 const EMPTY_OBJECT_SCHEMA = z.object({});
 
 const proposePersonaDiffArgsSchema = z.object({

@@ -27,6 +27,7 @@
  * @created 2026-11-25
  */
 
+import { getPrisma } from "@/server/db/prisma";
 import { getUpstashRedisClient, isCoolingDown } from "../circuit-breaker";
 import { getIstDateKey } from "../usage-log";
 import type { JarvisSettingsRecord } from "../voice-settings-repository";
@@ -40,6 +41,9 @@ import {
   MURF_HARD_SWITCH_THRESHOLD,
   type MurfWarningLevel,
   resolveEdgeTwinVoiceId,
+  validateVoiceTwinPairing,
+  VOICE_TWIN_CATALOG,
+  type VoiceTwinDefinition,
 } from "./voice-twins";
 
 export {
@@ -50,8 +54,10 @@ export {
   MURF_EDGE_TWIN_MAP,
   MURF_HARD_SWITCH_THRESHOLD,
   resolveEdgeTwinVoiceId,
+  validateVoiceTwinPairing,
+  VOICE_TWIN_CATALOG,
 };
-export type { EdgeTwinVoiceOption, MurfWarningLevel };
+export type { EdgeTwinVoiceOption, MurfWarningLevel, VoiceTwinDefinition };
 
 export type TtsChannel = "live" | "telegram" | "briefing";
 
@@ -124,6 +130,74 @@ export interface TtsDispatchPlan {
   quota: ReturnType<typeof computeMurfQuotaSnapshot>;
 }
 
+export async function loadVoiceTwinsFromDb(prismaOverride?: {
+  voiceTwin?: {
+    findMany(): Promise<
+      Array<{
+        murfVoiceId: string;
+        edgeVoiceId: string;
+        gender: string;
+        locale: string;
+      }>
+    >;
+  };
+}): Promise<VoiceTwinDefinition[]> {
+  try {
+    const prisma =
+      prismaOverride ??
+      (process.env.NODE_ENV === "test" || Boolean(process.env.NODE_TEST_CONTEXT)
+        ? null
+        : (getPrisma() as unknown as {
+            voiceTwin?: {
+              findMany(): Promise<
+                Array<{
+                  murfVoiceId: string;
+                  edgeVoiceId: string;
+                  gender: string;
+                  locale: string;
+                }>
+              >;
+            };
+          }));
+    if (!prisma?.voiceTwin) return VOICE_TWIN_CATALOG;
+    const rows = await prisma.voiceTwin.findMany();
+    if (!rows || rows.length === 0) return VOICE_TWIN_CATALOG;
+    return rows.map((r) => ({
+      murfVoiceId: r.murfVoiceId,
+      edgeVoiceId: r.edgeVoiceId,
+      gender: r.gender === "female" ? "female" : "male",
+      locale: r.locale || "en-US",
+    }));
+  } catch {
+    return VOICE_TWIN_CATALOG;
+  }
+}
+
+export async function syncVoiceTwinsTable(
+  prismaOverride?: ReturnType<typeof getPrisma>,
+): Promise<number> {
+  const prisma = prismaOverride ?? getPrisma();
+  let count = 0;
+  for (const row of VOICE_TWIN_CATALOG) {
+    await prisma.voiceTwin.upsert({
+      where: { murfVoiceId: row.murfVoiceId },
+      update: {
+        edgeVoiceId: row.edgeVoiceId,
+        gender: row.gender,
+        locale: row.locale,
+      },
+      create: {
+        murfVoiceId: row.murfVoiceId,
+        edgeVoiceId: row.edgeVoiceId,
+        gender: row.gender,
+        locale: row.locale,
+      },
+    });
+    count++;
+  }
+  return count;
+}
+
 /**
  * Determines whether a TTS turn should use Murf Falcon 2.1 or switch directly to its Edge twin.
  */
@@ -131,6 +205,7 @@ export async function resolveTtsDispatchPlan(options: {
   settings: JarvisSettingsRecord;
   channel: TtsChannel;
   hasMurfKey: boolean;
+  voiceTwins?: readonly VoiceTwinDefinition[];
   /** Pre-fetched monthly Murf character count from single Redis MGET. */
   usedChars?: number | null;
   /** Pre-fetched `cooldown:murf:tts` state from single Redis MGET. */
@@ -143,9 +218,11 @@ export async function resolveTtsDispatchPlan(options: {
 }): Promise<TtsDispatchPlan> {
   const { settings, channel, hasMurfKey } = options;
   const murfVoiceId = settings.activeVoiceId?.trim() || "Gordon";
+  const dbTwins = options.voiceTwins ?? (await loadVoiceTwinsFromDb());
   const edgeVoiceId = resolveEdgeTwinVoiceId(
     murfVoiceId,
     settings.pairedEdgeVoiceId,
+    dbTwins,
   );
 
   const usedChars =

@@ -1,3 +1,8 @@
+/**
+ * @file tabs.tsx
+ * @description Radix Tabs styled with Command Deck v9 underline/surface tokens.
+ */
+
 "use client";
 
 import * as TabsPrimitive from "@radix-ui/react-tabs";
@@ -15,7 +20,7 @@ export function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        "mb-6 flex w-full gap-2 rounded-md border border-line bg-bg p-1 sm:inline-flex sm:w-auto",
+        "mb-5 flex w-full gap-1 rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)] p-1 sm:inline-flex sm:w-auto",
         className,
       )}
     >
@@ -37,7 +42,7 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        "min-h-10 flex-1 rounded px-3 py-1.5 text-sm text-mute data-[state=active]:bg-surface data-[state=active]:text-ink sm:flex-none",
+        "min-h-8 flex-1 rounded-md px-3 py-1 text-[13px] font-medium text-[var(--cd-muted,#9b9ba3)] transition-colors data-[state=active]:bg-[var(--cd-surface,#111113)] data-[state=active]:text-[var(--cd-text,#e9e9e7)] hover:text-[var(--cd-text,#e9e9e7)] sm:flex-none cursor-pointer",
         className,
       )}
     >

@@ -1,6 +1,10 @@
 import type { Prisma } from "@prisma/client";
 
 import { getPrisma } from "@/server/db/prisma";
+import {
+  computeExperienceExternalKey,
+  computeExperienceHighlightsHash,
+} from "@/server/jarvis/content-integrity";
 
 const prisma = () => getPrisma();
 
@@ -18,14 +22,45 @@ export async function listAllExperiences() {
 }
 
 export async function createExperience(data: Prisma.ExperienceCreateInput) {
-  return prisma().experience.create({ data });
+  const highlights = Array.isArray(data.highlights) ? data.highlights : [];
+  return prisma().experience.create({
+    data: {
+      ...data,
+      externalKey:
+        data.externalKey ??
+        computeExperienceExternalKey(data.company, data.role, data.period),
+      highlightsHash:
+        data.highlightsHash ?? computeExperienceHighlightsHash(highlights),
+    },
+  });
 }
 
 export async function updateExperience(
   id: string,
   data: Prisma.ExperienceUpdateInput,
 ) {
-  return prisma().experience.update({ where: { id }, data });
+  const existing = await prisma().experience.findUnique({ where: { id } });
+  if (!existing) {
+    return prisma().experience.update({ where: { id }, data });
+  }
+  const nextCompany =
+    typeof data.company === "string" ? data.company : existing.company;
+  const nextRole = typeof data.role === "string" ? data.role : existing.role;
+  const nextPeriod =
+    typeof data.period === "string" ? data.period : existing.period;
+  const nextHighlights = Array.isArray(data.highlights)
+    ? data.highlights
+    : existing.highlights;
+  return prisma().experience.update({
+    where: { id },
+    data: {
+      ...data,
+      externalKey:
+        existing.externalKey ??
+        computeExperienceExternalKey(nextCompany, nextRole, nextPeriod),
+      highlightsHash: computeExperienceHighlightsHash(nextHighlights),
+    },
+  });
 }
 
 export async function deleteExperience(id: string) {

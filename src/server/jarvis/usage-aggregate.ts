@@ -24,6 +24,7 @@ export interface UsageLogRow {
   totalTokens: number;
   latencyMs: number;
   statusCode: number;
+  errorKind?: string | null;
   errorMessage: string | null;
   createdAt: Date;
 }
@@ -58,7 +59,24 @@ export interface UsageRecentEvent {
   totalTokens: number;
   latencyMs: number;
   statusCode: number;
+  errorKind?: string | null;
   errorMessage: string | null;
+}
+
+export interface UsageErrorBreakdownBucket {
+  provider: string;
+  errorKind: string;
+  count: number;
+  latestAt: Date;
+  sampleMessage: string | null;
+}
+
+export interface UsageErrorsBreakdownResult {
+  range: UsageRange;
+  totalCalls: number;
+  totalErrors: number;
+  errorRatePct: number;
+  byProviderAndKind: UsageErrorBreakdownBucket[];
 }
 
 export interface UsageOverviewTotals {
@@ -464,6 +482,7 @@ export function aggregateUsageRows(
       totalTokens: r.totalTokens,
       latencyMs: r.latencyMs,
       statusCode: r.statusCode,
+      errorKind: r.errorKind ?? null,
       errorMessage: r.errorMessage,
     }));
 
@@ -473,5 +492,66 @@ export function aggregateUsageRows(
     totals: { aiTokens, callCount, errorCount },
     buckets,
     recent,
+  };
+}
+
+/**
+ * Aggregates failed usage logs by `(provider, errorKind)` for the Usage screen error drilldown.
+ */
+export function aggregateUsageErrors(
+  rows: UsageLogRow[],
+  range: UsageRange,
+  now: Date = new Date(),
+): UsageErrorsBreakdownResult {
+  const filtered = filterRowsByRange(rows, range, now);
+  const totalCalls = filtered.length;
+  const failed = filtered.filter((r) => !isSuccessStatus(r.statusCode));
+  const totalErrors = failed.length;
+  const errorRatePct =
+    totalCalls > 0 ? Math.round((totalErrors / totalCalls) * 1000) / 10 : 0;
+
+  const grouped = new Map<string, UsageErrorBreakdownBucket>();
+  for (const row of failed) {
+    const provider = row.provider || "unknown";
+    const errorKind =
+      row.errorKind?.trim() ||
+      (row.statusCode === 429
+        ? "rate_limit"
+        : row.statusCode === 401 || row.statusCode === 403
+          ? "auth"
+          : row.statusCode === 408 || row.statusCode === 504
+            ? "timeout"
+            : row.statusCode >= 500
+              ? "server_5xx"
+              : "tool_error");
+    const key = `${provider}::${errorKind}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, {
+        provider,
+        errorKind,
+        count: 1,
+        latestAt: row.createdAt,
+        sampleMessage: row.errorMessage ?? null,
+      });
+    } else {
+      existing.count += 1;
+      if (row.createdAt > existing.latestAt) {
+        existing.latestAt = row.createdAt;
+        if (row.errorMessage) existing.sampleMessage = row.errorMessage;
+      }
+    }
+  }
+
+  const byProviderAndKind = Array.from(grouped.values()).sort(
+    (a, b) => b.count - a.count || b.latestAt.getTime() - a.latestAt.getTime(),
+  );
+
+  return {
+    range,
+    totalCalls,
+    totalErrors,
+    errorRatePct,
+    byProviderAndKind,
   };
 }

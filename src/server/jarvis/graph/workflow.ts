@@ -335,6 +335,72 @@ export async function runJarvisGraph(
     input.recentMessages,
   );
 
+  const lastAssistantMessage = (input.recentMessages ?? [])
+    .slice()
+    .reverse()
+    .find(
+      (m) =>
+        m.role === "assistant" &&
+        typeof m.content === "string" &&
+        m.content.trim().length > 0,
+    )?.content;
+
+  const { classifyTurnIntent, resolveFollowUpWithContext } =
+    await import("./planner");
+  const followUp = resolveFollowUpWithContext(
+    input.userInput,
+    recentSummary,
+    lastAssistantMessage,
+  );
+  const routeClass = classifyTurnIntent(followUp.resolvedInput, {
+    channel: input.channel,
+    recentSummary,
+    lastAssistantMessage,
+    pendingProposalsCount: input.runtimeContext.pendingProposals?.length ?? 0,
+    definedHabitNames: input.runtimeContext.definedHabitNames,
+  });
+
+  // Deterministic 0-LLM fast path for pure SQL state queries in production graph calls.
+  if (
+    routeClass === "state-query" &&
+    !input.runtimeContext.plannerFn &&
+    !input.runtimeContext.createModelFn
+  ) {
+    const { answerStateQuery } = await import("../state-query-service");
+    const answer = await answerStateQuery(followUp.resolvedInput, {
+      channel: input.channel === "voice" ? "voice" : "web",
+      prisma: input.runtimeContext.prisma as never,
+      hotContext: input.runtimeContext.hotContext,
+      recentSummary,
+    });
+    if (answer.reply) {
+      input.runtimeContext.streamHooks?.onToken?.(answer.reply);
+    }
+    const stateLatencyMs = Math.round(performance.now() - startTime);
+    return {
+      reply: answer.reply,
+      executedTools: [],
+      createdProposals: [],
+      actionChips: answer.actionChips,
+      mutatedDomains: [],
+      verifiedApprovalExecuted: false,
+      pendingQuestion: null,
+      provider: "system",
+      model: "state-query",
+      latencyMs: stateLatencyMs,
+      routeTrace: {
+        mode: "auto",
+        channel: input.channel,
+        entry: "state_query",
+        routeClass: "state-query",
+        plan: [],
+        agents: [],
+        synthesizer: { used: false },
+        sharedPrefixTokens: 0,
+      },
+    };
+  }
+
   const personaPrompt =
     input.runtimeContext.hotContext?.persona.systemPrompt ?? "";
   const sharedPrefixTokens = personaPrompt
@@ -343,7 +409,7 @@ export async function runJarvisGraph(
 
   const finalState = await compiledJarvisGraph.invoke(
     {
-      userInput: input.userInput,
+      userInput: followUp.resolvedInput,
       channel: input.channel,
       recentSummary,
     },
@@ -371,10 +437,16 @@ export async function runJarvisGraph(
   });
   const reply = primaryReply || agentReplies || toolDigest || "Completed.";
 
+  const effectiveRouteClass =
+    finalState.tasks.length > 1 && finalState.preRoutedEntry === "planner"
+      ? "multi-intent"
+      : routeClass;
+
   const routeTrace: RouteTrace = {
     mode: "auto",
     channel: input.channel,
     entry: finalState.preRoutedEntry,
+    routeClass: effectiveRouteClass,
     plan: finalState.tasks.map((t) => ({
       id: t.id,
       agent: t.agent,

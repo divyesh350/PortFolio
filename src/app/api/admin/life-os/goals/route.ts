@@ -26,6 +26,7 @@ import {
   jsonNoStore,
   requireLifeOsAdmin,
 } from "@/server/jarvis/life-os/api-helpers";
+import { findNearDuplicateEntity } from "@/server/jarvis/content-integrity";
 import {
   createLifeOsGoal,
   listGoalsTree,
@@ -50,8 +51,36 @@ export async function POST(req: NextRequest) {
   if (unauthorized) return unauthorized;
 
   try {
-    const body = await req.json().catch(() => null);
-    const goal = await createLifeOsGoal(body);
+    const body = (await req.json().catch(() => null)) as
+      (Record<string, unknown> & { confirmDuplicate?: boolean }) | null;
+    if (
+      body &&
+      typeof body.title === "string" &&
+      body.title.trim() &&
+      !body.confirmDuplicate
+    ) {
+      const tree = await listGoalsTree().catch(() => ({ flatGoals: [] }));
+      const active = tree.flatGoals.filter((g) => g.status !== "archived");
+      const dup = findNearDuplicateEntity(body.title, active);
+      if (dup) {
+        return jsonNoStore(
+          {
+            error: `A goal titled "${dup.match.title}" already exists.`,
+            warning: "possible_duplicate",
+            duplicate: {
+              id: dup.match.id,
+              title: dup.match.title,
+              status: dup.match.status,
+              score: dup.score,
+            },
+          },
+          409,
+        );
+      }
+    }
+    const goal = await createLifeOsGoal(
+      (body ?? {}) as Parameters<typeof createLifeOsGoal>[0],
+    );
     return jsonNoStore({ goal }, 201);
   } catch (err) {
     return handleLifeOsError(err, "POST /api/admin/life-os/goals");

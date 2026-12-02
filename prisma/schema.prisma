@@ -18,6 +18,8 @@ model AdminUser {
 model Project {
   id          String   @id @default(cuid())
   slug        String   @unique
+  externalKey String?  @unique
+  contentHash String?
   title       String
   summary     String
   techStack   String[]
@@ -59,6 +61,8 @@ model SkillMarqueeRow {
 
 model Experience {
   id              String   @id @default(cuid())
+  externalKey     String?  @unique
+  highlightsHash  String?
   role            String
   company         String
   companyUrl      String?
@@ -77,6 +81,13 @@ model Experience {
   @@index([isPublished, sortOrder])
 }
 
+enum MemoryKind {
+  fact
+  preference
+  goal
+  state
+}
+
 model PersonaConfig {
   id            String   @id @default(cuid())
   version       Int      @unique
@@ -91,8 +102,12 @@ model PersonaConfig {
 model KnowledgeEmbedding {
   id             String                      @id @default(cuid())
   title          String?
+  autoTitle      String?
   content        String
   category       String
+  kind           MemoryKind                  @default(fact)
+  expiresAt      DateTime?
+  entityKey      String?
   sourceType     String                      @default("chat")
   sourceRef      String?
   b2ObjectKey    String?
@@ -107,6 +122,8 @@ model KnowledgeEmbedding {
   updatedAt      DateTime                    @updatedAt
 
   @@index([isActive, category])
+  @@index([isActive, kind, expiresAt])
+  @@index([entityKey])
   @@index([isPublic, isActive])
   @@index([embeddingModel])
   @@index([supersededById])
@@ -450,12 +467,21 @@ model LlmUsageLog {
   totalTokens      Int      @default(0)
   latencyMs        Int
   statusCode       Int
+  errorKind        String?
   errorMessage     String?
   createdAt        DateTime @default(now())
 
   @@index([provider, model, createdAt])
+  @@index([provider, errorKind, createdAt])
   @@index([surface, createdAt])
   @@index([agentName, createdAt])
+}
+
+model VoiceTwin {
+  murfVoiceId String @id
+  edgeVoiceId String
+  gender      String
+  locale      String
 }
 
 model JarvisSettings {
