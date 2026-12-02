@@ -1,5 +1,7 @@
+import { navigation } from "next/cache";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 
 export const SESSION_COOKIE = "portfolio_admin_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
@@ -38,6 +40,8 @@ export async function verifySessionToken(
   token: string,
 ): Promise<AdminSessionPayload | null> {
   try {
+    // jwtVerify reads wall-clock time for `exp`; defer until request/navigation.
+    await connection();
     const { payload } = await jwtVerify(token, getAuthSecret(), {
       algorithms: ["HS256"],
     });
@@ -82,6 +86,12 @@ export async function getSessionFromCookies(): Promise<AdminSessionPayload | nul
   }
 
   return verifySessionToken(token);
+}
+
+/** Session lookup for App Router layouts/pages (defers until real navigation). */
+export async function getSessionForAppRender(): Promise<AdminSessionPayload | null> {
+  await navigation();
+  return getSessionFromCookies();
 }
 
 export async function requireAdminSession(): Promise<AdminSessionPayload> {

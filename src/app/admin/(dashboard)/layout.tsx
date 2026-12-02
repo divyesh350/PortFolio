@@ -3,7 +3,7 @@
  * @description Non-blocking shell layout for authenticated admin dashboard routes.
  *              Renders AdminShell immediately so navigation stays instant and loading.tsx
  *              covers only the page slot, while session identity streams in via Suspense
- *              and provider key count updates after paint.
+ *              (cookie reads deferred with navigation() in getSessionFromCookies).
  *
  * @responsibilities
  * - Render AdminShell immediately without awaiting database key queries.
@@ -26,9 +26,9 @@ import { cache, Suspense } from "react";
 import { redirect } from "next/navigation";
 
 import { AdminShell } from "@/components/admin/admin-shell";
-import { getSessionFromCookies } from "@/server/auth/session";
+import { getSessionForAppRender } from "@/server/auth/session";
 
-const getCachedSession = cache(getSessionFromCookies);
+const getCachedSession = cache(getSessionForAppRender);
 
 async function AdminSessionIdentity() {
   const session = await getCachedSession();

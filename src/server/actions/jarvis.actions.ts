@@ -28,7 +28,11 @@
 
 "use server";
 
-import { requireAdminSession } from "@/server/auth/session";
+import { navigation } from "next/cache";
+import {
+  getSessionFromCookies,
+  requireAdminSession,
+} from "@/server/auth/session";
 import {
   clearChatMessages,
   getRecentChatMessages,
@@ -64,7 +68,11 @@ import {
  * Loads all initial state required by the /admin/brain dashboard.
  */
 export async function getBrainInitialDataAction() {
-  await requireAdminSession();
+  await navigation();
+  const session = await getSessionFromCookies();
+  if (!session) {
+    return { success: false as const, error: "UNAUTHORIZED" };
+  }
 
   try {
     const [activePersona, personaHistory, memories, messages, profile] =

@@ -121,12 +121,14 @@ export function VoiceOrb({
     scene.add(field.points);
 
     const reducedMotion = prefersReducedMotion();
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
     let rafId = 0;
 
-    const animate = () => {
+    const animate = (time: number) => {
       rafId = requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
+      timer.update(time);
+      const elapsed = timer.getElapsed();
       const baseAmp =
         phaseRef.current === "thinking"
           ? 0.35 + Math.sin(elapsed * 4.2) * 0.15
@@ -139,10 +141,11 @@ export function VoiceOrb({
       });
       renderer.render(scene, camera);
     };
-    animate();
+    rafId = requestAnimationFrame(animate);
 
     return () => {
       cancelAnimationFrame(rafId);
+      timer.dispose();
       field.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

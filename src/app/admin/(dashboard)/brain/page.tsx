@@ -22,6 +22,8 @@
  * @created 2026-11-24
  */
 
+import { Suspense } from "react";
+
 import { getBrainInitialDataAction } from "@/server/actions/jarvis.actions";
 import { getPrisma } from "@/server/db/prisma";
 import { listPersonaRules } from "@/server/jarvis/persona-rules-repository";
@@ -37,7 +39,15 @@ export const metadata = {
   title: "JARVIS Brain | Admin Dashboard",
 };
 
-export default async function AdminBrainPage() {
+export default function AdminBrainPage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminBrainPageContent />
+    </Suspense>
+  );
+}
+
+async function AdminBrainPageContent() {
   const result = await getBrainInitialDataAction();
 
   if (!result.success || !result.data) {

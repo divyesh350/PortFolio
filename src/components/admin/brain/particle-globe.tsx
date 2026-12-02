@@ -78,7 +78,8 @@ export function ParticleGlobe({ className }: ParticleGlobeProps) {
     let disposed = false;
     let rafId = 0;
     const reducedMotion = prefersReducedMotion();
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     const loader = new GLTFLoader();
     loader.load(
@@ -164,10 +165,11 @@ export function ParticleGlobe({ className }: ParticleGlobeProps) {
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    const animate = () => {
+    const animate = (time: number) => {
       if (disposed) return;
       rafId = requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
+      timer.update(time);
+      const elapsed = timer.getElapsed();
       sphereField.update(elapsed, {
         amplitude: 0.14,
         pointerX: pointerRef.current.x,
@@ -176,11 +178,12 @@ export function ParticleGlobe({ className }: ParticleGlobeProps) {
       });
       renderer.render(scene, activeCamera);
     };
-    animate();
+    rafId = requestAnimationFrame(animate);
 
     return () => {
       disposed = true;
       cancelAnimationFrame(rafId);
+      timer.dispose();
       resizeObserver.disconnect();
       sphereField.dispose();
       renderer.dispose();

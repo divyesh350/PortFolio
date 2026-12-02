@@ -72,9 +72,8 @@ export function AdminShell({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const isK = event.key.toLowerCase() === "k";
-      if (!isK) return;
-      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key?.toLowerCase();
+      if (key !== "k" || !(event.metaKey || event.ctrlKey)) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || target?.isContentEditable) {

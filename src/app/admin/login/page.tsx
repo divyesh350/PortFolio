@@ -24,10 +24,10 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/admin/login-form";
 import { ArcRing } from "@/components/admin/arc-ring";
-import { getSessionFromCookies } from "@/server/auth/session";
+import { getSessionForAppRender } from "@/server/auth/session";
 
 async function LoginSessionRedirect() {
-  const session = await getSessionFromCookies();
+  const session = await getSessionForAppRender();
 
   if (session) {
     redirect("/admin");
