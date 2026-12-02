@@ -70,6 +70,10 @@ import type {
   ExecutedToolRecord,
   ToolExecutionContext,
 } from "../../tool-orchestrator";
+import {
+  buildReadToolDigest,
+  isBareCompletedReply,
+} from "../tool-result-digest";
 import { buildScopedAgentTools } from "../tool-slice";
 import type {
   AgentResult,
@@ -465,6 +469,51 @@ export async function executeSpecialistNode(
         const wrapUp = await model.invoke(messages, { signal: runtime.signal });
         reply = extractMessageText(wrapUp).trim();
         if (shouldStreamTokens && reply) {
+          runtime.streamHooks?.onToken?.(reply);
+        }
+      }
+    }
+
+    if (executedTools.length > 0 && isBareCompletedReply(reply)) {
+      try {
+        const { model: proseModel } = await createModel<AIMessage>(
+          spec.profile,
+          {
+            agentName: spec.agentName,
+            resolvedKeys: runtime.resolvedKeys,
+            cooldownMap: runtime.hotContext?.cooldownMap,
+            thinkingLevelOverride: task.thinkingLevel,
+            streaming: false,
+          },
+        );
+        const synthesis = await proseModel.invoke(
+          [
+            ...messages,
+            new HumanMessage(
+              `Using the tool results above, answer the user in clear natural language with concrete lists (times, titles, names, URLs). Never reply with only "Completed." User request: ${humanPrompt}`,
+            ),
+          ],
+          { signal: runtime.signal },
+        );
+        const synthesized = extractMessageText(synthesis).trim();
+        if (synthesized && !isBareCompletedReply(synthesized)) {
+          reply = synthesized;
+          if (shouldStreamTokens) {
+            runtime.streamHooks?.onToken?.(reply);
+          }
+        }
+      } catch {
+        // Non-fatal; digest fallback below
+      }
+    }
+
+    if (executedTools.length > 0 && isBareCompletedReply(reply)) {
+      const digest = buildReadToolDigest(executedTools, {
+        channel: state.channel,
+      });
+      if (digest) {
+        reply = digest;
+        if (shouldStreamTokens) {
           runtime.streamHooks?.onToken?.(reply);
         }
       }

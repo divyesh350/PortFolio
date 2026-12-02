@@ -63,6 +63,10 @@ const MONEY_OR_PROPOSAL_RE =
   /[₹$]|\b(rs|inr|rupees?|expense|spent|paid|loan|emi|budget|cost|price|void|reset|approve|approved|confirm|confirmed|execute|finance|financial|balance|ledger)\b/i;
 const RESEARCH_VERB_RE =
   /\b(search|look\s*up|google|find\s+online|scrape|docs?|documentation|latest|news|browse|url|https?:)\b/i;
+const RESEARCH_FOLLOWUP_RE =
+  /\b(give\s+me|show|where|list|names?|contacts?|details?|urls?|links?)\b/i;
+const PRIOR_SEARCH_CONTEXT_RE =
+  /\b(search|webSearch|listing|results?|caf[eé]|found|scrape|web\s+search)\b/i;
 const BRAIN_OR_STRATEGY_RE =
   /\b(strategy|review|career|interview|remember|memory|persona|brain|goal|roadmap|system\s+design|why|history|compare|advice|what\s+did\s+we)\b/i;
 const SINGLE_OPS_ACTION_RE =
@@ -671,6 +675,32 @@ function normalizePlannedTasks(
 }
 
 /**
+ * Routes follow-ups that ask for a prior web-search list back to ResearchAgent.
+ */
+export function tryResearchFollowUpRoute(
+  userInput: string,
+  recentSummary: string,
+): { entry: RouteEntryMode; tasks: PlannedTask[] } | null {
+  const clean = userInput.trim();
+  if (!clean || !recentSummary.trim()) return null;
+  if (!RESEARCH_FOLLOWUP_RE.test(clean)) return null;
+  if (!PRIOR_SEARCH_CONTEXT_RE.test(recentSummary)) return null;
+  return {
+    entry: "planner",
+    tasks: [
+      {
+        id: "task_research_followup_1",
+        agent: "ResearchAgent",
+        label: "Research: Continue list",
+        instruction: `Continue the prior web research using conversation context. User follow-up: "${clean}". Return the full sourced list (names, contacts, URLs). Re-run webSearch if needed. Do not ask which items to include.`,
+        thinkingLevel: "medium",
+        needsRag: false,
+      },
+    ],
+  };
+}
+
+/**
  * Plans specialist subtasks using Groq 20B structured output (Gemini 4 low fallback,
  * then deterministic local clause splitter).
  */
@@ -688,6 +718,11 @@ export async function planTurnTasks(
   );
   if (pre) {
     return pre;
+  }
+
+  const researchFollowUp = tryResearchFollowUpRoute(userInput, recentSummary);
+  if (researchFollowUp) {
+    return researchFollowUp;
   }
 
   const maxParallel = Math.max(1, Math.min(4, ctx.maxParallelAgents || 4));

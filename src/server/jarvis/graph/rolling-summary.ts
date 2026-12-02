@@ -95,6 +95,8 @@ export async function refreshRollingSummaryInAfter(
   assistantReply: string,
   options?: {
     resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+    /** Read-tool excerpt to preserve lists (search hits, calendar events). */
+    readToolExcerpt?: string;
   },
 ): Promise<void> {
   const cleanUser = redactSecrets(userInput).trim();
@@ -117,10 +119,14 @@ export async function refreshRollingSummaryInAfter(
       });
       const res = await model.invoke([
         new SystemMessage(
-          `Summarize the last 4 conversation turns into a crisp factual memory brief (max 250 words / ~300 tokens). Keep only decisions, active numbers, commitments, pending items, and open context. No preamble.`,
+          `Summarize the last 4 conversation turns into a crisp factual memory brief (max 250 words / ~300 tokens). Keep decisions, active numbers, commitments, pending items, open context, and any web search hit lists or calendar event titles/times from tool excerpts. No preamble.`,
         ),
         new HumanMessage(
-          `Previous summary:\n${prior || "None"}\n\nLatest turn:\nUser: ${cleanUser}\nJARVIS: ${cleanReply.slice(0, 600)}`,
+          `Previous summary:\n${prior || "None"}\n\nLatest turn:\nUser: ${cleanUser}\nJARVIS: ${cleanReply.slice(0, 600)}${
+            options?.readToolExcerpt?.trim()
+              ? `\n\nTool results to retain in summary (names, events, URLs):\n${options.readToolExcerpt.trim().slice(0, 900)}`
+              : ""
+          }`,
         ),
       ]);
       const rawContent =

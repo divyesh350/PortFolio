@@ -39,6 +39,7 @@ import { runResearchAgentNode } from "./agents/research-agent";
 import { runStrategyAgentNode } from "./agents/strategy-agent";
 import { runVoiceAgentNode } from "./agents/voice-agent";
 import { planTurnTasks, preRouteTurn } from "./planner";
+import { buildReadToolDigest } from "./tool-result-digest";
 import { loadRollingSummary } from "./rolling-summary";
 import {
   JarvisGraphState,
@@ -365,7 +366,10 @@ export async function runJarvisGraph(
     .map((r) => r.reply.trim())
     .filter(Boolean)
     .join("\n\n");
-  const reply = primaryReply || agentReplies || "Completed.";
+  const toolDigest = buildReadToolDigest(finalState.executedTools ?? [], {
+    channel: input.channel,
+  });
+  const reply = primaryReply || agentReplies || toolDigest || "Completed.";
 
   const routeTrace: RouteTrace = {
     mode: "auto",

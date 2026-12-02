@@ -49,6 +49,7 @@ import type { WebReminderNotice } from "@/server/jarvis/web-reminder-inbox";
 import { CommandChat } from "./command-chat";
 import {
   TodaySnapshot,
+  type TodaySnapshotCalendarEvent,
   type TodaySnapshotGoal,
   type TodaySnapshotTask,
 } from "./today-snapshot";
@@ -64,6 +65,8 @@ export interface CommandCenterInitialData {
   webReminders?: WebReminderNotice[];
   lifeOsActiveGoals?: TodaySnapshotGoal[];
   workspaceOpenTasks?: TodaySnapshotTask[];
+  googleCalendarConnected?: boolean;
+  todayCalendarEvents?: TodaySnapshotCalendarEvent[];
 }
 
 interface CommandCenterProps {
@@ -91,6 +94,9 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
   const [workspaceTasks, setWorkspaceTasks] = useState<TodaySnapshotTask[]>(
     initialData.workspaceOpenTasks ?? [],
   );
+  const [calendarEvents, setCalendarEvents] = useState<
+    TodaySnapshotCalendarEvent[]
+  >(initialData.todayCalendarEvents ?? []);
 
   const handleProfileUpdated = (
     nextGoals: LifeGoalRecord[],
@@ -167,6 +173,11 @@ export function CommandCenter({ initialData }: CommandCenterProps) {
             goals={lifeOsGoals}
             habits={habits}
             tasks={workspaceTasks}
+            googleCalendarConnected={
+              initialData.googleCalendarConnected ?? false
+            }
+            calendarEvents={calendarEvents}
+            onCalendarEventsUpdated={setCalendarEvents}
             onHabitsUpdated={setHabits}
             onTaskCompleted={(taskId) =>
               setWorkspaceTasks((prev) => prev.filter((t) => t.id !== taskId))

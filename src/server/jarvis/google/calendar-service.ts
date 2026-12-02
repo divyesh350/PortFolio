@@ -147,6 +147,24 @@ function mapRawGoogleEvent(
   };
 }
 
+export function getTodayIstWindowBounds(now = new Date()): {
+  timeMinIso: string;
+  timeMaxIso: string;
+  istDateLabel: string;
+} {
+  const istParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  return {
+    istDateLabel: istParts,
+    timeMinIso: `${istParts}T00:00:00+05:30`,
+    timeMaxIso: `${istParts}T23:59:59+05:30`,
+  };
+}
+
 function getDefaultWindowBounds(
   now = new Date(),
   daysAhead = 7,
@@ -242,6 +260,88 @@ export async function listCalendarEvents(
   return (json?.items ?? [])
     .map((item) => mapRawGoogleEvent(item, calendarId))
     .filter((item): item is GoogleCalendarEventItem => item !== null);
+}
+
+export interface TodayAgendaItem {
+  calendarLabel: "Primary" | "JARVIS OS";
+  calendarId: string;
+  summary: string;
+  startIso: string;
+  startIst: string;
+  endIst: string;
+  location?: string | null;
+}
+
+/**
+ * Lists today's events on primary and JARVIS OS calendars (when configured).
+ */
+export async function listTodayAgendaEvents(
+  deps?: GoogleCalendarDeps,
+): Promise<{ connected: boolean; items: TodayAgendaItem[] }> {
+  const { getJarvisSettings } = await import("../voice-settings-repository");
+  const settings = await getJarvisSettings(deps?.prisma as never).catch(
+    () => null,
+  );
+  const jarvisCalId = settings?.googleCalendarSyncId?.trim() || null;
+  const bounds = getTodayIstWindowBounds(deps?.now);
+  const listParams = {
+    timeMinIso: bounds.timeMinIso,
+    timeMaxIso: bounds.timeMaxIso,
+    maxResults: 25,
+  };
+
+  try {
+    await googleAuthorizedFetch(
+      `${CALENDAR_API_BASE}/users/me/calendarList?maxResults=1`,
+      { method: "GET" },
+      deps,
+    );
+  } catch {
+    return { connected: false, items: [] };
+  }
+
+  const items: TodayAgendaItem[] = [];
+  const primary = await listCalendarEvents(
+    { ...listParams, calendarId: "primary" },
+    deps,
+  );
+  for (const ev of primary) {
+    items.push({
+      calendarLabel: "Primary",
+      calendarId: "primary",
+      summary: ev.summary,
+      startIso: ev.startIso,
+      startIst: ev.startIst,
+      endIst: ev.endIst,
+      location: ev.location,
+    });
+  }
+
+  if (jarvisCalId) {
+    const jarvisEvents = await listCalendarEvents(
+      { ...listParams, calendarId: jarvisCalId },
+      deps,
+    );
+    for (const ev of jarvisEvents) {
+      items.push({
+        calendarLabel: "JARVIS OS",
+        calendarId: jarvisCalId,
+        summary: ev.summary,
+        startIso: ev.startIso,
+        startIst: ev.startIst,
+        endIst: ev.endIst,
+        location: ev.location,
+      });
+    }
+  }
+
+  items.sort(
+    (a, b) =>
+      new Date(a.startIso).getTime() - new Date(b.startIso).getTime() ||
+      a.summary.localeCompare(b.summary),
+  );
+
+  return { connected: true, items };
 }
 
 /**

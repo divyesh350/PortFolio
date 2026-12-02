@@ -32,6 +32,7 @@ import {
   runDeferredFactExtraction,
   streamChatSubmission,
 } from "@/server/jarvis/chat-service";
+import { buildReadToolSummaryExcerpt } from "@/server/jarvis/graph/tool-result-digest";
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
 import { redactSecrets } from "@/server/jarvis/redaction";
@@ -171,6 +172,11 @@ export async function POST(request: NextRequest): Promise<Response> {
                 ? refreshRollingSummaryInAfter(
                     outcome.cleanInput,
                     outcome.response.reply,
+                    {
+                      readToolExcerpt: buildReadToolSummaryExcerpt(
+                        outcome.response.executedTools ?? [],
+                      ),
+                    },
                   )
                 : Promise.resolve(),
             ]);

@@ -43,6 +43,7 @@ import {
   handleTestChatSubmission,
   runDeferredFactExtraction,
 } from "@/server/jarvis/chat-service";
+import { buildReadToolSummaryExcerpt } from "@/server/jarvis/graph/tool-result-digest";
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
 import { runCommuteInterviewVoiceTurn } from "@/server/jarvis/voice/interview-service";
@@ -252,6 +253,9 @@ async function executeVoiceTurnPipeline({
       }),
       refreshRollingSummaryInAfter(transcript, chatResult.reply, {
         resolvedKeys,
+        readToolExcerpt: buildReadToolSummaryExcerpt(
+          chatResult.executedTools ?? [],
+        ),
       }),
     ];
     if (!isReplyTruncated && chatResult.persistTurnFn) {

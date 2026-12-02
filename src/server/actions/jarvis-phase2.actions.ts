@@ -94,6 +94,10 @@ export async function getJarvisCommandCenterDataAction() {
     const { listGoalsTree, listWorkspaceTasks } =
       await import("@/server/jarvis/life-os/life-os-service");
 
+    const { listTodayAgendaEvents } =
+      await import("@/server/jarvis/google/calendar-service");
+    const { getPrisma } = await import("@/server/db/prisma");
+
     const [
       tasksSummary,
       habits,
@@ -105,6 +109,7 @@ export async function getJarvisCommandCenterDataAction() {
       webReminders,
       lifeOsTree,
       workspaceTasks,
+      calendarAgenda,
     ] = await Promise.all([
       getTodayTasksSummary(),
       getTodayHabitsOverview(),
@@ -122,6 +127,18 @@ export async function getJarvisCommandCenterDataAction() {
         }>,
       })),
       listWorkspaceTasks({}).catch(() => []),
+      listTodayAgendaEvents({ prisma: getPrisma() as never }).catch(() => ({
+        connected: false,
+        items: [] as Array<{
+          calendarLabel: "Primary" | "JARVIS OS";
+          calendarId: string;
+          summary: string;
+          startIso: string;
+          startIst: string;
+          endIst: string;
+          location?: string | null;
+        }>,
+      })),
     ]);
 
     const lifeOsActiveGoals = (lifeOsTree.flatGoals ?? [])
@@ -162,6 +179,8 @@ export async function getJarvisCommandCenterDataAction() {
         webReminders,
         lifeOsActiveGoals,
         workspaceOpenTasks,
+        googleCalendarConnected: calendarAgenda.connected,
+        todayCalendarEvents: calendarAgenda.items,
       },
     };
   } catch (error) {
@@ -614,6 +633,101 @@ export async function logJobApplicationFromUiAction(
         error instanceof Error
           ? error.message
           : "Failed to log job application.",
+    };
+  }
+}
+
+/**
+ * Loads today's Google Calendar agenda (primary + JARVIS OS when synced).
+ */
+export async function getTodayCalendarAgendaAction() {
+  await requireAdminSession();
+  try {
+    const { getPrisma } = await import("@/server/db/prisma");
+    const { listTodayAgendaEvents } =
+      await import("@/server/jarvis/google/calendar-service");
+    const agenda = await listTodayAgendaEvents({
+      prisma: getPrisma() as never,
+    });
+    return { success: true as const, ...agenda };
+  } catch (error) {
+    return {
+      success: false as const,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to load calendar agenda.",
+      connected: false,
+      items: [],
+    };
+  }
+}
+
+/**
+ * Creates a quick calendar event on primary or JARVIS OS calendar.
+ */
+export async function createQuickCalendarEventAction(input: {
+  summary: string;
+  startIso: string;
+  endIso?: string;
+  calendarTarget?: "primary" | "jarvis_os";
+}) {
+  await requireAdminSession();
+  const summary = input.summary?.trim();
+  const startIso = input.startIso?.trim();
+  if (!summary || !startIso) {
+    return {
+      success: false as const,
+      error: "Title and start time are required.",
+    };
+  }
+
+  try {
+    const { getPrisma } = await import("@/server/db/prisma");
+    const { createCalendarEvent } =
+      await import("@/server/jarvis/google/calendar-service");
+    const { getJarvisSettings } =
+      await import("@/server/jarvis/voice-settings-repository");
+    const prisma = getPrisma();
+    let calendarId = "primary";
+    if (input.calendarTarget === "jarvis_os") {
+      const settings = await getJarvisSettings(prisma as never);
+      const syncId = settings?.googleCalendarSyncId?.trim();
+      if (!syncId) {
+        return {
+          success: false as const,
+          error: "JARVIS OS calendar is not synced yet.",
+        };
+      }
+      calendarId = syncId;
+    }
+
+    const created = await createCalendarEvent(
+      {
+        summary,
+        startIso,
+        endIso: input.endIso?.trim() || undefined,
+        calendarId,
+      },
+      { prisma: prisma as never },
+    );
+
+    return {
+      success: true as const,
+      event: {
+        summary: created.event.summary,
+        startIst: created.event.startIst,
+        endIst: created.event.endIst,
+        calendarId,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false as const,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to create calendar event.",
     };
   }
 }

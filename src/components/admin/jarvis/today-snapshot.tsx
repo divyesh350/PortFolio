@@ -7,10 +7,14 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { ChevronDown, Check } from "lucide-react";
+import { ChevronDown, Check, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { GoalProgressRing } from "@/components/admin/life-os/goal-progress-ring";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
+  createQuickCalendarEventAction,
+  getTodayCalendarAgendaAction,
   toggleHabitAction,
   toggleWorkspaceTaskCompleteAction,
 } from "@/server/actions/jarvis-phase2.actions";
@@ -27,25 +31,53 @@ export interface TodaySnapshotTask {
   projectTitle: string | null;
 }
 
+export interface TodaySnapshotCalendarEvent {
+  calendarLabel: "Primary" | "JARVIS OS";
+  summary: string;
+  startIst: string;
+  endIst: string;
+  location?: string | null;
+}
+
 interface TodaySnapshotProps {
   goals: TodaySnapshotGoal[];
   habits: HabitItemStatus[];
   tasks: TodaySnapshotTask[];
+  googleCalendarConnected?: boolean;
+  calendarEvents?: TodaySnapshotCalendarEvent[];
+  onCalendarEventsUpdated?: (events: TodaySnapshotCalendarEvent[]) => void;
   onHabitsUpdated: (habits: HabitItemStatus[]) => void;
   onTaskCompleted?: (taskId: string) => void;
   className?: string;
+}
+
+function toIstIsoFromDatetimeLocal(value: string): string {
+  if (!value.includes("T")) return value;
+  const [date, time] = value.split("T");
+  const withSec = time.length === 5 ? `${time}:00` : time;
+  return `${date}T${withSec}+05:30`;
 }
 
 export function TodaySnapshot({
   goals,
   habits,
   tasks,
+  googleCalendarConnected = false,
+  calendarEvents = [],
+  onCalendarEventsUpdated,
   onHabitsUpdated,
   onTaskCompleted,
   className,
 }: TodaySnapshotProps) {
   const [open, setOpen] = useState(true);
   const [isPending, startTransition] = useTransition();
+  const [eventTitle, setEventTitle] = useState("");
+  const [eventStart, setEventStart] = useState("");
+  const [eventEnd, setEventEnd] = useState("");
+  const [eventTarget, setEventTarget] = useState<"primary" | "jarvis_os">(
+    "primary",
+  );
+  const [calendarError, setCalendarError] = useState<string | null>(null);
 
   const topGoals = goals.slice(0, 3);
   const topTasks = tasks.filter((t) => t.title).slice(0, 3);
@@ -91,7 +123,7 @@ export function TodaySnapshot({
             Today Snapshot
           </span>
           <p className="font-display text-sm font-bold text-ink">
-            Goals · Habits · Tasks
+            Goals · Habits · Calendar · Tasks
           </p>
         </div>
         <ChevronDown
@@ -151,6 +183,145 @@ export function TodaySnapshot({
               ))}
             </div>
           </SnapshotBlock>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-mute">
+                Today&apos;s calendar
+              </span>
+              <Link
+                href="/admin/settings"
+                className="text-[10px] font-mono text-arc hover:underline"
+              >
+                Open →
+              </Link>
+            </div>
+            {!googleCalendarConnected ? (
+              <p className="text-[11px] text-mute">
+                Connect Google Workspace in Settings to see today&apos;s agenda.
+              </p>
+            ) : (
+              <>
+                {calendarEvents.length === 0 ? (
+                  <p className="text-[11px] text-mute">
+                    Your day is clear on Primary and JARVIS OS.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {calendarEvents.slice(0, 8).map((ev, idx) => (
+                      <li
+                        key={`${ev.summary}-${ev.startIst}-${idx}`}
+                        className="text-xs text-ink leading-snug"
+                      >
+                        <span className="font-mono text-[10px] text-mute">
+                          {ev.calendarLabel}
+                        </span>
+                        <p className="font-medium">{ev.summary}</p>
+                        <p className="text-[10px] font-mono text-mute">
+                          {ev.startIst}
+                          {ev.endIst && ev.endIst !== ev.startIst
+                            ? ` – ${ev.endIst}`
+                            : ""}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <form
+                  className="mt-3 space-y-2 border-t border-line/60 pt-3"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setCalendarError(null);
+                    startTransition(async () => {
+                      const res = await createQuickCalendarEventAction({
+                        summary: eventTitle,
+                        startIso: toIstIsoFromDatetimeLocal(eventStart),
+                        endIso: eventEnd
+                          ? toIstIsoFromDatetimeLocal(eventEnd)
+                          : undefined,
+                        calendarTarget: eventTarget,
+                      });
+                      if (!res.success) {
+                        setCalendarError(
+                          res.error ?? "Could not create event.",
+                        );
+                        return;
+                      }
+                      setEventTitle("");
+                      setEventStart("");
+                      setEventEnd("");
+                      const refreshed = await getTodayCalendarAgendaAction();
+                      if (refreshed.success) {
+                        onCalendarEventsUpdated?.(
+                          refreshed.items.map((item) => ({
+                            calendarLabel: item.calendarLabel,
+                            summary: item.summary,
+                            startIst: item.startIst,
+                            endIst: item.endIst,
+                            location: item.location,
+                          })),
+                        );
+                      }
+                    });
+                  }}
+                >
+                  <p className="text-[10px] font-mono uppercase tracking-wider text-mute flex items-center gap-1">
+                    <Plus className="size-3" aria-hidden />
+                    Quick add event
+                  </p>
+                  <Input
+                    value={eventTitle}
+                    onChange={(e) => setEventTitle(e.target.value)}
+                    placeholder="Event title"
+                    className="h-8 text-xs font-mono"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      type="datetime-local"
+                      value={eventStart}
+                      onChange={(e) => setEventStart(e.target.value)}
+                      className="h-8 text-[10px] font-mono"
+                      aria-label="Start"
+                    />
+                    <Input
+                      type="datetime-local"
+                      value={eventEnd}
+                      onChange={(e) => setEventEnd(e.target.value)}
+                      className="h-8 text-[10px] font-mono"
+                      aria-label="End"
+                    />
+                  </div>
+                  <select
+                    value={eventTarget}
+                    onChange={(e) =>
+                      setEventTarget(
+                        e.target.value === "jarvis_os"
+                          ? "jarvis_os"
+                          : "primary",
+                      )
+                    }
+                    className="h-8 w-full rounded-md border border-line bg-bg px-2 text-[10px] font-mono text-ink"
+                  >
+                    <option value="primary">Primary calendar</option>
+                    <option value="jarvis_os">JARVIS OS calendar</option>
+                  </select>
+                  {calendarError ? (
+                    <p className="text-[10px] font-mono text-danger">
+                      {calendarError}
+                    </p>
+                  ) : null}
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={isPending || !eventTitle.trim() || !eventStart}
+                    className="h-8 w-full font-mono text-xs"
+                  >
+                    Add to Google Calendar
+                  </Button>
+                </form>
+              </>
+            )}
+          </div>
 
           <SnapshotBlock
             title="Open tasks"

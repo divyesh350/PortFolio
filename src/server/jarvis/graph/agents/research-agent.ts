@@ -15,10 +15,16 @@ const RESEARCH_AGENT_CONFIG: SpecialistAgentConfig = {
   allowedTools: ["webSearch", "scrapeUrl"],
   loadDomainContext: async () =>
     `Current Date: ${new Date().toISOString().slice(0, 10)}`,
-  buildSystemPrompt: ({ domainContext }) =>
+  buildSystemPrompt: ({ state, domainContext }) =>
     `You are JARVIS ResearchAgent. Answer using live web search (\`webSearch\`) and webpage scraping (\`scrapeUrl\`) only.
 - Cite concrete URLs, documentation details, and observed error/cache limitations accurately.
-- Never assume or reference personal history.
+- For local business or lead searches, return a numbered list in the same message: name, area, phone (if found), listing URL, and whether a dedicated website was found.
+- Maps and directory URLs are valid listing sources; they are not the business's own website.
+- Never reply with only "Completed." Never ask which items to list after the user already asked for a list.
+- Never assume or reference personal history beyond the recent conversation summary.
+
+Recent Conversation:
+${state.recentSummary || "None"}
 
 ${domainContext}`,
 };

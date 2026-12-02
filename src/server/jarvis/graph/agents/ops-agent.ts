@@ -14,7 +14,9 @@ import {
   type JarvisProposalRecord,
   listPendingProposals,
 } from "../../proposal-repository";
+import { getTodayIstWindowBounds } from "../../google/calendar-service";
 import { listUpcomingReminders } from "../../reminder-repository";
+import { getJarvisSettings } from "../../voice-settings-repository";
 import {
   formatTaskDueDateIst,
   getTodayTasksSummary,
@@ -133,6 +135,8 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     const canReadWorkspaceProjects =
       !runtime.prisma || "workspaceProject" in runtime.prisma;
 
+    const todayIst = getTodayIstWindowBounds();
+
     const [
       goals,
       habits,
@@ -140,6 +144,7 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
       reminders,
       fetchedProposals,
       workspaceProjects,
+      jarvisSettings,
     ] = await Promise.all([
       listLifeGoals(runtime.prisma as never).catch(() => []),
       getTodayHabitsOverview(runtime.prisma as never).catch(() => []),
@@ -162,7 +167,11 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
             runtime.prisma as never,
           ).catch(() => [])
         : Promise.resolve([]),
+      getJarvisSettings(runtime.prisma as never).catch(() => null),
     ]);
+
+    const jarvisOsCalendarId =
+      jarvisSettings?.googleCalendarSyncId?.trim() || "not set";
 
     const pendingProposals = runtime.pendingProposals ?? fetchedProposals;
     const { istNowIso, nextMorningIso } = formatCurrentIstAndNextMorning();
@@ -229,6 +238,8 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
 
     return `Current IST Timestamp: ${istNowIso}
 Next 08:00 Asia/Kolkata: ${nextMorningIso}
+Today IST window: timeMinIso=${todayIst.timeMinIso}, timeMaxIso=${todayIst.timeMaxIso}
+JARVIS OS Google Calendar ID: ${jarvisOsCalendarId}
 
 Stored LifeGoals:
 ${goalLines}
@@ -271,7 +282,7 @@ Scope: stored LifeGoals/targets, habits (create/update/log/streak), tasks (creat
 - Finish / check off / done -> **ALWAYS call \`completeTask\` or \`logHabit\`** with fuzzy query/title lookup.
 - Brand-new deliverable or recurring behavior with no existing match -> **Call \`createTask\`, \`manageWorkspaceProject(action="create")\`, or \`addHabitDefinition\`**.
 - Financial mutation, deletion (including deleting Google Calendar events), or overwriting goal \`target\` / \`targetDate\` -> **Queue \`JarvisProposal\`** (via \`updateLifeGoal\`, \`proposeGoalUpdate\`, or \`proposeDeleteCalendarEvent\`).
-- Google Workspace (Calendar + Read/Draft Gmail): Use \`listCalendarEvents\` / \`createCalendarEvent\` / \`updateCalendarEvent\` / \`syncScheduleWindowsToGoogleCalendar\` cleanly in IST (+05:30). Always use \`proposeDeleteCalendarEvent\` before any deletion. Gmail is strictly READ + DRAFT ONLY (\`searchEmails\`, \`readEmailThread\`, \`createGmailDraft\`, \`extractEmailActionItems\`) — NEVER claim an email was sent; direct ${salutation} to the Open Gmail Draft chip.
+- Google Workspace (Calendar + Read/Draft Gmail): Use \`listCalendarEvents\` / \`createCalendarEvent\` / \`updateCalendarEvent\` / \`syncScheduleWindowsToGoogleCalendar\` cleanly in IST (+05:30). Always use \`proposeDeleteCalendarEvent\` before any deletion. When the user asks about today, pending events, or their calendar schedule, call \`listCalendarEvents\` for today's IST window on \`primary\` AND again on the JARVIS OS Google Calendar ID from context when it is not "not set". Summarize every event with start/end IST, title, and calendar label (Primary vs JARVIS OS). If both are empty, say the day is clear. Never stop after the tool chip without listing events in prose. Gmail is strictly READ + DRAFT ONLY (\`searchEmails\`, \`readEmailThread\`, \`createGmailDraft\`, \`extractEmailActionItems\`) — NEVER claim an email was sent; direct ${salutation} to the Open Gmail Draft chip.
 
 Tool rules:
 - Shorthand money values like "50k", "50 thousand", and "₹50,000" become numeric \`target: 50000\`.
