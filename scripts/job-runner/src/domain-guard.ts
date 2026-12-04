@@ -56,3 +56,24 @@ export function assertAllowedCareerPageUrl(rawUrl: string): {
 
   return { url: parsed.toString(), hostname: host };
 }
+
+/** Session allowlist for an already approved browser application. */
+export function isHostAllowedForSession(
+  rawUrl: string,
+  allowedHosts: readonly string[],
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  return allowedHosts.some((allowed) => {
+    const suffix = allowed.trim().toLowerCase().replace(/\.$/, "");
+    return (
+      suffix.length > 0 && (host === suffix || host.endsWith(`.${suffix}`))
+    );
+  });
+}

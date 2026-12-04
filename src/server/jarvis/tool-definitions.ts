@@ -666,6 +666,51 @@ export function getJarvisTools(
     {
       type: "function",
       function: {
+        name: "placesSearch",
+        description:
+          "Searches Google Places for local businesses. Use for cafes, clinics, and leads. requireNoWebsite keeps places that have no websiteUri. Never call a business verified as having no website.",
+        parameters: {
+          type: "object",
+          properties: {
+            textQuery: {
+              type: "string",
+              description: "What to search, such as cafes.",
+            },
+            includedType: {
+              type: "string",
+              description: "Optional Places type.",
+            },
+            location: { type: "string", description: "Area or city." },
+            minRating: { type: "number" },
+            pageSize: { type: "number", description: "1 to 20." },
+            maxPages: { type: "number", description: "1 to 3." },
+            requireNoWebsite: { type: "boolean" },
+          },
+          required: ["textQuery"],
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
+        name: "proposeBrowserApplication",
+        description:
+          "Queues an approval card to apply to one job URL. Does not open a browser or submit. Use for career pages, Naukri, or LinkedIn assist.",
+        parameters: {
+          type: "object",
+          properties: {
+            sourceUrl: { type: "string" },
+            jobApplicationId: { type: "string" },
+            company: { type: "string" },
+            role: { type: "string" },
+            instruction: { type: "string" },
+          },
+        },
+      },
+    },
+    {
+      type: "function",
+      function: {
         name: "scrapeUrl",
         description:
           "Fetches and converts a webpage URL into clean markdown (capped at 6,000 chars) via Firecrawl MCP.",
@@ -1621,4 +1666,22 @@ export const extractEmailActionItemsArgsSchema = z.object({
   query: z.string().trim().optional(),
   unreadOnly: z.boolean().optional(),
   maxResults: z.number().int().min(1).max(8).optional(),
+});
+
+export const placesSearchArgsSchema = z.object({
+  textQuery: z.string().trim().min(1).max(200),
+  includedType: z.string().trim().max(80).optional(),
+  location: z.string().trim().max(120).optional(),
+  minRating: z.number().min(0).max(5).optional(),
+  pageSize: z.number().int().min(1).max(20).optional(),
+  maxPages: z.number().int().min(1).max(3).optional(),
+  requireNoWebsite: z.boolean().optional(),
+});
+
+export const proposeBrowserApplicationArgsSchema = z.object({
+  sourceUrl: z.string().trim().max(2000).optional(),
+  jobApplicationId: z.string().trim().max(80).optional(),
+  company: z.string().trim().max(160).optional(),
+  role: z.string().trim().max(160).optional(),
+  instruction: z.string().trim().max(500).optional(),
 });

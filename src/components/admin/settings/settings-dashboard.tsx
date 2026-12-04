@@ -74,6 +74,8 @@ import {
 } from "@/server/validators/provider-secret.schema";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
+import { BrowserlessCard } from "@/components/admin/settings/browserless-card";
+import { PlacesCard } from "@/components/admin/settings/places-card";
 import {
   KeysSectionTabs,
   KeysTabPanel,
@@ -847,6 +849,7 @@ function SettingsDashboardBody({
           </div>
 
           <div className="space-y-4">
+            <PlacesCard />
             {INTEGRATION_SECRET_KINDS.map((kind) => {
               const meta = integrations[kind];
               const isLoading = activeKeyLoading === kind && isPending;
@@ -1446,6 +1449,25 @@ function SettingsDashboardBody({
             <B2StorageCard initialStatus={initialB2Status} />
             <RunnerTokenCard />
           </div>
+        </section>
+      </KeysTabPanel>
+
+      <KeysTabPanel tabId="browser" activeTab={activeTab}>
+        <section aria-labelledby="browser-heading" className="space-y-4">
+          <div className="border-b border-line pb-2">
+            <h2
+              id="browser-heading"
+              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+            >
+              Browser
+            </h2>
+            <p className="text-xs font-mono text-mute">
+              Browserless token and optional proxy. The test opens a blank page
+              and does not mark a rejected token as verified.
+            </p>
+          </div>
+          <BrowserlessCard />
+          <PlacesCard />
         </section>
       </KeysTabPanel>
     </div>

@@ -24,7 +24,31 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
+import {
+  BROWSERLESS_REGIONS,
+  DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+  DEFAULT_BROWSER_SESSION_MINUTES,
+  DEFAULT_BROWSERLESS_REGION,
+  DEFAULT_PLACES_AUTH_MODE,
+  PLACES_AUTH_MODES,
+  type BrowserlessRegion,
+  type PlacesAuthMode,
+} from "./browser/constants";
 import type { ModelPreferences } from "./router-config";
+
+function normalizeBrowserlessRegion(raw: unknown): BrowserlessRegion {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return BROWSERLESS_REGIONS.includes(value as BrowserlessRegion)
+    ? (value as BrowserlessRegion)
+    : DEFAULT_BROWSERLESS_REGION;
+}
+
+function normalizePlacesAuthMode(raw: unknown): PlacesAuthMode {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return PLACES_AUTH_MODES.includes(value as PlacesAuthMode)
+    ? (value as PlacesAuthMode)
+    : DEFAULT_PLACES_AUTH_MODE;
+}
 
 export type VoiceProvider = "murf" | "edge";
 export type OrchestrationMode = "auto" | "manual";
@@ -79,6 +103,12 @@ export interface JarvisSettingsRecord {
   preferredAddress?: string | null;
   googleCalendarSyncId?: string | null;
   googleConnectedEmail?: string | null;
+  browserlessRegion?: BrowserlessRegion;
+  browserSessionMinutes?: number;
+  browserMonthlyUnitCap?: number;
+  browserKillSwitch?: boolean;
+  placesAuthMode?: PlacesAuthMode;
+  googleCloudProjectId?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -100,6 +130,12 @@ export interface JarvisSettingsRowShape {
   preferredAddress?: string | null;
   googleCalendarSyncId?: string | null;
   googleConnectedEmail?: string | null;
+  browserlessRegion?: string | null;
+  browserSessionMinutes?: number | null;
+  browserMonthlyUnitCap?: number | null;
+  browserKillSwitch?: boolean | null;
+  placesAuthMode?: string | null;
+  googleCloudProjectId?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -138,6 +174,12 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsRecord = {
   preferredAddress: null,
   googleCalendarSyncId: null,
   googleConnectedEmail: null,
+  browserlessRegion: DEFAULT_BROWSERLESS_REGION,
+  browserSessionMinutes: DEFAULT_BROWSER_SESSION_MINUTES,
+  browserMonthlyUnitCap: DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+  browserKillSwitch: false,
+  placesAuthMode: DEFAULT_PLACES_AUTH_MODE,
+  googleCloudProjectId: null,
 };
 
 function parseSystemJobStates(raw: unknown): SystemJobStates {
@@ -262,6 +304,22 @@ export function parseJarvisSettingsRecord(
     preferredAddress: normalizeOptionalString(row.preferredAddress),
     googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
     googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
+    browserlessRegion: normalizeBrowserlessRegion(row.browserlessRegion),
+    browserSessionMinutes: clampInt(
+      row.browserSessionMinutes,
+      2,
+      60,
+      DEFAULT_BROWSER_SESSION_MINUTES,
+    ),
+    browserMonthlyUnitCap: clampInt(
+      row.browserMonthlyUnitCap,
+      100,
+      1_000_000,
+      DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+    ),
+    browserKillSwitch: Boolean(row.browserKillSwitch ?? false),
+    placesAuthMode: normalizePlacesAuthMode(row.placesAuthMode),
+    googleCloudProjectId: normalizeOptionalString(row.googleCloudProjectId),
   };
 }
 
@@ -289,6 +347,22 @@ function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
     preferredAddress: normalizeOptionalString(row.preferredAddress),
     googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
     googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
+    browserlessRegion: normalizeBrowserlessRegion(row.browserlessRegion),
+    browserSessionMinutes: clampInt(
+      row.browserSessionMinutes,
+      2,
+      60,
+      DEFAULT_BROWSER_SESSION_MINUTES,
+    ),
+    browserMonthlyUnitCap: clampInt(
+      row.browserMonthlyUnitCap,
+      100,
+      1_000_000,
+      DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+    ),
+    browserKillSwitch: Boolean(row.browserKillSwitch ?? false),
+    placesAuthMode: normalizePlacesAuthMode(row.placesAuthMode),
+    googleCloudProjectId: normalizeOptionalString(row.googleCloudProjectId),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -353,6 +427,24 @@ function buildPreservedDefaults(existing: JarvisSettingsRowShape | null) {
     ),
     googleConnectedEmail: normalizeOptionalString(
       existing?.googleConnectedEmail,
+    ),
+    browserlessRegion: normalizeBrowserlessRegion(existing?.browserlessRegion),
+    browserSessionMinutes: clampInt(
+      existing?.browserSessionMinutes,
+      2,
+      60,
+      DEFAULT_BROWSER_SESSION_MINUTES,
+    ),
+    browserMonthlyUnitCap: clampInt(
+      existing?.browserMonthlyUnitCap,
+      100,
+      1_000_000,
+      DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+    ),
+    browserKillSwitch: Boolean(existing?.browserKillSwitch ?? false),
+    placesAuthMode: normalizePlacesAuthMode(existing?.placesAuthMode),
+    googleCloudProjectId: normalizeOptionalString(
+      existing?.googleCloudProjectId,
     ),
   };
 }
@@ -732,5 +824,80 @@ export async function updateGoogleWorkspaceSettings(
       .catch(() => {});
   }
 
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates browser runtime limits and Places auth mode without wiping voice columns.
+ */
+export async function updateBrowserRuntimeSettings(
+  patch: {
+    browserlessRegion?: string | null;
+    browserSessionMinutes?: number | null;
+    browserMonthlyUnitCap?: number | null;
+    browserKillSwitch?: boolean | null;
+    placesAuthMode?: string | null;
+    googleCloudProjectId?: string | null;
+  },
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+  const next = {
+    ...base,
+    browserlessRegion:
+      patch.browserlessRegion !== undefined
+        ? normalizeBrowserlessRegion(patch.browserlessRegion)
+        : base.browserlessRegion,
+    browserSessionMinutes:
+      patch.browserSessionMinutes !== undefined
+        ? clampInt(
+            patch.browserSessionMinutes,
+            2,
+            60,
+            DEFAULT_BROWSER_SESSION_MINUTES,
+          )
+        : base.browserSessionMinutes,
+    browserMonthlyUnitCap:
+      patch.browserMonthlyUnitCap !== undefined
+        ? clampInt(
+            patch.browserMonthlyUnitCap,
+            100,
+            1_000_000,
+            DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
+          )
+        : base.browserMonthlyUnitCap,
+    browserKillSwitch:
+      patch.browserKillSwitch !== undefined
+        ? Boolean(patch.browserKillSwitch)
+        : base.browserKillSwitch,
+    placesAuthMode:
+      patch.placesAuthMode !== undefined
+        ? normalizePlacesAuthMode(patch.placesAuthMode)
+        : base.placesAuthMode,
+    googleCloudProjectId:
+      patch.googleCloudProjectId !== undefined
+        ? normalizeOptionalString(patch.googleCloudProjectId)
+        : base.googleCloudProjectId,
+  };
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: { ...next, updatedAt: new Date() },
+    create: { id: "default", ...next },
+  });
+  if (!client) {
+    await import("./hot-cache")
+      .then((m) => m.invalidateSettingsHotCache())
+      .catch(() => {});
+  }
   return mapRowToRecord(saved);
 }

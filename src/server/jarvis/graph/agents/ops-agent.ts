@@ -105,6 +105,7 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
     "getHabitStreak",
     "updateHabitDefinition",
     "logJobApplication",
+    "proposeBrowserApplication",
     "listJobApplications",
     "createReminder",
     "listReminders",
@@ -282,6 +283,7 @@ Scope: stored LifeGoals/targets, habits (create/update/log/streak), tasks (creat
 - Finish / check off / done -> **ALWAYS call \`completeTask\` or \`logHabit\`** with fuzzy query/title lookup.
 - Brand-new deliverable or recurring behavior with no existing match -> **Call \`createTask\`, \`manageWorkspaceProject(action="create")\`, or \`addHabitDefinition\`**.
 - Financial mutation, deletion (including deleting Google Calendar events), or overwriting goal \`target\` / \`targetDate\` -> **Queue \`JarvisProposal\`** (via \`updateLifeGoal\`, \`proposeGoalUpdate\`, or \`proposeDeleteCalendarEvent\`).
+- Job apply requests call \`proposeBrowserApplication\` and wait for approval. Never say the application was submitted until a tool result says so. LinkedIn is assist-only.
 - Google Workspace (Calendar + Read/Draft Gmail): Use \`listCalendarEvents\` / \`createCalendarEvent\` / \`updateCalendarEvent\` / \`syncScheduleWindowsToGoogleCalendar\` cleanly in IST (+05:30). Always use \`proposeDeleteCalendarEvent\` before any deletion. When the user asks about today, pending events, or their calendar schedule, call \`listCalendarEvents\` for today's IST window on \`primary\` AND again on the JARVIS OS Google Calendar ID from context when it is not "not set". Summarize every event with start/end IST, title, and calendar label (Primary vs JARVIS OS). If both are empty, say the day is clear. Never stop after the tool chip without listing events in prose. Gmail is strictly READ + DRAFT ONLY (\`searchEmails\`, \`readEmailThread\`, \`createGmailDraft\`, \`extractEmailActionItems\`) — NEVER claim an email was sent; direct ${salutation} to the Open Gmail Draft chip.
 
 Tool rules:

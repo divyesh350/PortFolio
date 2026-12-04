@@ -60,6 +60,8 @@ import {
   readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
+  placesSearchArgsSchema,
+  proposeBrowserApplicationArgsSchema,
   scrapeUrlArgsSchema,
   searchEmailsArgsSchema,
   setScheduleWindowArgsSchema,
@@ -88,6 +90,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "listJobApplications",
   "listReminders",
   "webSearch",
+  "placesSearch",
   "scrapeUrl",
   "readSelfDossier",
   "getLifeOsSnapshot",
@@ -111,6 +114,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   "resetLoanPayments",
   "executeProposal",
   "logJobApplication",
+  "proposeBrowserApplication",
   "createReminder",
   "cancelReminder",
   "manageLifeArea",
@@ -217,6 +221,10 @@ function getToolZodSchema(
       return cancelReminderArgsSchema;
     case "webSearch":
       return webSearchArgsSchema;
+    case "placesSearch":
+      return placesSearchArgsSchema;
+    case "proposeBrowserApplication":
+      return proposeBrowserApplicationArgsSchema;
     case "scrapeUrl":
       return scrapeUrlArgsSchema;
     case "readSelfDossier":

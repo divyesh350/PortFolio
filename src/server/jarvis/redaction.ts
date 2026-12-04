@@ -76,6 +76,10 @@ const REDACTION_PATTERNS: Array<{
     regex: /\b(code\s+is\s+|otp\s+is\s+)([0-9]{4,8})\b/gi,
     replacement: "$1[REDACTED_OTP]",
   },
+  {
+    regex: /https?:\/\/[^\s)'"]*browserless\.io[^\s)'"]*/gi,
+    replacement: "[REDACTED_LIVE_URL]",
+  },
 ];
 
 /**

@@ -62,7 +62,7 @@ const MULTI_CLAUSE_RE = /\b(and|also|then)\b|(?<!\d),(?!\d)|[;+&]/i;
 const MONEY_OR_PROPOSAL_RE =
   /[₹$]|\b(rs|inr|rupees?|expense|spent|paid|loan|emi|budget|cost|price|void|reset|approve|approved|confirm|confirmed|execute|finance|financial|balance|ledger)\b/i;
 const RESEARCH_VERB_RE =
-  /\b(search|look\s*up|google|find\s+online|scrape|docs?|documentation|latest|news|browse|url|https?:)\b/i;
+  /\b(search|look\s*up|google|find\s+online|scrape|docs?|documentation|latest|news|browse|url|https?:|no\s+website|google\s+maps|places\s+near)\b/i;
 const RESEARCH_FOLLOWUP_RE =
   /\b(give\s+me|show|where|list|names?|contacts?|details?|urls?|links?)\b/i;
 const PRIOR_SEARCH_CONTEXT_RE =
@@ -88,7 +88,7 @@ const TASK_COMPLETION_RE =
   /\b(?:mark|complete|finish|finished|done\s+with|checked\s+off)\b[\s\S]{1,60}\b(?:done|completed?|finished|task|todo)\b|^(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:complete|finish|mark\s+done)\s+(?!my\s+day\b)\S+/i;
 const REMINDER_COMMAND_OR_QUERY_RE = /\b(?:reminders?|remind\s+me)\b/i;
 const JOB_APPLICATION_RE =
-  /\b(?:job\s+applications?|job\s+pipeline|applied\s+(?:to|at|for)\s+\S+)\b/i;
+  /\b(?:job\s+applications?|job\s+pipeline|applied\s+(?:to|at|for)\s+\S+|apply\s+(?:to|for|on)\b)\b/i;
 const SCHEDULE_COMMAND_RE =
   /\b(?:schedule|block(?:\s+out)?)\b[\s\S]{1,60}\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|weekdays?|daily|every\s+day|\d{1,2}(?::\d{2})?\s*(?:am|pm)|ist|schedule|window|block)\b/i;
 const CONTEXTUAL_TARGET_UPDATE_RE =
@@ -485,7 +485,11 @@ export function preRouteTurn(
     isOpsWriteCommand(clean, definedHabitNames) ||
     isShortDefinedHabitPing
   ) {
-    if (channel === "voice" || wordCount <= 20) {
+    if (
+      channel === "voice" ||
+      wordCount <= 20 ||
+      JOB_APPLICATION_RE.test(clean)
+    ) {
       return {
         entry: "pre_router_ops",
         tasks: [
@@ -545,6 +549,27 @@ export function preRouteTurn(
           label: "Voice reply",
           instruction: clean,
           thinkingLevel: "low",
+          needsRag: false,
+        },
+      ],
+    };
+  }
+
+  if (
+    /\b(?:no\s+website|google\s+maps|places\s+near|cafes?|restaurants?|clinics?)\b/i.test(
+      clean,
+    ) &&
+    !JOB_APPLICATION_RE.test(clean)
+  ) {
+    return {
+      entry: "planner",
+      tasks: [
+        {
+          id: "task_research_places",
+          agent: "ResearchAgent",
+          label: "Places search",
+          instruction: `${clean}\nUse placesSearch. Label websites as "Website on Google" or "No website on Google".`,
+          thinkingLevel: "medium",
           needsRag: false,
         },
       ],
@@ -720,7 +745,7 @@ export interface FollowUpResolution {
 }
 
 const EXTERNAL_TOOL_OR_WEB_RE =
-  /\b(?:search\s+(?:web|online|google|for)|look\s+up|scrape|https?:\/\/|google\s+calendar|calendar\s+events?|unread\s+(?:emails?|gmails?|messages?)|inbox|emails?\s+from|gmail)\b/i;
+  /\b(?:search\s+(?:web|online|google|for)|look\s+up|scrape|https?:\/\/|google\s+calendar|calendar\s+events?|unread\s+(?:emails?|gmails?|messages?)|inbox|emails?\s+from|gmail|no\s+website|google\s+maps|places\s+near|cafes?\s+near)\b/i;
 
 const EXPLICIT_WRITE_OR_MUTATION_RE =
   /\b(?:add|create|new)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:tasks?|todos?|habb?its?|reminders?|goals?|projects?|events?|meetings?|drafts?|notes?|memories?|facts?)\b|\bremind\s+me\b|\b(?:complete|finish|mark|check\s+off|toggle|close|reopen|delete|remove|cancel|archive|void|reset|draft|compose|reply|send|schedule|reschedule|move|rename|update|change|edit|modify)\s+(?:the\s+|this\s+|that\s+|my\s+|a\s+)?(?:tasks?|todos?|habb?its?|reminders?|goals?|projects?|targets?|income|loan|events?|meetings?|drafts?|emails?|entries?|payments?|priority|status|due\s+date|it|that)\b|\bmark\s+(?:[a-z0-9\s]{1,40})\s+(?:as\s+)?(?:done|completed?|urgent|high|medium|low|in[\s_-]progress)\b|\b(?:set|update|change)\s+(?:my\s+|the\s+)?(?:income(?:\s+target)?|loan(?:\s+principal)?|monthly\s+(?:loan|income|target|family)|family\s+support|relocation)\b|\b(?:i\s+)?(?:spent|paid|logged|bought|earned|received)\s+(?:₹|rs\.?|inr)?\s*\d|\b(?:log|logged|record)\s+(?:expense|loan|payment|habb?it|gym|workout)\b/i;
@@ -1018,7 +1043,7 @@ export async function planTurnTasks(
 Available specialists:
 - OpsAgent (thinkingLevel: "low"): stored targets and goals (income target, monthly income, loan principal, monthly loan target, family support, relocation), creating or logging habits (configured: ${ctx.definedHabitNames.join(", ") || "none"}), tasks (create/complete/list), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals (update_goal, create_task, log_habit, create_reminder).
 - FinanceAgent (thinkingLevel: "high"): ledger writes and queries (expenses, loan payments, finance summary, voiding, resetting, approving ledger proposals).
-- ResearchAgent (thinkingLevel: "medium"): live web search, documentation lookup, scraping URLs. NEVER needsRag.
+- ResearchAgent (thinkingLevel: "medium"): live web search, Google Places lookups, documentation lookup, scraping URLs. NEVER needsRag.
 - BrainAgent (thinkingLevel: "high"): personal memories, historical facts, persona config or revisions. ALWAYS needsRag: true.
 - StrategyAgent (thinkingLevel: "xhigh"): Sunday review, career prep, Mezudion strategy, system design, multi-domain advice. ALWAYS needsRag: true.
 

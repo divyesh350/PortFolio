@@ -33,6 +33,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Award, Mic } from "lucide-react";
+import { BrowserSessionPanel } from "@/components/admin/browser/BrowserSessionPanel";
+import { BrowserUsageCard } from "@/components/admin/browser/BrowserUsageCard";
 import { PageHeader } from "@/components/admin/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -87,6 +89,8 @@ export function CareerDashboard({
         }
       />
 
+      <BrowserUsageCard />
+      <BrowserSessionPanel />
       <CareerPipelinePanel
         funnelData={funnelData}
         onFunnelUpdated={setFunnelData}

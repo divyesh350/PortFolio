@@ -109,6 +109,8 @@ import {
   readSelfDossierArgsSchema,
   resetLoanPaymentsArgsSchema,
   saveLifeGoalArgsSchema,
+  placesSearchArgsSchema,
+  proposeBrowserApplicationArgsSchema,
   scrapeUrlArgsSchema,
   setScheduleWindowArgsSchema,
   voidFinanceEntryArgsSchema,
@@ -942,6 +944,29 @@ export async function dispatchTool(
         success: res.cancelled,
         ...res,
       };
+    }
+
+    case "placesSearch": {
+      const args = placesSearchArgsSchema.parse(parsedJson);
+      const { searchPlaces } = await import("./places/places-service");
+      return searchPlaces(args);
+    }
+
+    case "proposeBrowserApplication": {
+      const args = proposeBrowserApplicationArgsSchema.parse(parsedJson);
+      const { proposeBrowserApplication } =
+        await import("./browser/apply-proposal");
+      const result = await proposeBrowserApplication(args, {
+        prisma: ctx.prisma as never,
+      });
+      if (result.proposed) ctx.createdProposals.push(result.proposal);
+      return result.proposed
+        ? {
+            proposed: true,
+            proposalId: result.proposalId,
+            summary: result.summary,
+          }
+        : result;
     }
 
     case "webSearch": {

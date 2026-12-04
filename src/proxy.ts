@@ -59,7 +59,8 @@ export async function proxy(request: NextRequest) {
       pathname === "/api/admin/auth/login" ||
       pathname.startsWith("/api/admin/auth/login");
     const isRunnerBearerRoute =
-      pathname.startsWith("/api/jarvis/jobs/runner/") &&
+      (pathname.startsWith("/api/jarvis/jobs/runner/") ||
+        pathname.startsWith("/api/jarvis/browser/worker/")) &&
       Boolean(request.headers.get("authorization")?.startsWith("Bearer "));
 
     if (!isPublicAuthRoute && !isRunnerBearerRoute && !authenticated) {

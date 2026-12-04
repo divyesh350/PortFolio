@@ -35,11 +35,13 @@ import type {
   ServiceHealthSnapshot,
   ServiceHealthState,
 } from "@/server/jarvis/service-health";
+import type { BrowserUsageSummary } from "@/server/jarvis/browser/usage";
 
 interface ApiUsagePlateProps {
   health: ServiceHealthSnapshot;
   usage: UsageOverviewResult;
   activeRange: UsageRange;
+  browser?: BrowserUsageSummary | null;
 }
 
 function healthStateLabel(state: ServiceHealthState): string {
@@ -104,6 +106,7 @@ export function ApiUsagePlate({
   health,
   usage,
   activeRange,
+  browser,
 }: ApiUsagePlateProps) {
   const buckets = usage.buckets;
   const maxCalls = Math.max(1, ...buckets.map((b) => b.callCount));
@@ -595,6 +598,20 @@ export function ApiUsagePlate({
           </div>
         </article>
       </div>
+      {browser ? (
+        <section className="rounded-xl border border-line bg-bg/40 p-4">
+          <h3 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+            Browser · {browser.month}
+          </h3>
+          <p className="mt-1 text-xs font-mono text-mute">
+            {browser.sessions} sessions · {browser.submitted} submitted ·{" "}
+            {browser.units} units
+            {browser.successRate === null
+              ? ""
+              : ` · ${Math.round(browser.successRate * 100)}% success`}
+          </p>
+        </section>
+      ) : null}
     </div>
   );
 }

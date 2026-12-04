@@ -83,6 +83,8 @@ export const PROPOSAL_KINDS = [
   "update_goal",
   "goal_blueprint",
   "delete_calendar_event",
+  "browser_apply_plan",
+  "browser_apply_submit",
 ] as const;
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number];
 
@@ -543,6 +545,18 @@ async function executeProposalPayload(
         },
         tx,
       );
+    }
+
+    case "browser_apply_plan": {
+      const { createQueuedBrowserSession } =
+        await import("./browser/session-service");
+      return createQueuedBrowserSession(payload, proposal.id, tx as never);
+    }
+
+    case "browser_apply_submit": {
+      const { markBrowserSubmitApproved } =
+        await import("./browser/session-service");
+      return markBrowserSubmitApproved(payload, tx as never);
     }
 
     default:

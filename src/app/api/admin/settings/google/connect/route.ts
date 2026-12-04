@@ -26,6 +26,7 @@ import { requireAdminSession } from "@/server/auth/session";
 import {
   buildGoogleConsentUrl,
   createGoogleOAuthState,
+  googleConsentScopes,
   resolveGoogleOAuthCredentials,
 } from "@/server/jarvis/google/google-auth";
 
@@ -55,10 +56,12 @@ export async function GET(req: NextRequest) {
 
   const redirectUri = `${origin}/api/admin/settings/google/callback`;
   const state = await createGoogleOAuthState(session.sub);
+  const includePlaces = req.nextUrl.searchParams.get("includePlaces") === "1";
   const consentUrl = buildGoogleConsentUrl({
     clientId: creds.clientId,
     redirectUri,
     state,
+    scopes: googleConsentScopes(includePlaces),
   });
 
   if (req.nextUrl.searchParams.get("mode") === "json") {

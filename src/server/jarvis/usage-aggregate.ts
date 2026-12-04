@@ -275,6 +275,14 @@ export const USAGE_BUCKET_TEMPLATES: Array<UsageBucketKey & { label: string }> =
       label: "Firecrawl · scrape",
     },
     {
+      surface: "search",
+      provider: "google_places",
+      model: "places.searchText",
+      operation: "web_search",
+      backend: "provider",
+      label: "Places · search",
+    },
+    {
       surface: "telegram",
       provider: "telegram",
       model: "sendMessage",

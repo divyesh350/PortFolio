@@ -68,6 +68,15 @@ export const GOOGLE_WORKSPACE_ALLOWED_SCOPES = [
   "https://www.googleapis.com/auth/userinfo.email",
 ] as const;
 
+export const GOOGLE_PLACES_TEXT_SEARCH_SCOPE =
+  "https://www.googleapis.com/auth/maps-platform.places.textsearch";
+
+export function googleConsentScopes(includePlaces: boolean): string[] {
+  const scopes: string[] = [...GOOGLE_WORKSPACE_ALLOWED_SCOPES];
+  if (includePlaces) scopes.push(GOOGLE_PLACES_TEXT_SEARCH_SCOPE);
+  return scopes;
+}
+
 export const GOOGLE_FORBIDDEN_SCOPES = [
   "https://www.googleapis.com/auth/gmail.send",
   "https://mail.google.com/",

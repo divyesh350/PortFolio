@@ -111,6 +111,54 @@ async function probeOpenAiCompatibleModels(
   }
 }
 
+async function probeBrowserless(): Promise<ServiceHealthRow> {
+  const { getBrowserlessKeyStatus } =
+    await import("./browser/browserless-secret-service");
+  const { getJarvisSettings } = await import("./voice-settings-repository");
+  const status = await getBrowserlessKeyStatus().catch(() => null);
+  const settings = await getJarvisSettings().catch(() => null);
+  if (!status || status.token.source === "missing") {
+    return {
+      id: "browserless",
+      name: "Browserless",
+      state: "unconfigured",
+      detail: "Token missing. Health checks do not spend browser units.",
+      lastFour: null,
+    };
+  }
+  return {
+    id: "browserless",
+    name: "Browserless",
+    state: "live",
+    detail: `Token saved · ${settings?.browserlessRegion ?? "lon"}. Use Test on Connections.`,
+    lastFour: status.token.lastFour,
+  };
+}
+
+async function probePlaces(): Promise<ServiceHealthRow> {
+  const { getPlacesKeyStatus } = await import("./places/places-secret-service");
+  const { getJarvisSettings } = await import("./voice-settings-repository");
+  const status = await getPlacesKeyStatus().catch(() => null);
+  const settings = await getJarvisSettings().catch(() => null);
+  const mode = settings?.placesAuthMode ?? "api_key";
+  if (mode !== "oauth" && (!status || status.source === "missing")) {
+    return {
+      id: "places",
+      name: "Google Places",
+      state: "unconfigured",
+      detail: "API key missing.",
+      lastFour: null,
+    };
+  }
+  return {
+    id: "places",
+    name: "Google Places",
+    state: status?.source === "missing" ? "local_only" : "live",
+    detail: `Auth mode ${mode}. Test on Connections does not run from this probe.`,
+    lastFour: status?.lastFour ?? null,
+  };
+}
+
 async function probeTelegram(): Promise<ServiceHealthRow> {
   const telegram = await getTelegramSettingsStatus();
   const botToken = await resolveTelegramSecret("telegram_bot");
@@ -414,6 +462,8 @@ export async function getServiceHealth(options?: {
     redis,
     murf,
     firecrawl,
+    browserless,
+    places,
   ] = await Promise.all([
     probeOpenAiCompatibleModels("groq"),
     probeOpenAiCompatibleModels("gemini"),
@@ -424,6 +474,8 @@ export async function getServiceHealth(options?: {
     probeRedis(),
     probeMurf(),
     probeFirecrawl(),
+    probeBrowserless(),
+    probePlaces(),
   ]);
 
   const snapshot: ServiceHealthSnapshot = {
@@ -438,6 +490,8 @@ export async function getServiceHealth(options?: {
       redis,
       murf,
       firecrawl,
+      browserless,
+      places,
       edgeTtsRow(),
     ],
   };

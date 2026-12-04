@@ -44,6 +44,7 @@ export const PROTECTED_PRISMA_DELEGATES = [
   "experience",
   "skillGroup",
   "skillMarqueeRow",
+  "browserSiteConfig",
 ] as const;
 
 /** Redis key prefixes or exact keys that must never be deleted by reset. */
@@ -139,7 +140,7 @@ export const RESET_CATEGORY_META: Record<
   },
   career_pipeline: {
     label: "Career pipeline & scout queue",
-    tables: ["JobApplication"],
+    tables: ["JobApplication", "BrowserSession"],
     group: "Life OS",
   },
   schedules_alerts: {
@@ -431,6 +432,24 @@ async function collectB2KeysBeforeDelete(
       select: { proofB2Key: true },
     });
     keys.push(...jobs.map((j) => j.proofB2Key));
+    const browserSessions = (
+      prisma as {
+        browserSession?: {
+          findMany(
+            args: unknown,
+          ): Promise<
+            Array<{ proofKey: string | null; lastScreenshotKey: string | null }>
+          >;
+        };
+      }
+    ).browserSession;
+    if (browserSessions) {
+      const shots = await browserSessions.findMany({
+        select: { proofKey: true, lastScreenshotKey: true },
+      });
+      for (const shot of shots)
+        keys.push(shot.proofKey, shot.lastScreenshotKey);
+    }
   }
 
   if (selected.has("resumes")) {
@@ -505,8 +524,16 @@ async function runCategoryDeletes(
   }
 
   if (selected.has("career_pipeline")) {
+    const browserSessions = (
+      tx as {
+        browserSession?: { deleteMany(): Promise<{ count: number }> };
+      }
+    ).browserSession;
+    const sessions = browserSessions
+      ? await browserSessions.deleteMany()
+      : { count: 0 };
     const jobs = await tx.jobApplication.deleteMany();
-    deleted.career_pipeline = jobs.count;
+    deleted.career_pipeline = sessions.count + jobs.count;
   }
 
   if (selected.has("schedules_alerts")) {

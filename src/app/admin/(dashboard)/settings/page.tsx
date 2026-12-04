@@ -113,7 +113,7 @@ export default async function AdminSettingsPage() {
       <PageHeader
         eyebrow="SYSTEMS"
         title="Keys"
-        description="Configure AES-256-GCM encrypted API keys, Backblaze B2 object storage, Murf and Firecrawl integration secrets, Upstash Redis/QStash, and Telegram bot settings. Voice and model choices live on Settings. Database secrets override environment variables."
+        description="Configure AES-256-GCM encrypted API keys, Browserless, Google Places, Backblaze B2, Murf, Firecrawl, Upstash, and Telegram. Secrets stay masked. Voice and model choices live on Settings."
       />
       <SettingsDashboard
         initialProviders={providers}

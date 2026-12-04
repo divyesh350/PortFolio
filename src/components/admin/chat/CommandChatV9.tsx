@@ -28,6 +28,8 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { BrowserSessionPanel } from "@/components/admin/browser/BrowserSessionPanel";
+import { PlacesResultsTable } from "@/components/admin/browser/PlacesResultsTable";
 import { ChatContextDrawer } from "@/components/admin/chat/ChatContextDrawer";
 import { AssistantMarkdown } from "@/components/admin/jarvis/assistant-markdown";
 import { LiveCallStage } from "@/components/admin/jarvis/live-call-drawer";
@@ -49,6 +51,7 @@ import {
   rejectProposalAction,
 } from "@/server/actions/jarvis-phase2.actions";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
+import type { PlacesSearchPayload } from "@/server/jarvis/places/places-service";
 import {
   sanitizeActionChips,
   type ActionChip,
@@ -281,6 +284,12 @@ export function CommandChatV9({
                 ? (data.routeTrace as RouteTrace)
                 : undefined;
             const actionChips = sanitizeActionChips(data.actionChips);
+            const places =
+              data.places &&
+              typeof data.places === "object" &&
+              "status" in (data.places as object)
+                ? (data.places as PlacesSearchPayload)
+                : undefined;
             const pendingQ = data.pendingQuestion as {
               question?: string;
               options?: string[];
@@ -296,7 +305,7 @@ export function CommandChatV9({
               role: "assistant",
               content: reply,
               metadata:
-                hasQuestion || routeTrace || actionChips.length > 0
+                hasQuestion || routeTrace || actionChips.length > 0 || places
                   ? {
                       ...(hasQuestion
                         ? {
@@ -309,6 +318,7 @@ export function CommandChatV9({
                         : {}),
                       ...(routeTrace ? { route: routeTrace } : {}),
                       ...(actionChips.length > 0 ? { actionChips } : {}),
+                      ...(places ? { places } : {}),
                     }
                   : null,
               createdAt: new Date(),
@@ -683,6 +693,7 @@ export function CommandChatV9({
             {/* Centered 720px Scrollable Transcript */}
             <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
               <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
+                <BrowserSessionPanel />
                 {messages.length === 0 && !isStreaming ? (
                   <div className="py-12 text-center space-y-6">
                     <div className="space-y-2">
@@ -742,6 +753,9 @@ export function CommandChatV9({
                       <div className="text-[14px] leading-[1.65] text-[var(--cd-text,#e9e9e7)]">
                         <AssistantMarkdown content={msg.content} />
                       </div>
+                      {msg.metadata?.places ? (
+                        <PlacesResultsTable payload={msg.metadata.places} />
+                      ) : null}
 
                       {/* Structured askUser Question Pills */}
                       {isOpenQuestion && question ? (

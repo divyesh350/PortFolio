@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BrowserPolicyCard } from "@/components/admin/settings/browser-policy-card";
 import { Card } from "@/components/ui/card";
 import {
   ALLOWED_PROVIDER_MODELS,
@@ -398,6 +399,8 @@ export function PreferencesDashboard({
           {errorMessage}
         </div>
       )}
+
+      <BrowserPolicyCard />
 
       {/* User Salutation Section */}
       <section aria-labelledby="salutation-prefs-heading" className="space-y-4">

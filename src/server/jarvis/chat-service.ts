@@ -109,6 +109,7 @@ export interface ChatMessageMetadata {
   question?: ChatQuestionMetadata;
   route?: RouteTrace;
   actionChips?: ActionChip[];
+  places?: import("./places/places-service").PlacesSearchPayload;
 }
 
 export interface ChatMessageRecord {
@@ -131,6 +132,7 @@ export interface ChatCompletionResponse {
   createdProposals?: JarvisProposalRecord[];
   pendingProposals?: JarvisProposalRecord[];
   actionChips?: ActionChip[];
+  places?: import("./places/places-service").PlacesSearchPayload;
   pendingQuestion?: (PendingQuestionPrompt & { messageId: string }) | null;
   mutatedDomains?: MutatedDomain[];
   financeSummary?: FinanceSummaryData;
@@ -1966,10 +1968,14 @@ async function runAutoModeTurn(
   });
 
   const actionChips = sanitizeActionChips(graphResult.actionChips);
+  const places = (
+    await import("./places/places-service")
+  ).placesPayloadFromToolResults(graphResult.executedTools);
 
   const assistantMetadata: Record<string, unknown> = {
     route: graphResult.routeTrace,
     ...(actionChips.length > 0 ? { actionChips } : {}),
+    ...(places ? { places } : {}),
     ...(graphResult.pendingQuestion
       ? {
           question: {
@@ -2013,6 +2019,7 @@ async function runAutoModeTurn(
     executedTools: graphResult.executedTools,
     createdProposals: graphResult.createdProposals,
     ...(actionChips.length > 0 ? { actionChips } : {}),
+    ...(places ? { places } : {}),
     ...(pendingProposals ? { pendingProposals } : {}),
     pendingQuestion: graphResult.pendingQuestion
       ? {

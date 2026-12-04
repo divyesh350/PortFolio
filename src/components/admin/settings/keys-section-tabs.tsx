@@ -10,6 +10,7 @@ export const KEYS_TAB_IDS = [
   "upstash",
   "telegram",
   "integrations",
+  "browser",
 ] as const;
 
 export type KeysTabId = (typeof KEYS_TAB_IDS)[number];
@@ -20,6 +21,7 @@ const TAB_LABELS: Record<KeysTabId, string> = {
   upstash: "Upstash",
   telegram: "Telegram",
   integrations: "Integrations",
+  browser: "Browser",
 };
 
 export function parseKeysTab(raw: string | null): KeysTabId {

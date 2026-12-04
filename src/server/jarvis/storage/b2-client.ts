@@ -97,6 +97,11 @@ export function buildJobProofB2Key(jobId: string): string {
   return `job-proofs/${sanitizePathSegment(jobId, "job")}/confirmation.jpg`;
 }
 
+export function buildBrowserShotKey(sessionId: string, label: string): string {
+  const shot = sanitizePathSegment(label, "frame");
+  return `job-proofs/${sanitizePathSegment(sessionId, "session")}/${shot}.jpg`;
+}
+
 export function buildTrainingSnapshotB2Keys(version: number): {
   dossier: string;
   sft: string;

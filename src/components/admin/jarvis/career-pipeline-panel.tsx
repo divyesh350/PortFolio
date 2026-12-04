@@ -306,9 +306,10 @@ export function CareerPipelinePanel({
             </h2>
           </div>
           <p className="text-[11px] font-mono text-mute mt-0.5">
-            Direct company career pages &amp; clean ATS portals only
-            (aggregators blocked). Approve roles here or via Telegram for{" "}
-            <code className="text-gold">pnpm jarvis:apply</code>.
+            Scout still blocks job boards. An approved browser plan can open a
+            career page, Naukri, or LinkedIn assist when Preferences allows it.
+            <code className="text-gold"> pnpm jarvis:apply</code> stays on
+            direct pages.
           </p>
         </div>
 

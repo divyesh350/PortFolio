@@ -62,6 +62,19 @@ pnpm jarvis:apply
 | `STAGEHAND_CHROME_PATH`   | Optional | Chrome executable path (defaults to `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) |
 | `STAGEHAND_USER_DATA_DIR` | Optional | Chrome profile directory to reuse local ATS session state                                           |
 
+## Ubuntu VM browser worker
+
+The always-on worker runs in Docker on a machine with the public IP you want sites to see. It uses `playwright-core` and does not import Stagehand into the Next.js app.
+
+```bash
+cd scripts/job-runner
+export PORTFOLIO_APP_URL="https://your-site.vercel.app"
+export JOB_RUNNER_TOKEN="jvr_..."
+docker compose up -d --build
+```
+
+`BROWSER_PROVIDER=local` uses Chromium on that VM. Browserless is selected per session from Preferences. The worker fetches the Browserless token per session and does not write it to disk. Proof is a JPEG, not a recording.
+
 ## Verification
 
 ```bash
