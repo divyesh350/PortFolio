@@ -1,6 +1,9 @@
-# JARVIS Local MacBook Career-Page Auto-Apply Runner
+# JARVIS job runner
 
-Isolated local Chrome automation worker for Project JARVIS v5 (`pnpm jarvis:apply`). Executes outside Vercel's serverless bundle on your MacBook over your residential IP using `@browserbasehq/stagehand` (`^4.4.0`).
+Two isolated programs live in this package. Neither is imported by `src/app` or `src/server`, and the folder is excluded from the root `tsconfig.json`.
+
+- **`pnpm jarvis:apply`** — MacBook Stagehand (`@browserbasehq/stagehand` `^4.4.0`) for direct company career pages. It still refuses LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala.
+- **`pnpm jarvis:worker`** — always-on Browserless or VM Chromium worker (`playwright-core` `1.49.1`) for an approved v9.1 browser session. See [docs/jarvis-v9.1-addendum-a.md](../../docs/jarvis-v9.1-addendum-a.md).
 
 > [!IMPORTANT]
 > **Bundle Size Isolation:** This package is intentionally **not** imported anywhere in `src/app/` or `src/server/` and is excluded from the root `tsconfig.json`. Do not add `@browserbasehq/stagehand` or `playwright` to the root `package.json` — Vercel Hobby enforces a strict 250 MB uncompressed serverless function limit.
@@ -16,14 +19,21 @@ Isolated local Chrome automation worker for Project JARVIS v5 (`pnpm jarvis:appl
 
 ```plaintext
 scripts/job-runner/
-├── package.json            # Standalone @browserbasehq/stagehand ^4.4.0, zod ^4.6.6, tsx ^4.19.0
+├── package.json            # stagehand, playwright-core 1.49.1, zod, tsx
+├── Dockerfile              # mcr.microsoft.com/playwright:v1.49.1-jammy
+├── docker-compose.yml
 ├── tsconfig.json
 ├── README.md
 └── src/
-    ├── index.ts            # CLI entrypoint (`pnpm jarvis:apply` / `--dry-run`)
-    ├── runner-client.ts    # Authenticated HTTP client for /api/jarvis/jobs/runner/* & /api/resume
-    ├── ats-applicator.ts   # Stagehand localBrowser + CAPTCHA/OTP pause + form fill + JPEG proof
-    └── domain-guard.ts     # Strict direct career/ATS allowlist & aggregator blocklist
+    ├── index.ts            # pnpm jarvis:apply / --dry-run
+    ├── worker.ts           # pnpm jarvis:worker
+    ├── worker-client.ts    # Bearer client for /api/jarvis/browser/worker/*
+    ├── runner-client.ts    # Bearer client for /api/jarvis/jobs/runner/* and /api/resume
+    ├── ats-applicator.ts   # Stagehand fill, CAPTCHA/OTP pause, JPEG proof
+    ├── domain-guard.ts     # Scout/MacBook blocklist plus approved-session host check
+    ├── human-gate.ts       # CAPTCHA / OTP / login detection (no solver)
+    ├── providers/          # Browserless CDP and local Chromium
+    └── playbooks/          # ATS, Naukri, LinkedIn assist
 ```
 
 ## Setup & Usage
@@ -64,7 +74,9 @@ pnpm jarvis:apply
 
 ## Ubuntu VM browser worker
 
-The always-on worker runs in Docker on a machine with the public IP you want sites to see. It uses `playwright-core` and does not import Stagehand into the Next.js app.
+The always-on worker runs in Docker on a machine with the public IP you want sites to see. It uses `playwright-core` only. The Next.js app never imports Playwright or Stagehand.
+
+Save the Browserless token on **Keys → Browser** first. Set per-site mode, daily cap, and provider on **Preferences**. Company career pages may use `auto_with_review`. Naukri and LinkedIn need the risk acknowledgement. LinkedIn is assist-only and never clicks Apply or Submit.
 
 ```bash
 cd scripts/job-runner
@@ -73,7 +85,15 @@ export JOB_RUNNER_TOKEN="jvr_..."
 docker compose up -d --build
 ```
 
-`BROWSER_PROVIDER=local` uses Chromium on that VM. Browserless is selected per session from Preferences. The worker fetches the Browserless token per session and does not write it to disk. Proof is a JPEG, not a recording.
+| Variable              | Required | Description                                                                |
+| --------------------- | -------- | -------------------------------------------------------------------------- |
+| `PORTFOLIO_APP_URL`   | Yes      | Site origin the worker polls                                               |
+| `JOB_RUNNER_TOKEN`    | Yes      | Same `jvr_...` token as the MacBook runner                                 |
+| `BROWSER_PROVIDER`    | No       | `local` forces VM Chromium. Otherwise the session's saved provider is used |
+| `BROWSER_PROFILE_DIR` | No       | Persistent Chromium profile for `local`                                    |
+| `BROWSER_POLL_MS`     | No       | Poll interval                                                              |
+
+The worker fetches the Browserless token per session from `GET /api/jarvis/browser/worker/config` and does not write it to disk. Proof is a JPEG. A live URL is posted to the events route and stored in Redis. It is not logged here. `SIGTERM` asks the open session to stop. A session that passes its timeout is reported as `expired`.
 
 ## Verification
 

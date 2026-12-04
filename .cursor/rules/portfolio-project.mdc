@@ -28,6 +28,7 @@ alwaysApply: true
 - Database & Storage: **Neon PostgreSQL** in production (optional local Docker Postgres for dev; runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set) + private **Backblaze B2** S3 storage (zero per-object ACLs).
 - Durable Pipelines: **Upstash QStash** (`*/15` `/api/cron/jarvis`) + single-deploy **Inngest** (`/api/inngest`) coordinated via `execution-router.ts`.
 - JARVIS v8 stays inside `src/server/jarvis` and admin routes: fuzzy resolver, ActionChips, and Google Calendar/Gmail (`gmail.send` is forbidden). Public `/` still has zero access to private Life OS or Google tokens.
+- JARVIS v9.1 Addendum A (`docs/jarvis-v9.1-addendum-a.md`): browser apply is two-stage (`browser_apply_plan`, then `browser_apply_submit`). LinkedIn is assist-only. Live Browserless URLs stay in Redis and are never logged, stored in Postgres, or sent to Telegram. `browserless_token`, `browserless_proxy`, and `google_places_api_key` stay out of `AI_PROVIDERS` and `CachedProviderKeys`. Places OAuth is requested only with `?includePlaces=1`. Scout discovery still blocks job boards.
 
 ## Code quality
 

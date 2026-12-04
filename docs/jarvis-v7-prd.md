@@ -1,4 +1,6 @@
 Product Requirements Document (PRD): Project JARVIS v7
+
+Current browser apply and Places behavior is in docs/jarvis-v9.1-addendum-a.md. This file remains the v7 Life OS spec. Career studio routes are unchanged; v9.1 adds the browser usage card and session panel on /admin/career.
 Second Brain Life OS (Areas → Goals → Workspace Projects → Tasks, Habit Studio, Clean Finance & Career Split) + Universal AI Message Formatter & Zero-ID Sanitization Guard
 
 Cursor Execution Directive: Save this file as docs/jarvis-v7-prd.md. Build strictly on top of the shipped v6 codebase (docs/jarvis-system-design.md, AGENTS.md). Do not alter or break public portfolio CMS tables (Project, Experience, SkillGroup, ResumeDocument), Backblaze B2 storage, QStash + Inngest pipelines, Living Self-Training Vault, or existing tests/jarvis-*.test.ts. Implement sequentially by Milestone (M1 → M2 → M3 → M4). Use src/app/globals.css design tokens (Big Shoulders Display + Manrope, obsidian surfaces, gold/cyan/emerald/amber accents) for a crisp Linear × Command Deck feel.

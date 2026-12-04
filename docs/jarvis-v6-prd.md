@@ -3,7 +3,7 @@
 **Backblaze B2 S3 Storage, QStash + Inngest Single-Deploy Pipelines & Living Self-Training Vault**
 
 > [!NOTE]
-> **Implementation Status:** Milestones **M1 – M3** plus **Admin Inngest Credential Management** (`/admin/settings` → Integrations → `InngestKeysCard`) are implemented across Next.js App Router, `prisma/migrations/20261128000000_jarvis_v6_b2_inngest_training`, and unit suites `tests/jarvis-v6-m1.test.ts` through `tests/jarvis-v6-m3.test.ts` + `tests/jarvis-inngest-keys.test.ts`. Implement strictly on top of the shipped v5 codebase ([docs/jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)) without rebuilding existing v5 features or breaking Vercel Hobby's 250 MB serverless limit, `sin1` region pinning, or `tests/jarvis-*.test.ts`.
+> **Implementation Status:** Milestones **M1 – M3** plus **Admin Inngest Credential Management** (`/admin/settings` → Integrations → `InngestKeysCard`) are implemented across Next.js App Router, `prisma/migrations/20261128000000_jarvis_v6_b2_inngest_training`, and unit suites `tests/jarvis-v6-m1.test.ts` through `tests/jarvis-v6-m3.test.ts` + `tests/jarvis-inngest-keys.test.ts`. Implement strictly on top of the shipped v5 codebase ([docs/jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)) without rebuilding existing v5 features or breaking Vercel Hobby's 250 MB serverless limit, `sin1` region pinning, or `tests/jarvis-*.test.ts`. Browser proof JPEGs from v9.1 use the same private B2 prefix family (`job-proofs/`). The always-on browser worker is [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md), not a second Inngest deploy.
 
 ---
 

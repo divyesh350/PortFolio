@@ -1,20 +1,20 @@
 # Divyesh Bakaraniya — 3D Portfolio + Admin + JARVIS
 
-Interactive portfolio with scroll-linked Three.js (Iron Man Mark 85), GSAP/Lenis motion, a Neon-backed admin CMS with Multimodal Resume Auto-Sync, a public grounded Recruiter AI drawer, and **JARVIS (v8)** — a multi-provider AI operator in the Command Deck (zero-hallucination reliability + tool-receipt retry, dynamic salutation + `[LEARNED OPERATING RULES]` priority override, fuzzy entity resolver + Redis pending-slot disambiguation, full-field Life OS patch tools, interactive Web/Telegram Task/Habit/Draft ActionChips + Smart Template Engine, Google Calendar CRUD/sync + Read/Draft-only Gmail Workspace integration, streaming Center chat with feedback adaptation, Living Self-Training Vault & compiled master dossier, dual-track live call & Commute Mock Interview Mode, `d3-force` Brain with 4-tab ingestion, Backblaze B2 private S3 binary offload, 2-engine QStash + Inngest durable pipelines at `/api/inngest`, Scheduled Jobs Control Center, Career-Page Job Scout + local MacBook Stagehand runner, finance/habits/tasks, and Telegram automation). Production database: **Neon PostgreSQL** with **pgvector**. Object Storage: **Backblaze B2** private S3 bucket (graceful Neon fallback). Hosting: **Vercel** (`sin1`) with **Neon Postgres** (`aws-ap-southeast-1`, Singapore) and **Upstash Redis** (Singapore) colocated in-region.
+Interactive portfolio with scroll-linked Three.js (Iron Man Mark 85), GSAP/Lenis motion, a Neon-backed admin CMS with Multimodal Resume Auto-Sync, a public grounded Recruiter AI drawer, and **JARVIS (v8, plus v9.1 Addendum A)** — a multi-provider AI operator in the Command Deck (zero-hallucination reliability + tool-receipt retry, dynamic salutation + `[LEARNED OPERATING RULES]` priority override, fuzzy entity resolver + Redis pending-slot disambiguation, full-field Life OS patch tools, interactive Web/Telegram Task/Habit/Draft ActionChips + Smart Template Engine, Google Calendar CRUD/sync + Read/Draft-only Gmail Workspace integration, streaming Center chat with feedback adaptation, Living Self-Training Vault & compiled master dossier, dual-track live call & Commute Mock Interview Mode, `d3-force` Brain with 4-tab ingestion, Backblaze B2 private S3 binary offload, 2-engine QStash + Inngest durable pipelines at `/api/inngest`, Scheduled Jobs Control Center, Career-Page Job Scout + local MacBook Stagehand runner, finance/habits/tasks, and Telegram automation). Production database: **Neon PostgreSQL** with **pgvector**. Object Storage: **Backblaze B2** private S3 bucket (graceful Neon fallback). Hosting: **Vercel** (`sin1`) with **Neon Postgres** (`aws-ap-southeast-1`, Singapore) and **Upstash Redis** (Singapore) colocated in-region.
 
 ## What this repository contains
 
-| Area                 | Path                                    | Purpose                                                                                                                                   |
-| -------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Public portfolio** | `src/app/(portfolio)`                   | Hero, pinned work, skills marquee, experience, contact, Download Resume CTA, Recruiter AI widget; Iron Man scene; boot preloader; cursor  |
-| **Admin CMS**        | `src/app/admin`                         | JWT auth; CRUD for projects, experience, skills, plus Multimodal Resume Auto-Sync (`/admin/resume`)                                       |
-| **JARVIS operator**  | `src/server/jarvis`, `/admin/jarvis*`   | Streaming chat, Self-Training Vault & dossier, Murf/Edge live call & mock interview, tasks/habits/ledger, career scout, Brain, Schedules  |
-| **Local Job Runner** | `scripts/job-runner/`                   | Workspace-isolated Stagehand 4.4+ local Chrome applicator (`pnpm jarvis:apply`) for direct ATS/career pages (never bundled into Vercel)   |
-| **Keys & Settings**  | `/admin/settings`, `/admin/preferences` | Encrypted secrets (`ProviderSecret`, including Inngest, Backblaze B2, and `job_runner_token`) on Keys; voice, quota & routing on Settings |
-| **Personal copy**    | `src/config/personal-info.ts`           | Name, tagline, contact, nav — **not** stored in the database                                                                              |
-| **Design tokens**    | `src/app/globals.css`                   | Single source for colors, type scale, z-index                                                                                             |
+| Area                 | Path                                    | Purpose                                                                                                                                                                                        |
+| -------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Public portfolio** | `src/app/(portfolio)`                   | Hero, pinned work, skills marquee, experience, contact, Download Resume CTA, Recruiter AI widget; Iron Man scene; boot preloader; cursor                                                       |
+| **Admin CMS**        | `src/app/admin`                         | JWT auth; CRUD for projects, experience, skills, plus Multimodal Resume Auto-Sync (`/admin/resume`)                                                                                            |
+| **JARVIS operator**  | `src/server/jarvis`, `/admin/jarvis*`   | Streaming chat, Self-Training Vault & dossier, Murf/Edge live call & mock interview, tasks/habits/ledger, career scout, Brain, Schedules                                                       |
+| **Local Job Runner** | `scripts/job-runner/`                   | MacBook Stagehand applicator (`pnpm jarvis:apply`) for direct career pages, plus the always-on Browserless / Ubuntu Chromium worker (`pnpm jarvis:worker`). Neither is bundled into Vercel.    |
+| **Keys & Settings**  | `/admin/settings`, `/admin/preferences` | Encrypted secrets (`ProviderSecret`, including Inngest, Backblaze B2, Browserless, Places, and `job_runner_token`) on Keys; voice, quota, Places mode, and per-site browser policy on Settings |
+| **Personal copy**    | `src/config/personal-info.ts`           | Name, tagline, contact, nav — **not** stored in the database                                                                                                                                   |
+| **Design tokens**    | `src/app/globals.css`                   | Single source for colors, type scale, z-index                                                                                                                                                  |
 
-Detailed JARVIS scope and specs: [docs/jarvis-v8-prd.md](./docs/jarvis-v8-prd.md), [docs/jarvis-v6-prd.md](./docs/jarvis-v6-prd.md), [docs/jarvis-v5-prd.md](./docs/jarvis-v5-prd.md), [docs/jarvis-system-design.md](./docs/jarvis-system-design.md), and [docs/jarvis-prd.md](./docs/jarvis-prd.md). Agent conventions: [AGENTS.md](./AGENTS.md).
+Detailed JARVIS scope and specs: [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md), [docs/jarvis-v8-prd.md](./docs/jarvis-v8-prd.md), [docs/jarvis-v6-prd.md](./docs/jarvis-v6-prd.md), [docs/jarvis-v5-prd.md](./docs/jarvis-v5-prd.md), [docs/jarvis-system-design.md](./docs/jarvis-system-design.md), and [docs/jarvis-prd.md](./docs/jarvis-prd.md). Agent conventions: [AGENTS.md](./AGENTS.md).
 
 ## Tech stack
 
@@ -24,13 +24,13 @@ Detailed JARVIS scope and specs: [docs/jarvis-v8-prd.md](./docs/jarvis-v8-prd.md
 | **Motion / 3D**      | GSAP, ScrollTrigger, Lenis (portfolio only), Three.js, Iron Man GLB at `public/models/iron-man-mark-85.glb`, plus `d3-force` / `d3-zoom` / `d3-drag` / `d3-selection` for `/admin/brain`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | **Data & Vectors**   | Prisma 7 (`7.10.1`), Neon PostgreSQL (`aws-ap-southeast-1`), `pgvector` (768d HNSW cosine) + `pg_trgm`, `mammoth` (`.docx` extraction)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **Object Storage**   | Backblaze B2 S3-compatible API (`@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`) — private bucket (`resumes/`, `brain-docs/`, `job-proofs/`, `training/`), zero per-object ACLs, graceful Neon dual-read fallback                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **Auth**             | HttpOnly JWT (`jose`), scrypt passwords, route guard in `src/proxy.ts` (Bearer pass-through for `/api/jarvis/jobs/runner/*`; `/api/inngest` excluded for native Inngest signing verification)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Auth**             | HttpOnly JWT (`jose`), scrypt passwords, route guard in `src/proxy.ts` (Bearer pass-through for `/api/jarvis/jobs/runner/*` and `/api/jarvis/browser/worker/*`; `/api/inngest` excluded for native Inngest signing verification)                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | **JARVIS AI**        | **Auto:** LangGraph multi-agent (`langchain`, `@langchain/langgraph`) with Groq LPU non-reasoning `voice` primary (`qwen/qwen3.8-27b`, fallback `llama-3.1-8b-instant`), `gemini-4-hydrogen` (`thinkingLevel: low`, temperature `0.1`) as `ops` primary, clamped Groq `openai/gpt-oss-20b` for `planner`, and Gemini 4 Hydrogen specialists; **Manual:** Groq, Gemini, Mistral, OpenRouter tiered failover via `llm-router.ts`. Fuzzy entity resolution, ActionChips, Google Calendar + read/draft Gmail, single-`MGET` Singapore Redis hot cache, Living Self-Training Vault (`jarvis:hot:dossier:v1`), and 3-layer continual adaptation (`PersonaRule`, `0.80` supersede, `AgentFeedback`) |
 | **Voice**            | Dual-track STT: Chrome Web Speech API (`en-IN`, confidence/clarity gate fast JSON path) + automatic Groq Whisper (`whisper-large-v3-turbo`, domain prompt) rescue; Murf Falcon 2.1 streaming TTS with paired Edge-TTS twins (80% warning, 95% auto-switch) + **Commute Audio Mock Interview Mode**                                                                                                                                                                                                                                                                                                                                                                                           |
-| **Search & Docs**    | Firecrawl remote MCP (`https://mcp.firecrawl.dev/v2/mcp`), 15-minute Redis cache, 6,000-character cap; multimodal Gemini 4 Hydrogen PDF extraction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **Search & Docs**    | Firecrawl remote MCP (`https://mcp.firecrawl.dev/v2/mcp`), 15-minute Redis cache, 6,000-character cap; Google Places API (New) Text Search (`api_key`, `oauth`, or `auto`); multimodal Gemini 4 Hydrogen PDF extraction                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **Pipelines & Cron** | Upstash QStash (`*/15` POST to `/api/cron/jarvis`, Hobby-safe) + single-deploy **Inngest** (`inngest` at `/api/inngest`, 50k free steps/mo) coordinated via `dispatchJarvisJob()` with `85%` (`42,500`-step) automatic inline failover (`jobs:usage:inngest:<IST YYYY-MM>`) and DB-first Inngest credentials                                                                                                                                                                                                                                                                                                                                                                                 |
-| **Local Worker**     | Standalone `scripts/job-runner/` (`@browserbasehq/stagehand ^4.4.0`, `zod`, `tsx`) using local Chrome over residential IP (`pnpm jarvis:apply`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| **Quality**          | ESLint, Prettier, Husky pre-commit, GitHub Actions CI, `pnpm test` (JARVIS v1–v8 + Inngest keys + Selective Reset unit suites)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **Local Worker**     | Standalone `scripts/job-runner/`: Stagehand local Chrome (`pnpm jarvis:apply`) and `playwright-core` `1.49.1` Browserless / VM Chromium (`pnpm jarvis:worker`). Playwright is not a root dependency.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| **Quality**          | ESLint, Prettier, Husky pre-commit, GitHub Actions CI, `pnpm test` (JARVIS v1–v8, v9.1 Addendum A, Inngest keys, and Selective Reset unit suites)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 ## Public portfolio features
 
@@ -55,14 +55,15 @@ Detailed JARVIS scope and specs: [docs/jarvis-v8-prd.md](./docs/jarvis-v8-prd.md
 - **Live call & Commute Mock Interview** — drawer on desktop and bottom sheet on small screens running simultaneous Web Speech (`en-IN`) + Groq Whisper rescue and Murf Falcon 2.1 / paired Edge-TTS audio. Toggle between **Operator** and **Mock Interviewer** (optionally anchored to a queued `JobApplication` JD) for `< 55`-word spoken engineering interview drills ending in a Gemini 4 Hydrogen Scorecard (`/api/jarvis/interview/scorecard`).
 - **Schedules Hub** (`/admin/schedules`) — Unified control center displaying `Active` / `Paused` / `Sends messages` telemetry, QStash + Inngest step execution meter (`X / 50,000`), engine badges (`QStash | Inngest | Manual`), 5 system automation jobs (`15m Tick`, `Proactive Nudges`, `02:30 IST Memory Compactor`, `03:00 IST Living Self-Training Compiler`, `08:30 IST Job Scout`), and all AI/user `ScheduleWindow` + `Reminder` entries with plain-English `rationale`, `Pause / Resume`, inline edit, `Run Now`, and `CronRunLog` status.
 - **Brain, Living Self-Training Vault & 3-Layer Continual Adaptation** (`/admin/brain`) — Interactive `d3-force`/`d3-zoom`/`d3-drag` physics knowledge graph (search filter, drag-to-pin, double-click release, 1-hop neighbor illumination, slide-over inspector), **Living Self-Training Vault** (`TrainingVaultCard` with preview modal, **Recompile Now**, ChatML SFT / DPO JSONL / Dossier `.md` downloads w/ optional `?sanitized=1` rupee/salary stripping), 4-tab Knowledge Uploader (**Upload Files** [archived to B2 `brain-docs/` + PDF/DOCX via `mammoth`/TXT/MD <= 8 MB], **Add URL** [Firecrawl], **Sync GitHub Repo**, **Enter Text**) with `isPublic` privacy firewall toggles, plus Layer 1 automatic `PersonaRule` extraction in `after()`, Layer 2 `0.80` same-category deduplication + `02:30 IST` `(category, isPublic)` cluster compaction (`>= 0.82`), and Layer 3 `AgentFeedback` prompt injection.
-- **Career Pipeline, Prep Kit & Local Auto-Apply** (`/admin/jarvis/finance` & `scripts/job-runner/`) — Paise financial ledger alongside Career-Page Job Scout controls (daily `08:30 IST` discovery restricted by `domain-policy.ts` strictly to direct career/ATS URLs — blocking LinkedIn, Naukri, Apna, Indeed, Glassdoor, Internshala), 1-click Gemini **Prep Kit** (`/api/jarvis/jobs/[id]/prep-kit`: keyword gaps, tailoring tips, cold DM, 3-line pitch, top 5 technical questions), B2/legacy Proof Screenshot inspection (`/api/admin/jobs/[id]/proof`), and isolated MacBook Chrome execution via `pnpm jarvis:apply` authenticated with encrypted `JOB_RUNNER_TOKEN`.
-- **Keys & Preferences** (`/admin/settings`, `/admin/preferences`) — AES-256-GCM secrets for Groq, Gemini, Mistral, OpenRouter, Murf, Firecrawl, Upstash Redis/QStash, Telegram, plus Integrations tab cards for **Google Workspace** (Calendar + Read/Draft Gmail OAuth2), **Inngest Durable Pipelines** (`INNGEST_*`), **Backblaze B2 Storage** (`B2_*` + live `HeadBucket` test + 1-click Neon-to-B2 migration), and **MacBook Job Runner** (`job_runner_token`), alongside custom User Salutation (`preferredAddress`), paired Edge twins, monthly Murf quota controls, Orchestration Mode (`auto`/`manual`), `maxParallelAgents` (`1–4`), and `ragTopK`.
+- **Career Pipeline, Prep Kit & Browser Apply** (`/admin/career`, `/admin/jarvis/finance`, and `scripts/job-runner/`) — Career-Page Job Scout still discovers only direct career/ATS URLs (`domain-policy.ts` blocks LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala). An approved browser plan can then open a company career page, Naukri, or a LinkedIn assist session. Prep Kit, B2 proof JPEGs, the MacBook Stagehand runner (`pnpm jarvis:apply`), and the Ubuntu / Browserless worker (`pnpm jarvis:worker`) share `JOB_RUNNER_TOKEN`.
+- **Browser Agent & Places (v9.1 Addendum A)** — Two-stage proposals (`browser_apply_plan`, then `browser_apply_submit`). Live Browserless URLs stay in Redis and are shown only in the signed-in session panel. Places Text Search (`api_key`, `oauth`, or `auto`) renders a results table in Center chat. Spec: [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md).
+- **Keys & Preferences** (`/admin/settings`, `/admin/preferences`) — AES-256-GCM secrets for Groq, Gemini, Mistral, OpenRouter, Murf, Firecrawl, Upstash Redis/QStash, Telegram, plus **Google Workspace** (Calendar + Read/Draft Gmail, optional Places scope), **Inngest**, **Backblaze B2**, **MacBook Job Runner**, and the **Browser** tab (Browserless token, optional proxy, Places key and auth mode). Preferences holds salutation, voice, quota, orchestration, and the per-site browser policy.
 
 ### Intentionally not built
 
 - Autonomous email sending (`gmail.send` / `/messages/send`). Gmail integration is strictly read + draft-only (`gmail_open_draft` ActionChip opens Gmail Drafts for manual review/send).
-- Separate worker deployments like Trigger.dev or BullMQ (Upstash QStash + single-deploy Inngest `/api/inngest` + Vercel `after()` handle scheduling and durable background pipelines).
-- Job-board aggregator scrapers (LinkedIn/Naukri/Apna/Indeed/Glassdoor/Internshala) or CAPTCHA bypasses.
+- Separate queue products such as Trigger.dev or BullMQ. Scheduling stays on Upstash QStash plus single-deploy Inngest. The browser worker is a long-lived process on your VM because a live browser session does not fit a Vercel function.
+- Job-board discovery or bulk scraping (LinkedIn, Naukri, Apna, Indeed, Glassdoor, Internshala). An approved apply session is a separate, capped path. CAPTCHA and OTP solving stay off.
 
 ### Latency note
 
@@ -70,21 +71,21 @@ Production Neon Postgres, Vercel serverless functions (`sin1`), and Upstash Redi
 
 ## Routes
 
-| URL                                                     | Description                                               |
-| ------------------------------------------------------- | --------------------------------------------------------- |
-| `/`                                                     | Public portfolio + Download Resume CTA + Recruiter AI     |
-| `/admin/login`                                          | Admin sign-in                                             |
-| `/admin`                                                | Executive overview                                        |
-| `/admin/projects`, `/admin/experience`, `/admin/skills` | CMS editors                                               |
-| `/admin/resume`                                         | Multimodal Resume Auto-Sync & PDF version history         |
-| `/admin/goals`, `/admin/workspace`, `/admin/habits`     | Life OS goals, projects, and habits                       |
-| `/admin/finance`, `/admin/career`                       | Money OS and Career studio                                |
-| `/admin/jarvis`                                         | JARVIS Center (SSE chat, ActionChips, Live Call, tools)   |
-| `/admin/jarvis/finance`                                 | Financial ledger, Career-Page Job Scout & Prep Kits       |
-| `/admin/brain`                                          | Force-directed Brain, 4-tab uploader, Persona & Rules     |
-| `/admin/schedules`                                      | Scheduled Jobs Control Center & `CronRunLog` telemetry    |
-| `/admin/settings`                                       | AI, Telegram, Upstash, Google Workspace, B2, Inngest keys |
-| `/admin/preferences`                                    | Salutation, voice, quota, orchestration, selective reset  |
+| URL                                                     | Description                                                                   |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `/`                                                     | Public portfolio + Download Resume CTA + Recruiter AI                         |
+| `/admin/login`                                          | Admin sign-in                                                                 |
+| `/admin`                                                | Executive overview                                                            |
+| `/admin/projects`, `/admin/experience`, `/admin/skills` | CMS editors                                                                   |
+| `/admin/resume`                                         | Multimodal Resume Auto-Sync & PDF version history                             |
+| `/admin/goals`, `/admin/workspace`, `/admin/habits`     | Life OS goals, projects, and habits                                           |
+| `/admin/finance`, `/admin/career`                       | Money OS, Career studio, browser usage, and live sessions                     |
+| `/admin/jarvis`                                         | JARVIS Center (SSE chat, ActionChips, Live Call, tools)                       |
+| `/admin/jarvis/finance`                                 | Financial ledger, Career-Page Job Scout & Prep Kits                           |
+| `/admin/brain`                                          | Force-directed Brain, 4-tab uploader, Persona & Rules                         |
+| `/admin/schedules`                                      | Scheduled Jobs Control Center & `CronRunLog` telemetry                        |
+| `/admin/settings`                                       | AI, Telegram, Upstash, Google, B2, Inngest, Browserless, Places               |
+| `/admin/preferences`                                    | Salutation, voice, quota, orchestration, browser site policy, selective reset |
 
 ## Quick start
 
@@ -111,7 +112,18 @@ JOB_RUNNER_TOKEN="jvr_..." \
 pnpm jarvis:apply
 ```
 
-Add `--dry-run` to fill approved career forms cleanly in local Chrome without clicking Submit. Full setup notes: [scripts/job-runner/README.md](./scripts/job-runner/README.md).
+Add `--dry-run` to fill approved career forms in local Chrome without clicking Submit.
+
+### Using the Ubuntu / Browserless worker (`pnpm jarvis:worker`)
+
+```bash
+cd scripts/job-runner
+export PORTFOLIO_APP_URL="https://your-site.vercel.app"
+export JOB_RUNNER_TOKEN="jvr_..."
+docker compose up -d --build
+```
+
+Save the Browserless token on **Keys → Browser** before a Browserless session. `BROWSER_PROVIDER=local` uses Chromium on the VM. Full notes: [scripts/job-runner/README.md](./scripts/job-runner/README.md) and [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md).
 
 ## Environment variables
 
@@ -131,7 +143,7 @@ Add `--dry-run` to fill approved career forms cleanly in local Chrome without cl
 
 ### AI, Storage, Google OAuth, Inngest, Telegram & Runner (Keys UI preferred)
 
-Groq, Gemini, Mistral, OpenRouter, Murf (`MURF_API_KEY`), Firecrawl (`FIRECRAWL_API_KEY`), **Google Workspace OAuth2** (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`), **Backblaze B2** (`B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID`, `B2_APP_KEY`), and **Inngest** (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_SIGNING_KEY_FALLBACK`, `INNGEST_DEV`) fall back to `.env` before the first save on `/admin/settings`, after which encrypted DB rows win. Telegram credentials and `job_runner_token` are managed on `/admin/settings`. User salutation (`preferredAddress`), orchestration, voice quota, Job Scout defaults, and Manual model overrides live in `JarvisSettings` (`/admin/preferences` / `/admin/jarvis/finance`).
+Groq, Gemini, Mistral, OpenRouter, Murf (`MURF_API_KEY`), Firecrawl (`FIRECRAWL_API_KEY`), **Google Workspace OAuth2** (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`), **Backblaze B2** (`B2_ENDPOINT`, `B2_REGION`, `B2_BUCKET`, `B2_KEY_ID`, `B2_APP_KEY`), **Inngest** (`INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY`, `INNGEST_SIGNING_KEY_FALLBACK`, `INNGEST_DEV`), **Browserless** (`BROWSERLESS_TOKEN`, optional `BROWSERLESS_PROXY_URL`), and **Google Places** (`GOOGLE_PLACES_API_KEY`) fall back to `.env` before the first save on `/admin/settings`, after which encrypted DB rows win. Telegram credentials and `job_runner_token` are managed on `/admin/settings`. Browserless and Places secrets stay out of the AI key cache. Salutation, orchestration, voice quota, browser region, session minutes, monthly unit cap, Places auth mode, and per-site browser policy live in `JarvisSettings` and `BrowserSiteConfig`.
 
 ## Commands
 
@@ -143,8 +155,9 @@ pnpm lint                 # ESLint
 pnpm typecheck            # tsc --noEmit
 pnpm format               # Prettier write
 pnpm format:check         # Prettier check
-pnpm test                 # JARVIS v1-v8 + Inngest keys + Selective Reset unit tests (no DB)
-pnpm jarvis:apply         # Run isolated MacBook Chrome Stagehand runner (supports --dry-run)
+pnpm test                 # JARVIS v1-v8, v9.1 Addendum A, Inngest keys, Selective Reset (no DB)
+pnpm jarvis:apply         # MacBook Chrome Stagehand runner for direct career pages (--dry-run supported)
+pnpm jarvis:worker        # Always-on Browserless / VM Chromium worker (scripts/job-runner)
 pnpm db:generate          # prisma generate
 pnpm db:migrate           # prisma migrate dev
 pnpm db:push              # prisma db push
@@ -169,6 +182,7 @@ pnpm telegram:set-webhook # optional CLI webhook helper
 ## Docs for AI agents
 
 - [AGENTS.md](./AGENTS.md) — project map and conventions
+- [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md) — Browser Agent (Browserless + VM worker) and Google Places key modes
 - [docs/jarvis-v8-prd.md](./docs/jarvis-v8-prd.md) — JARVIS v8 PRD (reliability, ActionChips, Google Workspace, selective reset)
 - [docs/jarvis-v7-prd.md](./docs/jarvis-v7-prd.md) — JARVIS v7 Life OS PRD
 - [docs/jarvis-v6-prd.md](./docs/jarvis-v6-prd.md) — JARVIS v6 milestones M1–M3 PRD (Backblaze B2, Inngest + QStash router, Self-Training Vault) & Inngest keys UI
@@ -177,7 +191,7 @@ pnpm telegram:set-webhook # optional CLI webhook helper
 - [docs/jarvis-prd.md](./docs/jarvis-prd.md) — Implementation score, routing, and key/credential boundaries
 - [docs/neon-singapore-cutover.md](./docs/neon-singapore-cutover.md) — US → Singapore Neon cutover runbook
 - [src/server/jarvis/README.md](./src/server/jarvis/README.md) — JARVIS server module map & design decisions
-- [scripts/job-runner/README.md](./scripts/job-runner/README.md) — Isolated MacBook Stagehand runner guide
+- [scripts/job-runner/README.md](./scripts/job-runner/README.md) — MacBook Stagehand runner and Ubuntu / Browserless worker
 - [.cursor/rules/](./.cursor/rules/) — architecture and Neon/Vercel rules
 
 ---
@@ -214,4 +228,12 @@ pnpm telegram:set-webhook # optional CLI webhook helper
    - Connect from **Keys → Integrations**. JARVIS can read mail and create drafts. It cannot send mail. Calendar deletes wait for a proposal. Morning briefings include today's events when Google is connected.
 
 5. **Selective reset**
-   - `/admin/preferences` and `/admin/brain` open `SystemResetModal`. Typing `RESET` clears the checked categories. API keys, Google tokens, admin login, settings, and the public portfolio CMS stay.
+   - `/admin/preferences` and `/admin/brain` open `SystemResetModal`. Typing `RESET` clears the checked categories. API keys, Google tokens, admin login, settings, site browser policy, and the public portfolio CMS stay. Browser sessions and their proof objects are removed with the career pipeline category.
+
+## JARVIS v9.1 Addendum A (Browser Agent & Google Places)
+
+Full spec: [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md). Migration: `20261203000000_jarvis_v9_1_addendum_a_browser_places`.
+
+1. **Approved apply, not discovery.** Scout still blocks job boards. After `browser_apply_plan` is approved, the worker may open a company career page, Naukri, or a LinkedIn assist tab. `browser_apply_submit` is required before any Submit click. LinkedIn never clicks Apply or Submit.
+2. **Browserless + VM worker.** Keys → Browser stores the token (regions `sfo` / `lon` / `ams`, default `lon`). The token test is a REST `/content` call against `about:blank`, so Vercel never imports Playwright. Live URLs stay in Redis (`jarvis:browser:live-url:{sessionId}`) and are omitted from Postgres, logs, and Telegram. Two blocked outcomes pause that site. The Career kill switch cancels open sessions.
+3. **Places API (New).** Default auth is an API key. OAuth is opt-in via Google connect `?includePlaces=1` plus a Cloud project id. `auto` uses the key, then OAuth, and otherwise reports setup required. Chat labels a missing `websiteUri` as **No website on Google**.

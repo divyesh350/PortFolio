@@ -4,6 +4,8 @@
 
 > [!NOTE]
 > **Implementation Status:** Milestones **M1 – M4** are implemented across the Next.js App Router codebase, the isolated `scripts/job-runner/` package, and unit suites `tests/jarvis-v5-m1.test.ts` through `tests/jarvis-v5-m4.test.ts`. Schema changes live in `prisma/schema.prisma` and `prisma/migrations/20261127000000_jarvis_v5_platform/migration.sql` (apply to production/dev databases with `prisma migrate deploy` via `DIRECT_DATABASE_URL`).
+>
+> **Current apply path:** Scout discovery in this PRD still blocks LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala. Approved browser sessions, including Naukri and LinkedIn assist, are specified in [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md). `pnpm jarvis:apply` remains direct-career-page only.
 
 ---
 
