@@ -28,6 +28,74 @@ interface ChatContextDrawerProps {
   onPromptSelect?: (prompt: string) => void;
 }
 
+type QuickToggleVars =
+  | { kind: "task_complete"; taskId: string }
+  | { kind: "habit_mark" | "habit_unmark"; habitName: string };
+
+function getClientTodayIstDateKey(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function applyOptimisticSummaryToggle(
+  prev: StateSummaryPayload,
+  vars: QuickToggleVars,
+): StateSummaryPayload {
+  if (vars.kind === "task_complete") {
+    const hit = prev.tasks.open.find((t) => t.id === vars.taskId);
+    if (!hit) return prev;
+    return {
+      ...prev,
+      tasks: {
+        ...prev.tasks,
+        openCount: Math.max(0, prev.tasks.openCount - 1),
+        completedCount: prev.tasks.completedCount + 1,
+        dueTodayCount: hit.isDueToday
+          ? Math.max(0, prev.tasks.dueTodayCount - 1)
+          : prev.tasks.dueTodayCount,
+        overdueCount: hit.isOverdue
+          ? Math.max(0, prev.tasks.overdueCount - 1)
+          : prev.tasks.overdueCount,
+        open: prev.tasks.open.filter((t) => t.id !== vars.taskId),
+        recentlyCompleted: [
+          {
+            id: hit.id,
+            title: hit.title,
+            updatedAt: new Date().toISOString(),
+          },
+          ...prev.tasks.recentlyCompleted,
+        ],
+      },
+    };
+  }
+
+  const completed = vars.kind === "habit_mark";
+  const nextItems = prev.habits.items.map((h) => {
+    if (h.name !== vars.habitName) return h;
+    return {
+      ...h,
+      completedToday: completed,
+      streak: completed
+        ? h.streak + (h.completedToday ? 0 : 1)
+        : Math.max(0, h.streak - (h.completedToday ? 1 : 0)),
+    };
+  });
+  const doneToday = nextItems.filter((h) => h.completedToday).length;
+  return {
+    ...prev,
+    habits: {
+      ...prev.habits,
+      doneToday,
+      pendingToday: Math.max(0, nextItems.length - doneToday),
+      items: nextItems,
+    },
+  };
+}
+
 export function ChatContextDrawer({
   open,
   onClose,
@@ -41,9 +109,12 @@ export function ChatContextDrawer({
   const { data: summary } = useQuery<StateSummaryPayload>({
     queryKey: ["admin-state-summary", "chat-context"],
     queryFn: async () => {
-      const res = await fetch("/api/admin/state/summary?includeHealth=false", {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        "/api/admin/state/summary?includeHealth=false&includeSetup=false",
+        {
+          cache: "no-store",
+        },
+      );
       if (!res.ok) throw new Error("Failed loading context summary");
       return res.json();
     },
@@ -52,11 +123,7 @@ export function ChatContextDrawer({
   });
 
   const quickToggleMutation = useMutation({
-    mutationFn: async (
-      vars:
-        | { kind: "task_complete"; taskId: string }
-        | { kind: "habit_mark" | "habit_unmark"; habitName: string },
-    ) => {
+    mutationFn: async (vars: QuickToggleVars) => {
       const res = await fetch("/api/jarvis/actions/quick", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -66,7 +133,7 @@ export function ChatContextDrawer({
             : {
                 kind: vars.kind,
                 habitName: vars.habitName,
-                date: summary?.istDateKey,
+                date: summary?.istDateKey || getClientTodayIstDateKey(),
               },
         ),
       });
@@ -80,8 +147,31 @@ export function ChatContextDrawer({
       }
       return json;
     },
+    onMutate: async (vars) => {
+      await queryClient.cancelQueries({ queryKey: ["admin-state-summary"] });
+      const prevContext = queryClient.getQueryData<StateSummaryPayload>([
+        "admin-state-summary",
+        "chat-context",
+      ]);
+      const prevToday = queryClient.getQueryData<StateSummaryPayload>([
+        "admin-state-summary",
+        "today",
+      ]);
+      if (prevContext) {
+        queryClient.setQueryData(
+          ["admin-state-summary", "chat-context"],
+          applyOptimisticSummaryToggle(prevContext, vars),
+        );
+      }
+      if (prevToday) {
+        queryClient.setQueryData(
+          ["admin-state-summary", "today"],
+          applyOptimisticSummaryToggle(prevToday, vars),
+        );
+      }
+      return { prevContext, prevToday };
+    },
     onSuccess: (json) => {
-      void queryClient.invalidateQueries({ queryKey: ["admin-state-summary"] });
       if (
         Array.isArray(json.mutatedDomains) &&
         json.mutatedDomains.length > 0
@@ -93,12 +183,27 @@ export function ChatContextDrawer({
         );
       }
     },
-    onError: (err) => {
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prevContext) {
+        queryClient.setQueryData(
+          ["admin-state-summary", "chat-context"],
+          ctx.prevContext,
+        );
+      }
+      if (ctx?.prevToday) {
+        queryClient.setQueryData(
+          ["admin-state-summary", "today"],
+          ctx.prevToday,
+        );
+      }
       pushToast({
         title: "Action failed",
         description: err instanceof Error ? err.message : "Could not update.",
         tone: "bad",
       });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-state-summary"] });
     },
   });
 

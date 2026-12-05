@@ -136,7 +136,7 @@ export function BrowserProviderKeyCard({
           <h3 className="font-mono text-sm font-semibold text-ink">{title}</h3>
           <p className="font-mono text-2xs text-mute">{subtitle}</p>
         </div>
-        <span className="bg-surface-2 rounded-sm border border-line px-2 py-0.5 font-mono text-3xs text-ink uppercase">
+        <span className="rounded-sm border border-cd-line bg-cd-surface-2 px-2 py-0.5 font-mono text-3xs text-cd-text uppercase">
           {status?.configured
             ? `Configured · ••••${status.lastFour ?? ""} (${status.source})`
             : "Not configured"}

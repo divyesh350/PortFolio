@@ -40,7 +40,7 @@ export function StatusPill({
       ? "border-emerald/40 bg-emerald/10 text-emerald"
       : state === "degraded" || state === "warning"
         ? "border-crimson/40 bg-crimson/10 text-crimson"
-        : "border-line bg-surface-2 text-mute";
+        : "border-line bg-cd-surface-2 text-mute";
 
   return (
     <span
@@ -76,7 +76,7 @@ export function QuotaProgressBar({
           {pct === null ? "—" : `${pct}%`}
         </span>
       </div>
-      <div className="bg-surface-2 h-1.5 w-full overflow-hidden rounded-full">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-cd-surface-2">
         <div
           className={cn(
             "h-full transition-all",

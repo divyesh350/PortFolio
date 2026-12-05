@@ -149,7 +149,7 @@ function statusBadgeClasses(status: string | null): string {
     return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
   }
   if (status === "skipped") {
-    return "border-line-strong bg-surface-2 text-ink";
+    return "border-line-strong bg-cd-surface-2 text-ink";
   }
   if (status === "error") {
     return "border-red/50 bg-red/15 text-red";
@@ -377,7 +377,7 @@ export function SchedulesDashboard({
             <button
               type="button"
               onClick={openNewReminderModal}
-              className="bg-bg-elev rounded-lg border border-line px-3 py-2 font-mono text-xs font-semibold text-ink transition hover:border-ink/40"
+              className="rounded-lg border border-line bg-cd-surface px-3 py-2 font-mono text-xs font-semibold text-ink transition hover:border-ink/40"
             >
               + New Reminder
             </button>
@@ -400,7 +400,7 @@ export function SchedulesDashboard({
 
       {/* Top Telemetry Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="bg-bg-elev/70 rounded-xl border border-emerald-500/30 p-4">
+        <div className="rounded-xl border border-emerald-500/30 bg-cd-surface/70 p-4">
           <p className="font-mono text-3xs tracking-widest text-emerald-300 uppercase">
             Active
           </p>
@@ -412,7 +412,7 @@ export function SchedulesDashboard({
           </p>
         </div>
 
-        <div className="bg-bg-elev/70 rounded-xl border border-line-strong p-4">
+        <div className="rounded-xl border border-line-strong bg-cd-surface/70 p-4">
           <p className="font-mono text-3xs tracking-widest text-ink uppercase">
             Paused
           </p>
@@ -424,7 +424,7 @@ export function SchedulesDashboard({
           </p>
         </div>
 
-        <div className="bg-bg-elev/70 rounded-xl border border-cyan-500/30 p-4">
+        <div className="rounded-xl border border-cyan-500/30 bg-cd-surface/70 p-4">
           <p className="font-mono text-3xs tracking-widest text-cyan-300 uppercase">
             Sends Messages
           </p>
@@ -439,7 +439,7 @@ export function SchedulesDashboard({
 
       {/* Execution Engines Meter */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="bg-bg-elev/60 rounded-xl border border-cyan-500/25 p-4">
+        <div className="rounded-xl border border-cyan-500/25 bg-cd-surface/60 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-mono text-3xs tracking-widest text-cyan-300 uppercase">
@@ -477,8 +477,8 @@ export function SchedulesDashboard({
         <div
           className={`rounded-xl border p-4 ${
             data.executionEngines.inngest.overFailoverLimit
-              ? "bg-surface-2 border-line-strong"
-              : "bg-bg-elev/60 border-line-strong"
+              ? "border-line-strong bg-cd-surface-2"
+              : "border-line-strong bg-cd-surface/60"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -494,7 +494,7 @@ export function SchedulesDashboard({
               </p>
             </div>
             {data.executionEngines.inngest.overFailoverLimit ? (
-              <span className="bg-surface-2 rounded-full border border-line-strong px-2.5 py-0.5 font-mono text-3xs text-ink uppercase">
+              <span className="rounded-full border border-line-strong bg-cd-surface-2 px-2.5 py-0.5 font-mono text-3xs text-ink uppercase">
                 85% Quota Failover Active
               </span>
             ) : (
@@ -535,7 +535,7 @@ export function SchedulesDashboard({
           {data.systemJobs.map((job) => (
             <article
               key={job.jobKey}
-              className="bg-bg-elev/60 flex flex-col justify-between gap-4 rounded-xl border border-line p-4"
+              className="flex flex-col justify-between gap-4 rounded-xl border border-line bg-cd-surface/60 p-4"
             >
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -547,7 +547,7 @@ export function SchedulesDashboard({
                       <span
                         className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                           job.isPaused
-                            ? "bg-surface-2 border-line-strong text-ink"
+                            ? "border-line-strong bg-cd-surface-2 text-ink"
                             : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                         }`}
                       >
@@ -661,7 +661,7 @@ export function SchedulesDashboard({
         </h2>
         <div className="space-y-3">
           {data.scheduleWindows.length === 0 && data.reminders.length === 0 ? (
-            <div className="bg-bg-elev/40 rounded-xl border border-line p-6 text-center text-xs text-mute">
+            <div className="rounded-xl border border-line bg-cd-surface/40 p-6 text-center text-xs text-mute">
               No recurring routines or pending reminders yet. Ask JARVIS in
               Command Center or click &ldquo;+ New Routine&rdquo;.
             </div>
@@ -670,7 +670,7 @@ export function SchedulesDashboard({
               {data.scheduleWindows.map((w) => (
                 <article
                   key={w.id}
-                  className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-4"
+                  className="space-y-3 rounded-xl border border-line bg-cd-surface/60 p-4"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
@@ -681,7 +681,7 @@ export function SchedulesDashboard({
                         <span
                           className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                             w.isPaused || !w.isActive
-                              ? "bg-surface-2 border-line-strong text-ink"
+                              ? "border-line-strong bg-cd-surface-2 text-ink"
                               : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                           }`}
                         >
@@ -802,7 +802,7 @@ export function SchedulesDashboard({
               {data.reminders.map((r) => (
                 <article
                   key={r.id}
-                  className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-4"
+                  className="space-y-3 rounded-xl border border-line bg-cd-surface/60 p-4"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
@@ -813,7 +813,7 @@ export function SchedulesDashboard({
                         <span
                           className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                             r.isPaused
-                              ? "bg-surface-2 border-line-strong text-ink"
+                              ? "border-line-strong bg-cd-surface-2 text-ink"
                               : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                           }`}
                         >
@@ -919,7 +919,7 @@ export function SchedulesDashboard({
         <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           Recent Execution Telemetry ({data.recentLogs.length})
         </h2>
-        <div className="bg-bg-elev/60 overflow-x-auto rounded-xl border border-line">
+        <div className="overflow-x-auto rounded-xl border border-line bg-cd-surface/60">
           <table className="w-full border-collapse text-left text-xs">
             <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
               <tr>
@@ -993,7 +993,7 @@ export function SchedulesDashboard({
       {/* Native <dialog> for Create / Edit Schedule Window */}
       <dialog
         ref={windowDialogRef}
-        className="bg-bg-elev m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line p-6 text-ink backdrop:bg-black/75"
+        className="m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line bg-cd-surface p-6 text-ink backdrop:bg-black/75"
       >
         <form onSubmit={handleSaveWindow} className="space-y-4">
           <div className="flex items-center justify-between border-b border-line pb-3">
@@ -1128,7 +1128,7 @@ export function SchedulesDashboard({
       {/* Native <dialog> for Create / Edit Reminder */}
       <dialog
         ref={reminderDialogRef}
-        className="bg-bg-elev m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line p-6 text-ink backdrop:bg-black/75"
+        className="m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line bg-cd-surface p-6 text-ink backdrop:bg-black/75"
       >
         <form onSubmit={handleSaveReminder} className="space-y-4">
           <div className="flex items-center justify-between border-b border-line pb-3">

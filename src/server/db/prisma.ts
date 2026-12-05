@@ -30,3 +30,20 @@ export function getPrisma(): PrismaClient {
 
   return globalThis.prismaGlobal;
 }
+
+/**
+ * Detects Prisma P2021/P2022 missing table or column errors when a deployment
+ * runs ahead of pending additive Postgres migrations.
+ */
+export function isPrismaMissingSchemaError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === "P2021" || code === "P2022") return true;
+  const message =
+    err instanceof Error
+      ? err.message
+      : String((err as { message?: unknown }).message ?? "");
+  return /does not exist in the current database|column .* does not exist|table .* does not exist/i.test(
+    message,
+  );
+}

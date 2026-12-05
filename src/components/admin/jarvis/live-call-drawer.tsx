@@ -196,7 +196,7 @@ export function LiveCallStage({
     statusWord === "SPEAKING"
       ? "border-emerald/50 bg-emerald/15 text-emerald"
       : statusWord === "THINKING"
-        ? "border-line-strong bg-surface-2 text-ink"
+        ? "border-line-strong bg-cd-surface-2 text-ink"
         : statusWord === "MUTED"
           ? "border-danger/40 bg-danger/10 text-danger"
           : "border-arc/50 bg-arc/15 text-arc";
@@ -377,10 +377,10 @@ export function LiveCallStage({
                     <div
                       key={proposal.id}
                       data-testid="transcript-proposal-card"
-                      className="bg-surface-2 space-y-2 rounded-xl border border-line-strong p-3"
+                      className="space-y-2 rounded-xl border border-line-strong bg-cd-surface-2 p-3"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink uppercase">
+                        <Badge className="border-line-strong bg-cd-surface-2 font-mono text-3xs text-ink uppercase">
                           Pending Approval · {proposal.source}
                         </Badge>
                         <span className="inline-flex items-center gap-1 font-mono text-3xs text-mute tabular-nums">
@@ -508,7 +508,7 @@ export function LiveCallStage({
             className={cn(
               "h-9 gap-1.5 border px-3 font-mono text-xs",
               isMuted
-                ? "bg-surface-2 border-line-strong text-ink"
+                ? "border-line-strong bg-cd-surface-2 text-ink"
                 : "border-line text-ink-soft hover:border-arc/50",
             )}
           >

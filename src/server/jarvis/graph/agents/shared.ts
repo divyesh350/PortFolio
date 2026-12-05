@@ -594,6 +594,50 @@ export async function executeSpecialistNode(
         }
       }
     }
+
+    // Empty-output recovery: if a streaming/thinking model exited with 0 text and 0 tool calls,
+    // retry once non-streaming on a read-safe fallback before raising a user-facing error.
+    if (!reply.trim() && executedTools.length === 0) {
+      const { model: retryModel, primaryCandidate: retryCandidate } =
+        await createModel<AIMessage>(spec.profile, {
+          agentName: spec.agentName,
+          resolvedKeys: runtime.resolvedKeys,
+          cooldownMap: runtime.hotContext?.cooldownMap,
+          quotaMap: runtime.hotContext?.quotaMap,
+          thinkingLevelOverride: requiresWriteSafe ? undefined : "low",
+          requireWriteSafe: requiresWriteSafe,
+          streaming: false,
+          onMeta: (meta: RoutedInvocationMeta) => {
+            usedProvider = meta.provider;
+            usedModel = meta.model;
+            if (meta.rotationReason) {
+              rotationReason = meta.rotationReason;
+            }
+            inputTokens += meta.inputTokens;
+            outputTokens += meta.outputTokens;
+          },
+        });
+      usedProvider = retryCandidate.provider;
+      usedModel = retryCandidate.model;
+      const retryMsg = await retryModel.invoke(
+        [
+          ...messages,
+          new HumanMessage(
+            `Respond directly to the user in clear, helpful plain text: ${humanPrompt}`,
+          ),
+        ],
+        { signal: runtime.signal },
+      );
+      const recovered = extractMessageText(retryMsg).trim();
+      if (recovered) {
+        reply = recovered;
+        if (shouldStreamTokens) {
+          runtime.streamHooks?.onToken?.(reply);
+        }
+      } else {
+        throw new Error("AI model returned an empty response.");
+      }
+    }
   } catch (err) {
     ok = false;
     const mutated =

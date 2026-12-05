@@ -719,7 +719,7 @@ export function NotificationCenterProvider({
                 Notification Center
               </h1>
               {snapshot.unreadCount > 0 && (
-                <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink tabular-nums">
+                <Badge className="border-line-strong bg-cd-surface-2 font-mono text-3xs text-ink tabular-nums">
                   {snapshot.unreadCount} unread
                 </Badge>
               )}
@@ -820,7 +820,7 @@ export function NotificationCenterProvider({
                             item.priority === "urgent"
                               ? "border-danger/55 bg-danger/10"
                               : item.priority === "high"
-                                ? "bg-surface-2 border-line-strong"
+                                ? "border-line-strong bg-cd-surface-2"
                                 : "border-line bg-bg/70",
                             isUnread && "ring-1 ring-arc/30",
                           )}

@@ -479,6 +479,9 @@ export function preRouteTurn(
       clean,
     )
   ) {
+    const hasWriteIntent =
+      EXPLICIT_WRITE_OR_MUTATION_RE.test(clean) ||
+      isOpsWriteCommand(clean, definedHabitNames);
     return {
       entry: "pre_router_ops",
       tasks: [
@@ -489,6 +492,7 @@ export function preRouteTurn(
           instruction: `${clean}\nSynthesize a grounded plan for today using [AUTHORITATIVE LIVE STATE], listCalendarEvents, and active habits/tasks.`,
           thinkingLevel: "low",
           needsRag: false,
+          ...(hasWriteIntent ? {} : { readOnly: true }),
         },
       ],
     };
@@ -1045,6 +1049,23 @@ export async function planTurnTasks(
           id: "task_state_1",
           agent: "OpsAgent",
           label: "State query",
+          instruction: resolvedInput,
+          thinkingLevel: "low",
+          needsRag: false,
+          readOnly: true,
+        },
+      ],
+    };
+  }
+
+  if (routeClass === "chit-chat" && !ctx.plannerFn) {
+    return {
+      entry: "pre_router_voice",
+      tasks: [
+        {
+          id: "task_voice_1",
+          agent: "VoiceAgent",
+          label: "Chat reply",
           instruction: resolvedInput,
           thinkingLevel: "low",
           needsRag: false,

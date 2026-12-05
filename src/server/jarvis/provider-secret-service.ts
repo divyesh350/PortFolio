@@ -280,6 +280,61 @@ function getLastFour(value: string): string {
   return value.length > 4 ? value.slice(-4) : value;
 }
 
+const SECRET_CACHE_TTL_MS = 30_000;
+
+interface SecretMetadataRow {
+  provider: string;
+  lastFour: string | null;
+  updatedAt: Date | null;
+}
+
+let cachedSecretMetadata: {
+  rows: SecretMetadataRow[];
+  expiresAt: number;
+} | null = null;
+
+const decryptedSecretCache = new Map<
+  string,
+  { value: string | null; source: KeySource; expiresAt: number }
+>();
+
+const warnedDecryptKeys = new Set<string>();
+
+/** Clears in-memory secret metadata and decrypted value caches after key mutations. */
+export function clearProviderSecretCaches(): void {
+  cachedSecretMetadata = null;
+  decryptedSecretCache.clear();
+  warnedDecryptKeys.clear();
+}
+
+async function loadSecretMetadataRows(
+  client?: ProviderPrismaClient,
+): Promise<SecretMetadataRow[]> {
+  if (client === undefined && cachedSecretMetadata) {
+    if (Date.now() < cachedSecretMetadata.expiresAt) {
+      return cachedSecretMetadata.rows;
+    }
+    cachedSecretMetadata = null;
+  }
+
+  const prisma = client ?? getPrisma();
+  const rows = await prisma.providerSecret.findMany({
+    select: {
+      provider: true,
+      lastFour: true,
+      updatedAt: true,
+    },
+  });
+
+  if (client === undefined) {
+    cachedSecretMetadata = {
+      rows,
+      expiresAt: Date.now() + SECRET_CACHE_TTL_MS,
+    };
+  }
+  return rows;
+}
+
 /**
  * Shared DB-then-env secret resolver.
  * When an optional mock client without `providerSecret` is passed (e.g. unit tests),
@@ -290,6 +345,23 @@ async function resolveStoredSecret(
   envVarName: string | undefined,
   client?: OptionalProviderPrismaClient,
 ): Promise<{ value: string | null; source: KeySource }> {
+  if (client === undefined) {
+    const cached = decryptedSecretCache.get(key);
+    if (cached && Date.now() < cached.expiresAt) {
+      return { value: cached.value, source: cached.source };
+    }
+  }
+
+  const cacheResult = (res: { value: string | null; source: KeySource }) => {
+    if (client === undefined) {
+      decryptedSecretCache.set(key, {
+        ...res,
+        expiresAt: Date.now() + SECRET_CACHE_TTL_MS,
+      });
+    }
+    return res;
+  };
+
   const prisma = client === undefined ? getPrisma() : client;
 
   if (prisma.providerSecret) {
@@ -305,23 +377,26 @@ async function resolveStoredSecret(
           authTag: row.authTag,
         });
         if (decrypted) {
-          return { value: decrypted, source: "database" };
+          return cacheResult({ value: decrypted, source: "database" });
         }
       }
     } catch (err) {
-      console.warn(
-        `[ProviderSecretService] Decryption failed for secret "${key}", falling back to env:`,
-        err,
-      );
+      if (!warnedDecryptKeys.has(key)) {
+        warnedDecryptKeys.add(key);
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(
+          `[ProviderSecretService] Decryption failed for "${key}", using env fallback: ${msg}`,
+        );
+      }
     }
   }
 
   const envVal = envVarName ? process.env[envVarName]?.trim() : undefined;
   if (envVal) {
-    return { value: envVal, source: "environment" };
+    return cacheResult({ value: envVal, source: "environment" });
   }
 
-  return { value: null, source: "missing" };
+  return cacheResult({ value: null, source: "missing" });
 }
 
 /**
@@ -412,15 +487,7 @@ export async function resolveTelegramConfig(
 export async function getProviderKeyStatus(
   client?: ProviderPrismaClient,
 ): Promise<ProviderKeyStatus[]> {
-  const prisma = client ?? getPrisma();
-
-  const rows = await prisma.providerSecret.findMany({
-    select: {
-      provider: true,
-      lastFour: true,
-      updatedAt: true,
-    },
-  });
+  const rows = await loadSecretMetadataRows(client);
 
   const rowMap = new Map(rows.map((r) => [r.provider, r]));
 
@@ -501,20 +568,12 @@ function buildMaskedStatus(
 export async function getTelegramSettingsStatus(
   client?: ProviderPrismaClient,
 ): Promise<TelegramSettingsStatus> {
-  const prisma = client ?? getPrisma();
-
   const [rows, resolvedChat] = await Promise.all([
-    prisma.providerSecret.findMany({
-      select: {
-        provider: true,
-        lastFour: true,
-        updatedAt: true,
-      },
-    }),
+    loadSecretMetadataRows(client),
     resolveStoredSecret(
       "telegram_chat",
       TELEGRAM_ENV_MAP.telegram_chat,
-      prisma,
+      client,
     ),
   ]);
 
@@ -580,15 +639,7 @@ function buildUpstashSecretStatus(
 export async function getUpstashSettingsStatus(
   client?: ProviderPrismaClient,
 ): Promise<UpstashSettingsStatus> {
-  const prisma = client ?? getPrisma();
-
-  const rows = await prisma.providerSecret.findMany({
-    select: {
-      provider: true,
-      lastFour: true,
-      updatedAt: true,
-    },
-  });
+  const rows = await loadSecretMetadataRows(client);
 
   const rowMap = new Map(rows.map((r) => [r.provider, r]));
 
@@ -629,10 +680,13 @@ async function saveEncryptedSecret<T extends StoredSecretKey>(
     },
   });
 
-  // Dynamic import avoids a static cycle because circuit-breaker imports this module.
-  await import("./hot-cache")
-    .then((m) => m.invalidateKeysHotCache())
-    .catch(() => {});
+  clearProviderSecretCaches();
+  // Dynamic imports avoid static cycles because circuit-breaker and service-health import this module.
+  await Promise.allSettled([
+    import("./hot-cache").then((m) => m.invalidateKeysHotCache()),
+    import("./circuit-breaker").then((m) => m.clearUpstashRedisClientCache()),
+    import("./service-health").then((m) => m.clearServiceHealthCache()),
+  ]);
 
   return {
     success: true,
@@ -650,9 +704,12 @@ async function clearEncryptedSecret<T extends StoredSecretKey>(
     where: { provider: key },
   });
 
-  await import("./hot-cache")
-    .then((m) => m.invalidateKeysHotCache())
-    .catch(() => {});
+  clearProviderSecretCaches();
+  await Promise.allSettled([
+    import("./hot-cache").then((m) => m.invalidateKeysHotCache()),
+    import("./circuit-breaker").then((m) => m.clearUpstashRedisClientCache()),
+    import("./service-health").then((m) => m.clearServiceHealthCache()),
+  ]);
 
   return {
     success: true,
@@ -746,15 +803,7 @@ export async function resolveIntegrationSecret(
 export async function getIntegrationSettingsStatus(
   client?: ProviderPrismaClient,
 ): Promise<IntegrationSettingsStatus> {
-  const prisma = client ?? getPrisma();
-
-  const rows = await prisma.providerSecret.findMany({
-    select: {
-      provider: true,
-      lastFour: true,
-      updatedAt: true,
-    },
-  });
+  const rows = await loadSecretMetadataRows(client);
 
   const rowMap = new Map(rows.map((r) => [r.provider, r]));
   const status = {} as IntegrationSettingsStatus;

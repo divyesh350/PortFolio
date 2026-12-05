@@ -124,6 +124,23 @@ function hashIdempotencyToken(raw: string): string {
   return `jarvis:idempotency:${crypto.createHash("sha256").update(raw).digest("hex")}`;
 }
 
+/**
+ * Clears local 60s idempotency tokens when a habit is mutated outside quick actions
+ * (e.g. from `/admin/habits` or chat tool calls) so UI toggles never read stale state.
+ */
+export function invalidateQuickHabitIdempotency(
+  habitName: string,
+  dateKey: string = getTodayIstDateKey(),
+): void {
+  const normalizedName = habitName.trim().toLowerCase();
+  LOCAL_QUICK_IDEMPOTENCY.delete(
+    hashIdempotencyToken(`quick:habit_mark:${normalizedName}:${dateKey}`),
+  );
+  LOCAL_QUICK_IDEMPOTENCY.delete(
+    hashIdempotencyToken(`quick:habit_unmark:${normalizedName}:${dateKey}`),
+  );
+}
+
 function getOppositeStateToken(input: QuickActionRequest): string | null {
   switch (input.kind) {
     case "task_complete":
@@ -131,9 +148,9 @@ function getOppositeStateToken(input: QuickActionRequest): string | null {
     case "task_not_done":
       return `quick:task_complete:${input.taskId}`;
     case "habit_mark":
-      return `quick:habit_unmark:${input.habitName.toLowerCase()}:${input.date ?? ""}`;
+      return `quick:habit_unmark:${input.habitName.trim().toLowerCase()}:${input.date ?? getTodayIstDateKey()}`;
     case "habit_unmark":
-      return `quick:habit_mark:${input.habitName.toLowerCase()}:${input.date ?? ""}`;
+      return `quick:habit_mark:${input.habitName.trim().toLowerCase()}:${input.date ?? getTodayIstDateKey()}`;
     default:
       return null;
   }
@@ -146,7 +163,7 @@ function buildStateToken(input: QuickActionRequest): string {
       return `quick:${input.kind}:${input.taskId}`;
     case "habit_mark":
     case "habit_unmark":
-      return `quick:${input.kind}:${input.habitName.toLowerCase()}:${input.date ?? ""}`;
+      return `quick:${input.kind}:${input.habitName.trim().toLowerCase()}:${input.date ?? getTodayIstDateKey()}`;
     case "proposal_approve":
     case "proposal_reject":
       return `quick:${input.kind}:${input.proposalId}`;

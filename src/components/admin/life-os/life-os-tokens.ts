@@ -139,7 +139,7 @@ export const PROJECT_STATUS_META: Record<
   },
   paused: {
     label: "Paused",
-    classes: "border-line-strong bg-surface-2 text-ink-soft",
+    classes: "border-line-strong bg-cd-surface-2 text-ink-soft",
   },
   completed: {
     label: "Done",
@@ -176,7 +176,7 @@ export const TASK_STATUS_BADGES: Record<
   },
   in_progress: {
     label: "In Progress",
-    classes: "border-line-strong bg-surface-2 text-ink",
+    classes: "border-line-strong bg-cd-surface-2 text-ink",
   },
   completed: {
     label: "Done",
@@ -198,7 +198,7 @@ export const PRIORITY_META: Record<
   },
   medium: {
     label: "Medium",
-    classes: "border-line bg-surface-2 text-ink-soft",
+    classes: "border-line bg-cd-surface-2 text-ink-soft",
   },
   low: {
     label: "Low",
@@ -257,7 +257,7 @@ export function formatDriftBadge(
   if (driftDays !== null && driftDays >= 7) {
     return {
       label: `Stalled ${driftDays}d`,
-      classes: "border-line-strong bg-surface-2 text-ink font-medium",
+      classes: "border-line-strong bg-cd-surface-2 text-ink font-medium",
     };
   }
   if (status === "at_risk") {

@@ -133,9 +133,13 @@ export async function logHabitEntry(
   });
 
   if (!client) {
-    await import("./hot-cache")
-      .then((m) => m.invalidateProfileHotCache())
-      .catch(() => {});
+    const dateKey = logDate.toISOString().slice(0, 10);
+    await Promise.allSettled([
+      import("./hot-cache").then((m) => m.invalidateProfileHotCache()),
+      import("./life-os/quick-action-service").then((m) =>
+        m.invalidateQuickHabitIdempotency(habitName, dateKey),
+      ),
+    ]);
   }
 
   return { habitName, completed, logDate };

@@ -16,11 +16,16 @@ import { RESEARCH_AGENT_CONFIG } from "../src/server/jarvis/graph/agents/researc
 import { BRAIN_AGENT_CONFIG } from "../src/server/jarvis/graph/agents/brain-agent";
 import { STRATEGY_AGENT_CONFIG } from "../src/server/jarvis/graph/agents/strategy-agent";
 import {
+  planTurnTasks,
+  preRouteTurn,
+} from "../src/server/jarvis/graph/planner";
+import {
   buildScopedAgentTools,
   selectOpsToolSlice,
 } from "../src/server/jarvis/graph/tool-slice";
 import { estimateRequestTokens } from "../src/server/jarvis/router/quota-rotator";
 import {
+  normalizeOpenAiCompatToolsForProvider,
   normalizeToolsForProvider,
   parseSchemaErrorAttribution,
   toGeminiSchema,
@@ -30,6 +35,7 @@ import {
   type NormalizedOpenAITool,
 } from "../src/server/jarvis/router/tool-schema-normalizer";
 import { getJarvisTools } from "../src/server/jarvis/tool-definitions";
+import { dispatchTool } from "../src/server/jarvis/tool-orchestrator";
 import type { ToolExecutionContext } from "../src/server/jarvis/tool-orchestrator";
 import type { MutatedDomain } from "../src/server/jarvis/proposal-repository";
 
@@ -274,5 +280,68 @@ describe("JARVIS v10 P0 — Provider Tool-Schema Normalization Contracts", () =>
     );
     assert.equal(groqAttr.isSchemaError, true);
     assert.equal(groqAttr.toolName, "listCalendarEvents");
+  });
+
+  it("normalizes OpenAI-compat manual router tools and pre-routes daily plans as readOnly", async () => {
+    const { tools } = buildScopedAgentTools(
+      ["listCalendarEvents", "webSearch", "placesSearch"],
+      [],
+      makeDummyToolCtx(),
+      [],
+    );
+    const groqCompat = normalizeOpenAiCompatToolsForProvider(
+      tools as never,
+      "groq",
+    );
+    const listCal = groqCompat.find(
+      (t) => t.function.name === "listCalendarEvents",
+    );
+    assert.ok(listCal);
+    const maxResultsSchema = (
+      listCal.function.parameters.properties as Record<
+        string,
+        Record<string, unknown>
+      >
+    ).maxResults;
+    assert.equal(maxResultsSchema?.maximum, undefined);
+    assert.match(String(maxResultsSchema?.description ?? ""), /1\.\.30/);
+
+    const placesTool = groqCompat.find(
+      (t) => t.function.name === "placesSearch",
+    );
+    assert.ok(placesTool);
+    const pageSizeSchema = (
+      placesTool.function.parameters.properties as Record<
+        string,
+        Record<string, unknown>
+      >
+    ).pageSize;
+    assert.equal(pageSizeSchema?.maximum, undefined);
+
+    // Out-of-range maxResults (e.g. Groq emitting 50) must clamp to <= 30 without ZodError
+    const calResult = (await dispatchTool(
+      "listCalendarEvents",
+      JSON.stringify({ maxResults: 50, daysAhead: 99 }),
+      makeDummyToolCtx(),
+    )) as { error?: string };
+    assert.equal(
+      /Number must be less than or equal to 30/i.test(calResult.error ?? ""),
+      false,
+    );
+
+    const dailyPlan = preRouteTurn("What is the plan for a day?", "web");
+    assert.ok(dailyPlan);
+    assert.equal(dailyPlan.tasks[0]?.agent, "OpsAgent");
+    assert.equal(dailyPlan.tasks[0]?.readOnly, true);
+
+    const chitChat = await planTurnTasks("hi", "", {
+      definedHabitNames: [],
+      maxParallelAgents: 2,
+      ragTopK: 4,
+      pendingProposals: [],
+    });
+    assert.equal(chitChat.entry, "pre_router_voice");
+    assert.equal(chitChat.tasks[0]?.agent, "VoiceAgent");
+    assert.equal(chitChat.tasks[0]?.readOnly, true);
   });
 });

@@ -4,14 +4,72 @@
  *              and Auto-mode token efficiency metrics for the admin Overview dashboard.
  */
 
-import { getPrisma } from "@/server/db/prisma";
+import { getPrisma, isPrismaMissingSchemaError } from "@/server/db/prisma";
 import {
   clearCooldown,
   clearSchemaBreaker,
-  getCooldownRemainingSeconds,
+  getCooldownRemainingSecondsBatch,
   getUpstashRedisClient,
-  isCoolingDown,
+  isLocallyCoolingDown,
 } from "./circuit-breaker";
+
+const LEGACY_USAGE_LOG_SELECT = {
+  id: true,
+  surface: true,
+  operation: true,
+  backend: true,
+  provider: true,
+  model: true,
+  tier: true,
+  agentName: true,
+  thinkingLevel: true,
+  inputTokens: true,
+  outputTokens: true,
+  promptTokens: true,
+  completionTokens: true,
+  totalTokens: true,
+  latencyMs: true,
+  statusCode: true,
+  errorMessage: true,
+  createdAt: true,
+} as const;
+
+let usageLogErrorKindMissing = false;
+
+async function loadUsageLogRows(
+  prisma: ReturnType<typeof getPrisma>,
+  where: Record<string, unknown>,
+  take: number,
+): Promise<UsageLogRow[]> {
+  if (usageLogErrorKindMissing) {
+    const rows = await prisma.llmUsageLog.findMany({
+      where,
+      select: { ...LEGACY_USAGE_LOG_SELECT },
+      orderBy: { createdAt: "desc" },
+      take,
+    });
+    return rows.map((r) => ({ ...r, errorKind: null })) as UsageLogRow[];
+  }
+
+  try {
+    const rows = await prisma.llmUsageLog.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take,
+    });
+    return rows as UsageLogRow[];
+  } catch (err) {
+    if (!isPrismaMissingSchemaError(err)) throw err;
+    usageLogErrorKindMissing = true;
+    const rows = await prisma.llmUsageLog.findMany({
+      where,
+      select: { ...LEGACY_USAGE_LOG_SELECT },
+      orderBy: { createdAt: "desc" },
+      take,
+    });
+    return rows.map((r) => ({ ...r, errorKind: null })) as UsageLogRow[];
+  }
+}
 import { getInngestMonthlyUsage } from "./jobs/execution-router";
 import { PROVIDER_SOFT_DAILY_CAPS } from "./router/model-factory";
 import {
@@ -89,6 +147,93 @@ const TRACKED_DAILY_PROVIDERS: Array<{
   },
 ];
 
+function buildAutoTraceEfficiency(
+  effectiveTodayRows: UsageLogRow[],
+  todayMessages: Array<{ metadata: unknown }>,
+  now: Date,
+) {
+  const autoTraces: Array<{ sharedPrefixTokens?: number }> = [];
+  for (const msg of todayMessages) {
+    const meta = msg.metadata as Record<string, unknown> | null;
+    const route = meta?.route as Record<string, unknown> | undefined;
+    if (route && route.mode === "auto") {
+      autoTraces.push({
+        sharedPrefixTokens:
+          typeof route.sharedPrefixTokens === "number"
+            ? route.sharedPrefixTokens
+            : undefined,
+      });
+    }
+  }
+  return computeDailyEfficiencyStats(effectiveTodayRows, autoTraces, now);
+}
+
+function buildDailyProviderCounts(params: {
+  effectiveTodayRows: UsageLogRow[];
+  redisDailyCounts: unknown[];
+  providerCooldownSeconds: number[];
+}): DailyProviderCountItem[] {
+  return TRACKED_DAILY_PROVIDERS.map((item, idx) => {
+    const dbCount = params.effectiveTodayRows.filter(
+      (r) => r.provider === item.provider,
+    ).length;
+    const rawRedisVal = params.redisDailyCounts[idx];
+    const parsedRedis =
+      typeof rawRedisVal === "number" ? rawRedisVal : Number(rawRedisVal ?? 0);
+    const redisCount =
+      Number.isFinite(parsedRedis) && parsedRedis > 0
+        ? Math.round(parsedRedis)
+        : 0;
+    return {
+      provider: item.provider,
+      label: item.label,
+      requestsToday: Math.max(redisCount, dbCount),
+      softDailyCap: item.softCap,
+      coolingDown: (params.providerCooldownSeconds[idx] ?? 0) > 0,
+    };
+  });
+}
+
+function assembleOverviewFromRows(params: {
+  rows: UsageLogRow[];
+  effectiveTodayRows: UsageLogRow[];
+  range: UsageRange;
+  now: Date;
+  todayMessages: Array<{ metadata: unknown }>;
+  redisDailyCounts: unknown[];
+  providerCooldownSeconds: number[];
+  murfCap: number;
+  usedMurfChars: number;
+}): UsageOverviewResult {
+  const baseOverview = aggregateUsageRows(
+    params.rows,
+    params.range,
+    params.now,
+  );
+  const efficiency = buildAutoTraceEfficiency(
+    params.effectiveTodayRows,
+    params.todayMessages,
+    params.now,
+  );
+  const dailyProviderCounts = buildDailyProviderCounts({
+    effectiveTodayRows: params.effectiveTodayRows,
+    redisDailyCounts: params.redisDailyCounts,
+    providerCooldownSeconds: params.providerCooldownSeconds,
+  });
+  const quota = computeMurfQuotaSnapshot(params.usedMurfChars, params.murfCap);
+  return {
+    ...baseOverview,
+    dailyProviderCounts,
+    efficiency,
+    murfQuota: {
+      usedChars: quota.usedChars,
+      monthlyCap: quota.monthlyCap,
+      percentUsed: quota.percentUsed,
+      warningLevel: quota.warningLevel,
+    },
+  };
+}
+
 export async function getApiUsageOverview(
   rangeInput?: string,
 ): Promise<UsageOverviewResult> {
@@ -106,106 +251,72 @@ export async function getApiUsageOverview(
 
   const where = rangeStart ? { createdAt: { gte: rangeStart } } : {};
 
-  const [rows, todayRows, todayMessages, settings, usedMurfChars, redis] =
-    await Promise.all([
-      prisma.llmUsageLog.findMany({
-        where,
-        orderBy: { createdAt: "desc" },
-        take: range === "all" ? 5000 : 2000,
-      }),
-      range === "today"
-        ? Promise.resolve<UsageLogRow[] | null>(null)
-        : prisma.llmUsageLog.findMany({
-            where: { createdAt: { gte: istTodayStart } },
-            orderBy: { createdAt: "desc" },
-            take: 1000,
-          }),
-      prisma.jarvisMessage
-        .findMany({
-          where: {
-            role: "assistant",
-            createdAt: { gte: istTodayStart },
-          },
-          select: { metadata: true },
-          take: 500,
-        })
-        .catch(() => []),
-      getJarvisSettings().catch(() => null),
-      getMurfMonthlyUsageChars().catch(() => 0),
-      getUpstashRedisClient().catch(() => null),
-    ]);
+  const rangeTake = range === "all" ? 5000 : 2000;
+  const rows = await loadUsageLogRows(prisma, where, rangeTake);
+  const needSeparateTodayQuery = range !== "today" && rows.length >= rangeTake;
+  const todayRows = needSeparateTodayQuery
+    ? await loadUsageLogRows(
+        prisma,
+        { createdAt: { gte: istTodayStart } },
+        1000,
+      )
+    : null;
 
-  const effectiveTodayRows: UsageLogRow[] = todayRows ?? rows;
-  const baseOverview = aggregateUsageRows(rows, range, now);
+  const [todayMessages, settings, usedMurfChars, redis] = await Promise.all([
+    prisma.jarvisMessage
+      .findMany({
+        where: {
+          role: "assistant",
+          createdAt: { gte: istTodayStart },
+        },
+        select: { metadata: true },
+        take: 500,
+      })
+      .catch(() => []),
+    getJarvisSettings().catch(() => null),
+    getMurfMonthlyUsageChars().catch(() => 0),
+    getUpstashRedisClient().catch(() => null),
+  ]);
 
-  const autoTraces: Array<{ sharedPrefixTokens?: number }> = [];
-  for (const msg of todayMessages) {
-    const meta = msg.metadata as Record<string, unknown> | null;
-    const route = meta?.route as Record<string, unknown> | undefined;
-    if (route && route.mode === "auto") {
-      autoTraces.push({
-        sharedPrefixTokens:
-          typeof route.sharedPrefixTokens === "number"
-            ? route.sharedPrefixTokens
-            : undefined,
-      });
-    }
-  }
+  const effectiveTodayRows: UsageLogRow[] =
+    range === "today"
+      ? rows
+      : (todayRows ??
+        rows.filter((r) => new Date(r.createdAt) >= istTodayStart));
 
-  const efficiency = computeDailyEfficiencyStats(
+  const [redisDailyCounts, providerCooldownSeconds] = await Promise.all([
+    redis
+      ? redis
+          .mget<unknown[]>(
+            ...TRACKED_DAILY_PROVIDERS.map((p) =>
+              getDailyUsageRedisKey(p.provider, now),
+            ),
+          )
+          .catch(() => [] as unknown[])
+      : Promise.resolve([] as unknown[]),
+    getCooldownRemainingSecondsBatch(
+      TRACKED_DAILY_PROVIDERS.map((p) => ({
+        provider: p.provider,
+        model: p.cooldownModel,
+      })),
+    ).catch(() =>
+      TRACKED_DAILY_PROVIDERS.map((p) =>
+        isLocallyCoolingDown(p.provider, p.cooldownModel) ? 60 : 0,
+      ),
+    ),
+  ]);
+
+  return assembleOverviewFromRows({
+    rows,
     effectiveTodayRows,
-    autoTraces,
+    range,
     now,
-  );
-
-  const dailyProviderCounts: DailyProviderCountItem[] = await Promise.all(
-    TRACKED_DAILY_PROVIDERS.map(async (item) => {
-      const dbCount = effectiveTodayRows.filter(
-        (r) => r.provider === item.provider,
-      ).length;
-      let redisCount = 0;
-      if (redis) {
-        try {
-          const val = await redis.get<number | string>(
-            getDailyUsageRedisKey(item.provider, now),
-          );
-          const parsed = typeof val === "number" ? val : Number(val ?? 0);
-          if (Number.isFinite(parsed) && parsed > 0) {
-            redisCount = Math.round(parsed);
-          }
-        } catch {
-          redisCount = 0;
-        }
-      }
-      const coolingDown = await isCoolingDown(
-        item.provider,
-        item.cooldownModel,
-      ).catch(() => false);
-
-      return {
-        provider: item.provider,
-        label: item.label,
-        requestsToday: Math.max(redisCount, dbCount),
-        softDailyCap: item.softCap,
-        coolingDown,
-      };
-    }),
-  );
-
-  const murfCap = settings?.murfMonthlyCharCap ?? 100000;
-  const quota = computeMurfQuotaSnapshot(usedMurfChars, murfCap);
-
-  return {
-    ...baseOverview,
-    dailyProviderCounts,
-    efficiency,
-    murfQuota: {
-      usedChars: quota.usedChars,
-      monthlyCap: quota.monthlyCap,
-      percentUsed: quota.percentUsed,
-      warningLevel: quota.warningLevel,
-    },
-  };
+    todayMessages,
+    redisDailyCounts,
+    providerCooldownSeconds,
+    murfCap: settings?.murfMonthlyCharCap ?? 100000,
+    usedMurfChars,
+  });
 }
 
 /**
@@ -233,13 +344,13 @@ export async function getApiUsageErrorsBreakdown(options?: {
       : {}),
   };
 
-  const rows = await prisma.llmUsageLog.findMany({
+  const rows = await loadUsageLogRows(
+    prisma,
     where,
-    orderBy: { createdAt: "desc" },
-    take: range === "all" ? 5000 : 2000,
-  });
+    range === "all" ? 5000 : 2000,
+  );
 
-  return aggregateUsageErrors(rows as UsageLogRow[], range, now);
+  return aggregateUsageErrors(rows, range, now);
 }
 
 export interface ThirdPartyApiTelemetryItem {
@@ -499,55 +610,127 @@ export async function getUsageObservabilityHubData(options?: {
 }): Promise<UsageObservabilityHubPayload> {
   const range = parseUsageRange(options?.range);
   const now = new Date();
+  const prisma = getPrisma();
+  const istTodayStart = getIstDayBounds(now).start;
+  const rangeStart =
+    range === "today"
+      ? istTodayStart
+      : range === "7d"
+        ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+        : null;
+  const rangeTake = range === "all" ? 5000 : 2000;
+
+  const healthSoftTimeout = Promise.race([
+    getServiceHealth().catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+  ]);
 
   const [
-    overview,
-    errors,
+    rows,
+    todayMessages,
+    settings,
+    usedMurfChars,
     quotaSnapshots,
     inngestUsage,
     health,
     browserProviders,
+    redis,
   ] = await Promise.all([
-    getApiUsageOverview(range),
-    getApiUsageErrorsBreakdown({ range }),
+    loadUsageLogRows(
+      prisma,
+      rangeStart ? { createdAt: { gte: rangeStart } } : {},
+      rangeTake,
+    ),
+    prisma.jarvisMessage
+      .findMany({
+        where: {
+          role: "assistant",
+          createdAt: { gte: istTodayStart },
+        },
+        select: { metadata: true },
+        take: 500,
+      })
+      .catch(() => []),
+    getJarvisSettings().catch(() => null),
+    getMurfMonthlyUsageChars().catch(() => 0),
     getLiveModelQuotaSnapshots(now).catch(() => []),
     getInngestMonthlyUsage().catch(() => null),
-    getServiceHealth().catch(() => null),
+    healthSoftTimeout,
     import("./browser/provider-router")
       .then((m) => m.listBrowserProviderStatuses())
       .catch(() => []),
+    getUpstashRedisClient().catch(() => null),
   ]);
 
-  const modelQuotas: ModelRotationStateItem[] = await Promise.all(
-    quotaSnapshots.map(async (snap) => {
-      const cooldownRemainingSeconds = await getCooldownRemainingSeconds(
-        snap.provider,
-        snap.model,
-      ).catch(() => 0);
-      return {
-        ...snap,
-        cooldownRemainingSeconds,
-        schemaBreakerActive: false,
-      };
+  const needSeparateToday = range !== "today" && rows.length >= rangeTake;
+  const effectiveTodayRows = needSeparateToday
+    ? await loadUsageLogRows(
+        prisma,
+        { createdAt: { gte: istTodayStart } },
+        1000,
+      )
+    : range === "today"
+      ? rows
+      : rows.filter((r) => new Date(r.createdAt) >= istTodayStart);
+
+  const errors = aggregateUsageErrors(rows, range, now);
+
+  const allCooldownRequests = [
+    ...TRACKED_DAILY_PROVIDERS.map((p) => ({
+      provider: p.provider,
+      model: p.cooldownModel,
+    })),
+    ...quotaSnapshots.map((s) => ({ provider: s.provider, model: s.model })),
+  ];
+
+  const [redisDailyCounts, allCooldownSeconds, activeSchemaKeys] =
+    await Promise.all([
+      redis
+        ? redis
+            .mget<unknown[]>(
+              ...TRACKED_DAILY_PROVIDERS.map((p) =>
+                getDailyUsageRedisKey(p.provider, now),
+              ),
+            )
+            .catch(() => [] as unknown[])
+        : Promise.resolve([] as unknown[]),
+      getCooldownRemainingSecondsBatch(allCooldownRequests).catch(() =>
+        allCooldownRequests.map((r) =>
+          isLocallyCoolingDown(r.provider, r.model) ? 60 : 0,
+        ),
+      ),
+      redis && quotaSnapshots.length > 0
+        ? redis.keys("cooldown:schema:*").catch(() => [] as string[])
+        : Promise.resolve([] as string[]),
+    ]);
+
+  const overview = assembleOverviewFromRows({
+    rows,
+    effectiveTodayRows,
+    range,
+    now,
+    todayMessages,
+    redisDailyCounts,
+    providerCooldownSeconds: allCooldownSeconds.slice(
+      0,
+      TRACKED_DAILY_PROVIDERS.length,
+    ),
+    murfCap: settings?.murfMonthlyCharCap ?? 100000,
+    usedMurfChars,
+  });
+
+  const schemaKeyList = Array.isArray(activeSchemaKeys) ? activeSchemaKeys : [];
+  const providerCountOffset = TRACKED_DAILY_PROVIDERS.length;
+  const modelQuotas: ModelRotationStateItem[] = quotaSnapshots.map(
+    (snap, idx) => ({
+      ...snap,
+      cooldownRemainingSeconds:
+        allCooldownSeconds[providerCountOffset + idx] ?? 0,
+      schemaBreakerActive: schemaKeyList.some((k) =>
+        k.includes(`:${snap.provider}:${snap.model}:`),
+      ),
     }),
   );
-
-  // Also check Redis for any active deployment-scoped schema breakers matching tracked models
-  const redis = await getUpstashRedisClient().catch(() => null);
-  if (redis && modelQuotas.length > 0) {
-    try {
-      const activeKeys = await redis.keys("cooldown:schema:*").catch(() => []);
-      if (Array.isArray(activeKeys) && activeKeys.length > 0) {
-        for (const item of modelQuotas) {
-          item.schemaBreakerActive = activeKeys.some((k) =>
-            k.includes(`:${item.provider}:${item.model}:`),
-          );
-        }
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
 
   const thirdPartyApis = buildThirdPartyApiTelemetry({
     overview,

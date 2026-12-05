@@ -22,6 +22,7 @@ import {
 import {
   createRoutedChatModel,
   NoWriteSafeModelError,
+  PROFILE_DEFAULT_MAX_TOKENS,
   type RoutedInvocationMeta,
 } from "../src/server/jarvis/router/model-factory";
 import {
@@ -272,5 +273,42 @@ describe("JARVIS v10 P0 — Token-Aware Model Rotation & Safe Errors", () => {
       const closes = (chunk.match(/<\/i>/g) ?? []).length;
       assert.equal(opens, closes, "Each HTML chunk must balance <i> tags");
     }
+  });
+
+  it("recovers read-only ops turns via gemini-2.5-flash when preview gemini-4-hydrogen returns HTTP 503", async () => {
+    assert.equal(PROFILE_DEFAULT_MAX_TOKENS.ops, 320);
+
+    const attemptedModels: string[] = [];
+    const routed = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: false,
+      resolvedKeys: {
+        gemini: "AIzaFakeGemini",
+        groq: null,
+        mistral: null,
+        openrouter: null,
+      },
+      setCooldownFn: async () => {},
+      buildCandidateModelFn: (spec) => {
+        attemptedModels.push(spec.model);
+        return RunnableLambda.from(async () => {
+          if (spec.model === "gemini-4-hydrogen") {
+            const err = new Error(
+              "503 Service Unavailable: high demand",
+            ) as Error & { status?: number };
+            err.status = 503;
+            throw err;
+          }
+          return new AIMessage(`Recovered via ${spec.model}`);
+        }) as unknown as BaseChatModel;
+      },
+    });
+
+    const reply = await routed.model.invoke("What is the plan for a day?");
+    assert.match(String(reply.content), /gemini-2\.5-flash/);
+    assert.deepEqual(attemptedModels.slice(0, 2), [
+      "gemini-4-hydrogen",
+      "gemini-2.5-flash",
+    ]);
   });
 });

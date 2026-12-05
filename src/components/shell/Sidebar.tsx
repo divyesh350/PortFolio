@@ -7,7 +7,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -238,6 +238,24 @@ export function Sidebar({
     </div>
   );
 
+  const mobileDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dialog = mobileDialogRef.current;
+    if (!dialog || !mobileDrawerOpen) return;
+
+    dialog.setAttribute("closedby", "any");
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+    };
+  }, [mobileDrawerOpen]);
+
   return (
     <>
       {/* Desktop 232px fixed left rail */}
@@ -301,25 +319,32 @@ export function Sidebar({
 
       {/* Narrow-viewport slide-over navigation drawer */}
       {mobileDrawerOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex bg-black/75 backdrop-blur-[2px] lg:hidden"
-          onClick={() => setMobileDrawerOpen(false)}
+        <dialog
+          ref={mobileDialogRef}
+          aria-label="Navigation menu"
+          onCancel={(e) => {
+            e.preventDefault();
+            setMobileDrawerOpen(false);
+          }}
+          onClick={(e) => {
+            if (e.target === mobileDialogRef.current) {
+              setMobileDrawerOpen(false);
+            }
+          }}
+          className="fixed inset-y-0 right-auto left-0 m-0 flex h-dvh max-h-none w-[264px] max-w-[82vw] flex-col overflow-hidden overscroll-contain border-0 border-r border-cd-line bg-cd-bg p-0 text-cd-text backdrop:bg-black/75 backdrop:backdrop-blur-[2px] lg:hidden"
         >
-          <div
-            className="relative flex h-full w-[264px] max-w-[82vw] flex-col border-r border-cd-line bg-cd-bg"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <div className="relative flex size-full flex-col">
             <button
               type="button"
               aria-label="Close navigation menu"
               onClick={() => setMobileDrawerOpen(false)}
-              className="absolute top-3.5 right-3 z-10 rounded-md p-1 text-cd-muted hover:text-cd-text"
+              className="absolute top-3.5 right-3 z-10 cursor-pointer rounded-md p-1 text-cd-muted hover:text-cd-text"
             >
               <X className="size-4" />
             </button>
             {navBody(() => setMobileDrawerOpen(false))}
           </div>
-        </div>
+        </dialog>
       ) : null}
     </>
   );

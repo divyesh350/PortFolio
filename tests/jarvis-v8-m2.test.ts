@@ -35,7 +35,10 @@ import {
   encodeTelegramHabitCallbackData,
 } from "../src/server/jarvis/formatters/telegram-templates";
 import type { HotCacheRedisClient } from "../src/server/jarvis/hot-cache";
-import { executeQuickAction } from "../src/server/jarvis/life-os/quick-action-service";
+import {
+  executeQuickAction,
+  invalidateQuickHabitIdempotency,
+} from "../src/server/jarvis/life-os/quick-action-service";
 import { evaluateAndDispatchProactiveNudges } from "../src/server/jarvis/proactive-nudge-service";
 import { handleTelegramWebhookRequest } from "../src/server/jarvis/telegram-webhook";
 import {
@@ -822,5 +825,35 @@ describe("JARVIS v8 M2.3: Quick Actions Execution & Redis Toggle Idempotency", (
     );
     assert.equal(missing.ok, false);
     assert.equal(missing.error, "Task not found.");
+
+    // In-memory local habit idempotency can be cleared after external habit mutations
+    let localHabitRuns = 0;
+    const localDeps = {
+      ...deps,
+      redis: null,
+      logHabitFn: async (args: { habitName: string; completed?: boolean }) => {
+        localHabitRuns++;
+        return {
+          id: "hl_local",
+          habitName: args.habitName,
+          completed: Boolean(args.completed),
+        } as never;
+      },
+    };
+    const firstLocal = await executeQuickAction(
+      { kind: "habit_mark", habitName: "Reading", date: "2026-12-05" },
+      localDeps,
+    );
+    assert.equal(firstLocal.ok, true);
+    assert.equal(localHabitRuns, 1);
+
+    invalidateQuickHabitIdempotency("Reading", "2026-12-05");
+    const secondLocal = await executeQuickAction(
+      { kind: "habit_mark", habitName: "Reading", date: "2026-12-05" },
+      localDeps,
+    );
+    assert.equal(secondLocal.ok, true);
+    assert.equal(secondLocal.deduped, undefined);
+    assert.equal(localHabitRuns, 2);
   });
 });

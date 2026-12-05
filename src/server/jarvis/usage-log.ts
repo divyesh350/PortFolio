@@ -32,7 +32,9 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { after } from "next/server";
-import { getPrisma } from "@/server/db/prisma";
+import { getPrisma, isPrismaMissingSchemaError } from "@/server/db/prisma";
+
+let llmUsageErrorKindMissing = false;
 
 export const USAGE_SURFACES = [
   "chat",
@@ -250,18 +252,53 @@ async function maybeAlertHighLlmErrorRate(
 ): Promise<void> {
   try {
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const recentRows = await prisma.llmUsageLog.findMany({
-      where: {
-        surface: "chat",
-        createdAt: { gte: oneHourAgo },
-      },
-      select: {
-        statusCode: true,
-        provider: true,
-        errorKind: true,
-      },
-      take: 500,
-    });
+    let recentRows: Array<{
+      statusCode: number;
+      provider: string;
+      errorKind?: string | null;
+    }>;
+    if (llmUsageErrorKindMissing) {
+      recentRows = await prisma.llmUsageLog.findMany({
+        where: {
+          surface: "chat",
+          createdAt: { gte: oneHourAgo },
+        },
+        select: {
+          statusCode: true,
+          provider: true,
+        },
+        take: 500,
+      });
+    } else {
+      try {
+        recentRows = await prisma.llmUsageLog.findMany({
+          where: {
+            surface: "chat",
+            createdAt: { gte: oneHourAgo },
+          },
+          select: {
+            statusCode: true,
+            provider: true,
+            errorKind: true,
+          },
+          take: 500,
+        });
+      } catch (err) {
+        if (!isPrismaMissingSchemaError(err)) throw err;
+        llmUsageErrorKindMissing = true;
+        recentRows = await prisma.llmUsageLog.findMany({
+          where: {
+            surface: "chat",
+            createdAt: { gte: oneHourAgo },
+          },
+          select: {
+            statusCode: true,
+            provider: true,
+          },
+          take: 500,
+        });
+      }
+    }
 
     const totalCalls = recentRows.length;
     const failedRows = recentRows.filter(
@@ -333,27 +370,47 @@ async function persistApiUsage(data: RecordApiUsageInput): Promise<void> {
         const promptTokens = data.promptTokens ?? data.inputTokens ?? 0;
         const completionTokens =
           data.completionTokens ?? data.outputTokens ?? 0;
-        await prisma.llmUsageLog.create({
-          data: {
-            surface: data.surface,
-            operation: data.operation,
-            backend: data.backend ?? "provider",
-            provider: data.provider,
-            model: data.model,
-            tier: data.tier ?? "—",
-            agentName: data.agentName ?? null,
-            thinkingLevel: data.thinkingLevel ?? null,
-            inputTokens: data.inputTokens ?? null,
-            outputTokens: data.outputTokens ?? null,
-            promptTokens,
-            completionTokens,
-            totalTokens: data.totalTokens ?? promptTokens + completionTokens,
-            latencyMs: data.latencyMs,
-            statusCode: data.statusCode,
-            errorKind: resolvedErrorKind,
-            errorMessage: data.errorMessage,
-          },
-        });
+        const basePayload = {
+          surface: data.surface,
+          operation: data.operation,
+          backend: data.backend ?? "provider",
+          provider: data.provider,
+          model: data.model,
+          tier: data.tier ?? "—",
+          agentName: data.agentName ?? null,
+          thinkingLevel: data.thinkingLevel ?? null,
+          inputTokens: data.inputTokens ?? null,
+          outputTokens: data.outputTokens ?? null,
+          promptTokens,
+          completionTokens,
+          totalTokens: data.totalTokens ?? promptTokens + completionTokens,
+          latencyMs: data.latencyMs,
+          statusCode: data.statusCode,
+          errorMessage: data.errorMessage,
+        };
+        if (llmUsageErrorKindMissing) {
+          await prisma.llmUsageLog.create({
+            data: basePayload,
+            select: { id: true },
+          });
+        } else {
+          try {
+            await prisma.llmUsageLog.create({
+              data: {
+                ...basePayload,
+                errorKind: resolvedErrorKind,
+              },
+              select: { id: true },
+            });
+          } catch (err) {
+            if (!isPrismaMissingSchemaError(err)) throw err;
+            llmUsageErrorKindMissing = true;
+            await prisma.llmUsageLog.create({
+              data: basePayload,
+              select: { id: true },
+            });
+          }
+        }
 
         if (
           data.surface === "chat" &&

@@ -6,9 +6,47 @@
 "use client";
 
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/cn";
 
 export const Tabs = TabsPrimitive.Root;
+
+/**
+ * Keyboard roving-focus + automatic activation handler for custom ARIA tablists
+ * (ArrowLeft, ArrowRight, Home, End). Ensures every admin tablist matches
+ * WAI-ARIA keyboard behavior without duplicating key-handling code.
+ */
+export function handleTabListKeyDown<T extends string>(
+  event: KeyboardEvent<HTMLElement>,
+  tabIds: readonly T[],
+  currentId: T,
+  onSelect: (nextId: T) => void,
+): void {
+  if (tabIds.length === 0) return;
+  const currentIndex = tabIds.indexOf(currentId);
+  if (currentIndex === -1) return;
+
+  let nextIndex: number | null = null;
+  if (event.key === "ArrowRight") {
+    nextIndex = (currentIndex + 1) % tabIds.length;
+  } else if (event.key === "ArrowLeft") {
+    nextIndex = (currentIndex - 1 + tabIds.length) % tabIds.length;
+  } else if (event.key === "Home") {
+    nextIndex = 0;
+  } else if (event.key === "End") {
+    nextIndex = tabIds.length - 1;
+  }
+
+  if (nextIndex === null) return;
+  event.preventDefault();
+  const nextId = tabIds[nextIndex];
+  if (!nextId) return;
+  onSelect(nextId);
+
+  const tabElements =
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
+  tabElements[nextIndex]?.focus();
+}
 
 export function TabsList({
   children,

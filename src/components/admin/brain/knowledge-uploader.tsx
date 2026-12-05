@@ -272,7 +272,7 @@ export function KnowledgeUploader({
   return (
     <div className="space-y-6">
       {/* 4-Tab Unified Ingestion Card */}
-      <section className="bg-bg-elev/60 space-y-4 rounded-xl border border-line p-5">
+      <section className="space-y-4 rounded-xl border border-line bg-cd-surface/60 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
@@ -297,16 +297,32 @@ export function KnowledgeUploader({
                 { id: "github", label: "GitHub" },
                 { id: "text", label: "Manual Note" },
               ] as const
-            ).map((tab) => (
+            ).map((tab, idx) => (
               <button
                 key={tab.id}
                 role="tab"
+                id={`knowledge-tab-${tab.id}`}
                 type="button"
                 aria-selected={activeTab === tab.id}
+                tabIndex={activeTab === tab.id ? 0 : -1}
                 onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md px-3 py-1.5 font-mono text-xs transition ${
+                onKeyDown={(e) => {
+                  const ids = ["file", "url", "github", "text"] as const;
+                  let nextIdx: number | null = null;
+                  if (e.key === "ArrowRight") nextIdx = (idx + 1) % ids.length;
+                  else if (e.key === "ArrowLeft")
+                    nextIdx = (idx - 1 + ids.length) % ids.length;
+                  else if (e.key === "Home") nextIdx = 0;
+                  else if (e.key === "End") nextIdx = ids.length - 1;
+                  if (nextIdx === null) return;
+                  e.preventDefault();
+                  const nextId = ids[nextIdx]!;
+                  setActiveTab(nextId);
+                  document.getElementById(`knowledge-tab-${nextId}`)?.focus();
+                }}
+                className={`cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs transition ${
                   activeTab === tab.id
-                    ? "bg-cd-btn-bg font-bold text-bg"
+                    ? "bg-cd-btn-bg font-bold text-cd-btn-ink"
                     : "text-mute hover:text-ink"
                 }`}
               >
@@ -453,7 +469,7 @@ export function KnowledgeUploader({
       </section>
 
       {/* Learned Persona Rules Panel */}
-      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
+      <section className="space-y-3 rounded-xl border border-line bg-cd-surface/60 p-5">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
@@ -490,7 +506,7 @@ export function KnowledgeUploader({
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="bg-surface-2 rounded-sm border border-line-strong px-2 py-0.5 font-mono text-3xs text-ink uppercase">
+                      <span className="rounded-sm border border-line-strong bg-cd-surface-2 px-2 py-0.5 font-mono text-3xs text-ink uppercase">
                         {r.scope}
                       </span>
                       <span
@@ -531,7 +547,7 @@ export function KnowledgeUploader({
       </section>
 
       {/* Searchable Knowledge Table with Public Firewall Toggle */}
-      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
+      <section className="space-y-3 rounded-xl border border-line bg-cd-surface/60 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
             Knowledge Firewall & Chunk Registry ({filteredMemories.length})
@@ -629,7 +645,7 @@ export function KnowledgeUploader({
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase transition ${
                           m.isPublic
                             ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                            : "bg-surface-2 border-line-strong text-ink hover:bg-white/10"
+                            : "border-line-strong bg-cd-surface-2 text-ink hover:bg-white/10"
                         }`}
                       >
                         {m.isPublic ? "Public AI" : "Private Only"}

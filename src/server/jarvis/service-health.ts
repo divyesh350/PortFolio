@@ -48,8 +48,8 @@ export interface ServiceHealthSnapshot {
   services: ServiceHealthRow[];
 }
 
-const CACHE_TTL_MS = 60_000;
-const PROBE_TIMEOUT_MS = 6_000;
+const CACHE_TTL_MS = 120_000;
+const PROBE_TIMEOUT_MS = 2_500;
 
 let cachedSnapshot: ServiceHealthSnapshot | null = null;
 let cachedAt = 0;

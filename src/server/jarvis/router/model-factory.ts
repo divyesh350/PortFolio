@@ -142,11 +142,40 @@ export const PROVIDER_SOFT_DAILY_CAPS: Record<LlmProviderName, number | null> =
 const OPENROUTER_GEMMA4_FREE = "google/gemma-4-31b-it:free";
 const OPENROUTER_NEMOTRON_FREE = "nvidia/nemotron-3-ultra-550b-a55b:free";
 const OPENROUTER_AUTO_FREE = "openrouter/free";
+const GEMINI_2_5_FLASH = "gemini-2.5-flash";
+const GEMINI_2_5_FLASH_LITE = "gemini-2.5-flash-lite";
 const MISTRAL_SMALL_4 = "mistral-small-2603";
 const GROQ_QWEN_3_8_27B = "qwen/qwen3.8-27b";
 const GROQ_LLAMA_3_1_8B = "llama-3.1-8b-instant";
 const GROQ_20B = "openai/gpt-oss-20b";
 const GROQ_120B = "openai/gpt-oss-120b";
+
+/**
+ * Non-preview fallback models safe for read-only/chat turns when preview
+ * gemini-4-hydrogen is temporarily unavailable (HTTP 503) or rate-limited.
+ */
+const READ_ONLY_STABLE_FALLBACKS: readonly RoutedCandidateSpec[] = [
+  {
+    provider: "gemini",
+    model: GEMINI_2_5_FLASH,
+    baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+  },
+  {
+    provider: "gemini",
+    model: GEMINI_2_5_FLASH_LITE,
+    baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+  },
+  {
+    provider: "groq",
+    model: GROQ_20B,
+    baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
+  },
+  {
+    provider: "openrouter",
+    model: OPENROUTER_AUTO_FREE,
+    baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
+  },
+];
 
 /**
  * Only these models may invoke state-mutating tools (`WRITE_TOOLS`).
@@ -955,6 +984,16 @@ export function buildDefaultLangChainModel(
     const level = candidate.thinkingLevel
       ? resolveGeminiThinkingLevel(candidate.model, candidate.thinkingLevel)
       : undefined;
+    // Gemini thinking tokens count against maxOutputTokens; ensure visible reply + tool calls have headroom.
+    const effectiveMaxOutputTokens =
+      opts.maxTokens !== undefined
+        ? level
+          ? Math.max(
+              opts.maxTokens,
+              candidate.thinkingLevel === "low" ? 1024 : 2048,
+            )
+          : opts.maxTokens
+        : undefined;
 
     return new ChatGoogleGenerativeAI({
       model: candidate.model,
@@ -962,8 +1001,8 @@ export function buildDefaultLangChainModel(
       maxRetries: 0,
       streaming: opts.streaming ?? false,
       temperature: opts.temperature ?? 0.3,
-      ...(opts.maxTokens !== undefined
-        ? { maxOutputTokens: opts.maxTokens }
+      ...(effectiveMaxOutputTokens !== undefined
+        ? { maxOutputTokens: effectiveMaxOutputTokens }
         : {}),
       // Never set reasoning_effort on Gemini; forward thinkingConfig.thinkingLevel exclusively.
       ...(level
@@ -1034,9 +1073,18 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
       ? { ...spec, thinkingLevel: options.thinkingLevelOverride }
       : spec,
   );
-  const baseSpecs = options?.requireWriteSafe
-    ? unfilteredSpecs.filter((spec) => isWriteSafeModel(spec))
-    : unfilteredSpecs;
+  let baseSpecs: RoutedCandidateSpec[];
+  if (options?.requireWriteSafe) {
+    baseSpecs = unfilteredSpecs.filter((spec) => isWriteSafeModel(spec));
+  } else {
+    const seenKeys = new Set(
+      unfilteredSpecs.map((s) => `${s.provider}:${s.model}`),
+    );
+    const extraReadFallbacks = READ_ONLY_STABLE_FALLBACKS.filter(
+      (s) => !seenKeys.has(`${s.provider}:${s.model}`),
+    );
+    baseSpecs = [...unfilteredSpecs, ...extraReadFallbacks];
+  }
 
   const boundToolNames = extractToolNames(options?.tools);
   const toolSetHash = computeToolSetHash(boundToolNames);

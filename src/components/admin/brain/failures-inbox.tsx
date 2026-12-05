@@ -163,14 +163,14 @@ export function FailuresInbox() {
         <div className="flex flex-wrap items-center gap-2">
           <a
             href={exportUrl("markdown")}
-            className="bg-surface-2 inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 font-mono text-2xs text-ink hover:border-line-strong"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-cd-surface-2 px-2.5 font-mono text-2xs text-ink hover:border-line-strong"
           >
             <Download className="size-3.5" aria-hidden="true" />
             Export MD
           </a>
           <a
             href={exportUrl("jsonl")}
-            className="bg-surface-2 inline-flex h-8 items-center gap-1.5 rounded-md border border-line px-2.5 font-mono text-2xs text-ink hover:border-line-strong"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line bg-cd-surface-2 px-2.5 font-mono text-2xs text-ink hover:border-line-strong"
           >
             <Download className="size-3.5" aria-hidden="true" />
             Export JSONL
@@ -207,7 +207,7 @@ export function FailuresInbox() {
               className={cn(
                 "rounded-sm px-2.5 py-1 font-mono text-2xs tracking-wider uppercase transition-colors",
                 statusFilter === st
-                  ? "text-void bg-ink font-semibold"
+                  ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
                   : "border border-line bg-bg text-mute hover:text-ink",
               )}
             >
@@ -229,7 +229,7 @@ export function FailuresInbox() {
               className={cn(
                 "rounded-sm px-2.5 py-1 font-mono text-2xs tracking-wider uppercase transition-colors",
                 channelFilter === ch
-                  ? "text-void bg-ink font-semibold"
+                  ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
                   : "border border-line bg-bg text-mute hover:text-ink",
               )}
             >
@@ -258,7 +258,7 @@ export function FailuresInbox() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="bg-surface-2 rounded-sm border border-line px-1.5 py-0.5 text-3xs text-ink uppercase">
+                    <span className="rounded-sm border border-line bg-cd-surface-2 px-1.5 py-0.5 text-3xs text-ink uppercase">
                       {item.channel}
                     </span>
                     <span className="rounded-sm border border-crimson/40 bg-crimson/10 px-1.5 py-0.5 text-3xs text-crimson uppercase">

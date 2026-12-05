@@ -284,8 +284,8 @@ export function InngestKeysCard({
                   status.configured
                     ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                     : status.canSend
-                      ? "bg-surface-2 border-line-strong text-ink"
-                      : "bg-surface-2 border-line-strong text-ink"
+                      ? "border-cd-line-strong bg-cd-surface-2 text-cd-text"
+                      : "border-cd-line-strong bg-cd-surface-2 text-cd-text"
                 }`}
               >
                 {status.isDevMode

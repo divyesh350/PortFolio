@@ -434,7 +434,7 @@ export function BrainDashboard({
           </Badge>
           {pendingProposals.length > 0 && (
             <Link href="/admin/chat">
-              <Badge className="bg-surface-2 border-line-strong px-3 py-1 font-mono text-xs text-ink transition-colors hover:bg-white/10">
+              <Badge className="border-line-strong bg-cd-surface-2 px-3 py-1 font-mono text-xs text-ink transition-colors hover:bg-white/10">
                 {pendingProposals.length} Pending Proposal
                 {pendingProposals.length === 1 ? "" : "s"} →
               </Badge>

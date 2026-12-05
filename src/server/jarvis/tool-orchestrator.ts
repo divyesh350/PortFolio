@@ -130,6 +130,26 @@ export interface ExecutedToolRecord {
   latencyMs?: number;
 }
 
+/**
+ * Clamps numeric pagination/day bounds before Zod schema validation so models
+ * emitting e.g. `maxResults: 50` (when `toGroqSchema` relaxed JSON bounds) succeed seamlessly.
+ */
+function clampIntArgs(
+  raw: Record<string, unknown>,
+  bounds: Record<string, readonly [number, number]>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...raw };
+  for (const [key, [min, max]] of Object.entries(bounds)) {
+    const val = next[key];
+    if (val === undefined || val === null) continue;
+    const numeric = typeof val === "number" ? val : Number(val);
+    if (Number.isFinite(numeric)) {
+      next[key] = Math.min(max, Math.max(min, Math.trunc(numeric)));
+    }
+  }
+  return next;
+}
+
 export interface ToolLoopStreamHooks {
   onToken?: (delta: string) => void;
   onToolStart?: (toolName: string) => void;
@@ -1041,7 +1061,9 @@ export async function dispatchTool(
     }
 
     case "placesSearch": {
-      const args = placesSearchArgsSchema.parse(parsedJson);
+      const args = placesSearchArgsSchema.parse(
+        clampIntArgs(parsedJson, { pageSize: [1, 20], maxPages: [1, 3] }),
+      );
       const { searchPlaces } = await import("./places/places-service");
       return searchPlaces(args);
     }
@@ -1064,7 +1086,9 @@ export async function dispatchTool(
     }
 
     case "webSearch": {
-      const args = webSearchArgsSchema.parse(parsedJson);
+      const args = webSearchArgsSchema.parse(
+        clampIntArgs(parsedJson, { limit: [1, 10] }),
+      );
       return searchWebViaFirecrawl(
         args.query,
         args.limit ?? 5,
@@ -1336,7 +1360,9 @@ export async function dispatchTool(
     case "listCalendarEvents": {
       const { listCalendarEventsArgsSchema } =
         await import("./tool-definitions");
-      const args = listCalendarEventsArgsSchema.parse(parsedJson);
+      const args = listCalendarEventsArgsSchema.parse(
+        clampIntArgs(parsedJson, { daysAhead: [1, 60], maxResults: [1, 30] }),
+      );
       try {
         const { listCalendarEvents } =
           await import("./google/calendar-service");
@@ -1483,7 +1509,9 @@ export async function dispatchTool(
 
     case "searchEmails": {
       const { searchEmailsArgsSchema } = await import("./tool-definitions");
-      const args = searchEmailsArgsSchema.parse(parsedJson);
+      const args = searchEmailsArgsSchema.parse(
+        clampIntArgs(parsedJson, { maxResults: [1, 8] }),
+      );
       try {
         const { searchEmails } = await import("./google/gmail-service");
         const emails = await searchEmails(args, {
@@ -1566,7 +1594,9 @@ export async function dispatchTool(
     case "extractEmailActionItems": {
       const { extractEmailActionItemsArgsSchema } =
         await import("./tool-definitions");
-      const args = extractEmailActionItemsArgsSchema.parse(parsedJson);
+      const args = extractEmailActionItemsArgsSchema.parse(
+        clampIntArgs(parsedJson, { maxResults: [1, 8] }),
+      );
       try {
         const { extractEmailActionItems } =
           await import("./google/gmail-service");

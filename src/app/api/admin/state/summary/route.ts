@@ -35,9 +35,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const includeHealthParam =
       request.nextUrl.searchParams.get("includeHealth");
+    const includeSetupParam = request.nextUrl.searchParams.get("includeSetup");
     const includeServiceHealth = includeHealthParam !== "false";
+    const includeSetup = includeSetupParam !== "false";
 
-    const summary = await getStateSummary({ includeServiceHealth });
+    const summary = await getStateSummary({
+      includeServiceHealth,
+      includeSetup,
+    });
     return NextResponse.json(summary, {
       status: 200,
       headers: { "Cache-Control": "no-store" },

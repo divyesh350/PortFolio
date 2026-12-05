@@ -62,7 +62,7 @@ function diffBadgeClass(
     return "border-line-strong bg-ink/10 text-ink";
   }
   if (status === "possible_match") {
-    return "border-line-strong bg-surface-2 text-ink";
+    return "border-line-strong bg-cd-surface-2 text-ink";
   }
   return "border-line bg-bg text-mute";
 }
@@ -326,7 +326,7 @@ export function ResumeManager({
       {/* Upload & Parse Card */}
       <form
         onSubmit={handleUpload}
-        className="bg-bg-elev/60 space-y-4 rounded-xl border border-line p-5"
+        className="space-y-4 rounded-xl border border-line bg-cd-surface/60 p-5"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -383,7 +383,7 @@ export function ResumeManager({
 
       {/* Safe CMS Diff Preview */}
       {selectedResume && diff && (
-        <section className="bg-bg-elev/60 space-y-5 rounded-xl border border-line p-5">
+        <section className="space-y-5 rounded-xl border border-line bg-cd-surface/60 p-5">
           <div className="flex flex-col gap-3 border-b border-line pb-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -668,7 +668,7 @@ export function ResumeManager({
       )}
 
       {/* Version History & 1-Click Rollback */}
-      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
+      <section className="space-y-3 rounded-xl border border-line bg-cd-surface/60 p-5">
         <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           Resume Version History ({versions.length})
         </h2>

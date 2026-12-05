@@ -72,7 +72,7 @@ function applyStatusBadgeClass(applyStatus?: string): string {
     case "applied_auto":
       return "border-line-strong bg-ink/10 text-ink";
     case "needs_attention":
-      return "border-line-strong bg-surface-2 text-ink";
+      return "border-line-strong bg-cd-surface-2 text-ink";
     case "failed":
       return "border-rose/50 bg-rose/15 text-rose";
     default:
@@ -369,7 +369,7 @@ export function CareerPipelinePanel({
             {funnelData.metrics.applied}
           </span>
         </div>
-        <div className="bg-surface-2 rounded-md border border-line-strong p-3 text-center">
+        <div className="rounded-md border border-line-strong bg-cd-surface-2 p-3 text-center">
           <span className="block font-mono text-3xs text-ink uppercase">
             Needs Attention
           </span>
@@ -759,7 +759,7 @@ export function CareerPipelinePanel({
                   {prepKitTarget.kit.missingKeywords.map((kw) => (
                     <span
                       key={kw}
-                      className="bg-surface-2 rounded-full border border-line-strong px-2.5 py-0.5 font-mono text-3xs text-ink"
+                      className="rounded-full border border-line-strong bg-cd-surface-2 px-2.5 py-0.5 font-mono text-3xs text-ink"
                     >
                       {kw}
                     </span>

@@ -21,6 +21,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 
 interface MessageFeedbackControlsProps {
   messageId: string;
@@ -93,9 +94,9 @@ export function MessageFeedbackControls({
               onClick={() => void sendFeedback(1)}
               title="Helpful response"
               aria-label="Thumbs up response"
-              className="rounded-sm border border-transparent px-1.5 py-0.5 text-mute transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-sm border border-transparent px-1.5 py-0.5 text-cd-muted transition hover:border-cd-ok/40 hover:bg-cd-ok/10 hover:text-cd-ok"
             >
-              👍
+              <ThumbsUp className="size-3" aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -103,21 +104,22 @@ export function MessageFeedbackControls({
               onClick={() => setPopoverOpen((v) => !v)}
               title="Correct JARVIS"
               aria-label="Thumbs down and correct response"
-              className={`rounded-sm border px-1.5 py-0.5 transition ${
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-sm border px-1.5 py-0.5 transition ${
                 popoverOpen
-                  ? "bg-surface-2 border-line-strong text-ink"
-                  : "border-transparent text-mute hover:border-red/40 hover:bg-red/10 hover:text-red"
+                  ? "border-cd-line-strong bg-cd-surface-2 text-cd-text"
+                  : "border-transparent text-cd-muted hover:border-cd-bad/40 hover:bg-cd-bad/10 hover:text-cd-bad"
               }`}
             >
-              👎 Correct
+              <ThumbsDown className="size-3" aria-hidden="true" />
+              <span>Correct</span>
             </button>
           </>
         ) : (
           <span
             className={`rounded-sm border px-2 py-0.5 text-3xs ${
               submittedRating === 1
-                ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                : "border-line-strong bg-ink/10 text-ink"
+                ? "border-cd-ok/35 bg-cd-ok/10 text-cd-ok"
+                : "border-cd-line-strong bg-cd-surface-2 text-cd-text"
             }`}
           >
             {submittedRating === 1
@@ -133,7 +135,7 @@ export function MessageFeedbackControls({
             e.preventDefault();
             void sendFeedback(-1, correction);
           }}
-          className="bg-bg-elev flex w-full max-w-md flex-col gap-2 rounded-lg border border-line p-2.5 shadow-lg"
+          className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-line bg-cd-surface p-2.5 shadow-lg"
         >
           <div className="flex items-center justify-between font-mono text-3xs text-ink">
             <span>Teach {agentName} what to fix next time</span>

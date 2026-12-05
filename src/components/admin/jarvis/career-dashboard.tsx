@@ -60,7 +60,7 @@ function getScoreBadgeClasses(score: number): string {
     return "border-emerald/45 bg-emerald/15 text-emerald";
   }
   if (score >= 60) {
-    return "border-line-strong bg-surface-2 text-ink";
+    return "border-line-strong bg-cd-surface-2 text-ink";
   }
   return "border-rose/45 bg-rose/15 text-rose";
 }
@@ -154,7 +154,7 @@ export function CareerDashboard({
                     {card.improvements.slice(0, 2).map((imp, idx) => (
                       <span
                         key={idx}
-                        className="bg-surface-2 rounded-sm border border-line-strong px-2 py-0.5 font-mono text-3xs text-ink"
+                        className="rounded-sm border border-line-strong bg-cd-surface-2 px-2 py-0.5 font-mono text-3xs text-ink"
                       >
                         Focus: {imp}
                       </span>

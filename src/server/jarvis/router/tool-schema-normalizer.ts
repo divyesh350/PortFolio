@@ -100,6 +100,8 @@ const PAGINATION_AND_COUNT_PARAMS = new Set([
   "maxResults",
   "limit",
   "daysAhead",
+  "pageSize",
+  "maxPages",
   "take",
   "skip",
   "offset",
@@ -735,6 +737,40 @@ export function normalizeToolsForProvider(
       : provider === "mistral"
         ? toMistralSchema
         : toOpenRouterSchema;
+
+  const normalizedTools: NormalizedOpenAITool[] = [];
+  for (const toolInput of tools) {
+    const meta = extractToolMetadata(toolInput);
+    if (!meta) continue;
+    normalizedTools.push({
+      type: "function",
+      function: {
+        name: meta.name,
+        description: meta.description,
+        parameters: normalizer(meta.rawSchema),
+      },
+    });
+  }
+  return normalizedTools;
+}
+
+/**
+ * Converts tool declarations to OpenAI-compatible `{ type: "function", function: ... }`
+ * payloads normalized for the target OpenAI-compatible provider endpoint (Groq, Mistral,
+ * OpenRouter, or Gemini's OpenAI compatibility gateway).
+ */
+export function normalizeOpenAiCompatToolsForProvider(
+  tools: BindToolsInput[],
+  provider: LlmProviderName,
+): NormalizedOpenAITool[] {
+  const normalizer =
+    provider === "gemini"
+      ? toGeminiSchema
+      : provider === "groq"
+        ? toGroqSchema
+        : provider === "mistral"
+          ? toMistralSchema
+          : toOpenRouterSchema;
 
   const normalizedTools: NormalizedOpenAITool[] = [];
   for (const toolInput of tools) {

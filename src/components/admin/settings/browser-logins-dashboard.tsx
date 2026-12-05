@@ -223,7 +223,7 @@ export function BrowserLoginsDashboard() {
               ? "border-emerald/40 bg-emerald/10 text-emerald"
               : conn.loginState === "expired" || conn.loginState === "blocked"
                 ? "border-crimson/40 bg-crimson/10 text-crimson"
-                : "border-line bg-surface-2 text-mute";
+                : "border-line bg-cd-surface-2 text-mute";
 
           return (
             <Card
@@ -245,7 +245,7 @@ export function BrowserLoginsDashboard() {
                       {conn.loginState}
                     </span>
                     {conn.assistOnly && (
-                      <span className="bg-surface-2 rounded-sm border border-line px-2 py-0.5 font-mono text-3xs text-ink uppercase">
+                      <span className="rounded-sm border border-line bg-cd-surface-2 px-2 py-0.5 font-mono text-3xs text-ink uppercase">
                         assist-only
                       </span>
                     )}
@@ -348,7 +348,7 @@ export function BrowserLoginsDashboard() {
                       title={`${conn.label} Interactive Login`}
                       src={conn.wizardLiveUrl}
                       sandbox="allow-scripts allow-same-origin"
-                      className="bg-void h-96 w-full rounded-sm border border-line"
+                      className="h-96 w-full rounded-sm border border-line bg-cd-bg"
                     />
                   )}
                 </div>

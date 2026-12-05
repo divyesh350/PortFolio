@@ -23,7 +23,36 @@
  * @created 2026-11-24
  */
 
-import { getPrisma } from "@/server/db/prisma";
+import { getPrisma, isPrismaMissingSchemaError } from "@/server/db/prisma";
+
+const SETTINGS_CACHE_TTL_MS = 30_000;
+const LEGACY_JARVIS_SETTINGS_SELECT = {
+  id: true,
+  activeVoiceProvider: true,
+  activeVoiceId: true,
+  voiceCallAutoSend: true,
+  modelPreferences: true,
+  orchestrationMode: true,
+  maxParallelAgents: true,
+  ragTopK: true,
+  murfMonthlyCharCap: true,
+  reserveMurfForLiveCall: true,
+  pairedEdgeVoiceId: true,
+  systemJobStates: true,
+  jobScoutConfig: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+let cachedDefaultSettings: {
+  value: JarvisSettingsRecord;
+  expiresAt: number;
+} | null = null;
+let legacySettingsColumnsOnly = false;
+
+export function clearJarvisSettingsCache(): void {
+  cachedDefaultSettings = null;
+}
 import {
   BROWSERLESS_REGIONS,
   DEFAULT_BROWSER_MONTHLY_UNIT_CAP,
@@ -143,6 +172,7 @@ export interface JarvisSettingsRowShape {
 export interface JarvisSettingsStore {
   findUnique(args: {
     where: { id: string };
+    select?: Record<string, boolean>;
   }): Promise<JarvisSettingsRowShape | null>;
   upsert(args: {
     where: { id: string };
@@ -368,12 +398,43 @@ function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
   };
 }
 
+async function loadSettingsRow(
+  prisma: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRowShape | null> {
+  if (!prisma.jarvisSettings) return null;
+  if (legacySettingsColumnsOnly) {
+    return prisma.jarvisSettings.findUnique({
+      where: { id: "default" },
+      select: { ...LEGACY_JARVIS_SETTINGS_SELECT },
+    });
+  }
+  try {
+    return await prisma.jarvisSettings.findUnique({
+      where: { id: "default" },
+    });
+  } catch (err) {
+    if (!isPrismaMissingSchemaError(err)) throw err;
+    legacySettingsColumnsOnly = true;
+    return prisma.jarvisSettings.findUnique({
+      where: { id: "default" },
+      select: { ...LEGACY_JARVIS_SETTINGS_SELECT },
+    });
+  }
+}
+
 /**
  * Loads the singleton JarvisSettings record, returning safe defaults when unset or on minimal test mocks.
  */
 export async function getJarvisSettings(
   client?: OptionalJarvisSettingsPrismaClient,
 ): Promise<JarvisSettingsRecord> {
+  if (client === undefined && cachedDefaultSettings) {
+    if (Date.now() < cachedDefaultSettings.expiresAt) {
+      return cachedDefaultSettings.value;
+    }
+    cachedDefaultSettings = null;
+  }
+
   const prisma =
     client === undefined
       ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
@@ -384,13 +445,15 @@ export async function getJarvisSettings(
   }
 
   try {
-    const row = await prisma.jarvisSettings.findUnique({
-      where: { id: "default" },
-    });
-    if (!row) {
-      return { ...DEFAULT_JARVIS_SETTINGS };
+    const row = await loadSettingsRow(prisma);
+    const resolved = row ? mapRowToRecord(row) : { ...DEFAULT_JARVIS_SETTINGS };
+    if (client === undefined) {
+      cachedDefaultSettings = {
+        value: resolved,
+        expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+      };
     }
-    return mapRowToRecord(row);
+    return resolved;
   } catch {
     return { ...DEFAULT_JARVIS_SETTINGS };
   }
@@ -518,6 +581,7 @@ export async function updateJarvisSettings(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -562,6 +626,7 @@ export async function updateJarvisModelPreferences(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -621,6 +686,7 @@ export async function updateJarvisOrchestrationSettings(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -669,6 +735,7 @@ export async function updateSystemJobStates(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -717,6 +784,7 @@ export async function updateJobScoutConfig(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -762,6 +830,7 @@ export async function updatePreferredAddress(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -819,6 +888,7 @@ export async function updateGoogleWorkspaceSettings(
   });
 
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
@@ -895,6 +965,7 @@ export async function updateBrowserRuntimeSettings(
     create: { id: "default", ...next },
   });
   if (!client) {
+    cachedDefaultSettings = null;
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});

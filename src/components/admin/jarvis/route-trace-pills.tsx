@@ -119,7 +119,7 @@ export function RouteTraceBadges({ route }: { route: RouteTrace }) {
       {route.tts && (
         <Badge
           data-testid="route-tts-pill"
-          className="bg-surface-2 gap-1 border-line-strong px-2 py-0.5 font-mono text-3xs text-ink"
+          className="gap-1 border-line-strong bg-cd-surface-2 px-2 py-0.5 font-mono text-3xs text-ink"
         >
           <Mic className="size-2.5" aria-hidden="true" />
           <span>

@@ -42,6 +42,7 @@ import { PageHeader } from "@/components/admin/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { handleTabListKeyDown } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import { formatIstDate } from "@/lib/ist-format";
@@ -562,6 +563,14 @@ export function GoalsDashboard() {
         <div
           role="tablist"
           aria-label="Goal horizon filter"
+          onKeyDown={(e) =>
+            handleTabListKeyDown(
+              e,
+              HORIZON_TABS.map((t) => t.value),
+              horizonFilter,
+              setHorizonFilter,
+            )
+          }
           className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-line"
         >
           {HORIZON_TABS.map((tab) => {
@@ -572,6 +581,7 @@ export function GoalsDashboard() {
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => setHorizonFilter(tab.value)}
                 className={cn(
                   "life-os-tab shrink-0 cursor-pointer px-3.5 py-2.5 font-mono text-xs tracking-wider uppercase transition-colors focus-visible:outline-2 focus-visible:outline-ink",

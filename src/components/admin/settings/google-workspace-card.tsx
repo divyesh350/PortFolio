@@ -234,7 +234,7 @@ export function GoogleWorkspaceCard({
                 Connected
               </Badge>
             ) : status.credentialsConfigured ? (
-              <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink">
+              <Badge className="border-cd-line-strong bg-cd-surface-2 font-mono text-3xs text-cd-text">
                 Awaiting OAuth Sign-In
               </Badge>
             ) : (

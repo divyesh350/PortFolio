@@ -28,7 +28,7 @@
  */
 
 import type { Prisma } from "@prisma/client";
-import { getPrisma } from "@/server/db/prisma";
+import { getPrisma, isPrismaMissingSchemaError } from "@/server/db/prisma";
 import { redactSecrets } from "../redaction";
 
 export const TURN_FAILURE_STATUSES = [
@@ -172,7 +172,9 @@ export async function recordTurnFailure(
     });
     return { recorded: true, id: row.id };
   } catch (err) {
-    console.warn("[JARVIS TurnFailure] Capture failed (non-fatal):", err);
+    if (!isPrismaMissingSchemaError(err)) {
+      console.warn("[JARVIS TurnFailure] Capture failed (non-fatal):", err);
+    }
     return { recorded: false };
   }
 }
@@ -186,23 +188,30 @@ export async function listTurnFailures(options?: {
   const prisma = getPrisma();
   const limit = Math.max(1, Math.min(200, options?.limit ?? 80));
 
-  const rows = await prisma.turnFailure.findMany({
-    where: {
-      ...(options?.status && options.status !== "all"
-        ? { status: options.status }
-        : {}),
-      ...(options?.channel && options.channel !== "all"
-        ? { channel: options.channel }
-        : {}),
-      ...(options?.errorKind && options.errorKind !== "all"
-        ? { errorKind: options.errorKind }
-        : {}),
-    },
-    orderBy: { createdAt: "desc" },
-    take: limit,
-  });
+  try {
+    const rows = await prisma.turnFailure.findMany({
+      where: {
+        ...(options?.status && options.status !== "all"
+          ? { status: options.status }
+          : {}),
+        ...(options?.channel && options.channel !== "all"
+          ? { channel: options.channel }
+          : {}),
+        ...(options?.errorKind && options.errorKind !== "all"
+          ? { errorKind: options.errorKind }
+          : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: limit,
+    });
 
-  return rows as TurnFailureRecord[];
+    return rows as TurnFailureRecord[];
+  } catch (err) {
+    if (isPrismaMissingSchemaError(err)) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function updateTurnFailureStatus(

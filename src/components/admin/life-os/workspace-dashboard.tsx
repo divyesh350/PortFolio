@@ -47,6 +47,7 @@ import { PageHeader } from "@/components/admin/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { handleTabListKeyDown } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
 import { formatIstDate } from "@/lib/ist-format";
@@ -837,6 +838,14 @@ export function WorkspaceDashboard() {
           <div
             role="tablist"
             aria-label="Workspace task views"
+            onKeyDown={(e) =>
+              handleTabListKeyDown(
+                e,
+                ["today", "kanban", "list"] as const,
+                activeView,
+                setActiveView,
+              )
+            }
             className="no-scrollbar flex items-center gap-1 overflow-x-auto"
           >
             {(
@@ -853,6 +862,7 @@ export function WorkspaceDashboard() {
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveView(tab.id)}
                   className={cn(
                     "life-os-tab shrink-0 cursor-pointer px-3.5 py-2.5 font-mono text-xs tracking-wider uppercase transition-colors focus-visible:outline-2 focus-visible:outline-ink",

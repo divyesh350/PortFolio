@@ -31,7 +31,7 @@ export default async function AdminTodayPage() {
   let initialError: string | null = null;
   try {
     summary = await getStateSummary({
-      includeServiceHealth: true,
+      includeServiceHealth: false,
       includeSetup: true,
     });
   } catch (err) {

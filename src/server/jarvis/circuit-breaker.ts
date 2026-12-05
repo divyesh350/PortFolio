@@ -29,9 +29,18 @@ interface LocalCooldownEntry {
 
 const localCooldownMap = new Map<string, LocalCooldownEntry>();
 const SCHEMA_BREAKER_TTL_SECONDS = 24 * 60 * 60;
+const NEGATIVE_UPSTASH_CACHE_MS = 30_000;
 let redisClient: Redis | null = null;
 let redisClientCacheKey: string | null = null;
+let missingUpstashCheckedUntil = 0;
 let loggedMissingUpstash = false;
+
+/** Clears cached Upstash client and negative-lookup cooldown after secret updates. */
+export function clearUpstashRedisClientCache(): void {
+  redisClient = null;
+  redisClientCacheKey = null;
+  missingUpstashCheckedUntil = 0;
+}
 
 export async function getUpstashRedisClient(): Promise<Redis | null> {
   let url: string | null = process.env.UPSTASH_REDIS_REST_URL?.trim() || null;
@@ -39,6 +48,9 @@ export async function getUpstashRedisClient(): Promise<Redis | null> {
     process.env.UPSTASH_REDIS_REST_TOKEN?.trim() || null;
 
   if (!url || !token) {
+    if (Date.now() < missingUpstashCheckedUntil) {
+      return null;
+    }
     try {
       const resolved = await resolveUpstashRedisRestConfig();
       url = resolved.url;
@@ -52,6 +64,7 @@ export async function getUpstashRedisClient(): Promise<Redis | null> {
   }
 
   if (url && token) {
+    missingUpstashCheckedUntil = 0;
     const cacheKey = `${url}::${token}`;
     if (redisClient && redisClientCacheKey === cacheKey) {
       return redisClient;
@@ -63,6 +76,7 @@ export async function getUpstashRedisClient(): Promise<Redis | null> {
 
   redisClient = null;
   redisClientCacheKey = null;
+  missingUpstashCheckedUntil = Date.now() + NEGATIVE_UPSTASH_CACHE_MS;
 
   if (!loggedMissingUpstash) {
     console.warn(
@@ -393,6 +407,45 @@ export async function getCooldownRemainingSeconds(
     }
   }
   return localRemaining;
+}
+
+/**
+ * Batch-fetches remaining cooldown seconds for multiple provider/model pairs
+ * using a single `mget` plus conditional `ttl` lookups only for active keys.
+ */
+export async function getCooldownRemainingSecondsBatch(
+  items: ReadonlyArray<{ provider: string; model: string }>,
+): Promise<number[]> {
+  if (items.length === 0) return [];
+  const now = Date.now();
+  const keys = items.map((i) => getCooldownKey(i.provider, i.model));
+  const results = keys.map((key) => {
+    const local = localCooldownMap.get(key);
+    if (!local) return 0;
+    const diff = Math.ceil((local.expiresAt - now) / 1000);
+    if (diff > 0) return diff;
+    localCooldownMap.delete(key);
+    return 0;
+  });
+
+  const redis = await getRedisClient();
+  if (!redis) return results;
+
+  try {
+    const values = await redis.mget<unknown[]>(...keys);
+    await Promise.all(
+      keys.map(async (key, idx) => {
+        if (!values[idx]) return;
+        const ttl = await redis.ttl(key).catch(() => 60);
+        const ttlSecs = typeof ttl === "number" && ttl > 0 ? ttl : 60;
+        results[idx] = Math.max(results[idx] ?? 0, ttlSecs);
+      }),
+    );
+  } catch {
+    // Non-fatal fallback to local results
+  }
+
+  return results;
 }
 
 /** @internal test hook to clear local cooldown and schema breaker map */

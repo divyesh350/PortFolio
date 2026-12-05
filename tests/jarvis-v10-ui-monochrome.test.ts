@@ -151,4 +151,51 @@ describe("JARVIS v10 P6 — Admin Monochrome Command Deck Guard", () => {
     assert.match(rootBlockMatch[0], /--color-gold:\s*#b99a5b/i);
     assert.match(rootBlockMatch[0], /--color-iron-trim:\s*#d8aa4e/i);
   });
+
+  it("forbids undefined color utility tokens across admin and UI components", () => {
+    const files = ADMIN_SCAN_DIRS.flatMap(walkSourceFiles);
+    const undefinedTokenRe =
+      /\b(?:text-void|bg-void|bg-surface-2|bg-bg-elev|border-void|border-surface-2)\b/;
+    const violations: string[] = [];
+
+    for (const relPath of files) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
+      const match = content.match(undefinedTokenRe);
+      if (match) {
+        violations.push(`${relPath}: undefined utility class "${match[0]}"`);
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `Undefined UI token guard failed:\n${violations.join("\n")}`,
+    );
+  });
+
+  it("ensures global overlays (CommandPalette & mobile Sidebar) use native dialog Escape dismissal", () => {
+    const paletteSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/ui/command-palette.tsx"),
+      "utf8",
+    );
+    const sidebarSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/shell/Sidebar.tsx"),
+      "utf8",
+    );
+    assert.match(paletteSrc, /<dialog[\s\S]*onCancel=/);
+    assert.match(paletteSrc, /event\.key\s*!==\s*"Escape"/);
+    assert.match(sidebarSrc, /<dialog[\s\S]*onCancel=/);
+  });
+
+  it("ensures Chat ActionChips stay interactive for habit and task toggles", () => {
+    const chatSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/admin/chat/CommandChatV9.tsx"),
+      "utf8",
+    );
+    assert.match(chatSrc, /isToggleableChip/);
+    assert.match(
+      chatSrc,
+      /handleQuickChip\(\s*msg\.id,\s*initialChip\.id,\s*chip\s*,?\s*\)/,
+    );
+  });
 });

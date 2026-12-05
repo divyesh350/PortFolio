@@ -441,14 +441,21 @@ export function CommandChatV9({
     void sendMessage(clean);
   }, [initialPrompt, sendMessage]);
 
-  async function handleQuickChip(messageId: string, chip: ActionChip) {
+  async function handleQuickChip(
+    messageId: string,
+    slotChipId: string,
+    chip: ActionChip,
+  ) {
     if (chip.kind === "gmail_open_draft") return;
     if (chip.kind === "retry_turn") {
       await sendMessage(chip.retryPrompt);
       return;
     }
-    const key = `${messageId}:${chip.id}`;
-    setQuickChipState((prev) => ({ ...prev, [key]: { loading: true } }));
+    const key = `${messageId}:${slotChipId}`;
+    setQuickChipState((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], loading: true, error: undefined },
+    }));
 
     let payload: Record<string, unknown>;
     if (chip.kind === "task_complete" || chip.kind === "task_not_done") {
@@ -472,6 +479,7 @@ export function CommandChatV9({
       });
       const json = (await res.json().catch(() => null)) as {
         ok?: boolean;
+        deduped?: boolean;
         statusLabel?: string;
         nextChip?: ActionChip;
         mutatedDomains?: MutatedDomain[];
@@ -487,7 +495,9 @@ export function CommandChatV9({
         [key]: {
           loading: false,
           settled: json.nextChip ?? chip,
-          statusLabel: json.statusLabel ?? "Updated.",
+          statusLabel: json.nextChip
+            ? json.nextChip.label
+            : (json.statusLabel ?? "Updated."),
         },
       }));
       invalidateState(json.mutatedDomains);
@@ -498,6 +508,7 @@ export function CommandChatV9({
       setQuickChipState((prev) => ({
         ...prev,
         [key]: {
+          ...prev[key],
           loading: false,
           error: err instanceof Error ? err.message : "Failed",
         },
@@ -802,21 +813,31 @@ export function CommandChatV9({
                               );
                             }
 
+                            const isToggleableChip =
+                              chip.kind === "task_complete" ||
+                              chip.kind === "task_not_done" ||
+                              chip.kind === "habit_mark" ||
+                              chip.kind === "habit_unmark";
+
                             return (
                               <button
-                                key={chip.id}
+                                key={initialChip.id}
                                 type="button"
                                 disabled={
                                   Boolean(state?.loading) ||
-                                  Boolean(state?.settled)
+                                  (!isToggleableChip && Boolean(state?.settled))
                                 }
                                 onClick={() =>
-                                  void handleQuickChip(msg.id, initialChip)
+                                  void handleQuickChip(
+                                    msg.id,
+                                    initialChip.id,
+                                    chip,
+                                  )
                                 }
                                 className={cn(
                                   "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors disabled:cursor-default",
                                   state?.settled
-                                    ? "border-cd-ok/40 bg-cd-ok/10 text-cd-ok"
+                                    ? "border-cd-ok/40 bg-cd-ok/10 text-cd-ok hover:bg-cd-ok/20"
                                     : state?.error
                                       ? "border-cd-bad/40 text-cd-bad"
                                       : "border-cd-line-strong bg-cd-surface text-cd-text hover:bg-cd-surface-2",
@@ -827,7 +848,11 @@ export function CommandChatV9({
                                 ) : state?.settled ? (
                                   <Check className="size-3" />
                                 ) : null}
-                                <span>{state?.statusLabel ?? chip.label}</span>
+                                <span>
+                                  {isToggleableChip && state?.settled
+                                    ? chip.label
+                                    : (state?.statusLabel ?? chip.label)}
+                                </span>
                               </button>
                             );
                           })}

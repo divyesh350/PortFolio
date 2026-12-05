@@ -177,6 +177,7 @@ export function UsageObservabilityDashboard() {
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={range === opt.value}
                   onClick={() => {
                     if (opt.value === range) return;
                     setLoading(true);
@@ -184,9 +185,9 @@ export function UsageObservabilityDashboard() {
                     setRange(opt.value);
                   }}
                   className={cn(
-                    "rounded-sm px-2.5 py-1 font-mono text-2xs transition-colors",
+                    "cursor-pointer rounded-sm px-2.5 py-1 font-mono text-2xs transition-colors",
                     range === opt.value
-                      ? "text-void bg-ink font-semibold"
+                      ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
                       : "text-mute hover:text-ink",
                   )}
                 >
@@ -231,7 +232,9 @@ export function UsageObservabilityDashboard() {
           <p className="mt-1 font-mono text-2xs text-mute tabular-nums">
             {totals
               ? `${formatCompactNumber(totals.callCount)} total calls · Auto saves ${payload?.overview.efficiency?.savingsPercent ?? 0}%`
-              : "Loading metrics"}
+              : error && !loading
+                ? "Telemetry unavailable"
+                : "Loading metrics"}
           </p>
         </Card>
 
@@ -246,7 +249,9 @@ export function UsageObservabilityDashboard() {
           <p className="mt-1 font-mono text-2xs text-mute tabular-nums">
             {payload
               ? `${payload.errors.totalErrors} failed / ${payload.errors.totalCalls} calls`
-              : "Loading metrics"}
+              : error && !loading
+                ? "Telemetry unavailable"
+                : "Loading metrics"}
           </p>
         </Card>
 
@@ -286,7 +291,7 @@ export function UsageObservabilityDashboard() {
           aria-label="Observability views"
           className="flex items-center gap-1 overflow-x-auto"
         >
-          {TAB_ITEMS.map((tab) => {
+          {TAB_ITEMS.map((tab, idx) => {
             const selected = activeTab === tab.id;
             return (
               <button
@@ -295,9 +300,25 @@ export function UsageObservabilityDashboard() {
                 role="tab"
                 id={`usage-tab-${tab.id}`}
                 aria-selected={selected}
+                aria-controls={`usage-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => setActiveTab(tab.id)}
+                onKeyDown={(e) => {
+                  let nextIdx: number | null = null;
+                  if (e.key === "ArrowRight")
+                    nextIdx = (idx + 1) % TAB_ITEMS.length;
+                  else if (e.key === "ArrowLeft")
+                    nextIdx = (idx - 1 + TAB_ITEMS.length) % TAB_ITEMS.length;
+                  else if (e.key === "Home") nextIdx = 0;
+                  else if (e.key === "End") nextIdx = TAB_ITEMS.length - 1;
+                  if (nextIdx === null) return;
+                  e.preventDefault();
+                  const target = TAB_ITEMS[nextIdx]!;
+                  setActiveTab(target.id);
+                  document.getElementById(`usage-tab-${target.id}`)?.focus();
+                }}
                 className={cn(
-                  "relative shrink-0 px-3.5 py-2.5 font-mono text-xs transition-colors",
+                  "relative shrink-0 cursor-pointer px-3.5 py-2.5 font-mono text-xs transition-colors",
                   selected
                     ? "font-semibold text-ink after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-ink"
                     : "text-mute hover:text-ink",
@@ -313,6 +334,7 @@ export function UsageObservabilityDashboard() {
       {/* Overview Tab */}
       <div
         role="tabpanel"
+        id="usage-panel-overview"
         aria-labelledby="usage-tab-overview"
         hidden={activeTab !== "overview"}
         className="space-y-4"
@@ -331,7 +353,7 @@ export function UsageObservabilityDashboard() {
             className="max-h-[460px] overflow-auto"
           >
             <table className="w-full border-collapse text-left font-mono text-xs">
-              <thead className="bg-surface-2 sticky top-0 text-3xs tracking-wider text-mute uppercase">
+              <thead className="sticky top-0 bg-cd-surface-2 text-3xs tracking-wider text-mute uppercase">
                 <tr>
                   <th className="px-3 py-2">Bucket</th>
                   <th className="px-3 py-2 text-right">Calls</th>
@@ -346,7 +368,7 @@ export function UsageObservabilityDashboard() {
                   .map((b) => (
                     <tr
                       key={`${b.key.surface}:${b.key.provider}:${b.key.operation}:${b.key.backend}`}
-                      className="hover:bg-surface-2/60"
+                      className="hover:bg-cd-surface-2/60"
                     >
                       <td className="px-3 py-2 text-ink">{b.label}</td>
                       <td className="px-3 py-2 text-right text-ink tabular-nums">
@@ -390,6 +412,7 @@ export function UsageObservabilityDashboard() {
       {/* AI Models & Rotation Tab */}
       <div
         role="tabpanel"
+        id="usage-panel-models"
         aria-labelledby="usage-tab-models"
         hidden={activeTab !== "models"}
         className="space-y-4"
@@ -491,7 +514,7 @@ export function UsageObservabilityDashboard() {
             className="overflow-auto"
           >
             <table className="w-full border-collapse text-left font-mono text-xs">
-              <thead className="bg-surface-2 text-3xs tracking-wider text-mute uppercase">
+              <thead className="bg-cd-surface-2 text-3xs tracking-wider text-mute uppercase">
                 <tr>
                   <th className="px-3 py-2">Provider</th>
                   <th className="px-3 py-2">Kind</th>
@@ -550,7 +573,7 @@ export function UsageObservabilityDashboard() {
               className="max-h-[360px] overflow-auto"
             >
               <table className="w-full border-collapse text-left font-mono text-xs">
-                <thead className="bg-surface-2 sticky top-0 text-3xs tracking-wider text-mute uppercase">
+                <thead className="sticky top-0 bg-cd-surface-2 text-3xs tracking-wider text-mute uppercase">
                   <tr>
                     <th className="px-3 py-2">Time</th>
                     <th className="px-3 py-2">Provider / Model</th>

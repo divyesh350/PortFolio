@@ -54,6 +54,8 @@ export function BrowserSessionPanel() {
     if (snapshot.killSwitch !== null) setKillSwitch(snapshot.killSwitch);
   }
 
+  const activeCount = sessions.length;
+
   useEffect(() => {
     const controller = new AbortController();
     const applySnapshot = (snapshot: {
@@ -71,9 +73,22 @@ export function BrowserSessionPanel() {
         /* ignore aborted or transient polling failures */
       });
 
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeCount === 0) return;
+
+    const controller = new AbortController();
     const timer = window.setInterval(() => {
       void fetchSessionPanelSnapshot(controller.signal)
-        .then(applySnapshot)
+        .then((snapshot) => {
+          if (controller.signal.aborted) return;
+          if (snapshot.sessions !== null) setSessions(snapshot.sessions);
+          if (snapshot.killSwitch !== null) setKillSwitch(snapshot.killSwitch);
+        })
         .catch(() => {
           /* ignore aborted or transient polling failures */
         });
@@ -83,7 +98,7 @@ export function BrowserSessionPanel() {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, []);
+  }, [activeCount]);
 
   async function command(id: string, action: string) {
     setError(null);

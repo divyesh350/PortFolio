@@ -29,7 +29,9 @@
  */
 
 import OpenAI from "openai";
+import type { BindToolsInput } from "@langchain/core/language_models/chat_models";
 
+import { normalizeOpenAiCompatToolsForProvider } from "./router/tool-schema-normalizer";
 import { recordApiUsage } from "./usage-log";
 import {
   calculateCooldownSeconds,
@@ -111,10 +113,19 @@ function getSafeErrorCode(statusCode: number, err: unknown): string {
 }
 
 function buildChatCompletionParams(
+  provider: LlmProviderName,
   model: string,
   sanitizedMessages: LlmCompletionOptions["messages"],
   options: LlmCompletionOptions,
 ): OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming {
+  const normalizedTools =
+    options.tools && options.tools.length > 0
+      ? (normalizeOpenAiCompatToolsForProvider(
+          options.tools as unknown as BindToolsInput[],
+          provider,
+        ) as unknown as OpenAI.Chat.Completions.ChatCompletionTool[])
+      : undefined;
+
   return {
     model,
     messages: sanitizedMessages.map((m) => {
@@ -140,9 +151,9 @@ function buildChatCompletionParams(
     ...(options.responseFormat
       ? { response_format: options.responseFormat }
       : {}),
-    ...(options.tools && options.tools.length > 0
+    ...(normalizedTools && normalizedTools.length > 0
       ? {
-          tools: options.tools as OpenAI.Chat.Completions.ChatCompletionTool[],
+          tools: normalizedTools,
           ...(options.toolChoice
             ? {
                 tool_choice:
@@ -249,7 +260,12 @@ export async function executeLlmCompletion(
       const client = getOpenAIClient(apiKey, candidate.baseURL);
 
       const completion = await client.chat.completions.create(
-        buildChatCompletionParams(candidate.model, sanitizedMessages, options),
+        buildChatCompletionParams(
+          candidate.provider,
+          candidate.model,
+          sanitizedMessages,
+          options,
+        ),
       );
 
       const latencyMs = Math.round(performance.now() - startTime);
@@ -416,6 +432,7 @@ export async function executeLlmStream(
 
     try {
       const baseParams = buildChatCompletionParams(
+        candidate.provider,
         candidate.model,
         sanitizedMessages,
         options,

@@ -15,13 +15,16 @@ export function StatusChip({ onNavigate }: { onNavigate?: () => void }) {
   const { data, isLoading, isError } = useQuery<StateSummaryPayload>({
     queryKey: ["admin-state-summary", "shell-status"],
     queryFn: async () => {
-      const res = await fetch("/api/admin/state/summary?includeHealth=true", {
-        cache: "no-store",
-      });
+      const res = await fetch(
+        "/api/admin/state/summary?includeHealth=false&includeSetup=true",
+        {
+          cache: "no-store",
+        },
+      );
       if (!res.ok) throw new Error("Failed status fetch");
       return res.json();
     },
-    staleTime: 60_000,
+    staleTime: 180_000,
     refetchOnWindowFocus: false,
   });
 

@@ -9,6 +9,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/server/auth/session";
+import { isPrismaMissingSchemaError } from "@/server/db/prisma";
 import { listBrowserSessions } from "@/server/jarvis/browser/session-service";
 
 export async function GET(req: NextRequest) {
@@ -18,6 +19,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const activeOnly = req.nextUrl.searchParams.get("active") === "1";
-  const sessions = await listBrowserSessions(activeOnly);
-  return NextResponse.json({ sessions });
+  try {
+    const sessions = await listBrowserSessions(activeOnly);
+    return NextResponse.json({ sessions });
+  } catch (err) {
+    if (isPrismaMissingSchemaError(err)) {
+      return NextResponse.json({ sessions: [] });
+    }
+    throw err;
+  }
 }

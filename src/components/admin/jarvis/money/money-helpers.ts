@@ -21,7 +21,7 @@ export function getBudgetTone(level: "neutral" | "amber" | "rose"): {
   if (level === "amber") {
     return {
       fillVar: "var(--cd-text)",
-      badgeClass: "border-line-strong bg-surface-2 text-ink font-bold",
+      badgeClass: "border-line-strong bg-cd-surface-2 text-ink font-bold",
       label: "Near Limit",
     };
   }

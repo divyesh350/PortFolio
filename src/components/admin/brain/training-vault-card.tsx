@@ -164,7 +164,7 @@ export function TrainingVaultCard({
   }
 
   return (
-    <Card className="bg-bg-elev/60 space-y-4 border-line p-5">
+    <Card className="space-y-4 border-line bg-cd-surface/60 p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -214,7 +214,7 @@ export function TrainingVaultCard({
               className={`rounded-sm px-1.5 py-0.5 text-3xs uppercase ${
                 sanitizedExport
                   ? "bg-emerald-500/30 text-emerald-200"
-                  : "bg-bg-elev text-mute"
+                  : "bg-cd-surface-2 text-mute"
               }`}
             >
               {sanitizedExport ? "ON" : "OFF"}
@@ -348,7 +348,7 @@ export function TrainingVaultCard({
       {/* Native <dialog> Preview Modal */}
       <dialog
         ref={previewDialogRef}
-        className="bg-bg-elev m-auto w-full max-w-3xl overscroll-contain rounded-xl border border-line p-5 text-ink backdrop:bg-black/80"
+        className="m-auto w-full max-w-3xl overscroll-contain rounded-xl border border-line bg-cd-surface p-5 text-ink backdrop:bg-black/80"
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div>

@@ -282,7 +282,7 @@ export function B2StorageCard({
           className={`self-start rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase ${
             status.configured
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-              : "bg-surface-2 border-line-strong text-ink"
+              : "border-line-strong bg-cd-surface-2 text-ink"
           }`}
         >
           {status.configured ? "Configured" : "Incomplete"}

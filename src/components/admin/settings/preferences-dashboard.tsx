@@ -516,7 +516,7 @@ export function PreferencesDashboard({
                 className={
                   displayedQuota.warningLevel === "critical"
                     ? "border-red/40 bg-red/10 font-mono text-xs text-red"
-                    : "bg-surface-2 border-line-strong font-mono text-xs text-ink"
+                    : "border-cd-line-strong bg-cd-surface-2 font-mono text-xs text-cd-text"
                 }
               >
                 {displayedQuota.warningLevel === "critical"

@@ -2,6 +2,7 @@
 
 import { useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { handleTabListKeyDown } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
 
 export const KEYS_TAB_IDS = [
@@ -58,6 +59,9 @@ export function KeysSectionTabs({ className }: KeysSectionTabsProps) {
     <nav
       role="tablist"
       aria-label="Keys sections"
+      onKeyDown={(e) =>
+        handleTabListKeyDown(e, KEYS_TAB_IDS, activeTab, setTab)
+      }
       className={cn(
         "sticky top-0 z-20 -mx-1 border-b border-line bg-bg/95 px-1 py-2 backdrop-blur-md",
         className,
@@ -75,7 +79,7 @@ export function KeysSectionTabs({ className }: KeysSectionTabsProps) {
             tabIndex={activeTab === id ? 0 : -1}
             onClick={() => setTab(id)}
             className={cn(
-              "rounded-md px-3 py-2 font-mono text-2xs font-bold tracking-wider uppercase transition-colors",
+              "cursor-pointer rounded-md px-3 py-2 font-mono text-2xs font-bold tracking-wider uppercase transition-colors",
               "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
               activeTab === id
                 ? "border border-line-strong bg-ink/10 text-ink"
