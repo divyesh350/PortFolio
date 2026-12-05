@@ -22,24 +22,24 @@ interface StatStripProps {
 }
 
 const VALUE_TONE_CLASS = {
-  default: "text-[var(--cd-text,#e9e9e7)]",
-  ok: "text-[var(--cd-ok,#4ade80)]",
-  signal: "text-[var(--cd-signal,#f5a524)]",
-  bad: "text-[var(--cd-bad,#f87171)]",
+  default: "text-cd-text",
+  ok: "text-cd-ok",
+  signal: "text-cd-text",
+  bad: "text-cd-bad",
 } as const;
 
 export function StatStrip({ items, className }: StatStripProps) {
   return (
     <div
       className={cn(
-        "grid grid-cols-2 divide-y divide-[var(--cd-line,#222226)] overflow-hidden rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] sm:grid-cols-4 sm:divide-x sm:divide-y-0",
+        "grid grid-cols-2 divide-y divide-cd-line overflow-hidden rounded-xl border border-cd-line bg-cd-surface sm:grid-cols-4 sm:divide-x sm:divide-y-0",
         className,
       )}
     >
       {items.map((item) => {
         const inner = (
-          <div className="flex flex-col gap-1 px-4 py-3.5 transition-colors hover:bg-[var(--cd-surface-2,#17171b)]">
-            <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]">
+          <div className="flex flex-col gap-1 px-4 py-3.5 transition-colors hover:bg-cd-surface-2">
+            <span className="font-mono text-2xs tracking-label text-cd-faint uppercase">
               {item.label}
             </span>
             <span
@@ -51,7 +51,7 @@ export function StatStrip({ items, className }: StatStripProps) {
               {item.value}
             </span>
             {item.sublabel ? (
-              <span className="truncate text-xs text-[var(--cd-muted,#9b9ba3)]">
+              <span className="truncate text-xs text-cd-muted">
                 {item.sublabel}
               </span>
             ) : null}
@@ -62,7 +62,7 @@ export function StatStrip({ items, className }: StatStripProps) {
           <Link
             key={item.id}
             href={item.href}
-            className="block focus-visible:outline-none"
+            className="block focus-visible:outline-hidden"
           >
             {inner}
           </Link>

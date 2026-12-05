@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { apiFetchJson } from "@/lib/http/api-client";
 
 interface BrowserSessionView {
   id: string;
   site: string;
   provider: string;
+  executionMode?: string | null;
   status: string;
   stage: string | null;
   errorKind: string | null;
@@ -22,33 +24,65 @@ interface BrowserSessionView {
   } | null;
 }
 
+async function fetchSessionPanelSnapshot(signal?: AbortSignal): Promise<{
+  sessions: BrowserSessionView[] | null;
+  killSwitch: boolean | null;
+}> {
+  const [sessionData, usageData] = await Promise.all([
+    apiFetchJson<{ sessions: BrowserSessionView[] }>(
+      "/api/jarvis/browser/sessions?active=1",
+      { signal },
+    ).catch(() => null),
+    apiFetchJson<{ killSwitch?: boolean }>("/api/admin/browser/usage", {
+      signal,
+    }).catch(() => null),
+  ]);
+  return {
+    sessions: sessionData ? sessionData.sessions : null,
+    killSwitch: usageData ? Boolean(usageData.killSwitch) : null,
+  };
+}
+
 export function BrowserSessionPanel() {
   const [sessions, setSessions] = useState<BrowserSessionView[]>([]);
   const [killSwitch, setKillSwitch] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function reload() {
-    const [sessionRes, usageRes] = await Promise.all([
-      fetch("/api/jarvis/browser/sessions?active=1"),
-      fetch("/api/admin/browser/usage"),
-    ]);
-    if (sessionRes.ok) {
-      const json = (await sessionRes.json()) as {
-        sessions: BrowserSessionView[];
-      };
-      setSessions(json.sessions);
-    }
-    if (usageRes.ok) {
-      const usage = (await usageRes.json()) as { killSwitch?: boolean };
-      setKillSwitch(Boolean(usage.killSwitch));
-    }
+    const snapshot = await fetchSessionPanelSnapshot();
+    if (snapshot.sessions !== null) setSessions(snapshot.sessions);
+    if (snapshot.killSwitch !== null) setKillSwitch(snapshot.killSwitch);
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin session hydration
-    void reload();
-    const timer = window.setInterval(() => void reload(), 4000);
-    return () => window.clearInterval(timer);
+    const controller = new AbortController();
+    const applySnapshot = (snapshot: {
+      sessions: BrowserSessionView[] | null;
+      killSwitch: boolean | null;
+    }) => {
+      if (controller.signal.aborted) return;
+      if (snapshot.sessions !== null) setSessions(snapshot.sessions);
+      if (snapshot.killSwitch !== null) setKillSwitch(snapshot.killSwitch);
+    };
+
+    void fetchSessionPanelSnapshot(controller.signal)
+      .then(applySnapshot)
+      .catch(() => {
+        /* ignore aborted or transient polling failures */
+      });
+
+    const timer = window.setInterval(() => {
+      void fetchSessionPanelSnapshot(controller.signal)
+        .then(applySnapshot)
+        .catch(() => {
+          /* ignore aborted or transient polling failures */
+        });
+    }, 4000);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
   }, []);
 
   async function command(id: string, action: string) {
@@ -73,13 +107,13 @@ export function BrowserSessionPanel() {
   }
 
   return (
-    <Card className="border-line p-4 space-y-3">
+    <Card className="space-y-3 border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+          <h2 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
             Browser sessions
           </h2>
-          <p className="text-[11px] font-mono text-mute">
+          <p className="font-mono text-2xs text-mute">
             Status comes from the session record. A model reply cannot mark this
             complete.
           </p>
@@ -93,9 +127,9 @@ export function BrowserSessionPanel() {
           {killSwitch ? "Kill switch on" : "Kill switch off"}
         </Button>
       </div>
-      {error ? <p className="text-xs font-mono text-red">{error}</p> : null}
+      {error ? <p className="font-mono text-xs text-red">{error}</p> : null}
       {sessions.length === 0 ? (
-        <p className="text-xs font-mono text-mute">No open browser session.</p>
+        <p className="font-mono text-xs text-mute">No open browser session.</p>
       ) : (
         sessions.map((session) => {
           const summary = session.fieldSummaryJson;
@@ -104,8 +138,11 @@ export function BrowserSessionPanel() {
               key={session.id}
               className="space-y-2 rounded-lg border border-line p-3"
             >
-              <p className="text-xs font-mono text-ink">
-                {session.site} · {session.provider} · {session.status}
+              <p className="font-mono text-xs text-ink">
+                {session.site} · {session.provider}
+                {session.executionMode
+                  ? ` (${session.executionMode})`
+                  : ""} · {session.status}
                 {session.stage ? ` · ${session.stage}` : ""}
                 {session.errorKind ? ` · ${session.errorKind}` : ""}
               </p>
@@ -127,7 +164,7 @@ export function BrowserSessionPanel() {
                   className="max-h-72 w-full rounded-md border border-line object-contain"
                 />
               ) : (
-                <p className="text-[11px] font-mono text-mute">
+                <p className="font-mono text-2xs text-mute">
                   Waiting for a screenshot or live view.
                 </p>
               )}

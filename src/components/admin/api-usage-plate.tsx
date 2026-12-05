@@ -133,15 +133,15 @@ export function ApiUsagePlate({
   const barWidth = Math.max(10, Math.min(26, colStep * 0.56));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+    <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
       {/* Main Wide Activity Card (8 cols) */}
-      <section className="lg:col-span-8 rounded-xl border border-line bg-surface/80 p-5 space-y-5">
+      <section className="space-y-5 rounded-xl border border-line bg-surface/80 p-5 lg:col-span-8">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="font-display text-lg font-bold uppercase tracking-wider text-ink">
+            <h2 className="font-display text-lg font-bold tracking-wider text-ink uppercase">
               Activity
             </h2>
-            <p className="text-xs font-mono text-mute">
+            <p className="font-mono text-xs text-mute">
               {activeRange === "today"
                 ? "Today (IST)"
                 : activeRange === "all"
@@ -153,7 +153,7 @@ export function ApiUsagePlate({
 
           <div className="flex items-center gap-5 text-right">
             <div>
-              <span className="block text-[10px] font-mono uppercase text-mute">
+              <span className="block font-mono text-3xs text-mute uppercase">
                 Tokens
               </span>
               <span className="font-display text-xl font-black text-ink">
@@ -161,7 +161,7 @@ export function ApiUsagePlate({
               </span>
             </div>
             <div>
-              <span className="block text-[10px] font-mono uppercase text-mute">
+              <span className="block font-mono text-3xs text-mute uppercase">
                 Calls
               </span>
               <span className="font-display text-xl font-black text-arc">
@@ -169,7 +169,7 @@ export function ApiUsagePlate({
               </span>
             </div>
             <div>
-              <span className="block text-[10px] font-mono uppercase text-mute">
+              <span className="block font-mono text-3xs text-mute uppercase">
                 Errors
               </span>
               <span
@@ -184,10 +184,10 @@ export function ApiUsagePlate({
         </div>
 
         {/* Wide Inline SVG Activity Bar Chart */}
-        <div className="rounded-lg border border-line/60 bg-bg/50 p-3 overflow-x-auto">
+        <div className="overflow-x-auto rounded-lg border border-line/60 bg-bg/50 p-3">
           <svg
             viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-            className="w-full min-w-115 h-auto block"
+            className="block h-auto w-full min-w-sheet"
             role="img"
             aria-label="API calls and errors activity by service bucket"
           >
@@ -257,7 +257,7 @@ export function ApiUsagePlate({
                     textAnchor="middle"
                     fill="var(--color-mute)"
                     fontSize="8"
-                    fontFamily="monospace"
+                    className="font-mono"
                   >
                     {shortBucketLabel(bucket.label).slice(0, 8)}
                   </text>
@@ -268,7 +268,7 @@ export function ApiUsagePlate({
                     fill="var(--color-ink-soft)"
                     fontSize="8.5"
                     fontWeight="700"
-                    fontFamily="monospace"
+                    className="font-mono"
                   >
                     {bucket.callCount}
                   </text>
@@ -280,41 +280,39 @@ export function ApiUsagePlate({
 
         {/* Compact Expandable Surface Breakdown */}
         <details className="group rounded-lg border border-line/60 bg-bg/40 px-3.5 py-2">
-          <summary className="cursor-pointer text-[11px] font-mono text-ink-soft hover:text-gold flex items-center justify-between">
+          <summary className="flex cursor-pointer items-center justify-between font-mono text-2xs text-ink-soft hover:text-ink">
             <span>
               Surface breakdown &amp; recent calls ({usage.recent.length})
             </span>
-            <span className="text-[10px] text-mute group-open:hidden">
-              Expand
-            </span>
+            <span className="text-3xs text-mute group-open:hidden">Expand</span>
           </summary>
-          <div className="pt-3 space-y-4">
+          <div className="space-y-4 pt-3">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-[11px] font-mono">
+              <table className="w-full text-left font-mono text-2xs">
                 <thead>
-                  <tr className="text-mute border-b border-line/40">
+                  <tr className="border-b border-line/40 text-mute">
                     <th scope="col" className="py-1.5 pr-3 font-normal">
                       Surface
                     </th>
                     <th
                       scope="col"
-                      className="py-1.5 pr-3 font-normal text-right"
+                      className="py-1.5 pr-3 text-right font-normal"
                     >
                       Calls
                     </th>
                     <th
                       scope="col"
-                      className="py-1.5 pr-3 font-normal text-right"
+                      className="py-1.5 pr-3 text-right font-normal"
                     >
                       Errors
                     </th>
                     <th
                       scope="col"
-                      className="py-1.5 pr-3 font-normal text-right"
+                      className="py-1.5 pr-3 text-right font-normal"
                     >
                       Tokens
                     </th>
-                    <th scope="col" className="py-1.5 font-normal text-right">
+                    <th scope="col" className="py-1.5 text-right font-normal">
                       Avg ms
                     </th>
                   </tr>
@@ -349,11 +347,11 @@ export function ApiUsagePlate({
             </div>
 
             {usage.recent.length > 0 && (
-              <ul className="space-y-1 max-h-48 overflow-y-auto">
+              <ul className="max-h-48 space-y-1 overflow-y-auto">
                 {usage.recent.slice(0, 12).map((event) => (
                   <li
                     key={event.id}
-                    className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono border border-line/30 rounded px-2 py-1 bg-surface/30"
+                    className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-sm border border-line/30 bg-surface/30 px-2 py-1 font-mono text-3xs"
                   >
                     <span className="text-mute">
                       {formatIstShort(event.createdAt)}
@@ -366,7 +364,7 @@ export function ApiUsagePlate({
                     <span
                       className={
                         event.statusCode >= 200 && event.statusCode <= 299
-                          ? "text-gold"
+                          ? "text-ink"
                           : "text-red"
                       }
                     >
@@ -381,42 +379,38 @@ export function ApiUsagePlate({
       </section>
 
       {/* Right Rail: Median Reply Time + Degraded/Down Services (4 cols) */}
-      <div className="lg:col-span-4 flex flex-col gap-4">
+      <div className="flex flex-col gap-4 lg:col-span-4">
         {/* Daily Provider Requests + Murf Quota + Auto Efficiency */}
         {(usage.dailyProviderCounts || usage.efficiency || usage.murfQuota) && (
           <article
             data-testid="overview-efficiency-card"
-            className="rounded-xl border border-line bg-surface/80 p-5 space-y-4"
+            className="space-y-4 rounded-xl border border-line bg-surface/80 p-5"
           >
             {usage.efficiency && (
               <div className="space-y-2 border-b border-line/60 pb-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                  <span className="font-mono text-2xs tracking-wider text-mute uppercase">
                     Auto Efficiency (Today)
                   </span>
-                  <span className="text-[10px] font-mono text-emerald font-bold">
+                  <span className="font-mono text-3xs font-bold text-emerald">
                     {usage.efficiency.autoTurnsToday} auto turns
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-xs font-mono">
+                <div className="grid grid-cols-3 gap-2 font-mono text-xs">
                   <div className="rounded-lg border border-line/60 bg-bg/50 px-2.5 py-2">
-                    <span className="block text-[10px] text-mute">Actual</span>
+                    <span className="block text-3xs text-mute">Actual</span>
                     <strong className="text-sm text-ink tabular-nums">
                       {usage.efficiency.actualTokens.toLocaleString()}
                     </strong>
                   </div>
                   <div className="rounded-lg border border-line/60 bg-bg/50 px-2.5 py-2">
-                    <span className="block text-[10px] text-mute">
-                      Baseline
-                    </span>
+                    <span className="block text-3xs text-mute">Baseline</span>
                     <strong className="text-sm text-ink-soft tabular-nums">
                       {usage.efficiency.baselineTokens.toLocaleString()}
                     </strong>
                   </div>
                   <div className="rounded-lg border border-emerald/40 bg-emerald/10 px-2.5 py-2">
-                    <span className="block text-[10px] text-emerald">
-                      Saved
-                    </span>
+                    <span className="block text-3xs text-emerald">Saved</span>
                     <strong className="text-sm text-emerald tabular-nums">
                       {usage.efficiency.savingsTokens.toLocaleString()}
                       {usage.efficiency.baselineTokens > 0
@@ -430,26 +424,26 @@ export function ApiUsagePlate({
 
             {usage.dailyProviderCounts && (
               <div data-testid="overview-daily-counts" className="space-y-2">
-                <span className="block text-[11px] font-mono uppercase tracking-wider text-mute">
+                <span className="block font-mono text-2xs tracking-wider text-mute uppercase">
                   Daily Provider Requests (IST)
                 </span>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-1.5 text-[11px] font-mono">
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-2xs sm:grid-cols-3 lg:grid-cols-2">
                   {usage.dailyProviderCounts.map((item) => (
                     <div
                       key={item.provider}
                       className="flex items-center justify-between gap-1.5 rounded-lg border border-line/60 bg-bg/50 px-2.5 py-1.5"
                     >
-                      <span className="text-ink-soft truncate">
+                      <span className="truncate text-ink-soft">
                         {item.label}
                       </span>
                       <span
-                        className={`tabular-nums font-bold ${
+                        className={`font-bold tabular-nums ${
                           item.coolingDown ? "text-red" : "text-ink"
                         }`}
                       >
                         {item.requestsToday}
                         {item.softDailyCap !== null ? (
-                          <span className="text-[10px] font-normal text-mute">
+                          <span className="text-3xs font-normal text-mute">
                             /{item.softDailyCap}
                           </span>
                         ) : null}
@@ -461,15 +455,15 @@ export function ApiUsagePlate({
             )}
 
             {usage.murfQuota && (
-              <div className="space-y-1.5 pt-1 border-t border-line/60">
-                <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+              <div className="space-y-1.5 border-t border-line/60 pt-1">
+                <div className="flex items-center justify-between gap-2 font-mono text-2xs">
                   <span className="text-mute">Murf monthly chars</span>
                   <span
-                    className={`tabular-nums font-bold ${
+                    className={`font-bold tabular-nums ${
                       usage.murfQuota.warningLevel === "critical"
                         ? "text-red"
                         : usage.murfQuota.warningLevel === "amber"
-                          ? "text-amber"
+                          ? "text-ink"
                           : "text-arc"
                     }`}
                   >
@@ -489,18 +483,18 @@ export function ApiUsagePlate({
         )}
 
         {/* Median Latency / Reply Time Tile */}
-        <article className="rounded-xl border border-line bg-surface/80 p-5 space-y-3">
+        <article className="space-y-3 rounded-xl border border-line bg-surface/80 p-5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
+            <span className="font-mono text-2xs tracking-wider text-mute uppercase">
               Median Latency
             </span>
-            <Clock className="size-3.5 text-gold" aria-hidden="true" />
+            <Clock className="size-3.5 text-ink" aria-hidden="true" />
           </div>
           <div className="flex items-baseline justify-between gap-2">
             <p className="font-display text-3xl font-black text-ink">
               {medianLatencyMs !== null ? `${medianLatencyMs} ms` : "—"}
             </p>
-            <span className="text-[11px] font-mono text-mute">
+            <span className="font-mono text-2xs text-mute">
               {usage.recent.length} recent samples
             </span>
           </div>
@@ -510,35 +504,35 @@ export function ApiUsagePlate({
                 ? recentLatencies
                 : [medianLatencyMs ?? 0, medianLatencyMs ?? 0]
             }
-            className="text-gold"
+            className="text-ink"
             height={30}
           />
-          <p className="text-[11px] font-mono text-mute">
+          <p className="font-mono text-2xs text-mute">
             Median response latency across active API surfaces
           </p>
         </article>
 
         {/* Degraded / Down Services Rail */}
-        <article className="flex-1 rounded-xl border border-line bg-surface/80 p-5 space-y-3">
+        <article className="flex-1 space-y-3 rounded-xl border border-line bg-surface/80 p-5">
           <div className="flex items-center justify-between border-b border-line/60 pb-2.5">
             <div>
-              <h3 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+              <h3 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
                 Service Alerts
               </h3>
-              <p className="text-[10px] font-mono text-mute">
+              <p className="font-mono text-3xs text-mute">
                 {liveCount}/{health.services.length} healthy · {downCount} down
               </p>
             </div>
             <Link
               href="/admin/settings"
-              className="text-[11px] font-mono text-gold hover:underline focus-visible:outline-2 focus-visible:outline-gold rounded"
+              className="rounded-sm font-mono text-2xs text-ink hover:underline focus-visible:outline-2 focus-visible:outline-ink"
             >
               Keys →
             </Link>
           </div>
 
           {issueServices.length === 0 ? (
-            <div className="flex items-center gap-2 rounded-lg border border-arc/30 bg-arc/5 p-3 text-xs font-mono text-arc">
+            <div className="flex items-center gap-2 rounded-lg border border-arc/30 bg-arc/5 p-3 font-mono text-xs text-arc">
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
               <span>No degraded or down services detected.</span>
             </div>
@@ -550,31 +544,31 @@ export function ApiUsagePlate({
                 return (
                   <li
                     key={row.id}
-                    className={`rounded-lg border p-2.5 space-y-0.5 ${
+                    className={`space-y-0.5 rounded-lg border p-2.5 ${
                       severe
                         ? "border-red/40 bg-red/10"
-                        : "border-gold/30 bg-gold/5"
+                        : "border-line-strong bg-ink/10"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
-                      <span className="font-bold text-ink flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-2 font-mono text-xs">
+                      <span className="flex items-center gap-1.5 font-bold text-ink">
                         <AlertTriangle
                           className={`size-3 shrink-0 ${
-                            severe ? "text-red" : "text-gold"
+                            severe ? "text-red" : "text-ink"
                           }`}
                           aria-hidden="true"
                         />
                         {row.name}
                       </span>
                       <span
-                        className={`text-[10px] uppercase font-bold ${
-                          severe ? "text-red" : "text-gold"
+                        className={`text-3xs font-bold uppercase ${
+                          severe ? "text-red" : "text-ink"
                         }`}
                       >
                         {healthStateLabel(row.state)}
                       </span>
                     </div>
-                    <p className="text-[10px] font-mono text-mute leading-snug">
+                    <p className="font-mono text-3xs/snug text-mute">
                       {row.detail}
                     </p>
                   </li>
@@ -590,7 +584,7 @@ export function ApiUsagePlate({
               .map((s) => (
                 <span
                   key={s.id}
-                  className="rounded-full border border-line/70 bg-bg/60 px-2 py-0.5 text-[10px] font-mono text-ink-soft"
+                  className="rounded-full border border-line/70 bg-bg/60 px-2 py-0.5 font-mono text-3xs text-ink-soft"
                 >
                   {s.name} · {healthStateLabel(s.state)}
                 </span>
@@ -600,10 +594,10 @@ export function ApiUsagePlate({
       </div>
       {browser ? (
         <section className="rounded-xl border border-line bg-bg/40 p-4">
-          <h3 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+          <h3 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
             Browser · {browser.month}
           </h3>
-          <p className="mt-1 text-xs font-mono text-mute">
+          <p className="mt-1 font-mono text-xs text-mute">
             {browser.sessions} sessions · {browser.submitted} submitted ·{" "}
             {browser.units} units
             {browser.successRate === null

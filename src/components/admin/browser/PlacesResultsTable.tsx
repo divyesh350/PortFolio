@@ -34,7 +34,7 @@ export function PlacesResultsTable({ payload }: PlacesResultsTableProps) {
 
   if (payload.status === "setup_required") {
     return (
-      <p className="text-xs font-mono text-gold">
+      <p className="font-mono text-xs text-ink">
         {payload.message} Open Connections to add a Places key.
       </p>
     );
@@ -42,7 +42,7 @@ export function PlacesResultsTable({ payload }: PlacesResultsTableProps) {
 
   if (payload.status === "empty" || payload.results.length === 0) {
     return (
-      <p className="text-xs font-mono text-mute">
+      <p className="font-mono text-xs text-mute">
         {payload.message || "No places matched."} Query: {payload.query}. Calls:{" "}
         {payload.estimatedCalls}.
       </p>
@@ -53,7 +53,7 @@ export function PlacesResultsTable({ payload }: PlacesResultsTableProps) {
     <div className="space-y-2">
       <div className="overflow-x-auto rounded-lg border border-line">
         <table className="w-full text-left text-xs text-ink">
-          <thead className="font-mono text-[10px] uppercase text-mute">
+          <thead className="font-mono text-3xs text-mute uppercase">
             <tr>
               <th className="px-2 py-1">Name</th>
               <th className="px-2 py-1">Area</th>
@@ -76,7 +76,7 @@ export function PlacesResultsTable({ payload }: PlacesResultsTableProps) {
                       href={place.mapsUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-gold"
+                      className="text-ink"
                     >
                       Map
                     </a>
@@ -118,7 +118,7 @@ export function PlacesResultsTable({ payload }: PlacesResultsTableProps) {
           Create tasks
         </Button>
       </div>
-      {note ? <p className="text-[11px] font-mono text-mute">{note}</p> : null}
+      {note ? <p className="font-mono text-2xs text-mute">{note}</p> : null}
     </div>
   );
 }

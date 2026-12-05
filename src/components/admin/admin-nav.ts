@@ -38,7 +38,8 @@ export interface AdminNavLink {
     | "resume"
     | "content"
     | "connections"
-    | "preferences";
+    | "preferences"
+    | "usage";
 }
 
 export interface AdminNavGroup {
@@ -133,6 +134,13 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         label: "Content",
         description: "Projects, experience & skills CMS",
         iconName: "content",
+      },
+      {
+        href: "/admin/usage",
+        label: "Usage & Errors",
+        description: "AI tokens, rotation quotas, errors & APIs",
+        shortcut: "g u",
+        iconName: "usage",
       },
       {
         href: "/admin/settings",

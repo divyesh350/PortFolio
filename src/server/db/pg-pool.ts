@@ -22,9 +22,12 @@ export function createPgPool(
     ...overrides,
   };
 
-  // Prefer sslmode=verify-full on the URL (Neon); avoid legacy require + manual ssl.
+  // Enforce verified TLS by default; allow insecure TLS only under explicit non-prod opt-in.
+  const allowInsecureLocalSsl =
+    process.env.ALLOW_INSECURE_PG_SSL === "1" &&
+    process.env.NODE_ENV !== "production";
   if (shouldUseSsl(normalized) && !normalized.includes("sslmode=verify-full")) {
-    config.ssl = { rejectUnauthorized: false };
+    config.ssl = { rejectUnauthorized: !allowInsecureLocalSsl };
   }
 
   return new Pool(config);

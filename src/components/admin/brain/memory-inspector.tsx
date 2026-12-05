@@ -191,11 +191,11 @@ export function MemoryInspector({
       case "career":
         return "border-arc/60 bg-arc/10 text-arc";
       case "finance":
-        return "border-gold/60 bg-gold/10 text-gold";
+        return "border-line-strong bg-ink/10 text-ink";
       case "habit":
         return "border-arc/60 bg-arc/10 text-arc";
       case "venture":
-        return "border-gold/60 bg-gold/10 text-gold";
+        return "border-line-strong bg-ink/10 text-ink";
       case "personal":
         return "border-ink/40 bg-ink/10 text-ink";
       default:
@@ -221,10 +221,10 @@ export function MemoryInspector({
       <Card className="space-y-4 border-line">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-2xl font-black uppercase text-ink">
+            <h3 className="font-display text-2xl font-black text-ink uppercase">
               Knowledge Memory Inspector
             </h3>
-            <p className="text-xs text-mute mt-1">
+            <p className="mt-1 text-xs text-mute">
               Semantic vectors locked to <strong>gemini-embedding-2</strong>{" "}
               (768 dims). Top 5 retrieved via cosine distance during chat.
             </p>
@@ -232,7 +232,7 @@ export function MemoryInspector({
           <Button
             type="button"
             onClick={() => setIsAdding(!isAdding)}
-            className="bg-gold text-bg font-bold hover:bg-gold/90"
+            className="bg-cd-btn-bg font-bold text-bg hover:bg-white"
           >
             {isAdding ? "Close Form" : "+ Add Knowledge Memory"}
           </Button>
@@ -242,26 +242,26 @@ export function MemoryInspector({
         {isAdding && (
           <form
             onSubmit={handleAddSubmit}
-            className="rounded-lg border border-gold/40 bg-gold/5 p-4 space-y-3"
+            className="space-y-3 rounded-lg border border-line-strong bg-ink/10 p-4"
           >
             <div className="flex items-center justify-between">
-              <span className="font-display font-bold uppercase text-gold text-sm">
+              <span className="font-display text-sm font-bold text-ink uppercase">
                 Add New Durable Knowledge Fact
               </span>
-              <span className="text-xs text-mute font-mono">
+              <span className="font-mono text-xs text-mute">
                 Model: gemini-embedding-2 (768d)
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div className="sm:col-span-1 space-y-1">
-                <label className="text-xs text-mute uppercase font-mono">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <div className="space-y-1 sm:col-span-1">
+                <label className="font-mono text-xs text-mute uppercase">
                   Category
                 </label>
                 <select
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
-                  className="min-h-10 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold"
+                  className="min-h-10 w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink focus-visible:ring-2 focus-visible:ring-ink focus-visible:outline-hidden"
                 >
                   <option value="career">Career</option>
                   <option value="finance">Finance</option>
@@ -271,8 +271,8 @@ export function MemoryInspector({
                 </select>
               </div>
 
-              <div className="sm:col-span-3 space-y-1">
-                <label className="text-xs text-mute uppercase font-mono">
+              <div className="space-y-1 sm:col-span-3">
+                <label className="font-mono text-xs text-mute uppercase">
                   Content Statement
                 </label>
                 <Input
@@ -296,7 +296,7 @@ export function MemoryInspector({
               <Button
                 type="submit"
                 disabled={isPending || !newContent.trim()}
-                className="bg-gold text-bg font-bold hover:bg-gold/90"
+                className="bg-cd-btn-bg font-bold text-bg hover:bg-white"
               >
                 {isPending ? "Generating Vector..." : "Embed & Save"}
               </Button>
@@ -305,7 +305,7 @@ export function MemoryInspector({
         )}
 
         {/* Search & Category Filter Bar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
+        <div className="flex flex-col items-stretch justify-between gap-3 pt-2 sm:flex-row sm:items-center">
           {/* Category Tabs */}
           <div className="flex flex-wrap items-center gap-1.5">
             {CATEGORIES.map((cat) => (
@@ -313,10 +313,10 @@ export function MemoryInspector({
                 key={cat}
                 type="button"
                 onClick={() => handleCategoryChange(cat)}
-                className={`rounded px-2.5 py-1 text-xs font-mono uppercase transition-colors ${
+                className={`rounded-sm px-2.5 py-1 font-mono text-xs uppercase transition-colors ${
                   selectedCategory === cat
-                    ? "bg-surface font-bold text-gold border border-gold/40"
-                    : "text-mute hover:text-ink hover:bg-surface/50"
+                    ? "border border-line-strong bg-surface font-bold text-ink"
+                    : "text-mute hover:bg-surface/50 hover:text-ink"
                 }`}
               >
                 {cat}
@@ -327,7 +327,7 @@ export function MemoryInspector({
           {/* Search Input */}
           <form
             onSubmit={handleSearchSubmit}
-            className="flex items-center gap-2 max-w-sm"
+            className="flex max-w-sm items-center gap-2"
           >
             <Input
               value={searchQuery}
@@ -345,7 +345,7 @@ export function MemoryInspector({
       {/* Memory Rows List */}
       <div className="space-y-3">
         {memories.length === 0 ? (
-          <Card className="py-8 text-center text-mute text-sm border-line">
+          <Card className="border-line py-8 text-center text-sm text-mute">
             No active knowledge memory entries found. Add your first memory
             above or run test chat to trigger inline extraction.
           </Card>
@@ -371,8 +371,10 @@ export function MemoryInspector({
             .map((mem) => (
               <Card
                 key={mem.id}
-                className={`border-line hover:border-line/90 transition-colors p-4 space-y-3 ${
-                  focusedMemoryId === mem.id ? "border-gold/80 bg-gold/5" : ""
+                className={`space-y-3 border-line p-4 transition-colors hover:border-line/90 ${
+                  focusedMemoryId === mem.id
+                    ? "border-line-strong bg-ink/10"
+                    : ""
                 }`}
               >
                 {editingId === mem.id ? (
@@ -382,7 +384,7 @@ export function MemoryInspector({
                       <select
                         value={editCategory}
                         onChange={(e) => setEditCategory(e.target.value)}
-                        className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                        className="rounded-sm border border-line bg-surface px-2 py-1 text-xs text-ink"
                       >
                         <option value="career">Career</option>
                         <option value="finance">Finance</option>
@@ -390,7 +392,7 @@ export function MemoryInspector({
                         <option value="venture">Venture</option>
                         <option value="personal">Personal</option>
                       </select>
-                      <span className="text-xs text-mute font-mono">
+                      <span className="font-mono text-xs text-mute">
                         Re-embedding will occur automatically before write.
                       </span>
                     </div>
@@ -414,7 +416,7 @@ export function MemoryInspector({
                         size="sm"
                         onClick={() => handleSaveEdit(mem.id)}
                         disabled={isPending}
-                        className="bg-arc text-bg font-bold hover:bg-arc/90"
+                        className="bg-arc font-bold text-bg hover:bg-arc/90"
                       >
                         {isPending ? "Re-embedding..." : "Save Changes"}
                       </Button>
@@ -422,25 +424,25 @@ export function MemoryInspector({
                   </div>
                 ) : (
                   /* View Mode */
-                  <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
-                    <div className="space-y-1.5 flex-1">
+                  <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
+                    <div className="flex-1 space-y-1.5">
                       <div className="flex items-center gap-2">
                         <Badge className={getCategoryColor(mem.category)}>
                           {mem.category.toUpperCase()}
                         </Badge>
-                        <span className="text-[11px] font-mono text-mute">
+                        <span className="font-mono text-2xs text-mute">
                           {mem.embeddingModel} • {mem.dimensions}d
                         </span>
-                        <span className="text-[11px] text-mute font-mono">
+                        <span className="font-mono text-2xs text-mute">
                           {formatIstDate(mem.createdAt)}
                         </span>
                       </div>
-                      <p className="text-sm text-ink/90 leading-relaxed">
+                      <p className="text-sm/relaxed text-ink/90">
                         {mem.content}
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
                       <Button
                         type="button"
                         variant="ghost"

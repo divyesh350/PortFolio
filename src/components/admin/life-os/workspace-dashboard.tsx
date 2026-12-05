@@ -660,7 +660,7 @@ export function WorkspaceDashboard() {
                 setTaskProjectId(selectedProjectFilterId ?? "");
                 setNewTaskOpen(true);
               }}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90 text-xs"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               New Task
@@ -682,15 +682,15 @@ export function WorkspaceDashboard() {
       <section aria-label="Workspace projects" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <FolderKanban className="size-4 text-gold" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold uppercase tracking-tight text-ink">
+            <FolderKanban className="size-4 text-ink" aria-hidden="true" />
+            <h2 className="font-display text-lg font-bold tracking-tight text-ink uppercase">
               Projects ({visibleProjects.length})
             </h2>
             {selectedProjectFilter && (
               <button
                 type="button"
                 onClick={() => setSelectedProjectFilterId(null)}
-                className="inline-flex items-center gap-1 rounded-full border border-gold/45 bg-gold/10 px-2.5 py-0.5 text-[11px] font-mono text-gold hover:bg-gold/20 cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line-strong bg-ink/10 px-2.5 py-0.5 font-mono text-2xs text-ink hover:bg-white/10"
               >
                 Filtered: {selectedProjectFilter.title} ×
               </button>
@@ -700,24 +700,24 @@ export function WorkspaceDashboard() {
           <button
             type="button"
             onClick={() => setShowAllProjects((v) => !v)}
-            className="text-xs font-mono text-mute hover:text-ink cursor-pointer"
+            className="cursor-pointer font-mono text-xs text-mute hover:text-ink"
           >
             {showAllProjects ? "Show active only" : "Show all statuses"}
           </button>
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
             {[1, 2, 3].map((idx) => (
               <div
                 key={idx}
-                className="h-32 rounded-xl border border-line bg-surface/60 animate-pulse motion-reduce:animate-none"
+                className="h-32 animate-pulse rounded-xl border border-line bg-surface/60 motion-reduce:animate-none"
               />
             ))}
           </div>
         ) : visibleProjects.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line bg-surface/40 px-4 py-5 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs font-mono text-mute">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-line bg-surface/40 px-4 py-5">
+            <p className="font-mono text-xs text-mute">
               No active workspace projects yet. Create one to group tasks under
               a goal.
             </p>
@@ -735,7 +735,7 @@ export function WorkspaceDashboard() {
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
             {visibleProjects.map((project) => {
               const isFiltered = selectedProjectFilterId === project.id;
               const areaTheme = getAreaColorTheme(project.area?.colorToken);
@@ -748,30 +748,27 @@ export function WorkspaceDashboard() {
                 <article
                   key={project.id}
                   className={cn(
-                    "rounded-xl border bg-surface/85 p-4 space-y-3 transition-colors",
+                    "space-y-3 rounded-xl border bg-surface/85 p-4 transition-colors",
                     isFiltered
-                      ? "border-gold/70 bg-surface"
-                      : "border-line hover:border-gold/35",
+                      ? "border-line-strong bg-surface"
+                      : "border-line hover:border-ink/40",
                   )}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className="size-2.5 rounded-full shrink-0"
+                        className="size-2.5 shrink-0 rounded-full"
                         style={areaTheme.dotStyle}
                         aria-hidden="true"
                       />
-                      <span className="text-[11px] font-mono text-mute truncate">
+                      <span className="truncate font-mono text-2xs text-mute">
                         {project.area?.name ?? "General"}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <Badge
-                        className={cn(
-                          "text-[10px] font-mono",
-                          statusMeta.classes,
-                        )}
+                        className={cn("font-mono text-3xs", statusMeta.classes)}
                       >
                         {statusMeta.label}
                       </Badge>
@@ -782,7 +779,7 @@ export function WorkspaceDashboard() {
                           setProjectDrawerOpen(true);
                         }}
                         aria-label={`Inspect project ${project.title}`}
-                        className="inline-flex size-7 items-center justify-center rounded-md border border-line bg-bg/60 text-mute hover:text-gold hover:border-gold/40 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold"
+                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-line bg-bg/60 text-mute hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
                       >
                         <Settings2 className="size-3.5" aria-hidden="true" />
                       </button>
@@ -796,13 +793,13 @@ export function WorkspaceDashboard() {
                         prev === project.id ? null : project.id,
                       )
                     }
-                    className="block w-full text-left space-y-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                    className="block w-full cursor-pointer space-y-1 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                   >
-                    <h3 className="font-display text-xl font-bold tracking-tight text-ink truncate">
+                    <h3 className="truncate font-display text-xl font-bold tracking-tight text-ink">
                       {project.title}
                     </h3>
                     {project.goal && (
-                      <p className="inline-flex items-center gap-1 text-[11px] font-mono text-arc truncate max-w-full">
+                      <p className="inline-flex max-w-full items-center gap-1 truncate font-mono text-2xs text-arc">
                         <Target
                           className="size-3 shrink-0"
                           aria-hidden="true"
@@ -819,7 +816,7 @@ export function WorkspaceDashboard() {
                       max={100}
                       aria-label={`${project.title} completion`}
                     />
-                    <div className="flex items-center justify-between text-[11px] font-mono text-mute tabular-nums">
+                    <div className="flex items-center justify-between font-mono text-2xs text-mute tabular-nums">
                       <span>
                         {project.completedTaskCount}/{project.taskCount} done ·{" "}
                         {project.progressPct}%
@@ -836,11 +833,11 @@ export function WorkspaceDashboard() {
 
       {/* Pro Task Manager */}
       <section aria-label="Task manager" className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line">
+        <div className="flex flex-col gap-3 border-b border-line sm:flex-row sm:items-center sm:justify-between">
           <div
             role="tablist"
             aria-label="Workspace task views"
-            className="flex items-center gap-1 overflow-x-auto no-scrollbar"
+            className="no-scrollbar flex items-center gap-1 overflow-x-auto"
           >
             {(
               [
@@ -858,9 +855,9 @@ export function WorkspaceDashboard() {
                   aria-selected={selected}
                   onClick={() => setActiveView(tab.id)}
                   className={cn(
-                    "life-os-tab shrink-0 px-3.5 py-2.5 text-xs font-mono uppercase tracking-wider transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
+                    "life-os-tab shrink-0 cursor-pointer px-3.5 py-2.5 font-mono text-xs tracking-wider uppercase transition-colors focus-visible:outline-2 focus-visible:outline-ink",
                     selected
-                      ? "text-gold font-bold"
+                      ? "font-bold text-ink"
                       : "text-mute hover:text-ink",
                   )}
                 >
@@ -870,10 +867,10 @@ export function WorkspaceDashboard() {
             })}
           </div>
 
-          <div className="flex items-center gap-2 pb-2 sm:pb-0 text-xs font-mono text-mute tabular-nums">
+          <div className="flex items-center gap-2 pb-2 font-mono text-xs text-mute tabular-nums sm:pb-0">
             <span>{filteredTasks.length} tasks</span>
             {activeView === "today" && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-arc/35 bg-arc/10 px-2.5 py-0.5 text-[11px] text-arc">
+              <span className="inline-flex items-center gap-1 rounded-full border border-arc/35 bg-arc/10 px-2.5 py-0.5 text-2xs text-arc">
                 <Clock className="size-3" aria-hidden="true" />
                 {formatEstimatedMinutes(
                   todayBuckets.totalEstimatedMinutes,
@@ -888,11 +885,11 @@ export function WorkspaceDashboard() {
         {activeView === "today" && (
           <div className="space-y-5">
             {todayBuckets.totalCount === 0 ? (
-              <div className="rounded-xl border border-dashed border-line bg-surface/40 p-8 text-center space-y-2">
-                <p className="font-display text-xl font-bold uppercase text-ink">
+              <div className="space-y-2 rounded-xl border border-dashed border-line bg-surface/40 p-8 text-center">
+                <p className="font-display text-xl font-bold text-ink uppercase">
                   Clear Today Focus Queue
                 </p>
-                <p className="text-xs font-mono text-mute">
+                <p className="font-mono text-xs text-mute">
                   No overdue, due-today, or high-priority tasks pending.
                 </p>
               </div>
@@ -909,13 +906,13 @@ export function WorkspaceDashboard() {
                     key: "due-today",
                     title: "Due Today",
                     items: todayBuckets.dueToday,
-                    accent: "text-gold",
+                    accent: "text-ink",
                   },
                   {
                     key: "high-prio",
                     title: "High & Urgent Priority",
                     items: todayBuckets.highPriority,
-                    accent: "text-amber",
+                    accent: "text-ink",
                   },
                 ] as const
               )
@@ -924,7 +921,7 @@ export function WorkspaceDashboard() {
                   <div key={section.key} className="space-y-2">
                     <h3
                       className={cn(
-                        "text-xs font-mono font-bold uppercase tracking-wider",
+                        "font-mono text-xs font-bold tracking-wider uppercase",
                         section.accent,
                       )}
                     >
@@ -938,9 +935,9 @@ export function WorkspaceDashboard() {
                         return (
                           <div
                             key={task.id}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface/80 px-3.5 py-2.5 hover:border-gold/35 transition-colors"
+                            className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface/80 px-3.5 py-2.5 transition-colors hover:border-ink/40"
                           >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-1 items-center gap-3">
                               <input
                                 type="checkbox"
                                 checked={task.status === "completed"}
@@ -954,19 +951,19 @@ export function WorkspaceDashboard() {
                                   )
                                 }
                                 aria-label={`Complete task ${task.title}`}
-                                className="size-4 rounded border-line accent-gold cursor-pointer shrink-0"
+                                className="size-4 shrink-0 cursor-pointer rounded-sm border-line accent-ink"
                               />
                               <button
                                 type="button"
                                 onClick={() => openTaskInspector(task)}
-                                className="min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                                className="min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                               >
-                                <span className="block text-sm font-medium text-ink truncate">
+                                <span className="block truncate text-sm font-medium text-ink">
                                   {task.title}
                                 </span>
-                                <span className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-mute mt-0.5">
+                                <span className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-2xs text-mute">
                                   {task.project && (
-                                    <span className="text-gold">
+                                    <span className="text-ink">
                                       {task.project.title}
                                     </span>
                                   )}
@@ -995,7 +992,7 @@ export function WorkspaceDashboard() {
 
                             <Badge
                               className={cn(
-                                "text-[10px] font-mono shrink-0",
+                                "shrink-0 font-mono text-3xs",
                                 prioMeta.classes,
                               )}
                             >
@@ -1013,7 +1010,7 @@ export function WorkspaceDashboard() {
 
         {/* View 2: 4-Column Kanban Board (1-click moves, zero DnD lib) */}
         {activeView === "kanban" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
+          <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-2 xl:grid-cols-4">
             {TASK_STATUS_COLUMNS.map((col) => {
               const colTasks = filteredTasks.filter(
                 (t) => t.status === col.status,
@@ -1024,24 +1021,24 @@ export function WorkspaceDashboard() {
                 <section
                   key={col.status}
                   aria-label={`${col.label} column`}
-                  className="rounded-xl border border-line bg-surface/55 p-3 space-y-2.5 min-h-48"
+                  className="min-h-48 space-y-2.5 rounded-xl border border-line bg-surface/55 p-3"
                 >
-                  <div className="flex items-center justify-between gap-2 pb-1 border-b border-line/60">
+                  <div className="flex items-center justify-between gap-2 border-b border-line/60 pb-1">
                     <Badge
                       className={cn(
-                        "text-[10px] font-mono uppercase",
+                        "font-mono text-3xs uppercase",
                         badgeMeta.classes,
                       )}
                     >
                       {col.label}
                     </Badge>
-                    <span className="text-[11px] font-mono text-mute tabular-nums">
+                    <span className="font-mono text-2xs text-mute tabular-nums">
                       {colTasks.length}
                     </span>
                   </div>
 
                   {colTasks.length === 0 ? (
-                    <p className="py-6 text-center text-[11px] font-mono text-mute">
+                    <p className="py-6 text-center font-mono text-2xs text-mute">
                       Empty
                     </p>
                   ) : (
@@ -1056,19 +1053,19 @@ export function WorkspaceDashboard() {
                         return (
                           <article
                             key={task.id}
-                            className="rounded-lg border border-line bg-bg/75 p-3 space-y-2.5 hover:border-gold/35 transition-colors"
+                            className="space-y-2.5 rounded-lg border border-line bg-bg/75 p-3 transition-colors hover:border-ink/40"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <button
                                 type="button"
                                 onClick={() => openTaskInspector(task)}
-                                className="text-left flex-1 min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                                className="min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                               >
                                 <h4
                                   className={cn(
-                                    "text-xs font-medium leading-snug",
+                                    "text-xs/snug font-medium",
                                     task.status === "completed"
-                                      ? "line-through text-mute"
+                                      ? "text-mute line-through"
                                       : "text-ink",
                                   )}
                                 >
@@ -1093,10 +1090,10 @@ export function WorkspaceDashboard() {
                                     : `Complete ${task.title}`
                                 }
                                 className={cn(
-                                  "inline-flex size-6 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer",
+                                  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm border transition-colors",
                                   task.status === "completed"
                                     ? "border-emerald/50 bg-emerald/15 text-emerald"
-                                    : "border-line text-mute hover:border-gold/50 hover:text-gold",
+                                    : "border-line text-mute hover:border-ink/40 hover:text-ink",
                                 )}
                               >
                                 <Check
@@ -1106,22 +1103,22 @@ export function WorkspaceDashboard() {
                               </button>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-3xs">
                               <Badge
                                 className={cn(
-                                  "text-[10px] px-1.5 py-0",
+                                  "px-1.5 py-0 text-3xs",
                                   prioMeta.classes,
                                 )}
                               >
                                 {prioMeta.label}
                               </Badge>
                               {task.project && (
-                                <span className="rounded border border-gold/30 bg-gold/10 px-1.5 py-0.5 text-gold truncate max-w-32">
+                                <span className="max-w-32 truncate rounded-sm border border-line-strong bg-ink/10 px-1.5 py-0.5 text-ink">
                                   {task.project.title}
                                 </span>
                               )}
                               {task.goal && (
-                                <span className="rounded border border-arc/30 bg-arc/10 px-1.5 py-0.5 text-arc truncate max-w-32">
+                                <span className="max-w-32 truncate rounded-sm border border-arc/30 bg-arc/10 px-1.5 py-0.5 text-arc">
                                   {task.goal.title}
                                 </span>
                               )}
@@ -1130,7 +1127,7 @@ export function WorkspaceDashboard() {
                             {(dueLabel ||
                               task.estimatedMinutes ||
                               task.subtaskCount > 0) && (
-                              <div className="flex flex-wrap items-center gap-2.5 text-[10px] font-mono text-mute tabular-nums">
+                              <div className="flex flex-wrap items-center gap-2.5 font-mono text-3xs text-mute tabular-nums">
                                 {dueLabel && (
                                   <span className="inline-flex items-center gap-1">
                                     <Calendar
@@ -1161,7 +1158,7 @@ export function WorkspaceDashboard() {
                             )}
 
                             {/* 1-Click Status Step Controls */}
-                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/50">
+                            <div className="flex items-center justify-between gap-1.5 border-t border-line/50 pt-1">
                               {prev ? (
                                 <button
                                   type="button"
@@ -1170,7 +1167,7 @@ export function WorkspaceDashboard() {
                                     handleMoveTaskStatus(task.id, prev.status)
                                   }
                                   aria-label={`Move ${task.title} to ${prev.label}`}
-                                  className="inline-flex items-center gap-1 rounded border border-line bg-surface px-2 py-1 text-[10px] font-mono text-mute hover:text-ink hover:border-gold/35 cursor-pointer"
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm border border-line bg-surface px-2 py-1 font-mono text-3xs text-mute hover:border-ink/40 hover:text-ink"
                                 >
                                   <ArrowLeft
                                     className="size-2.5"
@@ -1190,7 +1187,7 @@ export function WorkspaceDashboard() {
                                     handleMoveTaskStatus(task.id, next.status)
                                   }
                                   aria-label={`Move ${task.title} to ${next.label}`}
-                                  className="inline-flex items-center gap-1 rounded border border-line bg-surface px-2 py-1 text-[10px] font-mono text-ink-soft hover:text-gold hover:border-gold/40 cursor-pointer"
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-sm border border-line bg-surface px-2 py-1 font-mono text-3xs text-ink-soft hover:border-ink/40 hover:text-ink"
                                 >
                                   {next.label}
                                   <ArrowRight
@@ -1215,7 +1212,7 @@ export function WorkspaceDashboard() {
         {activeView === "list" && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-mute">
+              <span className="font-mono text-2xs tracking-wider text-mute uppercase">
                 Group by:
               </span>
               {(
@@ -1232,9 +1229,9 @@ export function WorkspaceDashboard() {
                   onClick={() => setGroupBy(opt.id)}
                   aria-pressed={groupBy === opt.id}
                   className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-mono transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
+                    "cursor-pointer rounded-full border px-3 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ink",
                     groupBy === opt.id
-                      ? "border-gold/50 bg-gold/15 text-gold font-bold"
+                      ? "border-line-strong bg-ink/10 font-bold text-ink"
                       : "border-line bg-surface/60 text-mute hover:text-ink",
                   )}
                 >
@@ -1247,13 +1244,13 @@ export function WorkspaceDashboard() {
               {groupedListBuckets.map((bucket) => (
                 <section
                   key={bucket.key}
-                  className="rounded-xl border border-line bg-surface/75 p-4 space-y-3"
+                  className="space-y-3 rounded-xl border border-line bg-surface/75 p-4"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-line/60 pb-2">
-                    <h3 className="font-display text-lg font-bold uppercase tracking-tight text-ink">
+                    <h3 className="font-display text-lg font-bold tracking-tight text-ink uppercase">
                       {bucket.label}
                     </h3>
-                    <span className="text-xs font-mono text-mute tabular-nums">
+                    <span className="font-mono text-xs text-mute tabular-nums">
                       {bucket.tasks.length}
                     </span>
                   </div>
@@ -1269,9 +1266,9 @@ export function WorkspaceDashboard() {
                         return (
                           <div
                             key={task.id}
-                            className="flex items-center justify-between gap-3 rounded-lg border border-line bg-bg/55 px-3 py-2 hover:border-gold/35 transition-colors"
+                            className="flex items-center justify-between gap-3 rounded-lg border border-line bg-bg/55 px-3 py-2 transition-colors hover:border-ink/40"
                           >
-                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
                               <input
                                 type="checkbox"
                                 checked={task.status === "completed"}
@@ -1285,18 +1282,18 @@ export function WorkspaceDashboard() {
                                   )
                                 }
                                 aria-label={`Complete task ${task.title}`}
-                                className="size-4 rounded border-line accent-gold cursor-pointer shrink-0"
+                                className="size-4 shrink-0 cursor-pointer rounded-sm border-line accent-ink"
                               />
                               <button
                                 type="button"
                                 onClick={() => openTaskInspector(task)}
-                                className="min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                                className="min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                               >
                                 <span
                                   className={cn(
-                                    "block text-xs sm:text-sm font-medium truncate",
+                                    "block truncate text-xs font-medium sm:text-sm",
                                     task.status === "completed"
-                                      ? "line-through text-mute"
+                                      ? "text-mute line-through"
                                       : "text-ink",
                                   )}
                                 >
@@ -1305,21 +1302,21 @@ export function WorkspaceDashboard() {
                               </button>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex shrink-0 items-center gap-2">
                               {dueLabel && (
-                                <span className="hidden sm:inline text-[11px] font-mono text-mute tabular-nums">
+                                <span className="hidden font-mono text-2xs text-mute tabular-nums sm:inline">
                                   {dueLabel}
                                 </span>
                               )}
                               {task.subtaskCount > 0 && (
-                                <span className="text-[11px] font-mono text-mute tabular-nums">
+                                <span className="font-mono text-2xs text-mute tabular-nums">
                                   {task.completedSubtaskCount}/
                                   {task.subtaskCount}
                                 </span>
                               )}
                               <Badge
                                 className={cn(
-                                  "text-[10px] font-mono",
+                                  "font-mono text-3xs",
                                   prioMeta.classes,
                                 )}
                               >
@@ -1327,7 +1324,7 @@ export function WorkspaceDashboard() {
                               </Badge>
                               <Badge
                                 className={cn(
-                                  "text-[10px] font-mono",
+                                  "font-mono text-3xs",
                                   statusBadge.classes,
                                 )}
                               >
@@ -1377,7 +1374,7 @@ export function WorkspaceDashboard() {
                       size="sm"
                       variant="default"
                       disabled={!(groupDrafts[bucket.key] ?? "").trim()}
-                      className="h-9 px-3 text-xs font-mono shrink-0"
+                      className="h-9 shrink-0 px-3 font-mono text-xs"
                     >
                       Add
                     </Button>
@@ -1433,7 +1430,7 @@ export function WorkspaceDashboard() {
               form="create-project-form"
               size="sm"
               disabled={projSubmitting}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
             >
               {projSubmitting ? "Creating..." : "Create Project"}
             </Button>
@@ -1457,7 +1454,7 @@ export function WorkspaceDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-proj-title"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Project Title
             </label>
@@ -1474,7 +1471,7 @@ export function WorkspaceDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-proj-summary"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Summary
             </label>
@@ -1484,15 +1481,15 @@ export function WorkspaceDashboard() {
               value={projSummary}
               onChange={(e) => setProjSummary(e.target.value)}
               placeholder="Scope and deliverable..."
-              className="text-xs min-h-16"
+              className="min-h-16 text-xs"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <label
                 htmlFor="new-proj-status"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Status
               </label>
@@ -1500,7 +1497,7 @@ export function WorkspaceDashboard() {
                 id="new-proj-status"
                 value={projStatus}
                 onChange={(e) => setProjStatus(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {WORKSPACE_PROJECT_STATUSES.map((s) => (
                   <option key={s} value={s}>
@@ -1513,7 +1510,7 @@ export function WorkspaceDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-proj-priority"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Priority
               </label>
@@ -1521,7 +1518,7 @@ export function WorkspaceDashboard() {
                 id="new-proj-priority"
                 value={projPriority}
                 onChange={(e) => setProjPriority(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {WORKSPACE_PROJECT_PRIORITIES.map((p) => (
                   <option key={p} value={p}>
@@ -1534,7 +1531,7 @@ export function WorkspaceDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-proj-date"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Due Date
               </label>
@@ -1543,16 +1540,16 @@ export function WorkspaceDashboard() {
                 type="date"
                 value={projDate}
                 onChange={(e) => setProjDate(e.target.value)}
-                className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+                className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-proj-area"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Life Area
               </label>
@@ -1560,7 +1557,7 @@ export function WorkspaceDashboard() {
                 id="new-proj-area"
                 value={projAreaId}
                 onChange={(e) => setProjAreaId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">Unassigned</option>
                 {areas.map((a) => (
@@ -1574,7 +1571,7 @@ export function WorkspaceDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-proj-goal"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Parent Goal
               </label>
@@ -1582,7 +1579,7 @@ export function WorkspaceDashboard() {
                 id="new-proj-goal"
                 value={projGoalId}
                 onChange={(e) => setProjGoalId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">No Linked Goal</option>
                 {goals.map((g) => (
@@ -1619,7 +1616,7 @@ export function WorkspaceDashboard() {
               form="create-task-form"
               size="sm"
               disabled={taskSubmitting}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
             >
               {taskSubmitting ? "Creating..." : "Create Task"}
             </Button>
@@ -1643,7 +1640,7 @@ export function WorkspaceDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-ws-task-title"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Task Title
             </label>
@@ -1660,7 +1657,7 @@ export function WorkspaceDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-ws-task-desc"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Description
             </label>
@@ -1670,15 +1667,15 @@ export function WorkspaceDashboard() {
               value={taskDesc}
               onChange={(e) => setTaskDesc(e.target.value)}
               placeholder="Context or steps..."
-              className="text-xs min-h-16"
+              className="min-h-16 text-xs"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-status"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Column / Status
               </label>
@@ -1688,7 +1685,7 @@ export function WorkspaceDashboard() {
                 onChange={(e) =>
                   setTaskStatus(e.target.value as NormalizedTaskStatus)
                 }
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {TASK_STATUS_COLUMNS.map((c) => (
                   <option key={c.status} value={c.status}>
@@ -1701,7 +1698,7 @@ export function WorkspaceDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-priority"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Priority
               </label>
@@ -1709,7 +1706,7 @@ export function WorkspaceDashboard() {
                 id="new-ws-task-priority"
                 value={taskPriority}
                 onChange={(e) => setTaskPriority(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {WORKSPACE_PROJECT_PRIORITIES.map((p) => (
                   <option key={p} value={p}>
@@ -1720,11 +1717,11 @@ export function WorkspaceDashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-date"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Due Date
               </label>
@@ -1733,14 +1730,14 @@ export function WorkspaceDashboard() {
                 type="date"
                 value={taskDueDate}
                 onChange={(e) => setTaskDueDate(e.target.value)}
-                className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+                className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
               />
             </div>
 
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-est"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Estimate (min)
               </label>
@@ -1752,16 +1749,16 @@ export function WorkspaceDashboard() {
                 value={taskEstimate}
                 onChange={(e) => setTaskEstimate(e.target.value)}
                 placeholder="45"
-                className="text-xs font-mono"
+                className="font-mono text-xs"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-proj"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Workspace Project
               </label>
@@ -1769,7 +1766,7 @@ export function WorkspaceDashboard() {
                 id="new-ws-task-proj"
                 value={taskProjectId}
                 onChange={(e) => setTaskProjectId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">No Project</option>
                 {projects.map((p) => (
@@ -1783,7 +1780,7 @@ export function WorkspaceDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-ws-task-goal"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Linked Goal
               </label>
@@ -1791,7 +1788,7 @@ export function WorkspaceDashboard() {
                 id="new-ws-task-goal"
                 value={taskGoalId}
                 onChange={(e) => setTaskGoalId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">No Linked Goal</option>
                 {goals.map((g) => (

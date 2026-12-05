@@ -124,7 +124,8 @@ function buildMockPrisma(initialEntries: Record<string, string> = {}): {
       const toDelete = new Set(where.provider.in);
       let count = 0;
       for (let i = records.length - 1; i >= 0; i--) {
-        if (toDelete.has(records[i].provider)) {
+        const rec = records[i];
+        if (rec && toDelete.has(rec.provider)) {
           records.splice(i, 1);
           count++;
         }

@@ -507,6 +507,7 @@ model JarvisSettings {
   browserSessionMinutes Int?     @default(10)
   browserMonthlyUnitCap Int?     @default(15000)
   browserKillSwitch     Boolean  @default(false)
+  browserProviderStrategy String @default("smart")
   placesAuthMode        String?  @default("api_key")
   googleCloudProjectId  String?
   createdAt             DateTime @default(now())
@@ -519,6 +520,10 @@ model BrowserSession {
   site              String
   sourceUrl         String?
   mode              String?
+  executionMode     String?   @default("cdp")
+  externalSessionId String?
+  costMicros        Int?
+  siteConnectionId  String?
   jobApplicationId  String?
   jobApplication    JobApplication? @relation(fields: [jobApplicationId], references: [id], onDelete: SetNull)
   status            String
@@ -550,6 +555,57 @@ model BrowserSiteConfig {
   autoPausedAt    DateTime?
   autoPauseReason String?
   updatedAt       DateTime  @updatedAt
+}
+
+model BrowserProviderConfig {
+  id                  String    @id @default(cuid())
+  provider            String    @unique
+  enabled             Boolean   @default(true)
+  priority            Int       @default(100)
+  monthlyBudgetMicros Int       @default(5000000)
+  spentMicros         Int       @default(0)
+  monthKey            String?
+  lastLatencyMs       Int?
+  lastFailureAt       DateTime?
+  breakerUntil        DateTime?
+  failureCount        Int       @default(0)
+  metadataJson        Json?
+  updatedAt           DateTime  @updatedAt
+}
+
+model SiteConnection {
+  id                String    @id @default(cuid())
+  site              String    @unique
+  loginState        String    @default("unconfigured")
+  authMode          String    @default("none")
+  accountLabel      String?
+  providerName      String?
+  profileName       String?
+  lastVerifiedAt    DateTime?
+  expiresAt         DateTime?
+  lastHealthCheckAt DateTime?
+  lastError         String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+model SessionVaultEntry {
+  id               String    @id @default(cuid())
+  site             String
+  siteConnectionId String?
+  domainFilter     String
+  encryptedPayload String
+  iv               String
+  authTag          String
+  cookieCount      Int       @default(0)
+  payloadBytes     Int       @default(0)
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([site, revokedAt, expiresAt])
 }
 
 model ResumeDocument {
@@ -619,4 +675,28 @@ model TrainingArtifact {
   createdAt         DateTime @default(now())
 
   @@index([isLatest])
+}
+
+model TurnFailure {
+  id                  String   @id @default(cuid())
+  channel             String
+  userInput           String
+  assistantReply      String?
+  routeClass          String?
+  agentName           String?
+  provider            String?
+  model               String?
+  errorKind           String
+  errorMessage        String?
+  rating              Int?
+  correction          String?
+  stateSnapshotJson   Json?
+  toolReceiptsJson    Json?
+  voiceTranscriptMeta Json?
+  status              String   @default("open")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([channel, errorKind, createdAt(sort: Desc)])
 }

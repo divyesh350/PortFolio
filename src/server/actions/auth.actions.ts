@@ -2,8 +2,8 @@
 
 import { redirect } from "next/navigation";
 
-import { checkRateLimit } from "@/server/auth/rate-limit";
-import { verifyPassword } from "@/server/auth/password";
+import { checkDistributedRateLimit } from "@/server/auth/rate-limit";
+import { verifyPasswordConstantTime } from "@/server/auth/password";
 import {
   createSessionToken,
   setSessionCookie,
@@ -31,8 +31,8 @@ export async function loginAction(
   }
 
   const ip = (formData.get("ip") as string | null) ?? "unknown";
-  const rateKey = `${ip}:${parsed.data.email}`;
-  const rate = checkRateLimit(rateKey);
+  const rateKey = `login:${ip}:${parsed.data.email.toLowerCase()}`;
+  const rate = await checkDistributedRateLimit(rateKey);
 
   if (!rate.allowed) {
     return {
@@ -42,14 +42,12 @@ export async function loginAction(
   }
 
   const admin = await findAdminByEmail(parsed.data.email);
+  const valid = await verifyPasswordConstantTime(
+    parsed.data.password,
+    admin?.passwordHash,
+  );
 
-  if (!admin) {
-    return { success: false, message: "Invalid email or password" };
-  }
-
-  const valid = await verifyPassword(parsed.data.password, admin.passwordHash);
-
-  if (!valid) {
+  if (!admin || !valid) {
     return { success: false, message: "Invalid email or password" };
   }
 

@@ -1,0 +1,163 @@
+/**
+ * @file api-route.ts
+ * @description Shared API route security helpers: body byte-cap + Zod validation,
+ *              trusted client IP extraction, admin session enforcement, and sanitized
+ *              error responses for Next.js Route Handlers.
+ *
+ * @responsibilities
+ * - Enforce `maxBytes` caps and Zod validation on JSON request bodies.
+ * - Extract trusted client IP headers cleanly without header-injection risk.
+ * - Return `no-store` sanitized JSON error payloads without internal stack leaks.
+ *
+ * @dependencies
+ * - next/server: NextRequest, NextResponse
+ * - zod: z
+ * - @/server/auth/session: requireAdminSession
+ *
+ * @usedBy
+ * - src/app/api/**
+ *
+ * @author Divyesh
+ * @created 2026-12-04
+ */
+
+import { NextRequest, NextResponse } from "next/server";
+import type { z } from "zod";
+import { requireAdminSession } from "@/server/auth/session";
+
+export const DEFAULT_JSON_MAX_BYTES = 256 * 1024;
+
+export function jsonNoStoreError(error: string, status: number): NextResponse {
+  return NextResponse.json(
+    { error },
+    {
+      status,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}
+
+/**
+ * Extracts client IP preferring Vercel platform headers before `x-forwarded-for`.
+ */
+export function getTrustedClientIp(req: Request | NextRequest): string {
+  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0];
+  if (vercelIp?.trim()) return vercelIp.trim();
+
+  const xff = req.headers.get("x-forwarded-for")?.split(",")[0];
+  if (xff?.trim()) return xff.trim();
+
+  return req.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+export interface ParseJsonOptions {
+  maxBytes?: number;
+  allowEmpty?: boolean;
+}
+
+/**
+ * Reads and validates a JSON request body with strict byte-size and Zod bounds.
+ */
+export async function parseJsonBody<S extends z.ZodTypeAny>(
+  req: Request,
+  schema: S,
+  options: number | ParseJsonOptions = DEFAULT_JSON_MAX_BYTES,
+): Promise<
+  { ok: true; data: z.infer<S> } | { ok: false; response: NextResponse }
+> {
+  const maxBytes =
+    typeof options === "number"
+      ? options
+      : (options.maxBytes ?? DEFAULT_JSON_MAX_BYTES);
+  const allowEmpty =
+    typeof options === "number" ? false : Boolean(options.allowEmpty);
+
+  const rawLengthHeader = req.headers.get("content-length");
+  if (rawLengthHeader) {
+    const declared = Number(rawLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return {
+        ok: false,
+        response: jsonNoStoreError(
+          "Request payload exceeds maximum allowed size.",
+          413,
+        ),
+      };
+    }
+  }
+
+  let rawText = "";
+  try {
+    rawText = await req.text();
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStoreError("Unable to read request body.", 400),
+    };
+  }
+
+  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+    return {
+      ok: false,
+      response: jsonNoStoreError(
+        "Request payload exceeds maximum allowed size.",
+        413,
+      ),
+    };
+  }
+
+  if (!rawText.trim()) {
+    if (!allowEmpty) {
+      return {
+        ok: false,
+        response: jsonNoStoreError("Request JSON body is required.", 400),
+      };
+    }
+    const emptyParsed = schema.safeParse({});
+    if (!emptyParsed.success) {
+      return {
+        ok: false,
+        response: jsonNoStoreError(
+          emptyParsed.error.issues[0]?.message ?? "Invalid request payload.",
+          400,
+        ),
+      };
+    }
+    return { ok: true, data: emptyParsed.data };
+  }
+
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      response: jsonNoStoreError("Malformed JSON payload.", 400),
+    };
+  }
+
+  const parsed = schema.safeParse(rawJson);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: jsonNoStoreError(
+        parsed.error.issues[0]?.message ?? "Invalid request payload.",
+        400,
+      ),
+    };
+  }
+
+  return { ok: true, data: parsed.data };
+}
+
+/**
+ * Defense-in-depth admin route guard helper returning either null or a 401 response.
+ */
+export async function guardAdminSessionResponse(): Promise<NextResponse | null> {
+  try {
+    await requireAdminSession();
+    return null;
+  } catch {
+    return jsonNoStoreError("Unauthorized", 401);
+  }
+}

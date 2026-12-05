@@ -115,10 +115,10 @@ export function RecruiterAiWidget({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="group inline-flex min-h-11 items-center gap-2.5 border border-line bg-bg/90 px-4 py-2 font-sans text-xs font-semibold uppercase tracking-[0.14em] text-ink shadow-xl backdrop-blur-md transition hover:border-red hover:text-red"
+          className="group inline-flex min-h-11 items-center gap-2.5 border border-line bg-bg/90 px-4 py-2 font-sans text-xs font-semibold tracking-wide-brand text-ink uppercase shadow-xl backdrop-blur-md transition hover:border-red hover:text-red"
           aria-label="Open Recruiter AI Assistant"
         >
-          <span className="h-2 w-2 rounded-full bg-gold transition group-hover:bg-red" />
+          <span className="size-2 rounded-full bg-gold transition group-hover:bg-red" />
           <span>Ask Recruiter AI</span>
         </button>
       ) : (
@@ -128,24 +128,24 @@ export function RecruiterAiWidget({
         >
           <header className="flex items-center justify-between border-b border-line px-4 py-3">
             <div>
-              <h2 className="m-0 font-display text-lg font-black uppercase tracking-wider text-ink">
+              <h2 className="m-0 font-display text-lg font-black tracking-wider text-ink uppercase">
                 Recruiter AI
               </h2>
-              <p className="m-0 font-sans text-[11px] text-mute">
+              <p className="m-0 font-sans text-2xs text-mute">
                 Grounded in public projects, experience &amp; resume
               </p>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="border border-line px-2.5 py-1 font-sans text-[11px] uppercase tracking-wider text-mute transition hover:border-red hover:text-ink"
+              className="border border-line px-2.5 py-1 font-sans text-2xs tracking-wider text-mute uppercase transition hover:border-red hover:text-ink"
             >
               Close
             </button>
           </header>
 
           {/* Messages */}
-          <div className="max-h-72 overflow-y-auto px-4 py-3 space-y-3 font-sans text-xs leading-relaxed">
+          <div className="max-h-72 space-y-3 overflow-y-auto px-4 py-3 font-sans text-xs/relaxed">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -159,7 +159,7 @@ export function RecruiterAiWidget({
               </div>
             ))}
             {loading && (
-              <p className="m-0 text-[11px] uppercase tracking-wider text-gold">
+              <p className="m-0 text-2xs tracking-wider text-gold uppercase">
                 Thinking...
               </p>
             )}
@@ -173,7 +173,7 @@ export function RecruiterAiWidget({
                 type="button"
                 disabled={loading}
                 onClick={() => void askQuestion(chip)}
-                className="border border-line bg-bg px-2 py-1 text-left font-sans text-[10px] text-mute transition hover:border-gold hover:text-ink disabled:opacity-50"
+                className="border border-line bg-bg px-2 py-1 text-left font-sans text-3xs text-mute transition hover:border-gold hover:text-ink disabled:opacity-50"
               >
                 {chip}
               </button>
@@ -181,7 +181,7 @@ export function RecruiterAiWidget({
           </div>
 
           {error && (
-            <div className="border-t border-red/30 bg-red/10 px-4 py-2 font-sans text-[11px] text-red">
+            <div className="border-t border-red/30 bg-red/10 px-4 py-2 font-sans text-2xs text-red">
               {error}
             </div>
           )}
@@ -192,7 +192,7 @@ export function RecruiterAiWidget({
               e.preventDefault();
               void askQuestion(input);
             }}
-            className="border-t border-line p-3 space-y-2"
+            className="space-y-2 border-t border-line p-3"
           >
             <div className="flex gap-2">
               <input
@@ -201,17 +201,17 @@ export function RecruiterAiWidget({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask about stack, projects, availability..."
-                className="min-w-0 flex-1 border border-line bg-bg px-3 py-2 font-sans text-xs text-ink outline-none focus:border-red"
+                className="min-w-0 flex-1 border border-line bg-bg px-3 py-2 font-sans text-xs text-ink outline-hidden focus:border-red"
               />
               <button
                 type="submit"
                 disabled={loading || input.trim().length < 2}
-                className="shrink-0 bg-red px-4 py-2 font-sans text-xs font-bold uppercase tracking-wider text-ink transition hover:opacity-90 disabled:opacity-40"
+                className="shrink-0 bg-red px-4 py-2 font-sans text-xs font-bold tracking-wider text-ink uppercase transition hover:opacity-90 disabled:opacity-40"
               >
                 Ask
               </button>
             </div>
-            <div className="flex items-center justify-between font-sans text-[10px] text-mute">
+            <div className="flex items-center justify-between font-sans text-3xs text-mute">
               <span>
                 {input.length}/300
                 {remaining !== null ? ` · ${remaining} left/hr` : ""}

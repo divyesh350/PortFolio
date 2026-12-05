@@ -36,7 +36,11 @@ import { formatVectorForPg, generateGeminiEmbedding } from "../embedding";
 import { createRoutedChatModel } from "../router/model-factory";
 import { LOCKED_EMBEDDING_CONFIG } from "../router-config";
 import type { LlmProviderName, MemoryChunk } from "../types";
-import { classifyMemoryItem, type MemoryKindValue } from "./memory-hygiene";
+import {
+  classifyMemoryItem,
+  hasTypedStateHome,
+  type MemoryKindValue,
+} from "./memory-hygiene";
 
 export const SUPERSEDE_SIMILARITY_THRESHOLD = 0.8;
 export const DUPLICATE_SIMILARITY_THRESHOLD = 0.92;
@@ -433,7 +437,10 @@ export async function ingestMemoryFacts(
       explicitTitle: fact.autoTitle,
     });
 
-    if (hygiene.kind === "state" && dropTransientState) {
+    if (
+      (hygiene.kind === "state" || hasTypedStateHome(cleanContent)) &&
+      dropTransientState
+    ) {
       continue;
     }
 

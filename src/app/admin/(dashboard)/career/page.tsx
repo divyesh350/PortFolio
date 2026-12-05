@@ -64,7 +64,7 @@ export default async function AdminCareerPage() {
   if (loadError || !funnelData) {
     return (
       <div className="rounded-lg border border-red/40 bg-red/10 p-6 text-red">
-        <h2 className="font-display text-xl font-bold uppercase mb-2">
+        <h2 className="mb-2 font-display text-xl font-bold uppercase">
           Failed to load Career Hub
         </h2>
         <p className="text-sm">{loadError ?? "Career data unavailable."}</p>

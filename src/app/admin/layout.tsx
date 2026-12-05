@@ -1,12 +1,10 @@
 /**
  * @file layout.tsx
- * @description Root layout for `/admin/**` mounting v9 fonts (`Geist`, `Geist_Mono`,
- *              `Instrument_Serif`) and `.admin-command-deck` design tokens strictly within
- *              the admin segment so the public portfolio stays isolated.
+ * @description Root layout for `/admin/**` mounting Command Deck fonts (`Geist`, `Geist_Mono`,
+ *              `Instrument_Serif`) with all design tokens centralized in `src/app/globals.css`.
  *
  * @dependencies
  * - src/lib/design/fonts: commandDeckFontClasses
- * - src/lib/design/tokens.css
  *
  * @usedBy
  * - Next.js App Router (/admin/*)
@@ -16,7 +14,6 @@
  */
 
 import { commandDeckFontClasses } from "@/lib/design/fonts";
-import "@/lib/design/tokens.css";
 
 export default function AdminRootLayout({
   children,

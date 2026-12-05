@@ -540,8 +540,19 @@ export interface GmailDraftActionChip {
   draftUrl: string;
 }
 
+export interface RetryTurnActionChip {
+  id: string;
+  kind: "retry_turn";
+  label: string;
+  retryPrompt: string;
+}
+
 export type ActionChip =
-  TaskActionChip | HabitActionChip | ProposalActionChip | GmailDraftActionChip;
+  | TaskActionChip
+  | HabitActionChip
+  | ProposalActionChip
+  | GmailDraftActionChip
+  | RetryTurnActionChip;
 
 /**
  * Returns today's calendar date in `Asia/Kolkata` formatted as `YYYY-MM-DD`.
@@ -784,6 +795,17 @@ export function sanitizeActionChips(raw: unknown): ActionChip[] {
         kind,
         label,
         draftUrl: obj.draftUrl,
+      });
+    } else if (
+      kind === "retry_turn" &&
+      typeof obj.retryPrompt === "string" &&
+      obj.retryPrompt.trim().length > 0
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        retryPrompt: stripInternalIds(obj.retryPrompt).trim().slice(0, 500),
       });
     }
   }

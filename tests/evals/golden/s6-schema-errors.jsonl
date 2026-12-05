@@ -1,0 +1,4 @@
+{"id":"s6-01-gemini-schema-clean","suite":"S6","module":"T12","kind":"schema_normalization","input":{"provider":"gemini"},"expected":{"forbiddenKeysCount":0,"arrayTypeCount":0}}
+{"id":"s6-02-groq-bounds-relaxed","suite":"S6","module":"T12","kind":"schema_normalization","input":{"provider":"groq","toolName":"listCalendarEvents"},"expected":{"hasMinimum":false,"hasMaximum":false}}
+{"id":"s6-03-error-redacts-secrets","suite":"S6","module":"T13","kind":"user_facing_error","input":{"message":"HTTP 429 from https://api.groq.com/v1?key=gsk_1234567890abcdefghij\n  at Object.run (src/file.ts:10)"},"expected":{"noUrl":true,"noStack":true}}
+{"id":"s6-04-schema-invalid-classify","suite":"S6","module":"T13","kind":"error_classify","input":{"statusCode":400,"message":"Proto field is not repeating, cannot start list at function_declarations[6]"},"expected":{"errorKind":"schema_invalid"}}

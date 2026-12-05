@@ -26,27 +26,27 @@ export function SheetContent({
 }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-[2px]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-70 bg-black/70 backdrop-blur-[2px]" />
       <DialogPrimitive.Content
         className={cn(
-          "admin-command-deck fixed inset-y-0 right-0 z-[75] flex w-full max-w-[460px] flex-col border-l border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] text-[var(--cd-text,#e9e9e7)] shadow-2xl focus:outline-none",
+          "admin-command-deck fixed inset-y-0 right-0 z-75 flex w-full max-w-sheet flex-col border-l border-cd-line bg-cd-surface text-cd-text shadow-2xl focus:outline-hidden",
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--cd-line,#222226)] px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-cd-line px-5 py-4">
           <div className="min-w-0">
-            <DialogPrimitive.Title className="text-[15px] font-semibold tracking-tight text-[var(--cd-text,#e9e9e7)]">
+            <DialogPrimitive.Title className="text-subhead font-semibold tracking-tight text-cd-text">
               {title}
             </DialogPrimitive.Title>
             {description ? (
-              <DialogPrimitive.Description className="mt-1 text-xs text-[var(--cd-muted,#9b9ba3)]">
+              <DialogPrimitive.Description className="mt-1 text-xs text-cd-muted">
                 {description}
               </DialogPrimitive.Description>
             ) : null}
           </div>
           <DialogPrimitive.Close
             aria-label="Close drawer"
-            className="rounded-md p-1 text-[var(--cd-muted,#9b9ba3)] transition-colors hover:bg-[var(--cd-surface-2,#17171b)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+            className="cursor-pointer rounded-md p-1 text-cd-muted transition-colors hover:bg-cd-surface-2 hover:text-cd-text"
           >
             <X className="size-4" />
           </DialogPrimitive.Close>

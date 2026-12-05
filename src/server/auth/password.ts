@@ -30,3 +30,21 @@ export async function verifyPassword(
 
   return timingSafeEqual(storedKey, derivedKey);
 }
+
+// Deterministic dummy hash used to equalize scrypt work when an account is missing.
+const DUMMY_SALT = "000102030405060708090a0b0c0d0e0f";
+
+/**
+ * Verifies password against stored hash while executing equivalent scrypt work
+ * even when `storedHash` is absent (blocks email enumeration via response timing).
+ */
+export async function verifyPasswordConstantTime(
+  password: string,
+  storedHash: string | null | undefined,
+): Promise<boolean> {
+  if (!storedHash) {
+    await scryptAsync(password, DUMMY_SALT, KEY_LENGTH).catch(() => null);
+    return false;
+  }
+  return verifyPassword(password, storedHash);
+}

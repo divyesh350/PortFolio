@@ -181,8 +181,8 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () =
     const exact = getKolkataTimeInfo(new Date("2026-11-24T13:45:00.000Z"));
     const dueExact = getDueScheduleWindows(exact, [customWindow]);
     assert.strictEqual(dueExact.length, 1);
-    assert.strictEqual(dueExact[0].window.id, "win_tue_custom");
-    assert.strictEqual(dueExact[0].minutesSinceStart, 0);
+    assert.strictEqual(dueExact[0]?.window.id, "win_tue_custom");
+    assert.strictEqual(dueExact[0]?.minutesSinceStart, 0);
 
     // 19:29 IST Tuesday -> still inside [19:15, 19:30)
     const lateTick = getKolkataTimeInfo(new Date("2026-11-24T13:59:00.000Z"));
@@ -225,8 +225,8 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () =
 
     const due = getDueScheduleWindows(midnightTick, [lateWindow]);
     assert.strictEqual(due.length, 1);
-    assert.strictEqual(due[0].dispatchDateStr, "2026-11-24");
-    assert.strictEqual(due[0].minutesSinceStart, 10);
+    assert.strictEqual(due[0]?.dispatchDateStr, "2026-11-24");
+    assert.strictEqual(due[0]?.minutesSinceStart, 10);
   });
 
   it("does not write BriefingDispatch or advance reminders when MY_TELEGRAM_CHAT_ID is missing", async () => {
@@ -267,7 +267,9 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () =
       assert.strictEqual(result.briefingsDispatched.length, 0);
       assert.strictEqual(result.briefingsSkipped.length, 1);
       assert.ok(
-        result.briefingsSkipped[0].includes("Telegram chat id not set on Keys"),
+        result.briefingsSkipped[0]?.includes(
+          "Telegram chat id not set on Keys",
+        ),
       );
     } finally {
       if (originalChatId !== undefined) {

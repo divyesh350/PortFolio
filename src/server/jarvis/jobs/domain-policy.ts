@@ -23,10 +23,13 @@
  */
 
 import { createHash } from "node:crypto";
+import { validateExternalHttpUrl } from "@/server/net/ssrf-guard";
 
 export const BANNED_AGGREGATOR_DOMAINS = [
   "linkedin.com",
   "naukri.com",
+  "instahyre.com",
+  "hirist.tech",
   "apna.co",
   "indeed.com",
   "glassdoor.com",
@@ -131,30 +134,18 @@ export function isBannedAggregatorHostname(hostname: string): boolean {
  * does not belong to any banned job-board aggregator, and classifies its ATS platform.
  */
 export function validateCareerPageUrl(rawUrl: string): DomainValidationResult {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
+  const checked = validateExternalHttpUrl(rawUrl);
+  if (!checked.ok) {
     return {
       allowed: false,
       hostname: "",
       atsPlatform: "direct",
       canonicalUrl: "",
       urlHash: "",
-      reason: "Invalid URL syntax",
+      reason: checked.reason,
     };
   }
-
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return {
-      allowed: false,
-      hostname: parsed.hostname,
-      atsPlatform: "direct",
-      canonicalUrl: "",
-      urlHash: "",
-      reason: `Unsupported URL scheme: ${parsed.protocol}`,
-    };
-  }
+  const parsed = checked.url;
 
   const hostname = parsed.hostname.toLowerCase();
   if (isBannedAggregatorHostname(hostname)) {

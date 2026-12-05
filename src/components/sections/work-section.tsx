@@ -44,7 +44,7 @@ export function WorkSection({ projects }: WorkSectionProps) {
         className="pin flex h-svh min-h-svh flex-col justify-center gap-[4vh] overflow-hidden px-(--gutter-x)"
       >
         <SectionHeading>{sections.workHeading}</SectionHeading>
-        <p className="m-0 text-ui-foot text-mute md:hidden">
+        <p className="text-ui-foot m-0 text-mute md:hidden">
           Scroll to explore projects
         </p>
         <div
@@ -57,10 +57,10 @@ export function WorkSection({ projects }: WorkSectionProps) {
               className="panel flex h-[min(52vh,420px)] shrink-0 basis-[min(540px,84vw)] flex-col justify-between border border-line bg-surface-card p-6 transition-[border-color,background] duration-300 hover:border-red hover:bg-(--color-surface-card-hover) md:h-[min(56vh,470px)] md:basis-[min(540px,82vw)] md:p-8.5"
             >
               <div>
-                <h3 className="m-0 mb-3.5 font-display text-(length:--text-panel-title) leading-display-tight font-black uppercase">
+                <h3 className="leading-display-tight m-0 mb-3.5 font-display text-(length:--text-panel-title) font-black uppercase">
                   {project.title}
                 </h3>
-                <p className="m-0 text-ui-body text-ink-body">
+                <p className="text-ui-body m-0 text-ink-body">
                   {project.summary}
                 </p>
               </div>
@@ -84,7 +84,7 @@ export function WorkSection({ projects }: WorkSectionProps) {
               aria-label={`Go to ${project.title}`}
               onClick={() => scrollToCard(index)}
               className={cn(
-                "h-2.5 w-2.5 rounded-full border border-line transition-colors",
+                "size-2.5 rounded-full border border-line transition-colors",
                 activeIndex === index ? "border-red bg-red" : "bg-transparent",
               )}
             />

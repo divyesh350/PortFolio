@@ -5,7 +5,7 @@
  *              - Centered `720px` conversation thread with quick prompt empty state,
  *                flat user/assistant message typography, interactive ActionChips &
  *                structured askUser option buttons, collapsed-by-default `TraceDisclosure`,
- *                inline amber proposal Approve/Skip cards, and Live Call voice stage.
+ *                inline monochrome proposal Approve/Skip cards, and Live Call voice stage.
  *              - Docked auto-growing composer with full visible placeholder and Enter submit.
  *              - Collapsible right `ChatContextDrawer` backed by canonical `StateQueryService`.
  *
@@ -443,6 +443,10 @@ export function CommandChatV9({
 
   async function handleQuickChip(messageId: string, chip: ActionChip) {
     if (chip.kind === "gmail_open_draft") return;
+    if (chip.kind === "retry_turn") {
+      await sendMessage(chip.retryPrompt);
+      return;
+    }
     const key = `${messageId}:${chip.id}`;
     setQuickChipState((prev) => ({ ...prev, [key]: { loading: true } }));
 
@@ -601,17 +605,17 @@ export function CommandChatV9({
   const lastMessageId = messages[messages.length - 1]?.id;
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[var(--cd-bg,#0b0b0c)]">
+    <div className="flex size-full overflow-hidden bg-cd-bg">
       {/* Main Centered Thread + Composer Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Clean Single-Row Chat Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[var(--cd-line,#222226)] px-4 sm:px-6">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-cd-line px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <h1 className="text-[14px] font-semibold tracking-tight text-[var(--cd-text,#e9e9e7)]">
+            <h1 className="text-sm font-semibold tracking-tight text-cd-text">
               Chat
             </h1>
             {isStreaming && streamingStatus ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[var(--cd-signal,#f5a524)]">
+              <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-cd-text">
                 <Loader2 className="size-3 animate-spin" />
                 {streamingStatus}
               </span>
@@ -692,18 +696,18 @@ export function CommandChatV9({
           <>
             {/* Centered 720px Scrollable Transcript */}
             <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-              <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
+              <div className="mx-auto flex w-full max-w-thread flex-col gap-6">
                 <BrowserSessionPanel />
                 {messages.length === 0 && !isStreaming ? (
-                  <div className="py-12 text-center space-y-6">
+                  <div className="space-y-6 py-12 text-center">
                     <div className="space-y-2">
-                      <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--cd-faint,#7d7d86)]">
+                      <p className="font-mono text-2xs tracking-eyebrow text-cd-faint uppercase">
                         JARVIS Command Chat
                       </p>
-                      <h2 className="font-serif-editorial text-3xl text-[var(--cd-text,#e9e9e7)] sm:text-4xl">
+                      <h2 className="font-serif-editorial text-3xl text-cd-text sm:text-4xl">
                         How can I help right now?
                       </h2>
-                      <p className="mx-auto max-w-md text-xs text-[var(--cd-muted,#9b9ba3)]">
+                      <p className="mx-auto max-w-md text-xs text-cd-muted">
                         State questions run directly against SQL for
                         zero-hallucination counts. Writes and money changes
                         pause for confirmation.
@@ -716,7 +720,7 @@ export function CommandChatV9({
                           key={prompt}
                           type="button"
                           onClick={() => void sendMessage(prompt)}
-                          className="rounded-full border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] px-3.5 py-1.5 text-xs text-[var(--cd-muted,#9b9ba3)] transition-colors hover:border-[var(--cd-line-strong,#2e2e33)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+                          className="cursor-pointer rounded-full border border-cd-line bg-cd-surface px-3.5 py-1.5 text-xs text-cd-muted transition-colors hover:border-cd-line-strong hover:text-cd-text"
                         >
                           {prompt}
                         </button>
@@ -730,7 +734,7 @@ export function CommandChatV9({
                   if (isUser) {
                     return (
                       <div key={msg.id} className="flex justify-end">
-                        <div className="max-w-[85%] rounded-2xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface-2,#17171b)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--cd-text,#e9e9e7)] whitespace-pre-wrap">
+                        <div className="max-w-[85%] rounded-2xl border border-cd-line bg-cd-surface-2 px-4 py-2.5 text-sm/relaxed whitespace-pre-wrap text-cd-text">
                           {msg.content}
                         </div>
                       </div>
@@ -750,7 +754,7 @@ export function CommandChatV9({
 
                   return (
                     <article key={msg.id} className="space-y-2.5">
-                      <div className="text-[14px] leading-[1.65] text-[var(--cd-text,#e9e9e7)]">
+                      <div className="text-sm/relaxed text-cd-text">
                         <AssistantMarkdown content={msg.content} />
                       </div>
                       {msg.metadata?.places ? (
@@ -790,7 +794,7 @@ export function CommandChatV9({
                                   href={chip.draftUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] px-3 py-1 text-xs text-[var(--cd-text,#e9e9e7)] hover:border-[var(--cd-muted,#9b9ba3)]"
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-cd-line-strong bg-cd-surface px-3 py-1 text-xs text-cd-text hover:border-cd-muted"
                                 >
                                   <span>{chip.label}</span>
                                   <ExternalLink className="size-3" />
@@ -810,12 +814,12 @@ export function CommandChatV9({
                                   void handleQuickChip(msg.id, initialChip)
                                 }
                                 className={cn(
-                                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors cursor-pointer disabled:cursor-default",
+                                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors disabled:cursor-default",
                                   state?.settled
-                                    ? "border-[var(--cd-ok,#4ade80)]/40 bg-[var(--cd-ok,#4ade80)]/10 text-[var(--cd-ok,#4ade80)]"
+                                    ? "border-cd-ok/40 bg-cd-ok/10 text-cd-ok"
                                     : state?.error
-                                      ? "border-[var(--cd-bad,#f87171)]/40 text-[var(--cd-bad,#f87171)]"
-                                      : "border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] text-[var(--cd-text,#e9e9e7)] hover:bg-[var(--cd-surface-2,#17171b)]",
+                                      ? "border-cd-bad/40 text-cd-bad"
+                                      : "border-cd-line-strong bg-cd-surface text-cd-text hover:bg-cd-surface-2",
                                 )}
                               >
                                 {state?.loading ? (
@@ -858,9 +862,9 @@ export function CommandChatV9({
                         {liveTools.map((t, idx) => (
                           <span
                             key={`${t}-${idx}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] px-2 py-0.5 font-mono text-[11px] text-[var(--cd-muted,#9b9ba3)]"
+                            className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-cd-surface px-2 py-0.5 font-mono text-2xs text-cd-muted"
                           >
-                            <Loader2 className="size-2.5 animate-spin text-[var(--cd-signal,#f5a524)]" />
+                            <Loader2 className="size-2.5 animate-spin text-cd-text" />
                             {t}
                           </span>
                         ))}
@@ -868,11 +872,11 @@ export function CommandChatV9({
                     ) : null}
 
                     {streamingReply ? (
-                      <div className="text-[14px] leading-[1.65] text-[var(--cd-text,#e9e9e7)]">
+                      <div className="text-sm/relaxed text-cd-text">
                         <AssistantMarkdown content={streamingReply} />
                       </div>
                     ) : (
-                      <p className="font-mono text-xs text-[var(--cd-faint,#7d7d86)]">
+                      <p className="font-mono text-xs text-cd-faint">
                         {streamingStatus || "Working..."}
                       </p>
                     )}
@@ -881,7 +885,7 @@ export function CommandChatV9({
 
                 {/* Error Notice */}
                 {errorMessage ? (
-                  <div className="rounded-xl border border-[var(--cd-bad,#f87171)]/45 bg-[var(--cd-bad,#f87171)]/10 px-4 py-3 text-xs text-[var(--cd-bad,#f87171)]">
+                  <div className="rounded-xl border border-cd-bad/45 bg-cd-bad/10 px-4 py-3 text-xs text-cd-bad">
                     {errorMessage}
                   </div>
                 ) : null}
@@ -898,22 +902,22 @@ export function CommandChatV9({
                       return (
                         <div
                           key={proposal.id}
-                          className="rounded-xl border border-[var(--cd-signal,#f5a524)]/45 bg-[var(--cd-signal,#f5a524)]/8 p-4 space-y-3"
+                          className="space-y-3 rounded-xl border border-cd-line-strong bg-cd-surface-2 p-4"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--cd-signal,#f5a524)]">
+                            <span className="font-mono text-3xs tracking-label text-cd-text uppercase">
                               Approval required ·{" "}
                               {proposal.kind.replace(/_/g, " ")}
                             </span>
                             {expiry ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--cd-faint,#7d7d86)]">
+                              <span className="inline-flex items-center gap-1 font-mono text-2xs text-cd-faint">
                                 <Clock className="size-3" />
                                 {expiry}
                               </span>
                             ) : null}
                           </div>
 
-                          <p className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
+                          <p className="text-compact font-medium text-cd-text">
                             {proposal.summary}
                           </p>
 
@@ -954,13 +958,13 @@ export function CommandChatV9({
             </div>
 
             {/* Docked Bottom Composer */}
-            <div className="shrink-0 border-t border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)] px-4 py-3 sm:px-6">
+            <div className="shrink-0 border-t border-cd-line bg-cd-bg px-4 py-3 sm:px-6">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendMessage(inputText);
                 }}
-                className="mx-auto flex w-full max-w-[720px] flex-col gap-2 rounded-2xl border border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] p-2.5 focus-within:border-[var(--cd-muted,#9b9ba3)]"
+                className="mx-auto flex w-full max-w-thread flex-col gap-2 rounded-2xl border border-cd-line-strong bg-cd-surface p-2.5 focus-within:border-cd-muted"
               >
                 <label htmlFor="v9-chat-composer" className="sr-only">
                   Message JARVIS
@@ -979,14 +983,14 @@ export function CommandChatV9({
                   }}
                   disabled={isStreaming}
                   placeholder="Ask JARVIS, log work, or approve a pending proposal..."
-                  className="max-h-[160px] min-h-[44px] w-full resize-none bg-transparent px-1.5 py-1 text-[13px] leading-relaxed text-[var(--cd-text,#e9e9e7)] placeholder:text-[var(--cd-faint,#7d7d86)] focus:outline-none"
+                  className="max-h-[160px] min-h-11 w-full resize-none bg-transparent px-1.5 py-1 text-compact/relaxed text-cd-text placeholder:text-cd-faint focus:outline-hidden"
                 />
 
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => setIsLiveCallOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[var(--cd-muted,#9b9ba3)] transition-colors hover:bg-[var(--cd-surface-2,#17171b)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-cd-muted transition-colors hover:bg-cd-surface-2 hover:text-cd-text"
                   >
                     <PhoneCall className="size-3.5" />
                     <span>Live call</span>

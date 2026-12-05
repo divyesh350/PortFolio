@@ -100,12 +100,12 @@ test("proxy matcher and handler exclude /api/inngest while guarding /admin and /
   );
 });
 
-test("inngest route serves GET/POST/PUT with maxDuration=60 and registers all 4 functions", () => {
+test("inngest route serves GET/POST/PUT with maxDuration=60 and registers all core + v10 functions", () => {
   assert.equal(inngestRoute.maxDuration, 60);
   assert.equal(typeof inngestRoute.GET, "function");
   assert.equal(typeof inngestRoute.POST, "function");
   assert.equal(typeof inngestRoute.PUT, "function");
-  assert.equal(inngestFunctions.length, 4);
+  assert.ok(inngestFunctions.length >= 5);
 });
 
 test("Inngest monthly usage Redis key follows IST month boundary with 65-day TTL and 85% failover detection", async () => {
@@ -197,7 +197,7 @@ test("execution router dispatches qstash_tick to QStash and heavy jobs to Innges
     assert.deepEqual(res.eventIds, [`evt_${jobType}`]);
     assert.equal(res.failoverReason, null);
     assert.equal(sentEvents.length, 1);
-    assert.equal(sentEvents[0].name, INNGEST_EVENT_MAP[jobType]);
+    assert.equal(sentEvents[0]?.name, INNGEST_EVENT_MAP[jobType]);
   }
 
   // 3. >= 42,500 steps triggers quota_85_percent failover to inline runner

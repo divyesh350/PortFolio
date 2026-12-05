@@ -191,6 +191,7 @@ export async function runSeed(options: SeedOptions = {}) {
 
   // Seed JARVIS Persona v1 only when empty; update untouched v1 in place without overwriting user edits
   const existingPersonas = await prisma.personaConfig.findMany();
+  const [firstPersona] = existingPersonas;
   if (existingPersonas.length === 0) {
     await prisma.personaConfig.create({
       data: {
@@ -202,11 +203,12 @@ export async function runSeed(options: SeedOptions = {}) {
     });
   } else if (
     existingPersonas.length === 1 &&
-    existingPersonas[0].version === DEFAULT_JARVIS_PERSONA_VERSION &&
-    existingPersonas[0].changeSummary === DEFAULT_JARVIS_PERSONA_SUMMARY
+    firstPersona &&
+    firstPersona.version === DEFAULT_JARVIS_PERSONA_VERSION &&
+    firstPersona.changeSummary === DEFAULT_JARVIS_PERSONA_SUMMARY
   ) {
     await prisma.personaConfig.update({
-      where: { id: existingPersonas[0].id },
+      where: { id: firstPersona.id },
       data: { systemPrompt: DEFAULT_JARVIS_PERSONA_PROMPT },
     });
   }

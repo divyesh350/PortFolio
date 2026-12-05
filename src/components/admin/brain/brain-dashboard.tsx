@@ -64,6 +64,7 @@ import {
   TrainingVaultCard,
   type SerializedTrainingArtifact,
 } from "./training-vault-card";
+import { FailuresInbox } from "./failures-inbox";
 import { SystemResetModal } from "@/components/admin/system-reset-modal";
 import {
   DEFAULT_JARVIS_PERSONA_PROMPT,
@@ -77,7 +78,7 @@ const ParticleGlobe = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="w-full h-full flex items-center justify-center text-[10px] font-mono text-mute">
+      <div className="flex size-full items-center justify-center font-mono text-3xs text-mute">
         Loading globe...
       </div>
     ),
@@ -290,9 +291,9 @@ export function BrainDashboard({
                 setInspectorTab("persona");
                 setInspectorOpen(true);
               }}
-              className="rounded-lg border-line bg-surface text-xs font-mono hover:border-gold/60"
+              className="rounded-lg border-line bg-surface font-mono text-xs hover:border-ink/40"
             >
-              <Sparkles className="size-3.5 text-gold" aria-hidden="true" />
+              <Sparkles className="size-3.5 text-ink" aria-hidden="true" />
               Persona v{activePersona.version}
             </Button>
             <Button
@@ -305,7 +306,7 @@ export function BrainDashboard({
                 setInspectorTab("memory");
                 setInspectorOpen(true);
               }}
-              className="rounded-lg border-line bg-surface text-xs font-mono hover:border-arc/60"
+              className="rounded-lg border-line bg-surface font-mono text-xs hover:border-arc/60"
             >
               <Plus className="size-3.5 text-arc" aria-hidden="true" />
               Memories
@@ -316,8 +317,8 @@ export function BrainDashboard({
               onClick={() => setVoiceOrbOpen((v) => !v)}
               className={`rounded-lg border font-mono text-xs ${
                 voiceOrbOpen
-                  ? "border-gold/60 bg-gold/15 text-gold"
-                  : "border-line bg-surface text-ink hover:border-gold/50"
+                  ? "border-line-strong bg-ink/10 text-ink"
+                  : "border-line bg-surface text-ink hover:border-ink/40"
               }`}
             >
               {voiceOrbOpen ? "Hide Voice Dock" : "Voice Dock"}
@@ -329,7 +330,7 @@ export function BrainDashboard({
                 setInspectorTab("chat");
                 setInspectorOpen(true);
               }}
-              className="rounded-lg bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="rounded-lg bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               <MessageSquare className="size-3.5" aria-hidden="true" />
               Test Chat
@@ -339,7 +340,7 @@ export function BrainDashboard({
               size="sm"
               data-testid="brain-open-system-reset"
               onClick={() => setResetModalOpen(true)}
-              className="rounded-lg border border-danger/40 bg-danger/10 text-danger font-mono text-xs hover:bg-danger/20"
+              className="rounded-lg border border-danger/40 bg-danger/10 font-mono text-xs text-danger hover:bg-danger/20"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
               Reset data
@@ -349,8 +350,8 @@ export function BrainDashboard({
       />
 
       {voiceOrbOpen && (
-        <div className="rounded-xl border border-gold/30 bg-surface/85 p-3 flex items-center justify-between gap-4">
-          <div className="text-xs text-mute font-mono">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-line-strong bg-surface/85 p-3">
+          <div className="font-mono text-xs text-mute">
             Live Brain Voice Dock (positioned cleanly outside the graph canvas)
           </div>
           <VoiceOrb
@@ -422,18 +423,18 @@ export function BrainDashboard({
       {/* Top Metadata Chips + Search + Legend */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge className="border-line bg-surface/80 text-ink font-mono text-xs px-3 py-1">
+          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-ink">
             {memories.length} Knowledge Docs
           </Badge>
-          <Badge className="border-line bg-surface/80 text-gold font-mono text-xs px-3 py-1">
+          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-ink">
             {personaHistory.length} Persona Versions
           </Badge>
-          <Badge className="border-line bg-surface/80 text-arc font-mono text-xs px-3 py-1">
+          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-arc">
             {graphStats.totalNodes} Total Nodes
           </Badge>
           {pendingProposals.length > 0 && (
-            <Link href="/admin/jarvis">
-              <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-xs px-3 py-1 hover:bg-amber/25 transition-colors">
+            <Link href="/admin/chat">
+              <Badge className="bg-surface-2 border-line-strong px-3 py-1 font-mono text-xs text-ink transition-colors hover:bg-white/10">
                 {pendingProposals.length} Pending Proposal
                 {pendingProposals.length === 1 ? "" : "s"} →
               </Badge>
@@ -446,7 +447,7 @@ export function BrainDashboard({
             Filter knowledge graph nodes
           </label>
           <Search
-            className="size-3.5 text-mute absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-mute"
             aria-hidden="true"
           />
           <Input
@@ -455,23 +456,23 @@ export function BrainDashboard({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter nodes by topic or keyword..."
-            className="pl-8 h-9 text-xs font-mono rounded-lg border-line bg-surface/80"
+            className="h-9 rounded-lg border-line bg-surface/80 pl-8 font-mono text-xs"
           />
         </search>
       </div>
 
       {/* Main Graph + Corner Particle Globe + Optional Side Inspector */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
         <div
           className={
             inspectorOpen
-              ? "xl:col-span-7 space-y-4"
-              : "xl:col-span-12 space-y-4"
+              ? "space-y-4 xl:col-span-7"
+              : "space-y-4 xl:col-span-12"
           }
         >
-          <Card className="rounded-xl border-line bg-surface/75 p-4 space-y-3 relative">
+          <Card className="relative space-y-3 rounded-xl border-line bg-surface/75 p-4">
             {/* 7-Domain Semantic Legend Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-2xs">
               <div className="flex flex-wrap items-center gap-3.5">
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
                   <span className="size-2 rounded-full bg-emerald-400" />
@@ -482,7 +483,7 @@ export function BrainDashboard({
                   Habits ({profile.habits.length})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-gold" />
+                  <span className="size-2 rounded-full bg-cd-btn-bg" />
                   Memories
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
@@ -494,7 +495,7 @@ export function BrainDashboard({
                   Routines
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-amber-400" />
+                  <span className="size-2 rounded-full bg-ink" />
                   Rules ({rules.filter((r) => r.isActive).length})
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink-soft">
@@ -519,8 +520,8 @@ export function BrainDashboard({
               />
 
               {/* Non-obstructing client-only corner particle globe */}
-              <div className="pointer-events-none hidden sm:block absolute top-3 right-3 w-28 h-28 rounded-xl border border-line/60 bg-bg/65 backdrop-blur-xs overflow-hidden opacity-85">
-                <ParticleGlobe className="w-full h-full" />
+              <div className="pointer-events-none absolute top-3 right-3 hidden size-28 overflow-hidden rounded-xl border border-line/60 bg-bg/65 opacity-85 backdrop-blur-xs sm:block">
+                <ParticleGlobe className="size-full" />
               </div>
             </div>
           </Card>
@@ -530,7 +531,7 @@ export function BrainDashboard({
         {inspectorOpen && (
           <aside
             aria-label="Brain node inspector"
-            className="xl:col-span-5 rounded-xl border border-line bg-surface/90 p-4 space-y-4"
+            className="space-y-4 rounded-xl border border-line bg-surface/90 p-4 xl:col-span-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -546,10 +547,10 @@ export function BrainDashboard({
                     key={tab.id}
                     type="button"
                     onClick={() => setInspectorTab(tab.id)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-mono transition-colors cursor-pointer ${
+                    className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-xs transition-colors ${
                       inspectorTab === tab.id
-                        ? "bg-gold/15 text-gold border border-gold/40 font-bold"
-                        : "text-mute hover:text-ink border border-transparent"
+                        ? "border border-line-strong bg-ink/10 font-bold text-ink"
+                        : "border border-transparent text-mute hover:text-ink"
                     }`}
                   >
                     {tab.label}
@@ -587,18 +588,15 @@ export function BrainDashboard({
             )}
 
             {inspectorTab === "profile" && (
-              <div className="space-y-4 text-xs font-mono">
+              <div className="space-y-4 font-mono text-xs">
                 <div className="space-y-2">
-                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                  <h3 className="font-display text-base font-bold text-ink uppercase">
                     Stored Goals ({profile.goals.length})
                   </h3>
                   {profile.goals.length === 0 ? (
                     <p className="text-mute">
                       No life goals saved yet. Set targets in{" "}
-                      <Link
-                        href="/admin/jarvis"
-                        className="text-gold underline"
-                      >
+                      <Link href="/admin/chat" className="text-ink underline">
                         Center
                       </Link>
                       .
@@ -608,15 +606,15 @@ export function BrainDashboard({
                       {profile.goals.map((goal) => (
                         <li
                           key={goal.id}
-                          className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-line bg-bg/60 p-3"
                         >
                           <div>
-                            <p className="text-ink font-semibold">
+                            <p className="font-semibold text-ink">
                               {goal.title}
                             </p>
-                            <p className="text-[10px] text-mute">{goal.kind}</p>
+                            <p className="text-3xs text-mute">{goal.kind}</p>
                           </div>
-                          <span className="text-gold font-bold">
+                          <span className="font-bold text-ink">
                             {goal.target !== null
                               ? `${goal.target}${goal.unit ? ` ${goal.unit}` : ""}`
                               : goal.note || "Set"}
@@ -627,8 +625,8 @@ export function BrainDashboard({
                   )}
                 </div>
 
-                <div className="space-y-2 pt-2 border-t border-line">
-                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                <div className="space-y-2 border-t border-line pt-2">
+                  <h3 className="font-display text-base font-bold text-ink uppercase">
                     Daily Habits ({profile.habits.length})
                   </h3>
                   {profile.habits.length === 0 ? (
@@ -638,19 +636,19 @@ export function BrainDashboard({
                       {profile.habits.map((habit) => (
                         <li
                           key={habit.id}
-                          className="rounded-lg border border-line bg-bg/60 p-3 flex items-center justify-between gap-2"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-line bg-bg/60 p-3"
                         >
                           <div>
-                            <p className="text-ink font-semibold">
+                            <p className="font-semibold text-ink">
                               {habit.name}
                             </p>
                             {habit.description && (
-                              <p className="text-[10px] text-mute">
+                              <p className="text-3xs text-mute">
                                 {habit.description}
                               </p>
                             )}
                           </div>
-                          <span className="text-arc font-bold">
+                          <span className="font-bold text-arc">
                             {habit.targetDays}d/wk
                           </span>
                         </li>
@@ -677,6 +675,9 @@ export function BrainDashboard({
         initialB2Configured={initialB2Configured}
         onCompiled={refreshBrainIngestState}
       />
+
+      {/* TurnFailure Inbox across Web, Telegram, and Voice */}
+      <FailuresInbox />
 
       {/* Unified 4-Tab Ingestion Studio, Learned Rules & Public Firewall Table */}
       <KnowledgeUploader

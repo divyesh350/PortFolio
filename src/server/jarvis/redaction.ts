@@ -77,7 +77,8 @@ const REDACTION_PATTERNS: Array<{
     replacement: "$1[REDACTED_OTP]",
   },
   {
-    regex: /https?:\/\/[^\s)'"]*browserless\.io[^\s)'"]*/gi,
+    regex:
+      /https?:\/\/[^\s)'"]*(?:browserless\.io|onkernel\.com|kernel\.sh|anchorbrowser\.io)[^\s)'"]*/gi,
     replacement: "[REDACTED_LIVE_URL]",
   },
 ];

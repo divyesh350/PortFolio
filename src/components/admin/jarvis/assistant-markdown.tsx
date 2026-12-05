@@ -73,7 +73,7 @@ function renderInline(line: string): ReactNode[] {
         <a
           key={key++}
           href={token}
-          className="text-arc underline underline-offset-2 break-all"
+          className="break-all text-arc underline underline-offset-2"
           target="_blank"
           rel="noreferrer"
         >
@@ -109,7 +109,7 @@ export function AssistantMarkdown({
     nodes.push(
       <ul
         key={`ul-${key++}`}
-        className="list-disc pl-4 space-y-1 text-sm text-ink/90"
+        className="list-disc space-y-1 pl-4 text-sm text-ink/90"
       >
         {listBuffer.map((item, i) => (
           <li key={i}>{renderInline(item)}</li>
@@ -131,8 +131,8 @@ export function AssistantMarkdown({
           key={`h-${key++}`}
           className={
             level === 1
-              ? "font-display text-base font-bold uppercase tracking-wide text-gold"
-              : "font-mono text-xs font-bold uppercase tracking-wider text-mute"
+              ? "font-display text-base font-bold tracking-wide text-ink uppercase"
+              : "font-mono text-xs font-bold tracking-wider text-mute uppercase"
           }
         >
           {renderInline(text)}
@@ -154,7 +154,7 @@ export function AssistantMarkdown({
     }
 
     nodes.push(
-      <p key={`p-${key++}`} className="text-sm leading-relaxed">
+      <p key={`p-${key++}`} className="text-sm/relaxed">
         {renderInline(line)}
       </p>,
     );

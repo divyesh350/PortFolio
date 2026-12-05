@@ -9,6 +9,10 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { getFinanceSummary } from "../../finance-repository";
 import { formatINR } from "../../money";
 import { listPendingProposals } from "../../proposal-repository";
+import {
+  getAuthoritativeStateSnapshot,
+  renderAuthoritativeStateBlock,
+} from "../../state-snapshot-service";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
@@ -45,8 +49,17 @@ export const FINANCE_AGENT_CONFIG: SpecialistAgentConfig = {
         ? pending.map((p) => `- [${p.id}] (${p.kind}) ${p.summary}`).join("\n")
         : "- None pending";
 
+    const authoritativeSnapshot = !runtime.prisma
+      ? await getAuthoritativeStateSnapshot({
+          pendingProposalsCount: pending.length,
+        }).catch(() => null)
+      : null;
+    const authoritativeBlock = authoritativeSnapshot
+      ? `\n\n${renderAuthoritativeStateBlock(authoritativeSnapshot)}`
+      : "";
+
     return `Loan & Paise Totals:
-${loanText}
+${loanText}${authoritativeBlock}
 
 Monthly Spend (${summary?.monthly.monthName ?? "Current"}):
 Expenses: ${formatINR(summary?.monthly.totalExpensesRupees ?? 0)} | Loan payments: ${formatINR(summary?.monthly.loanPaymentsRupees ?? 0)}

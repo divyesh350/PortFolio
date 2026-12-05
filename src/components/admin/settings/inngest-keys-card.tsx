@@ -268,24 +268,24 @@ export function InngestKeysCard({
   }
 
   return (
-    <Card className="border-line p-5 space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-3">
+    <Card className="space-y-5 border-line p-5">
+      <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <div className="size-9 rounded-md border border-gold/40 bg-gold/10 flex items-center justify-center text-gold shrink-0">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-line-strong bg-ink/10 text-ink">
             <Workflow className="size-4" aria-hidden="true" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-display text-base font-bold uppercase text-ink">
+              <h3 className="font-display text-base font-bold text-ink uppercase">
                 Inngest Durable Pipelines
               </h3>
               <span
-                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase ${
+                className={`rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase ${
                   status.configured
                     ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                     : status.canSend
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
-                      : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                      ? "bg-surface-2 border-line-strong text-ink"
+                      : "bg-surface-2 border-line-strong text-ink"
                 }`}
               >
                 {status.isDevMode
@@ -297,7 +297,7 @@ export function InngestKeysCard({
                       : "Inline Fallback Mode"}
               </span>
             </div>
-            <p className="text-xs font-mono text-mute mt-0.5">
+            <p className="mt-0.5 font-mono text-xs text-mute">
               Single-deploy step-memoized workflows (50k free steps/mo) served
               at <span className="text-ink">/api/inngest</span>. Saved keys
               override environment variables cleanly.
@@ -307,19 +307,19 @@ export function InngestKeysCard({
       </div>
 
       {/* Sync Endpoint Helper Box */}
-      <div className="rounded-lg border border-line bg-bg/70 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <div className="space-y-0.5 min-w-0">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+      <div className="flex flex-col gap-2 rounded-lg border border-line bg-bg/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-0.5">
+          <p className="font-mono text-3xs tracking-wider text-mute uppercase">
             Inngest Cloud Sync URL (Apps -&gt; Sync App)
           </p>
-          <p className="font-mono text-xs text-gold break-all">{serveUrl}</p>
+          <p className="font-mono text-xs break-all text-ink">{serveUrl}</p>
         </div>
         <Button
           type="button"
           size="sm"
           variant="ghost"
           onClick={handleCopyServeUrl}
-          className="border border-line text-ink hover:border-gold/50 text-xs font-mono h-8 shrink-0 gap-1.5"
+          className="h-8 shrink-0 gap-1.5 border border-line font-mono text-xs text-ink hover:border-ink/40"
         >
           {copiedServeUrl ? (
             <>
@@ -338,7 +338,7 @@ export function InngestKeysCard({
       {banner && (
         <div
           role="status"
-          className={`rounded-lg border px-3 py-2 text-xs font-mono ${
+          className={`rounded-lg border px-3 py-2 font-mono text-xs ${
             banner.type === "ok"
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
               : "border-red/40 bg-red/10 text-red"
@@ -364,20 +364,20 @@ export function InngestKeysCard({
             return (
               <div
                 key={kind}
-                className="rounded-lg border border-line bg-surface/30 p-3.5 space-y-2"
+                className="space-y-2 rounded-lg border border-line bg-surface/30 p-3.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <label
                     htmlFor={`inngest-field-${kind}`}
-                    className="font-mono text-[11px] font-bold uppercase tracking-wider text-ink"
+                    className="font-mono text-2xs font-bold tracking-wider text-ink uppercase"
                   >
                     {field.name}
                   </label>
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                      className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${
                         field.source === "database"
-                          ? "border-gold/40 bg-gold/10 text-gold"
+                          ? "border-line-strong bg-ink/10 text-ink"
                           : field.source === "environment"
                             ? "border-arc/40 bg-arc/10 text-arc"
                             : "border-red/35 bg-red/10 text-red"
@@ -395,7 +395,7 @@ export function InngestKeysCard({
                         disabled={busyAction !== null}
                         onClick={() => handleClear(kind)}
                         title={`Clear DB secret for ${field.name}`}
-                        className="rounded border border-line px-1.5 py-0.5 font-mono text-[10px] text-mute hover:text-red hover:border-red/40"
+                        className="rounded-sm border border-line px-1.5 py-0.5 font-mono text-3xs text-mute hover:border-red/40 hover:text-red"
                       >
                         Clear
                       </button>
@@ -403,11 +403,11 @@ export function InngestKeysCard({
                   </div>
                 </div>
 
-                <p className="text-[11px] font-mono text-mute">
+                <p className="font-mono text-2xs text-mute">
                   {field.description}
                 </p>
 
-                <div className="text-[11px] font-mono text-gold">
+                <div className="font-mono text-2xs text-ink">
                   {field.source === "missing" ? (
                     <span className="text-mute">No value stored</span>
                   ) : field.sensitive ? (
@@ -434,19 +434,19 @@ export function InngestKeysCard({
                     }))
                   }
                   disabled={busyAction !== null}
-                  className="font-mono text-xs h-9 border-line bg-bg text-ink"
+                  className="h-9 border-line bg-bg font-mono text-xs text-ink"
                 />
               </div>
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
           <Button
             type="submit"
             size="sm"
             disabled={busyAction !== null}
-            className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 gap-1.5"
+            className="gap-1.5 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
           >
             {busyAction === "save" ? (
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
@@ -462,7 +462,7 @@ export function InngestKeysCard({
             variant="ghost"
             disabled={busyAction !== null}
             onClick={handleTest}
-            className="border border-line text-ink hover:border-arc/60 font-mono text-xs gap-1.5"
+            className="gap-1.5 border border-line font-mono text-xs text-ink hover:border-arc/60"
           >
             {busyAction === "test" ? (
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
@@ -480,7 +480,7 @@ export function InngestKeysCard({
                   size="sm"
                   variant="ghost"
                   disabled={busyAction !== null}
-                  className="border border-line text-mute hover:text-red hover:border-red/40 font-mono text-xs gap-1.5"
+                  className="gap-1.5 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                 >
                   <Trash2 className="size-3.5" aria-hidden="true" />
                   Clear DB Keys

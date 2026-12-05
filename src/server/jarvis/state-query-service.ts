@@ -71,6 +71,7 @@ import {
   getTelegramSettingsStatus,
 } from "./provider-secret-service";
 import { getServiceHealth } from "./service-health";
+import { computeDerivedGoalProgress } from "./state-selectors";
 import {
   formatTaskDueDateIst,
   listTasks,
@@ -417,7 +418,7 @@ export async function getStateSummary(
   const [
     allTasks,
     habitItems,
-    goalItems,
+    rawGoalItems,
     finance,
     schedules,
     healthSnapshot,
@@ -425,6 +426,7 @@ export async function getStateSummary(
     aiKeys,
     telegramStatus,
     activeResumeCount,
+    expiredSiteConnections,
   ] = await Promise.all([
     tasksPromise,
     habitsPromise,
@@ -446,7 +448,39 @@ export async function getStateSummary(
           .count({ where: { isActive: true } })
           .catch(() => 0)
       : Promise.resolve(1),
+    includeSetup && dbClient?.siteConnection
+      ? dbClient.siteConnection
+          .findMany({
+            where: { loginState: { in: ["expired", "blocked"] } },
+            select: { site: true, loginState: true },
+          })
+          .catch(() => [])
+      : Promise.resolve([]),
   ]);
+
+  const goalItems: StateSummaryGoalItem[] = rawGoalItems.map((g) => {
+    const derived = computeDerivedGoalProgress({
+      kind: g.kind,
+      status: g.status,
+      target: g.target,
+      current: g.current,
+      loanTotalPaidRupees:
+        g.kind === "loan_principal" ? finance.loan.totalPaidRupees : undefined,
+      monthlyIncomeRupees: finance.monthly.loggedIncomeRupees,
+    });
+    if (g.kind === "loan_principal") {
+      return {
+        ...g,
+        current: derived.effectiveCurrent,
+        progressPct: derived.progressPct,
+      };
+    }
+    return {
+      ...g,
+      current: derived.effectiveCurrent ?? g.current,
+      progressPct: g.progressPct !== null ? g.progressPct : derived.progressPct,
+    };
+  });
 
   const openTaskRows = allTasks.filter(
     (t) => !CLOSED_TASK_STATUSES.has((t.status || "").toLowerCase()),
@@ -564,6 +598,23 @@ export async function getStateSummary(
         detail: "Powers public /api/resume downloads and portfolio diff sync.",
         href: "/admin/resume",
         actionLabel: "Upload",
+      });
+    }
+
+    if (
+      Array.isArray(expiredSiteConnections) &&
+      expiredSiteConnections.length > 0
+    ) {
+      const expiredList = expiredSiteConnections
+        .map((c: { site: string }) => c.site)
+        .join(", ");
+      setupItems.push({
+        id: "setup_browser_logins",
+        label: `Reconnect expired portal logins (${expiredList})`,
+        detail:
+          "Portal 24h Session Vault expired or was blocked; renew before applying.",
+        href: "/admin/settings/browser-logins",
+        actionLabel: "Reconnect",
       });
     }
   }

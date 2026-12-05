@@ -25,7 +25,8 @@
  * @created 2026-11-27
  */
 
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { verifyBearerSecret } from "@/server/auth/timing-safe";
 import {
   decryptSecret,
   encryptSecret,
@@ -161,19 +162,7 @@ export function constantTimeBearerMatch(
   authHeader: string | null | undefined,
   expectedToken: string | null | undefined,
 ): boolean {
-  if (!authHeader || !expectedToken) return false;
-  const trimmedExpected = expectedToken.trim();
-  if (!trimmedExpected) return false;
-
-  const prefix = "Bearer ";
-  if (!authHeader.startsWith(prefix)) return false;
-  const candidate = authHeader.slice(prefix.length).trim();
-  if (!candidate) return false;
-
-  const a = Buffer.from(candidate, "utf8");
-  const b = Buffer.from(trimmedExpected, "utf8");
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  return verifyBearerSecret(authHeader, expectedToken);
 }
 
 export async function verifyJobRunnerBearerToken(

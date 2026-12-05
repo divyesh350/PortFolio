@@ -38,7 +38,7 @@ export default function AdminDesignSpecimenPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-8 py-4">
       <header className="space-y-1 border-b border-(--cd-line) pb-5">
-        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-(--cd-faint)">
+        <p className="font-mono text-2xs tracking-eyebrow text-(--cd-faint) uppercase">
           Design System Specimen · v9
         </p>
         <h1 className="font-serif-editorial text-4xl tracking-tight text-(--cd-text)">
@@ -51,7 +51,7 @@ export default function AdminDesignSpecimenPage() {
       </header>
 
       <section className="space-y-3">
-        <h2 className="font-mono text-[11px] uppercase tracking-[0.08em] text-(--cd-faint)">
+        <h2 className="font-mono text-2xs tracking-eyebrow text-(--cd-faint) uppercase">
           Buttons & Badges
         </h2>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -77,7 +77,7 @@ export default function AdminDesignSpecimenPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="font-mono text-[11px] uppercase tracking-[0.08em] text-(--cd-faint)">
+        <h2 className="font-mono text-2xs tracking-eyebrow text-(--cd-faint) uppercase">
           StatStrip & ProgressLine
         </h2>
         <StatStrip
@@ -113,7 +113,7 @@ export default function AdminDesignSpecimenPage() {
         <div className="space-y-2 rounded-xl border border-(--cd-line) bg-(--cd-surface) p-4">
           <div className="flex justify-between text-xs">
             <span>Loan Principal</span>
-            <span className="font-mono tabular-nums text-(--cd-muted)">
+            <span className="font-mono text-(--cd-muted) tabular-nums">
               ₹15,000 / ₹66,000
             </span>
           </div>
@@ -123,7 +123,7 @@ export default function AdminDesignSpecimenPage() {
 
       <section className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-3 rounded-xl border border-(--cd-line) bg-(--cd-surface) p-4">
-          <h2 className="font-mono text-[11px] uppercase tracking-[0.08em] text-(--cd-faint)">
+          <h2 className="font-mono text-2xs tracking-eyebrow text-(--cd-faint) uppercase">
             Controls
           </h2>
           <Checkbox

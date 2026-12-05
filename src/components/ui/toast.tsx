@@ -64,45 +64,41 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-4 bottom-4 z-[90] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
+        className="pointer-events-none fixed right-4 bottom-4 z-90 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
       >
         {toasts.map((item) => (
           <div
             key={item.id}
             role="status"
             className={cn(
-              "pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-[var(--cd-surface,#111113)] px-3.5 py-2.5 text-sm text-[var(--cd-text,#e9e9e7)] shadow-xl",
+              "pointer-events-auto flex items-start gap-2.5 rounded-lg border bg-cd-surface px-3.5 py-2.5 text-sm text-cd-text shadow-xl",
               item.tone === "bad"
-                ? "border-[var(--cd-bad,#f87171)]/45"
+                ? "border-cd-bad/45"
                 : item.tone === "ok"
-                  ? "border-[var(--cd-ok,#4ade80)]/45"
+                  ? "border-cd-ok/45"
                   : item.tone === "signal"
-                    ? "border-[var(--cd-signal,#f5a524)]/45"
-                    : "border-[var(--cd-line-strong,#2e2e33)]",
+                    ? "border-cd-line-strong"
+                    : "border-cd-line-strong",
             )}
           >
             {item.tone === "ok" ? (
               <CheckCircle2
-                className="mt-0.5 size-4 shrink-0 text-[var(--cd-ok,#4ade80)]"
+                className="mt-0.5 size-4 shrink-0 text-cd-ok"
                 aria-hidden="true"
               />
             ) : item.tone === "bad" || item.tone === "signal" ? (
               <AlertTriangle
                 className={cn(
                   "mt-0.5 size-4 shrink-0",
-                  item.tone === "bad"
-                    ? "text-[var(--cd-bad,#f87171)]"
-                    : "text-[var(--cd-signal,#f5a524)]",
+                  item.tone === "bad" ? "text-cd-bad" : "text-cd-text",
                 )}
                 aria-hidden="true"
               />
             ) : null}
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-medium leading-snug">
-                {item.title}
-              </p>
+              <p className="text-compact/snug font-medium">{item.title}</p>
               {item.description ? (
-                <p className="mt-0.5 text-xs text-[var(--cd-muted,#9b9ba3)]">
+                <p className="mt-0.5 text-xs text-cd-muted">
                   {item.description}
                 </p>
               ) : null}
@@ -111,7 +107,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               type="button"
               onClick={() => dismiss(item.id)}
               aria-label="Dismiss notification"
-              className="rounded p-0.5 text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+              className="rounded-sm p-0.5 text-cd-muted hover:text-cd-text"
             >
               <X className="size-3.5" />
             </button>

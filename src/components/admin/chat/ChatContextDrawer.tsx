@@ -108,36 +108,36 @@ export function ChatContextDrawer({
     <aside
       aria-label="Workspace Context"
       className={cn(
-        "fixed inset-y-0 right-0 z-40 flex w-[300px] max-w-[85vw] flex-col border-l border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] xl:static xl:z-auto xl:h-full xl:w-[300px] xl:shrink-0",
+        "fixed inset-y-0 right-0 z-40 flex w-[300px] max-w-[85vw] flex-col border-l border-cd-line bg-cd-surface xl:static xl:z-auto xl:h-full xl:w-[300px] xl:shrink-0",
       )}
     >
-      <div className="flex h-12 items-center justify-between border-b border-[var(--cd-line,#222226)] px-4">
-        <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--cd-faint,#7d7d86)]">
+      <div className="flex h-12 items-center justify-between border-b border-cd-line px-4">
+        <span className="font-mono text-2xs tracking-eyebrow text-cd-faint uppercase">
           Live Context
         </span>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close context panel"
-          className="rounded-md p-1 text-[var(--cd-muted,#9b9ba3)] hover:bg-[var(--cd-surface-2,#17171b)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+          className="cursor-pointer rounded-md p-1 text-cd-muted hover:bg-cd-surface-2 hover:text-cd-text"
         >
           <X className="size-4" />
         </button>
       </div>
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-4 text-[13px]">
+      <div className="flex-1 space-y-5 overflow-y-auto p-4 text-compact">
         {/* Pending Proposals */}
         {pendingProposals.length > 0 ? (
-          <section className="space-y-2 rounded-lg border border-[var(--cd-signal,#f5a524)]/40 bg-[var(--cd-signal,#f5a524)]/8 p-3">
+          <section className="space-y-2 rounded-lg border border-cd-line-strong bg-cd-surface-2 p-3">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--cd-signal,#f5a524)]">
+              <span className="font-mono text-3xs tracking-label text-cd-text uppercase">
                 Pending approvals
               </span>
               <Badge tone="signal" className="font-mono tabular-nums">
                 {pendingProposals.length}
               </Badge>
             </div>
-            <p className="text-xs text-[var(--cd-muted,#9b9ba3)]">
+            <p className="text-xs text-cd-muted">
               Review queued writes inline below the transcript before
               committing.
             </p>
@@ -147,12 +147,12 @@ export function ChatContextDrawer({
         {/* Open Tasks */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]">
+            <h3 className="font-mono text-2xs tracking-label text-cd-faint uppercase">
               Open Tasks ({summary?.tasks.openCount ?? 0})
             </h3>
             <Link
               href="/admin/workspace"
-              className="text-[11px] text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+              className="text-2xs text-cd-muted hover:text-cd-text"
             >
               All
             </Link>
@@ -162,7 +162,7 @@ export function ChatContextDrawer({
               {summary.tasks.open.slice(0, 5).map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-start justify-between gap-2 rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]/60 px-2.5 py-2"
+                  className="flex items-start justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-2"
                 >
                   <Checkbox
                     checked={false}
@@ -185,22 +185,20 @@ export function ChatContextDrawer({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-[var(--cd-faint,#7d7d86)]">
-              No open tasks right now.
-            </p>
+            <p className="text-xs text-cd-faint">No open tasks right now.</p>
           )}
         </section>
 
         {/* Habits */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]">
+            <h3 className="font-mono text-2xs tracking-label text-cd-faint uppercase">
               Habits ({summary?.habits.doneToday ?? 0}/
               {summary?.habits.total ?? 0})
             </h3>
             <Link
               href="/admin/habits"
-              className="text-[11px] text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+              className="text-2xs text-cd-muted hover:text-cd-text"
             >
               Manage
             </Link>
@@ -210,7 +208,7 @@ export function ChatContextDrawer({
               {summary.habits.items.map((h) => (
                 <div
                   key={h.name}
-                  className="flex items-center justify-between rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]/60 px-2.5 py-2"
+                  className="flex items-center justify-between rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-2"
                 >
                   <Checkbox
                     checked={h.completedToday}
@@ -222,38 +220,36 @@ export function ChatContextDrawer({
                     }
                     label={h.name}
                   />
-                  <span className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)] tabular-nums">
+                  <span className="font-mono text-2xs text-cd-faint tabular-nums">
                     {h.streak}d
                   </span>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-[var(--cd-faint,#7d7d86)]">
-              No habits configured.
-            </p>
+            <p className="text-xs text-cd-faint">No habits configured.</p>
           )}
         </section>
 
         {/* Goals & Money */}
         <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h3 className="font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]">
+            <h3 className="font-mono text-2xs tracking-label text-cd-faint uppercase">
               Goals & Money
             </h3>
             <Link
               href="/admin/goals"
-              className="text-[11px] text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+              className="text-2xs text-cd-muted hover:text-cd-text"
             >
               Goals
             </Link>
           </div>
-          <div className="space-y-2 rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]/60 p-3">
+          <div className="space-y-2 rounded-lg border border-cd-line bg-cd-bg/60 p-3">
             {summary?.goals.items.slice(0, 3).map((g) => (
               <div key={g.id} className="space-y-1">
                 <div className="flex justify-between gap-2 text-xs">
                   <span className="truncate">{g.title}</span>
-                  <span className="font-mono text-[11px] text-[var(--cd-muted,#9b9ba3)] tabular-nums">
+                  <span className="font-mono text-2xs text-cd-muted tabular-nums">
                     {g.progressPct !== null ? `${g.progressPct}%` : g.status}
                   </span>
                 </div>
@@ -261,13 +257,13 @@ export function ChatContextDrawer({
               </div>
             ))}
             {summary ? (
-              <div className="flex items-center justify-between border-t border-[var(--cd-line,#222226)] pt-2 text-xs text-[var(--cd-muted,#9b9ba3)]">
+              <div className="flex items-center justify-between border-t border-cd-line pt-2 text-xs text-cd-muted">
                 <span>
                   {summary.money.loanConfigured
                     ? "Loan remaining"
                     : "Month spend"}
                 </span>
-                <span className="font-mono font-medium text-[var(--cd-text,#e9e9e7)] tabular-nums">
+                <span className="font-mono font-medium text-cd-text tabular-nums">
                   {summary.money.loanConfigured
                     ? formatINR(summary.money.loanRemainingRupees ?? 0)
                     : formatINR(summary.money.monthlyExpensesRupees)}
@@ -279,8 +275,8 @@ export function ChatContextDrawer({
 
         {/* Quick context prompt helper */}
         {onPromptSelect ? (
-          <section className="space-y-1.5 border-t border-[var(--cd-line,#222226)] pt-3">
-            <p className="font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]">
+          <section className="space-y-1.5 border-t border-cd-line pt-3">
+            <p className="font-mono text-3xs tracking-label text-cd-faint uppercase">
               Verify via StateQuery
             </p>
             <button
@@ -290,7 +286,7 @@ export function ChatContextDrawer({
                   "With complete details, with the task name, what and all we have.",
                 )
               }
-              className="w-full rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)] px-2.5 py-2 text-left text-xs text-[var(--cd-muted,#9b9ba3)] transition-colors hover:border-[var(--cd-line-strong,#2e2e33)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+              className="w-full cursor-pointer rounded-lg border border-cd-line bg-cd-bg px-2.5 py-2 text-left text-xs text-cd-muted transition-colors hover:border-cd-line-strong hover:text-cd-text"
             >
               Dump full state summary
             </button>

@@ -81,6 +81,110 @@ import {
 } from "../tool-orchestrator";
 import type { GraphStreamHooks } from "./state";
 
+export const OPS_CORE_TOOLS = [
+  "getProfile",
+  "executeProposal",
+  "askUser",
+] as const;
+
+export const OPS_DAILY_PLAN_TOOLS = [
+  "listTasks",
+  "createTask",
+  "updateTask",
+  "completeTask",
+  "logHabit",
+  "getHabitStreak",
+  "listReminders",
+  "createReminder",
+  "cancelReminder",
+  "listCalendarEvents",
+  "createCalendarEvent",
+] as const;
+
+export const OPS_GOALS_PROJECTS_TOOLS = [
+  "saveLifeGoal",
+  "proposeGoalUpdate",
+  "updateLifeGoal",
+  "decomposeGoal",
+  "manageLifeArea",
+  "manageWorkspaceProject",
+  "updateWorkspaceProject",
+  "setScheduleWindow",
+  "getLifeOsSnapshot",
+  "addHabitDefinition",
+  "updateHabitDefinition",
+] as const;
+
+export const OPS_CALENDAR_GMAIL_TOOLS = [
+  "listCalendarEvents",
+  "createCalendarEvent",
+  "updateCalendarEvent",
+  "proposeDeleteCalendarEvent",
+  "syncScheduleWindowsToGoogleCalendar",
+  "searchEmails",
+  "readEmailThread",
+  "createGmailDraft",
+  "extractEmailActionItems",
+] as const;
+
+export const OPS_CAREER_TOOLS = [
+  "logJobApplication",
+  "listJobApplications",
+  "proposeBrowserApplication",
+  "readSelfDossier",
+] as const;
+
+/**
+ * Dynamically slices OpsAgent's 35 tools down to the 1–2 relevant domain groups (8–14 tools)
+ * based on task instruction intent, cutting prompt tool-schema tokens from ~4,500 to <= 2,200.
+ */
+export function selectOpsToolSlice(
+  instruction: string,
+  allAllowedTools: readonly string[],
+): string[] {
+  const clean = instruction.trim();
+  if (!clean) return [...allAllowedTools];
+
+  const isDailyPlanOrTask =
+    /\b(?:plan\s+(?:for\s+)?(?:a\s+|the\s+|to)?day|daily\s+plan|today'?s?\s+(?:plan|schedule)|tasks?|todos?|habb?its?|streaks?|gym|workout|remind(?:ers?)?|what'?s?\s+(?:next|pending|open|on\s+my\s+plate))\b/i.test(
+      clean,
+    );
+  const isGoalsOrProjects =
+    /\b(?:goals?|targets?|income|loan|principal|family\s+support|relocation|projects?|workspace|area|life\s+os|decompose|milestones?|schedule\s+windows?|windows?|time\s*blocks?|add\s+(?:a\s+)?habb?it|new\s+habb?it|cadence|update\s+habb?it|start\s+(?:a\s+|tracking\s+)?habb?it)\b/i.test(
+      clean,
+    );
+  const isCalendarOrGmail =
+    /\b(?:calendar|events?|meetings?|appointments?|sync\s+schedule|gmails?|emails?|inbox|threads?|drafts?)\b/i.test(
+      clean,
+    );
+  const isCareerOrJobs =
+    /\b(?:jobs?|career|applications?|applied|apply|naukri|instahyre|hirist|linkedin|ats|dossier|resume)\b/i.test(
+      clean,
+    );
+
+  const matchedGroups: Array<readonly string[]> = [];
+  if (isDailyPlanOrTask) matchedGroups.push(OPS_DAILY_PLAN_TOOLS);
+  if (isGoalsOrProjects) matchedGroups.push(OPS_GOALS_PROJECTS_TOOLS);
+  if (isCalendarOrGmail) matchedGroups.push(OPS_CALENDAR_GMAIL_TOOLS);
+  if (isCareerOrJobs) matchedGroups.push(OPS_CAREER_TOOLS);
+
+  // If 0 or 3+ domains matched, keep full slice so broad multi-domain commands never miss a tool.
+  if (matchedGroups.length === 0 || matchedGroups.length >= 3) {
+    return [...allAllowedTools];
+  }
+
+  const allowedSet = new Set(allAllowedTools);
+  const picked = new Set<string>(
+    OPS_CORE_TOOLS.filter((name) => allowedSet.has(name)),
+  );
+  for (const group of matchedGroups) {
+    for (const name of group) {
+      if (allowedSet.has(name)) picked.add(name);
+    }
+  }
+  return Array.from(picked);
+}
+
 export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "askUser",
   "getProfile",

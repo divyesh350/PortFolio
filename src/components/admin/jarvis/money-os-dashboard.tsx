@@ -48,13 +48,10 @@ import Link from "next/link";
 import {
   CalendarClock,
   CreditCard,
-  DollarSign,
   Edit3,
-  PiggyBank,
   Plus,
   Trash2,
   TrendingDown,
-  Wallet,
 } from "lucide-react";
 import { PageHeader } from "@/components/admin/page-header";
 import { GoalProgressRing } from "@/components/admin/life-os/goal-progress-ring";
@@ -89,38 +86,15 @@ import type {
   MoneyOsSnapshot,
 } from "@/server/jarvis/life-os/finance-os-service";
 import { formatINR } from "@/server/jarvis/money";
+import { MoneySummaryCards } from "./money/MoneySummaryCards";
+import {
+  getBudgetTone,
+  type BaselineKind,
+  type TransactionKind,
+} from "./money/money-helpers";
 
 interface MoneyOsDashboardProps {
   initialData: MoneyOsSnapshot;
-}
-
-type TransactionKind = "expense" | "income" | "loan_payment";
-type BaselineKind = "income" | "loan_principal";
-
-function getBudgetTone(level: "neutral" | "amber" | "rose"): {
-  fillVar: string;
-  badgeClass: string;
-  label: string;
-} {
-  if (level === "rose") {
-    return {
-      fillVar: "var(--color-rose)",
-      badgeClass: "border-rose/50 bg-rose/15 text-rose font-bold",
-      label: "Over Budget",
-    };
-  }
-  if (level === "amber") {
-    return {
-      fillVar: "var(--color-amber)",
-      badgeClass: "border-amber/50 bg-amber/15 text-amber font-bold",
-      label: "Near Limit",
-    };
-  }
-  return {
-    fillVar: "var(--color-arc)",
-    badgeClass: "border-line bg-bg text-mute",
-    label: "On Track",
-  };
 }
 
 export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
@@ -613,7 +587,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {summary.relocation.label && (
-              <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs px-2.5 py-1">
+              <Badge className="border-line-strong bg-ink/10 px-2.5 py-1 font-mono text-xs text-ink">
                 {summary.relocation.label}
               </Badge>
             )}
@@ -630,7 +604,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               type="button"
               size="sm"
               onClick={() => openTransactionModal("expense")}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 gap-1.5"
+              className="gap-1.5 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               Add Transaction
@@ -643,7 +617,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
         <p
           role={statusNotice.kind === "error" ? "alert" : "status"}
           className={cn(
-            "rounded-lg border px-4 py-2.5 text-xs font-mono",
+            "rounded-lg border px-4 py-2.5 font-mono text-xs",
             statusNotice.kind === "error"
               ? "border-rose/50 bg-rose/10 text-rose"
               : "border-emerald/45 bg-emerald/10 text-emerald",
@@ -654,121 +628,26 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
       )}
 
       {/* Row 1: Four Summary Cards (no raw inline inputs) */}
-      <section
-        aria-label="Monthly financial summary"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
-      >
-        {/* 1. Monthly Income */}
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
-            <span>Monthly Income</span>
-            <DollarSign className="size-3.5 text-arc" aria-hidden="true" />
-          </div>
-          <p className="font-display text-3xl font-black text-ink tabular-nums">
-            {monthly.incomeRupees !== null
-              ? formatINR(monthly.incomeRupees)
-              : "Unset"}
-          </p>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-mute">
-            <span>
-              {monthly.loggedIncomeRupees > 0
-                ? `Logged in ${data.monthName}`
-                : summary.income.currentTargetRupees !== null
-                  ? "Canonical baseline"
-                  : "Baseline not configured"}
-            </span>
-            <button
-              type="button"
-              onClick={() => openBaselineModal("income")}
-              className="text-gold hover:underline cursor-pointer shrink-0"
-            >
-              {incomeUnset ? "Set Baseline" : "Edit"}
-            </button>
-          </div>
-        </article>
-
-        {/* 2. Spent */}
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
-            <span>Spent ({monthly.monthName})</span>
-            <Wallet className="size-3.5 text-amber" aria-hidden="true" />
-          </div>
-          <p className="font-display text-3xl font-black text-ink tabular-nums">
-            {formatINR(monthly.totalExpensesRupees)}
-          </p>
-          <p className="text-[11px] font-mono text-mute tabular-nums truncate">
-            Loan {formatINR(monthly.loanPaymentsRupees)} · Living{" "}
-            {formatINR(
-              monthly.familyExpensesRupees + monthly.otherExpensesRupees,
-            )}
-          </p>
-        </article>
-
-        {/* 3. Net Savings */}
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
-            <span>Net Savings</span>
-            <PiggyBank className="size-3.5 text-emerald" aria-hidden="true" />
-          </div>
-          <p
-            className={cn(
-              "font-display text-3xl font-black tabular-nums",
-              monthly.savingsRupees === null
-                ? "text-mute"
-                : monthly.savingsRupees >= 0
-                  ? "text-emerald"
-                  : "text-rose",
-            )}
-          >
-            {monthly.savingsRupees !== null
-              ? formatINR(monthly.savingsRupees)
-              : "Unset"}
-          </p>
-          <p className="text-[11px] font-mono text-mute">
-            {monthly.savingsRupees === null
-              ? "Set income baseline to track"
-              : "Income minus outflows"}
-          </p>
-        </article>
-
-        {/* 4. Debt Remaining */}
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
-            <span>Debt Remaining</span>
-            <TrendingDown className="size-3.5 text-gold" aria-hidden="true" />
-          </div>
-          <p className="font-display text-3xl font-black text-ink tabular-nums">
-            {!loanUnset && loan.remainingBalanceRupees !== null
-              ? formatINR(loan.remainingBalanceRupees)
-              : "Unset"}
-          </p>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-mute tabular-nums">
-            <span>
-              {loan.percentPaid !== null
-                ? `${loan.percentPaid}% cleared`
-                : "Principal not configured"}
-            </span>
-            <button
-              type="button"
-              onClick={() => openBaselineModal("loan_principal")}
-              className="text-gold hover:underline cursor-pointer shrink-0"
-            >
-              {loanUnset ? "Set Baseline" : "Edit"}
-            </button>
-          </div>
-        </article>
-      </section>
+      <MoneySummaryCards
+        monthName={data.monthName}
+        monthly={monthly}
+        loan={loan}
+        currentIncomeTargetRupees={summary.income.currentTargetRupees}
+        incomeUnset={incomeUnset}
+        loanUnset={loanUnset}
+        onOpenBaselineModal={openBaselineModal}
+      />
 
       {/* Row 2: Category Budget Bars & Debt / Financial Goals */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Category Budget Bars */}
-        <Card className="lg:col-span-7 border-line p-5 space-y-4">
+        <Card className="space-y-4 border-line p-5 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
             <div>
-              <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+              <h2 className="font-display text-base font-bold tracking-wider text-ink uppercase">
                 Category Budgets ({data.monthName})
               </h2>
-              <p className="text-[11px] font-mono text-mute">
+              <p className="font-mono text-2xs text-mute">
                 Tracks current IST month non-voided spend per category. Amber at
                 80%, rose at 100%.
               </p>
@@ -778,7 +657,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               size="sm"
               variant="default"
               onClick={() => openBudgetModal()}
-              className="font-mono text-xs gap-1"
+              className="gap-1 font-mono text-xs"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               Set Budget
@@ -786,15 +665,15 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           </div>
 
           {data.budgets.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center space-y-2">
-              <p className="text-xs font-mono text-ink-soft">
+            <div className="space-y-2 rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center">
+              <p className="font-mono text-xs text-ink-soft">
                 No category budgets configured yet.
               </p>
               <Button
                 type="button"
                 size="sm"
                 onClick={() => openBudgetModal()}
-                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+                className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
               >
                 Create Category Budget
               </Button>
@@ -806,15 +685,15 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 return (
                   <div
                     key={budget.id}
-                    className="rounded-lg border border-line bg-bg/55 p-3.5 space-y-2"
+                    className="space-y-2 rounded-lg border border-line bg-bg/55 p-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold uppercase text-ink">
+                        <span className="font-mono text-xs font-bold text-ink uppercase">
                           {budget.category}
                         </span>
                         <Badge
-                          className={`text-[10px] font-mono tabular-nums ${tone.badgeClass}`}
+                          className={`font-mono text-3xs tabular-nums ${tone.badgeClass}`}
                         >
                           {budget.alert.percent}% · {tone.label}
                         </Badge>
@@ -828,7 +707,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                           type="button"
                           onClick={() => openBudgetModal(budget)}
                           aria-label={`Edit ${budget.category} budget`}
-                          className="text-mute hover:text-gold transition-colors cursor-pointer"
+                          className="cursor-pointer text-mute transition-colors hover:text-ink"
                         >
                           <Edit3 className="size-3.5" aria-hidden="true" />
                         </button>
@@ -854,17 +733,17 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
         </Card>
 
         {/* Debt & Savings Panel */}
-        <Card className="lg:col-span-5 border-line p-5 space-y-4">
+        <Card className="space-y-4 border-line p-5 lg:col-span-5">
           <div className="flex items-center justify-between border-b border-line pb-3">
             <div className="flex items-center gap-2">
-              <TrendingDown className="size-4 text-gold" aria-hidden="true" />
-              <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+              <TrendingDown className="size-4 text-ink" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold tracking-wider text-ink uppercase">
                 Debt &amp; Savings Goals
               </h2>
             </div>
             <Link
               href="/admin/goals"
-              className="text-[11px] font-mono text-gold hover:underline"
+              className="font-mono text-2xs text-ink hover:underline"
             >
               All Goals →
             </Link>
@@ -874,12 +753,12 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           {loan.isConfigured &&
           loan.percentPaid !== null &&
           loan.remainingBalanceRupees !== null ? (
-            <div className="rounded-lg border border-line bg-bg/60 p-3.5 space-y-2.5">
+            <div className="space-y-2.5 rounded-lg border border-line bg-bg/60 p-3.5">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-bold uppercase text-ink">
+                <span className="font-mono text-xs font-bold text-ink uppercase">
                   Loan Liquidation
                 </span>
-                <span className="font-mono text-xs font-bold text-gold tabular-nums">
+                <span className="font-mono text-xs font-bold text-ink tabular-nums">
                   {loan.percentPaid}% Cleared
                 </span>
               </div>
@@ -890,12 +769,12 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 aria-label="Loan payoff progress"
                 style={
                   {
-                    "--progress-bar-fill": "var(--color-gold)",
+                    "--progress-bar-fill": "var(--cd-btn-bg)",
                   } as CSSProperties
                 }
               />
-              <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-mono tabular-nums pt-1">
-                <div className="rounded border border-line bg-surface/60 p-1.5">
+              <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-3xs tabular-nums">
+                <div className="rounded-sm border border-line bg-surface/60 p-1.5">
                   <span className="block text-mute uppercase">Principal</span>
                   <span className="font-bold text-ink">
                     {loan.totalPrincipalRupees !== null
@@ -903,13 +782,13 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                       : "Unset"}
                   </span>
                 </div>
-                <div className="rounded border border-line bg-surface/60 p-1.5">
+                <div className="rounded-sm border border-line bg-surface/60 p-1.5">
                   <span className="block text-mute uppercase">Paid</span>
                   <span className="font-bold text-emerald">
                     {formatINR(loan.totalPaidRupees)}
                   </span>
                 </div>
-                <div className="rounded border border-line bg-surface/60 p-1.5">
+                <div className="rounded-sm border border-line bg-surface/60 p-1.5">
                   <span className="block text-mute uppercase">Payoff</span>
                   <span className="font-bold text-arc">
                     {remainingMonths === null
@@ -922,8 +801,8 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               </div>
             </div>
           ) : (
-            <div className="rounded-lg border border-dashed border-line/70 bg-bg/50 p-4 flex items-center justify-between gap-3">
-              <span className="text-xs font-mono text-mute">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-line/70 bg-bg/50 p-4">
+              <span className="font-mono text-xs text-mute">
                 Loan principal baseline is unset.
               </span>
               <Button
@@ -931,7 +810,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 size="sm"
                 variant="default"
                 onClick={() => openBaselineModal("loan_principal")}
-                className="font-mono text-xs shrink-0"
+                className="shrink-0 font-mono text-xs"
               >
                 Set Loan Baseline
               </Button>
@@ -940,12 +819,12 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
 
           {/* goalType: "financial" Goals with Rollup */}
           <div className="space-y-2.5">
-            <span className="block text-[10px] font-mono uppercase tracking-wider text-mute">
+            <span className="block font-mono text-3xs tracking-wider text-mute uppercase">
               Financial Goals ({data.financialGoals.length})
             </span>
 
             {data.financialGoals.length === 0 ? (
-              <p className="rounded-lg border border-line/60 bg-bg/40 p-3 text-xs font-mono text-mute">
+              <p className="rounded-lg border border-line/60 bg-bg/40 p-3 font-mono text-xs text-mute">
                 No financial-type Life Goals yet. Create one in Goals Command to
                 track savings or debt milestones here.
               </p>
@@ -959,7 +838,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 return (
                   <div
                     key={goal.id}
-                    className="rounded-lg border border-line bg-bg/55 p-3 flex items-center gap-3"
+                    className="flex items-center gap-3 rounded-lg border border-line bg-bg/55 p-3"
                   >
                     <GoalProgressRing
                       progressPct={goal.progressPct}
@@ -968,16 +847,16 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                     />
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-ink truncate">
+                        <span className="truncate text-xs font-semibold text-ink">
                           {goal.title}
                         </span>
                         <Badge
-                          className={`text-[10px] font-mono ${driftBadge.classes}`}
+                          className={`font-mono text-3xs ${driftBadge.classes}`}
                         >
                           {driftBadge.label}
                         </Badge>
                       </div>
-                      <p className="text-[11px] font-mono text-mute tabular-nums">
+                      <p className="font-mono text-2xs text-mute tabular-nums">
                         {formatGoalMetricValue(goal.current, goal.unit)} /{" "}
                         {formatGoalMetricValue(goal.target, goal.unit)}
                       </p>
@@ -991,15 +870,15 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
       </div>
 
       {/* Row 3: Recurring Commitments */}
-      <Card className="border-line p-5 space-y-4">
+      <Card className="space-y-4 border-line p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex items-center gap-2">
             <CalendarClock className="size-4 text-arc" aria-hidden="true" />
             <div>
-              <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+              <h2 className="font-display text-base font-bold tracking-wider text-ink uppercase">
                 Recurring Commitments
               </h2>
-              <p className="text-[11px] font-mono text-mute">
+              <p className="font-mono text-2xs text-mute">
                 One-click Log as Paid writes to the ledger and prevents
                 duplicate monthly logs.
               </p>
@@ -1011,7 +890,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             size="sm"
             variant="default"
             onClick={() => openCommitmentModal()}
-            className="font-mono text-xs gap-1"
+            className="gap-1 font-mono text-xs"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             New Commitment
@@ -1019,27 +898,27 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
         </div>
 
         {data.commitments.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center space-y-2">
-            <p className="text-xs font-mono text-ink-soft">
+          <div className="space-y-2 rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center">
+            <p className="font-mono text-xs text-ink-soft">
               No recurring commitments configured yet.
             </p>
             <Button
               type="button"
               size="sm"
               onClick={() => openCommitmentModal()}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               Add Recurring Commitment
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
             {data.commitments.map((commitment) => {
               const busy = payingCommitmentId === commitment.id;
               return (
                 <article
                   key={commitment.id}
-                  className="rounded-lg border border-line bg-bg/60 p-3.5 space-y-2.5 flex flex-col justify-between"
+                  className="flex flex-col justify-between space-y-2.5 rounded-lg border border-line bg-bg/60 p-3.5"
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
@@ -1047,26 +926,26 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                         <h3 className="text-sm font-semibold text-ink">
                           {commitment.title}
                         </h3>
-                        <p className="text-[10px] font-mono uppercase text-mute">
+                        <p className="font-mono text-3xs text-mute uppercase">
                           {commitment.category} · Day {commitment.dayOfMonth}
                         </p>
                       </div>
-                      <span className="font-mono text-sm font-bold text-gold tabular-nums">
+                      <span className="font-mono text-sm font-bold text-ink tabular-nums">
                         {formatINR(commitment.amountRupees)}
                       </span>
                     </div>
 
                     {commitment.note && (
-                      <p className="text-[11px] font-mono text-mute">
+                      <p className="font-mono text-2xs text-mute">
                         {commitment.note}
                       </p>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/60">
+                  <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-2">
                     <div className="flex items-center gap-1.5">
                       {commitment.paidThisMonth && (
-                        <Badge className="border-emerald/45 bg-emerald/15 text-emerald font-mono text-[10px]">
+                        <Badge className="border-emerald/45 bg-emerald/15 font-mono text-3xs text-emerald">
                           Paid this month
                         </Badge>
                       )}
@@ -1074,7 +953,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                         type="button"
                         onClick={() => openCommitmentModal(commitment)}
                         aria-label={`Edit ${commitment.title}`}
-                        className="text-mute hover:text-gold transition-colors cursor-pointer p-1"
+                        className="cursor-pointer p-1 text-mute transition-colors hover:text-ink"
                       >
                         <Edit3 className="size-3.5" aria-hidden="true" />
                       </button>
@@ -1083,16 +962,25 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                     <Button
                       type="button"
                       size="sm"
-                      disabled={busy}
+                      disabled={busy || commitment.paidThisMonth}
+                      title={
+                        commitment.paidThisMonth
+                          ? "Already logged as paid this month"
+                          : "Log recurring commitment payment"
+                      }
                       onClick={() => void handlePayCommitment(commitment)}
                       className={cn(
-                        "font-mono text-xs h-7 px-2.5",
+                        "h-7 px-2.5 font-mono text-xs",
                         commitment.paidThisMonth
-                          ? "border-line bg-surface text-ink-soft hover:border-amber/50"
+                          ? "cursor-not-allowed border-line bg-surface text-ink-soft opacity-70"
                           : "border-emerald/50 bg-emerald/15 text-emerald hover:bg-emerald/25",
                       )}
                     >
-                      {busy ? "Logging..." : "Log as Paid"}
+                      {busy
+                        ? "Logging..."
+                        : commitment.paidThisMonth
+                          ? "Paid"
+                          : "Log as Paid"}
                     </Button>
                   </div>
                 </article>
@@ -1103,13 +991,13 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
       </Card>
 
       {/* Row 4: Filterable Financial Ledger */}
-      <Card className="border-line p-5 space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-line pb-3">
+      <Card className="space-y-4 border-line p-5">
+        <div className="flex flex-col gap-3 border-b border-line pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center gap-2">
-            <CreditCard className="size-4 text-gold" aria-hidden="true" />
+            <CreditCard className="size-4 text-ink" aria-hidden="true" />
             <h2
               id={`${filterIdPrefix}-ledger-title`}
-              className="font-display text-base font-bold uppercase tracking-wider text-ink"
+              className="font-display text-base font-bold tracking-wider text-ink uppercase"
             >
               Financial Ledger ({filteredLedger.length})
             </h2>
@@ -1123,7 +1011,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               id={`${filterIdPrefix}-month`}
               value={monthFilter}
               onChange={(e) => setMonthFilter(e.target.value)}
-              className="jarvis-select h-8 rounded-md border border-line px-2.5 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              className="jarvis-select h-8 rounded-md border border-line px-2.5 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
             >
               <option value="all">All Months</option>
               {data.availableMonths.map((mk) => (
@@ -1140,7 +1028,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               id={`${filterIdPrefix}-type`}
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
-              className="jarvis-select h-8 rounded-md border border-line px-2.5 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              className="jarvis-select h-8 rounded-md border border-line px-2.5 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
             >
               <option value="all">All Types</option>
               <option value="expense">Expense</option>
@@ -1155,7 +1043,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               id={`${filterIdPrefix}-cat`}
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="jarvis-select h-8 rounded-md border border-line px-2.5 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              className="jarvis-select h-8 rounded-md border border-line px-2.5 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
             >
               <option value="all">All Categories</option>
               {data.availableCategories.map((cat) => (
@@ -1169,7 +1057,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               type="button"
               size="sm"
               onClick={() => openTransactionModal("expense")}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 h-8 gap-1"
+              className="h-8 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               Add Transaction
@@ -1178,7 +1066,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
         </div>
 
         {filteredLedger.length === 0 ? (
-          <div className="rounded-lg border border-line/50 bg-bg/40 p-6 text-center text-xs font-mono text-mute">
+          <div className="rounded-lg border border-line/50 bg-bg/40 p-6 text-center font-mono text-xs text-mute">
             No matching ledger entries found. Adjust filters or use Add
             Transaction above.
           </div>
@@ -1187,13 +1075,13 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             tabIndex={0}
             role="region"
             aria-labelledby={`${filterIdPrefix}-ledger-title`}
-            className="life-os-table-wrap rounded-lg border border-line max-h-130 focus-visible:outline-2 focus-visible:outline-gold"
+            className="life-os-table-wrap max-h-130 rounded-lg border border-line focus-visible:outline-2 focus-visible:outline-ink"
           >
-            <table className="life-os-table text-left text-xs font-mono">
+            <table className="life-os-table text-left font-mono text-xs">
               <caption className="sr-only">
                 Financial ledger entries filtered by month, type, and category
               </caption>
-              <thead className="border-b border-line bg-surface text-mute uppercase text-[10px]">
+              <thead className="border-b border-line bg-surface text-3xs text-mute uppercase">
                 <tr>
                   <th scope="col" className="p-3">
                     Date
@@ -1219,22 +1107,22 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 {filteredLedger.map((entry) => (
                   <tr
                     key={entry.id}
-                    className="hover:bg-bg/50 transition-colors"
+                    className="transition-colors hover:bg-bg/50"
                   >
                     <td
                       data-label="Date"
-                      className="p-3 text-mute text-[11px] whitespace-nowrap"
+                      className="p-3 text-2xs whitespace-nowrap text-mute"
                     >
                       {formatIstDate(entry.date)}
                     </td>
                     <td data-label="Type" className="p-3 whitespace-nowrap">
                       <Badge
                         className={cn(
-                          "text-[10px] font-mono uppercase",
+                          "font-mono text-3xs uppercase",
                           entry.type === "loan_payment"
-                            ? "border-gold/40 bg-gold/10 text-gold font-bold"
+                            ? "border-line-strong bg-ink/10 font-bold text-ink"
                             : entry.type === "income"
-                              ? "border-emerald/45 bg-emerald/15 text-emerald font-bold"
+                              ? "border-emerald/45 bg-emerald/15 font-bold text-emerald"
                               : "border-line text-ink-soft",
                         )}
                       >
@@ -1243,7 +1131,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                     </td>
                     <td
                       data-label="Category"
-                      className="p-3 text-mute uppercase text-[11px]"
+                      className="p-3 text-2xs text-mute uppercase"
                     >
                       {entry.category}
                     </td>
@@ -1253,9 +1141,9 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                     <td
                       data-label="Amount"
                       className={cn(
-                        "p-3 text-right font-bold tabular-nums whitespace-nowrap",
+                        "p-3 text-right font-bold whitespace-nowrap tabular-nums",
                         entry.type === "loan_payment"
-                          ? "text-gold"
+                          ? "text-ink"
                           : entry.type === "income"
                             ? "text-emerald"
                             : "text-rose",
@@ -1278,7 +1166,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                           setVoidReason("");
                           setVoidError(null);
                         }}
-                        className="h-7 px-2 text-[11px] font-mono text-mute hover:text-rose hover:bg-rose/10"
+                        className="h-7 px-2 font-mono text-2xs text-mute hover:bg-rose/10 hover:text-rose"
                       >
                         Void
                       </Button>
@@ -1303,14 +1191,14 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           {txError && (
             <p
               role="alert"
-              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 text-xs font-mono text-rose"
+              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 font-mono text-xs text-rose"
             >
               {txError}
             </p>
           )}
 
           <fieldset className="space-y-2">
-            <legend className="text-[10px] font-mono font-bold uppercase tracking-wider text-mute">
+            <legend className="font-mono text-3xs font-bold tracking-wider text-mute uppercase">
               Transaction Type
             </legend>
             <div className="grid grid-cols-3 gap-2">
@@ -1336,9 +1224,9 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                     );
                   }}
                   className={cn(
-                    "rounded-lg border px-2.5 py-2 text-xs font-mono transition-colors cursor-pointer",
+                    "cursor-pointer rounded-lg border px-2.5 py-2 font-mono text-xs transition-colors",
                     txKind === opt.id
-                      ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                      ? "border-line-strong bg-ink/10 font-bold text-ink"
                       : "border-line bg-bg/60 text-mute hover:text-ink",
                   )}
                 >
@@ -1348,11 +1236,11 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             </div>
           </fieldset>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label
                 htmlFor={`${txFormId}-amount`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Amount (₹)
               </label>
@@ -1375,7 +1263,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor={`${txFormId}-cat`}
-                  className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                  className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
                 >
                   Category
                 </label>
@@ -1384,7 +1272,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                   name="category"
                   value={txCategory}
                   onChange={(e) => setTxCategory(e.target.value)}
-                  className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+                  className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
                 >
                   {txKind === "income" ? (
                     <>
@@ -1411,7 +1299,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${txFormId}-desc`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               {txKind === "loan_payment"
                 ? "Notes / Reference (optional)"
@@ -1434,7 +1322,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-line">
+          <div className="flex justify-end gap-2 border-t border-line pt-2">
             <Button
               type="button"
               variant="ghost"
@@ -1448,7 +1336,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               type="submit"
               size="sm"
               disabled={isPending}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               {isPending ? "Recording..." : "Save Transaction"}
             </Button>
@@ -1478,9 +1366,9 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 setBaselineError(null);
               }}
               className={cn(
-                "rounded-lg border px-3 py-2 text-xs font-mono transition-colors cursor-pointer",
+                "cursor-pointer rounded-lg border px-3 py-2 font-mono text-xs transition-colors",
                 baselineKind === "income"
-                  ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                  ? "border-line-strong bg-ink/10 font-bold text-ink"
                   : "border-line bg-bg/60 text-mute hover:text-ink",
               )}
             >
@@ -1494,9 +1382,9 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 setBaselineError(null);
               }}
               className={cn(
-                "rounded-lg border px-3 py-2 text-xs font-mono transition-colors cursor-pointer",
+                "cursor-pointer rounded-lg border px-3 py-2 font-mono text-xs transition-colors",
                 baselineKind === "loan_principal"
-                  ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                  ? "border-line-strong bg-ink/10 font-bold text-ink"
                   : "border-line bg-bg/60 text-mute hover:text-ink",
               )}
             >
@@ -1507,7 +1395,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           {baselineError && (
             <p
               role="alert"
-              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 text-xs font-mono text-rose"
+              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 font-mono text-xs text-rose"
             >
               {baselineError}
             </p>
@@ -1518,7 +1406,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor={`${baselineFormId}-income-cur`}
-                  className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                  className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
                 >
                   Current Monthly Income Baseline (₹)
                 </label>
@@ -1538,7 +1426,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor={`${baselineFormId}-income-tgt`}
-                  className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                  className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
                 >
                   Target Monthly Income Goal (₹, optional)
                 </label>
@@ -1559,7 +1447,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor={`${baselineFormId}-loan-prin`}
-                  className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                  className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
                 >
                   Starting Loan Principal (₹)
                 </label>
@@ -1579,7 +1467,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               <div className="space-y-1.5">
                 <label
                   htmlFor={`${baselineFormId}-loan-mo`}
-                  className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                  className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
                 >
                   Monthly Payoff Target (₹/mo, optional)
                 </label>
@@ -1597,7 +1485,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-line">
+          <div className="flex justify-end gap-2 border-t border-line pt-2">
             <Button
               type="button"
               variant="ghost"
@@ -1611,7 +1499,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               type="submit"
               size="sm"
               disabled={isPending}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               {isPending ? "Saving..." : "Save Baseline"}
             </Button>
@@ -1631,7 +1519,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           {budgetError && (
             <p
               role="alert"
-              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 text-xs font-mono text-rose"
+              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 font-mono text-xs text-rose"
             >
               {budgetError}
             </p>
@@ -1640,7 +1528,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${budgetFormId}-cat`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Category Key
             </label>
@@ -1667,7 +1555,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${budgetFormId}-limit`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Monthly Limit (₹)
             </label>
@@ -1686,7 +1574,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-line">
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
             {editingBudgetId ? (
               <Button
                 type="button"
@@ -1694,7 +1582,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 size="sm"
                 disabled={budgetBusy}
                 onClick={() => void handleDeleteBudget()}
-                className="text-rose hover:text-rose hover:bg-rose/10 font-mono text-xs gap-1"
+                className="gap-1 font-mono text-xs text-rose hover:bg-rose/10 hover:text-rose"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
                 Delete
@@ -1717,7 +1605,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 type="submit"
                 size="sm"
                 disabled={budgetBusy}
-                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+                className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
               >
                 {budgetBusy ? "Saving..." : "Save Budget"}
               </Button>
@@ -1738,7 +1626,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           {commitmentError && (
             <p
               role="alert"
-              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 text-xs font-mono text-rose"
+              className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 font-mono text-xs text-rose"
             >
               {commitmentError}
             </p>
@@ -1747,7 +1635,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${commitmentFormId}-title`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Title
             </label>
@@ -1763,11 +1651,11 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label
                 htmlFor={`${commitmentFormId}-cat`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Category
               </label>
@@ -1776,7 +1664,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 name="category"
                 value={commitmentCategory}
                 onChange={(e) => setCommitmentCategory(e.target.value)}
-                className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+                className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
               >
                 <option value="bills">bills</option>
                 <option value="loan">loan</option>
@@ -1791,7 +1679,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor={`${commitmentFormId}-amt`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Amount (₹)
               </label>
@@ -1811,7 +1699,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor={`${commitmentFormId}-day`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Day of Month
               </label>
@@ -1832,7 +1720,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${commitmentFormId}-note`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Note (optional)
             </label>
@@ -1846,7 +1734,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             />
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-line">
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
             {editingCommitmentId ? (
               <Button
                 type="button"
@@ -1854,7 +1742,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 size="sm"
                 disabled={commitmentBusy}
                 onClick={() => void handleDeleteCommitment()}
-                className="text-rose hover:text-rose hover:bg-rose/10 font-mono text-xs gap-1"
+                className="gap-1 font-mono text-xs text-rose hover:bg-rose/10 hover:text-rose"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
                 Delete
@@ -1877,7 +1765,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 type="submit"
                 size="sm"
                 disabled={commitmentBusy}
-                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+                className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
               >
                 {commitmentBusy ? "Saving..." : "Save Commitment"}
               </Button>
@@ -1896,16 +1784,16 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
       >
         {voidTarget && (
           <form onSubmit={handleVoidSubmit} className="space-y-4">
-            <div className="rounded-lg border border-line bg-bg/70 p-3 text-xs font-mono space-y-1">
+            <div className="space-y-1 rounded-lg border border-line bg-bg/70 p-3 font-mono text-xs">
               <div className="flex justify-between gap-2">
-                <span className="text-ink font-semibold">
+                <span className="font-semibold text-ink">
                   {voidTarget.description}
                 </span>
-                <span className="text-gold font-bold tabular-nums">
+                <span className="font-bold text-ink tabular-nums">
                   {formatINR(voidTarget.amountRupees)}
                 </span>
               </div>
-              <p className="text-[11px] text-mute">
+              <p className="text-2xs text-mute">
                 {formatIstDate(voidTarget.date)} · {voidTarget.category} ·{" "}
                 {voidTarget.type.replace("_", " ")}
               </p>
@@ -1914,7 +1802,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             {voidError && (
               <p
                 role="alert"
-                className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 text-xs font-mono text-rose"
+                className="rounded-lg border border-rose/50 bg-rose/10 px-3 py-2 font-mono text-xs text-rose"
               >
                 {voidError}
               </p>
@@ -1923,7 +1811,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor={`${voidFormId}-reason`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Reason for Voiding
               </label>
@@ -1940,7 +1828,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-line">
+            <div className="flex justify-end gap-2 border-t border-line pt-2">
               <Button
                 type="button"
                 variant="ghost"
@@ -1954,7 +1842,7 @@ export function MoneyOsDashboard({ initialData }: MoneyOsDashboardProps) {
                 type="submit"
                 size="sm"
                 disabled={isPending}
-                className="border-rose/60 bg-rose/20 text-rose hover:bg-rose/30 font-mono text-xs font-bold"
+                className="border-rose/60 bg-rose/20 font-mono text-xs font-bold text-rose hover:bg-rose/30"
               >
                 {isPending ? "Voiding..." : "Confirm Void"}
               </Button>

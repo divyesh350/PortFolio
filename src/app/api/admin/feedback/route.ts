@@ -25,6 +25,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminSession } from "@/server/auth/session";
+import { getPrisma } from "@/server/db/prisma";
+import { recordTurnFailure } from "@/server/jarvis/training/failures-service";
 import {
   submitAgentFeedback,
   VALID_FEEDBACK_AGENTS,
@@ -57,6 +59,35 @@ export async function POST(req: NextRequest) {
 
   try {
     const saved = await submitAgentFeedback(parsed.data);
+    if (parsed.data.rating === -1) {
+      let msgContent = "";
+      let prevUserInput = `Message ${parsed.data.messageId}`;
+      try {
+        const prisma = getPrisma();
+        const msg = await prisma.jarvisMessage.findUnique({
+          where: { id: parsed.data.messageId },
+        });
+        if (msg) {
+          msgContent = msg.content;
+          const prev = await prisma.jarvisMessage.findFirst({
+            where: { role: "user", createdAt: { lt: msg.createdAt } },
+            orderBy: { createdAt: "desc" },
+          });
+          if (prev) prevUserInput = prev.content;
+        }
+      } catch {
+        // Fallback when lookup isn't available
+      }
+      await recordTurnFailure({
+        channel: "web",
+        userInput: prevUserInput,
+        assistantReply: msgContent || null,
+        agentName: parsed.data.agentName,
+        errorKind: "user_thumbs_down",
+        rating: -1,
+        correction: parsed.data.correction ?? null,
+      });
+    }
     return NextResponse.json({
       success: true,
       feedback: {

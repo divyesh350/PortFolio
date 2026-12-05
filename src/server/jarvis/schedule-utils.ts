@@ -42,7 +42,7 @@ export function parseClockTimeToMinutes(
 ): number | null {
   if (!clock) return null;
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(clock.trim());
-  if (!match) return null;
+  if (!match?.[1] || !match[2]) return null;
   const hour = parseInt(match[1], 10);
   const minute = parseInt(match[2], 10);
   return hour * 60 + minute;

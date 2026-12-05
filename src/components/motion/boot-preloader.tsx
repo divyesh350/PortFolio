@@ -58,12 +58,9 @@ export function BootPreloader({ onComplete }: BootPreloaderProps) {
       ref={rootRef}
       id="boot"
       aria-hidden="true"
-      className="fixed inset-0 z-(--z-boot) grid place-items-center bg-bg pointer-events-none"
+      className="pointer-events-none fixed inset-0 z-(--z-boot) grid place-items-center bg-bg"
     >
-      <svg
-        viewBox="0 0 120 120"
-        className="h-24 w-24 -rotate-90 md:h-32.5 md:w-32.5"
-      >
+      <svg viewBox="0 0 120 120" className="size-24 -rotate-90 md:size-32.5">
         <circle
           className="boot-ring-track"
           cx="60"
@@ -84,7 +81,7 @@ export function BootPreloader({ onComplete }: BootPreloaderProps) {
           strokeDashoffset="327"
         />
       </svg>
-      <b ref={pctRef} className="absolute font-display text-2xl tracking-boot">
+      <b ref={pctRef} className="tracking-boot absolute font-display text-2xl">
         0
       </b>
     </div>

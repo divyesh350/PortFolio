@@ -15,12 +15,22 @@ export interface BrowserRedis {
   del(...keys: string[]): Promise<unknown>;
 }
 
+const LIVE_HOST_RE =
+  /(?:browserless\.io|onkernel\.com|kernel\.sh|anchorbrowser\.io)/i;
+
 const SECRET_KEYS = new Set([
   "liveURL",
   "liveUrl",
+  "live_view_url",
   "liveURLId",
+  "cdpUrl",
+  "cdp_ws_url",
+  "cdpWsUrl",
+  "wsEndpoint",
   "token",
   "browserlessToken",
+  "kernelApiKey",
+  "anchorApiKey",
   "apiKey",
   "authorization",
 ]);
@@ -46,16 +56,21 @@ export function omitBrowserSecrets(value: unknown): unknown {
     }
     return out;
   }
-  if (typeof value === "string" && /browserless\.io/i.test(value)) {
+  if (typeof value === "string" && LIVE_HOST_RE.test(value)) {
     return "[REDACTED_LIVE_URL]";
   }
   return value;
 }
 
 export function assertTextHasNoLiveUrl(text: string): void {
-  if (/browserless\.io/i.test(text) || /liveURL/i.test(text)) {
+  if (
+    LIVE_HOST_RE.test(text) ||
+    /liveURL/i.test(text) ||
+    /live_view_url/i.test(text) ||
+    /cdp_ws_url/i.test(text)
+  ) {
     throw new Error(
-      "Refusing to send a Browserless live URL outside the admin session.",
+      "Refusing to send a live browser URL outside the admin session.",
     );
   }
 }

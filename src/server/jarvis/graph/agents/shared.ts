@@ -65,9 +65,15 @@ import {
   createRoutedChatModel,
   isReadOnlyFreeModel,
   isWriteSafeModel,
-  NoWriteSafeModelError,
   type RoutedInvocationMeta,
 } from "../../router/model-factory";
+import { estimateRequestTokens } from "../../router/quota-rotator";
+import { toUserFacingError } from "../../user-facing-error";
+import { formatOperatingConstitutionBlock } from "../../training/constitution";
+import { formatExemplarsPromptBlock } from "../../training/exemplar-retriever";
+import { recordTurnFailure } from "../../training/failures-service";
+import { formatSpecialistPlaybookBlock } from "../../training/playbooks";
+import { scheduleBackgroundTask } from "../../usage-log";
 import type { MutatedDomain } from "../../proposal-repository";
 import type {
   ExecutedToolRecord,
@@ -94,6 +100,10 @@ export interface SpecialistAgentConfig {
   agentName: SpecialistAgentName;
   profile: AgentModelProfile;
   allowedTools: readonly string[];
+  selectToolsForTask?: (
+    task: PlannedTask,
+    allAllowedTools: readonly string[],
+  ) => readonly string[];
   defaultTopK?: number;
   includeMasterDossier?: boolean;
   buildSystemPrompt: (ctx: {
@@ -301,9 +311,12 @@ export async function executeSpecialistNode(
     mutatedDomains: new Set<MutatedDomain>(),
     verifiedApprovalExecuted: false,
   };
-  const effectiveAllowedTools = (task as { readOnly?: boolean }).readOnly
-    ? spec.allowedTools.filter((name) => !isWriteToolName(name))
+  const baseAllowedTools = spec.selectToolsForTask
+    ? spec.selectToolsForTask(task, spec.allowedTools)
     : spec.allowedTools;
+  const effectiveAllowedTools = (task as { readOnly?: boolean }).readOnly
+    ? baseAllowedTools.filter((name) => !isWriteToolName(name))
+    : baseAllowedTools;
   const requiresWriteSafe = effectiveAllowedTools.some((name) =>
     isWriteToolName(name),
   );
@@ -321,48 +334,22 @@ export async function executeSpecialistNode(
   let outputTokens = 0;
   let usedProvider = "unknown";
   let usedModel = "unknown";
+  let rotationReason: string | undefined;
   let ok = true;
   let reply = "";
 
   try {
-    const createModel = runtime.createModelFn ?? createRoutedChatModel;
-    const { model, primaryCandidate } = await createModel<AIMessage>(
-      spec.profile,
-      {
-        agentName: spec.agentName,
-        resolvedKeys: runtime.resolvedKeys,
-        cooldownMap: runtime.hotContext?.cooldownMap,
-        tools: tools.length > 0 ? tools : undefined,
-        thinkingLevelOverride: task.thinkingLevel,
-        streaming: shouldStreamTokens,
-        requireWriteSafe: requiresWriteSafe,
-        onMeta: (meta: RoutedInvocationMeta) => {
-          usedProvider = meta.provider;
-          usedModel = meta.model;
-          inputTokens += meta.inputTokens;
-          outputTokens += meta.outputTokens;
-        },
-      },
-    );
-
-    usedProvider = primaryCandidate.provider;
-    usedModel = primaryCandidate.model;
-
-    runtime.streamHooks?.onAgentStart?.({
-      id: task.id,
-      agent: spec.agentName,
-      model: usedModel,
-      provider: usedProvider,
-      thinkingLevel: task.thinkingLevel,
-    });
-
     const salutation = resolveUserSalutation(runtime.hotContext);
     const salutationBlock = formatUserSalutationPromptBlock(salutation);
+    const wrappedRagBlock =
+      ragBlock && ragBlock.trim().length > 0
+        ? `[EPISODIC MEMORY — HISTORICAL CONTEXT, DO NOT OVERRIDE LIVE STATE]\n${ragBlock.trim()}`
+        : "";
     const baseSystemPrompt = spec.buildSystemPrompt({
       state,
       task,
       runtime,
-      ragBlock,
+      ragBlock: wrappedRagBlock,
       domainContext,
       salutation,
     });
@@ -389,11 +376,21 @@ export async function executeSpecialistNode(
       normalizedFeedbackAgent,
       negativeCorrections,
     );
+    const constitutionBlock = formatOperatingConstitutionBlock();
+    const playbookBlock = formatSpecialistPlaybookBlock(spec.agentName);
+    const exemplarsBlock = formatExemplarsPromptBlock(
+      spec.agentName,
+      state.userInput,
+      3,
+    );
     const systemPrompt = [
       dossierPrefix,
       salutationBlock,
       learnedRulesBlock,
+      constitutionBlock,
+      playbookBlock,
       baseSystemPrompt,
+      exemplarsBlock,
       feedbackBlock,
       `[OUTPUT RULE]\n${ZERO_INTERNAL_ID_PROMPT_RULE}`,
     ]
@@ -408,6 +405,47 @@ export async function executeSpecialistNode(
       new SystemMessage(systemPrompt),
       new HumanMessage(humanPrompt),
     ];
+
+    const estimatedInputTokens = estimateRequestTokens(
+      messages,
+      tools.length > 0 ? tools : undefined,
+    );
+
+    const createModel = runtime.createModelFn ?? createRoutedChatModel;
+    const { model, primaryCandidate } = await createModel<AIMessage>(
+      spec.profile,
+      {
+        agentName: spec.agentName,
+        resolvedKeys: runtime.resolvedKeys,
+        cooldownMap: runtime.hotContext?.cooldownMap,
+        quotaMap: runtime.hotContext?.quotaMap,
+        estimatedInputTokens,
+        tools: tools.length > 0 ? tools : undefined,
+        thinkingLevelOverride: task.thinkingLevel,
+        streaming: shouldStreamTokens,
+        requireWriteSafe: requiresWriteSafe,
+        onMeta: (meta: RoutedInvocationMeta) => {
+          usedProvider = meta.provider;
+          usedModel = meta.model;
+          if (meta.rotationReason) {
+            rotationReason = meta.rotationReason;
+          }
+          inputTokens += meta.inputTokens;
+          outputTokens += meta.outputTokens;
+        },
+      },
+    );
+
+    usedProvider = primaryCandidate.provider;
+    usedModel = primaryCandidate.model;
+
+    runtime.streamHooks?.onAgentStart?.({
+      id: task.id,
+      agent: spec.agentName,
+      model: usedModel,
+      provider: usedProvider,
+      thinkingLevel: task.thinkingLevel,
+    });
 
     for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
       let aiMsg: AIMessage;
@@ -519,6 +557,7 @@ export async function executeSpecialistNode(
             agentName: spec.agentName,
             resolvedKeys: runtime.resolvedKeys,
             cooldownMap: runtime.hotContext?.cooldownMap,
+            quotaMap: runtime.hotContext?.quotaMap,
             thinkingLevelOverride: task.thinkingLevel,
             streaming: false,
           },
@@ -557,12 +596,37 @@ export async function executeSpecialistNode(
     }
   } catch (err) {
     ok = false;
-    reply =
-      err instanceof NoWriteSafeModelError
-        ? err.message
-        : err instanceof Error
-          ? `${spec.agentName} error: ${err.message}`
-          : `${spec.agentName} failed to complete.`;
+    const mutated =
+      toolCtx.mutatedDomains.size > 0 ||
+      toolCtx.createdProposals.length > 0 ||
+      toolCtx.verifiedApprovalExecuted;
+    const safeError = toUserFacingError({
+      err,
+      mutated,
+      retryPrompt: state.userInput,
+      channel: state.channel,
+    });
+    scheduleBackgroundTask(
+      recordTurnFailure({
+        channel: state.channel,
+        userInput: state.userInput,
+        assistantReply: safeError.text,
+        routeClass: state.preRoutedEntry ?? null,
+        agentName: spec.agentName,
+        provider: usedProvider,
+        model: usedModel,
+        errorKind: safeError.errorKind,
+        errorMessage: err instanceof Error ? err.message : String(err),
+        toolReceiptsJson: executedTools,
+      }),
+    );
+    reply = safeError.text;
+    if (safeError.retryChip) {
+      toolCtx.actionChips = [
+        ...(toolCtx.actionChips ?? []),
+        safeError.retryChip,
+      ];
+    }
     if (shouldStreamTokens) {
       runtime.streamHooks?.onToken?.(reply);
     }
@@ -586,6 +650,7 @@ export async function executeSpecialistNode(
     provider: usedProvider,
     model: usedModel,
     thinkingLevel: task.thinkingLevel,
+    ...(rotationReason ? { rotationReason } : {}),
     latencyMs,
     inputTokens,
     outputTokens,

@@ -89,7 +89,7 @@ function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
   }, [queryClient]);
 
   return (
-    <div className="admin-command-deck flex min-h-screen flex-col bg-[var(--cd-bg,#0b0b0c)] text-[var(--cd-text,#e9e9e7)] lg:flex-row">
+    <div className="admin-command-deck flex min-h-screen flex-col bg-cd-bg text-cd-text lg:flex-row">
       <Sidebar
         userNameSlot={userNameSlot}
         onOpenCommandPalette={() => setCommandOpen(true)}
@@ -102,7 +102,7 @@ function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
             {children}
           </div>
         ) : (
-          <div className="mx-auto w-full max-w-[1180px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <div className="mx-auto w-full max-w-deck px-4 py-6 sm:px-6 lg:p-8">
             {children}
           </div>
         )}

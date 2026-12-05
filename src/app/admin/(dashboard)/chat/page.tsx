@@ -43,11 +43,11 @@ export default async function AdminChatPage({
   if (!cmdResult.success || !cmdResult.data) {
     return (
       <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-md rounded-xl border border-[var(--cd-bad,#f87171)]/40 bg-[var(--cd-surface,#111113)] p-6 text-center">
-          <h2 className="text-sm font-medium text-[var(--cd-text,#e9e9e7)]">
+        <div className="max-w-md rounded-xl border border-cd-bad/40 bg-cd-surface p-6 text-center">
+          <h2 className="text-sm font-medium text-cd-text">
             Unable to open Chat
           </h2>
-          <p className="mt-1 text-xs text-[var(--cd-muted,#9b9ba3)]">
+          <p className="mt-1 text-xs text-cd-muted">
             {cmdResult.error || "Could not load conversation state."}
           </p>
         </div>

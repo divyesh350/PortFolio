@@ -71,7 +71,10 @@ import {
   getCooldownKey,
   isCoolingDown,
   isLocallyCoolingDown,
+  isLocallySchemaBreakerActive,
+  isSchemaBreakerActive,
   setCooldown,
+  setSchemaBreaker,
 } from "../circuit-breaker";
 import {
   type AiProvider,
@@ -86,6 +89,19 @@ import {
   resolveGeminiThinkingLevel,
   type ThinkingLevel,
 } from "./gemini-hydrogen";
+import {
+  estimateRequestTokens,
+  evaluateCandidateQuota,
+  recordModelQuotaUsage,
+  type RotationReason,
+} from "./quota-rotator";
+import {
+  computeToolSetHash,
+  extractToolNames,
+  normalizeStructuredSchemaForProvider,
+  normalizeToolsForProvider,
+  parseSchemaErrorAttribution,
+} from "./tool-schema-normalizer";
 
 export type AgentModelProfile =
   "voice" | "ops" | "finance" | "brain" | "research" | "strategy" | "planner";
@@ -104,6 +120,7 @@ export interface RoutedInvocationMeta {
   provider: LlmProviderName;
   model: string;
   thinkingLevel?: ThinkingLevel;
+  rotationReason?: RotationReason;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -419,6 +436,13 @@ export function extractHttpStatusCode(err: unknown): number {
   if (/\b401\b|unauthorized/i.test(msg)) return 401;
   if (/\b403\b|forbidden/i.test(msg)) return 403;
   if (
+    /\b400\b|bad request|invalid_argument|tool_use_failed|proto\s*field|cannot\s+start\s+list|tool\s+call\s+validation/i.test(
+      msg,
+    )
+  ) {
+    return 400;
+  }
+  if (
     obj.name === "TimeoutError" ||
     obj.name === "AbortError" ||
     /\btimed? ?out\b|\babort(ed)?\b|\btimeout\b/i.test(msg)
@@ -429,11 +453,14 @@ export function extractHttpStatusCode(err: unknown): number {
 }
 
 function getSafeErrorSummary(statusCode: number, err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const msg = redactSecrets(
+    err instanceof Error ? err.message : String(err ?? ""),
+  );
   if (statusCode === 429) return "HTTP 429: RATE_LIMIT_EXCEEDED";
   if (statusCode === 503) return "HTTP 503: SERVICE_UNAVAILABLE";
   if (statusCode === 401) return "HTTP 401: UNAUTHORIZED";
   if (statusCode === 403) return "HTTP 403: FORBIDDEN";
+  if (statusCode === 400) return `HTTP 400: ${msg.slice(0, 80)}`;
   return `HTTP ${statusCode}: ${msg.slice(0, 64)}`;
 }
 
@@ -512,16 +539,21 @@ function extractUsageTokens(output: unknown): {
   return { inputTokens, outputTokens, totalTokens };
 }
 
-function unwrapStructuredOutput<TOutput>(output: unknown): TOutput {
-  if (
+function unwrapStructuredOutput<TOutput>(
+  output: unknown,
+  schema?: z.ZodType<TOutput>,
+): TOutput {
+  const parsed =
     output &&
     typeof output === "object" &&
     "parsed" in output &&
     "raw" in output
-  ) {
-    return (output as { parsed: TOutput }).parsed;
+      ? (output as { parsed: TOutput }).parsed
+      : (output as TOutput);
+  if (schema && parsed && typeof parsed === "object") {
+    return schema.parse(parsed);
   }
-  return output as TOutput;
+  return parsed;
 }
 
 export interface RoutedChatModelOptions<TStructured = unknown> {
@@ -531,6 +563,14 @@ export interface RoutedChatModelOptions<TStructured = unknown> {
    * When supplied (and no `isCoolingDownFn` override is set), skips per-candidate Redis GETs.
    */
   cooldownMap?: Record<string, boolean> | null;
+  /**
+   * Pre-fetched Redis TPM/RPM/RPD/TPD counter map from single startup MGET.
+   */
+  quotaMap?: Record<string, number> | null;
+  /** Estimated upcoming request token count for proactive TPM/TPD rotation. */
+  estimatedInputTokens?: number;
+  /** Disables proactive 85% quota rotation (for diagnostics/overrides). */
+  skipQuotaRotation?: boolean;
   tools?: BindToolsInput[];
   structuredSchema?: z.ZodType<TStructured>;
   thinkingLevelOverride?: ThinkingLevel;
@@ -546,6 +586,8 @@ export interface RoutedChatModelOptions<TStructured = unknown> {
   // Unit-test dependency overrides:
   isCoolingDownFn?: typeof isCoolingDown;
   setCooldownFn?: typeof setCooldown;
+  isSchemaBreakerActiveFn?: typeof isSchemaBreakerActive;
+  setSchemaBreakerFn?: typeof setSchemaBreaker;
   buildCandidateModelFn?: (
     candidate: RoutedCandidateSpec,
     apiKey: string,
@@ -644,7 +686,12 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     private readonly profile: AgentModelProfile,
     private readonly agentName: string,
     private readonly setCooldownFn: typeof setCooldown,
+    private readonly setSchemaBreakerFn: typeof setSchemaBreaker,
     private readonly trippedCandidates: Set<string>,
+    private readonly boundToolNames: readonly string[],
+    private readonly toolSetHash: string,
+    private readonly rotationReason: RotationReason,
+    private readonly structuredSchema?: z.ZodType<TOutput>,
     private readonly timeoutMs?: number,
     private readonly onMeta?: (meta: RoutedInvocationMeta) => void,
   ) {
@@ -655,21 +702,42 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
   private async handleFailure(err: unknown, startTime: number): Promise<never> {
     const latencyMs = Math.round(performance.now() - startTime);
     const statusCode = extractHttpStatusCode(err);
-    const cooldownSecs = calculateCooldownSeconds(
-      this.candidate.provider,
-      statusCode,
-      err,
-    );
-    if (cooldownSecs > 0) {
+    const schemaAttr = parseSchemaErrorAttribution(err, this.boundToolNames);
+    const errorKind = schemaAttr.isSchemaError
+      ? "schema_invalid"
+      : classifyErrorKind(err, statusCode);
+
+    if (errorKind === "schema_invalid") {
       this.trippedCandidates.add(
         getCooldownKey(this.candidate.provider, this.candidate.model),
       );
-      await this.setCooldownFn(
+      await this.setSchemaBreakerFn(
         this.candidate.provider,
         this.candidate.model,
-        cooldownSecs,
+        this.toolSetHash,
       );
+    } else {
+      const cooldownSecs = calculateCooldownSeconds(
+        this.candidate.provider,
+        statusCode,
+        err,
+      );
+      if (cooldownSecs > 0) {
+        this.trippedCandidates.add(
+          getCooldownKey(this.candidate.provider, this.candidate.model),
+        );
+        await this.setCooldownFn(
+          this.candidate.provider,
+          this.candidate.model,
+          cooldownSecs,
+        );
+      }
     }
+
+    const safeErrorMessage =
+      errorKind === "schema_invalid"
+        ? `SCHEMA_INVALID:${schemaAttr.toolName ?? "unknown"}`
+        : getSafeErrorSummary(statusCode, err);
 
     recordApiUsage({
       surface: "chat",
@@ -686,8 +754,8 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       totalTokens: 0,
       latencyMs,
       statusCode,
-      errorKind: classifyErrorKind(err, statusCode),
-      errorMessage: getSafeErrorSummary(statusCode, err),
+      errorKind,
+      errorMessage: safeErrorMessage,
     });
 
     throw err;
@@ -696,6 +764,12 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
   private recordSuccess(output: unknown, startTime: number): void {
     const latencyMs = Math.round(performance.now() - startTime);
     const usage = extractUsageTokens(output);
+
+    recordModelQuotaUsage(
+      this.candidate.provider,
+      this.candidate.model,
+      usage.totalTokens,
+    );
 
     recordApiUsage({
       surface: "chat",
@@ -720,6 +794,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       provider: this.candidate.provider,
       model: this.candidate.model,
       thinkingLevel: this.candidate.thinkingLevel,
+      rotationReason: this.rotationReason,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       totalTokens: usage.totalTokens,
@@ -755,7 +830,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
         ? await Promise.race([invokePromise, timeoutScope.timeoutPromise])
         : await invokePromise;
       this.recordSuccess(output, startTime);
-      return unwrapStructuredOutput<TOutput>(output);
+      return unwrapStructuredOutput<TOutput>(output, this.structuredSchema);
     } catch (err) {
       return this.handleFailure(err, startTime);
     } finally {
@@ -763,7 +838,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     }
   }
 
-  async *_streamIterator(
+  override async *_streamIterator(
     input: BaseLanguageModelInput,
     options?: Partial<RunnableConfig>,
   ): AsyncGenerator<TOutput> {
@@ -941,6 +1016,9 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
 ): Promise<RoutedChatModelResult<TOutput>> {
   const isCoolingDownFn = options?.isCoolingDownFn ?? isCoolingDown;
   const setCooldownFn = options?.setCooldownFn ?? setCooldown;
+  const isSchemaBreakerFn =
+    options?.isSchemaBreakerActiveFn ?? isSchemaBreakerActive;
+  const setSchemaBreakerFn = options?.setSchemaBreakerFn ?? setSchemaBreaker;
   const buildModelFn =
     options?.buildCandidateModelFn ?? buildDefaultLangChainModel;
   const agentName = options?.agentName ?? profile;
@@ -960,9 +1038,28 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     ? unfilteredSpecs.filter((spec) => isWriteSafeModel(spec))
     : unfilteredSpecs;
 
-  const activeSpecs: Array<{ spec: RoutedCandidateSpec; apiKey: string }> = [];
+  const boundToolNames = extractToolNames(options?.tools);
+  const toolSetHash = computeToolSetHash(boundToolNames);
+  const estTokens =
+    options?.estimatedInputTokens ??
+    (options?.tools && options.tools.length > 0
+      ? estimateRequestTokens(undefined, options.tools)
+      : 500);
+
+  const healthySpecs: Array<{
+    spec: RoutedCandidateSpec;
+    apiKey: string;
+    reason: RotationReason;
+  }> = [];
+  const quotaDemotedSpecs: Array<{
+    spec: RoutedCandidateSpec;
+    apiKey: string;
+    reason: RotationReason;
+  }> = [];
+
   let configuredCount = 0;
   let coolingCount = 0;
+  let firstSkippedReason: RotationReason | null = null;
 
   for (const spec of baseSpecs) {
     const apiKey = await resolveKey(
@@ -980,11 +1077,51 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
         : await isCoolingDownFn(spec.provider, spec.model);
     if (cooling) {
       coolingCount++;
+      firstSkippedReason ??= "rate_limit_cooldown";
       continue;
     }
 
-    activeSpecs.push({ spec, apiKey });
+    const schemaBroken =
+      isLocallySchemaBreakerActive(spec.provider, spec.model, toolSetHash) ||
+      (await isSchemaBreakerFn(spec.provider, spec.model, toolSetHash));
+    if (schemaBroken) {
+      coolingCount++;
+      firstSkippedReason ??= "schema_breaker";
+      continue;
+    }
+
+    if (!options?.skipQuotaRotation) {
+      const quotaCheck = evaluateCandidateQuota(
+        spec.provider,
+        spec.model,
+        estTokens,
+        options?.quotaMap,
+      );
+      if (!quotaCheck.allowed && quotaCheck.blockReason) {
+        firstSkippedReason ??= quotaCheck.blockReason;
+        quotaDemotedSpecs.push({
+          spec,
+          apiKey,
+          reason: quotaCheck.blockReason,
+        });
+        continue;
+      }
+    }
+
+    healthySpecs.push({
+      spec,
+      apiKey,
+      reason:
+        healthySpecs.length === 0
+          ? (firstSkippedReason ?? "primary")
+          : "fallback_after_error",
+    });
   }
+
+  // If every non-cooling candidate is past 85% soft quota headroom, allow demoted specs
+  // in original order as last resort (still respecting WRITE_SAFE + active 429 cooldowns).
+  const activeSpecs =
+    healthySpecs.length > 0 ? healthySpecs : quotaDemotedSpecs;
 
   if (activeSpecs.length === 0) {
     if (options?.requireWriteSafe) {
@@ -1011,7 +1148,7 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
   const trippedCandidates = new Set<string>();
 
   const wrappedRunnables: RoutedChatRunnable<TOutput>[] = activeSpecs.map(
-    ({ spec, apiKey }) => {
+    ({ spec, apiKey, reason }, idx) => {
       const baseModel = buildModelFn(spec, apiKey, {
         temperature: resolvedTemperature,
         maxTokens: resolvedMaxTokens,
@@ -1020,21 +1157,43 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
       });
 
       let configured: Runnable<BaseLanguageModelInput, unknown> = baseModel;
+      let zodValidator: z.ZodType<TOutput> | undefined;
 
       if (options?.structuredSchema) {
         if (typeof baseModel.withStructuredOutput === "function") {
-          configured = baseModel.withStructuredOutput(
-            options.structuredSchema,
-            {
-              includeRaw: true,
-            },
-          );
+          if (spec.provider === "gemini" && !options?.buildCandidateModelFn) {
+            const normalizedSchema = normalizeStructuredSchemaForProvider(
+              options.structuredSchema,
+              "gemini",
+            );
+            configured = baseModel.withStructuredOutput(
+              normalizedSchema as unknown as z.ZodType<TOutput>,
+              { includeRaw: true },
+            );
+            zodValidator = options.structuredSchema;
+          } else {
+            configured = baseModel.withStructuredOutput(
+              options.structuredSchema,
+              {
+                includeRaw: true,
+              },
+            );
+          }
         }
       } else if (options?.tools && options.tools.length > 0) {
         if (typeof baseModel.bindTools === "function") {
-          configured = baseModel.bindTools(options.tools);
+          const normalizedTools = normalizeToolsForProvider(
+            options.tools,
+            spec.provider,
+          );
+          configured = baseModel.bindTools(
+            normalizedTools as unknown as BindToolsInput[],
+          );
         }
       }
+
+      const effectiveReason: RotationReason =
+        idx === 0 ? reason : "fallback_after_error";
 
       return new CandidateTelemetryRunnable<TOutput>(
         configured as Runnable<BaseLanguageModelInput, TOutput>,
@@ -1042,7 +1201,12 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
         profile,
         agentName,
         setCooldownFn,
+        setSchemaBreakerFn,
         trippedCandidates,
+        boundToolNames,
+        toolSetHash,
+        effectiveReason,
+        zodValidator,
         resolvedTimeoutMs,
         options?.onMeta,
       );

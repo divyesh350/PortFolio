@@ -11,9 +11,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runAtsPlaybook } from "./playbooks/ats-playbook.js";
+import { runHiristPlaybook } from "./playbooks/hirist-playbook.js";
+import { runInstahyrePlaybook } from "./playbooks/instahyre-playbook.js";
 import type { PlaybookHooks } from "./playbooks/types.js";
 import { runLinkedInAssistPlaybook } from "./playbooks/linkedin-assist-playbook.js";
 import { runNaukriPlaybook } from "./playbooks/naukri-playbook.js";
+import { connectAnchor } from "./providers/anchor-provider.js";
 import { connectBrowserless } from "./providers/browserless-provider.js";
 import { connectLocalChromium } from "./providers/local-chromium-provider.js";
 import { BrowserWorkerClient, type WorkerAssignment } from "./worker-client.js";
@@ -69,14 +72,23 @@ async function runSession(assignment: WorkerAssignment) {
           timeoutMs: config.timeoutMs,
           profileDir,
         })
-      : await connectBrowserless({
-          token: config.token,
-          region: config.region,
-          proxy: config.proxy,
-          profileName: assignment.profileName,
-          timeoutMs: config.timeoutMs,
-          profileDir,
-        });
+      : assignment.provider === "anchor"
+        ? await connectAnchor({
+            token: config.token,
+            region: config.region,
+            proxy: config.proxy,
+            profileName: assignment.profileName,
+            timeoutMs: config.timeoutMs,
+            profileDir,
+          })
+        : await connectBrowserless({
+            token: config.token,
+            region: config.region,
+            proxy: config.proxy,
+            profileName: assignment.profileName,
+            timeoutMs: config.timeoutMs,
+            profileDir,
+          });
   const resumePath = await client.downloadResume(assignment.resumePath);
   const hooks: PlaybookHooks = {
     profileName: assignment.profileName,
@@ -107,6 +119,10 @@ async function runSession(assignment: WorkerAssignment) {
       await runLinkedInAssistPlaybook(handle, normalize(assignment), hooks);
     } else if (assignment.site === "naukri") {
       await runNaukriPlaybook(handle, normalize(assignment), hooks);
+    } else if (assignment.site === "instahyre") {
+      await runInstahyrePlaybook(handle, normalize(assignment), hooks);
+    } else if (assignment.site === "hirist") {
+      await runHiristPlaybook(handle, normalize(assignment), hooks);
     } else {
       await runAtsPlaybook(handle, normalize(assignment), hooks);
     }

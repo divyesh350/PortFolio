@@ -45,6 +45,9 @@ export const PROTECTED_PRISMA_DELEGATES = [
   "skillGroup",
   "skillMarqueeRow",
   "browserSiteConfig",
+  "browserProviderConfig",
+  "siteConnection",
+  "sessionVaultEntry",
 ] as const;
 
 /** Redis key prefixes or exact keys that must never be deleted by reset. */
@@ -114,8 +117,8 @@ export const RESET_CATEGORY_META: Record<
     group: "AI Brain",
   },
   training_feedback: {
-    label: "Self-training vault & feedback",
-    tables: ["TrainingArtifact", "AgentFeedback"],
+    label: "Self-training vault, feedback & failures",
+    tables: ["TrainingArtifact", "AgentFeedback", "TurnFailure"],
     group: "AI Brain",
   },
   areas_goals_projects: {
@@ -308,11 +311,17 @@ async function countForCategory(
     case "brain_memory":
       return prisma.knowledgeEmbedding.count();
     case "training_feedback": {
-      const [a, b] = await Promise.all([
+      const turnFailureDelegate = (
+        prisma as unknown as {
+          turnFailure?: { count(): Promise<number> };
+        }
+      ).turnFailure;
+      const [a, b, c] = await Promise.all([
         prisma.trainingArtifact.count(),
         prisma.agentFeedback.count(),
+        turnFailureDelegate ? turnFailureDelegate.count() : Promise.resolve(0),
       ]);
-      return a + b;
+      return a + b + c;
     }
     case "areas_goals_projects": {
       const [a, b, c] = await Promise.all([
@@ -563,7 +572,16 @@ async function runCategoryDeletes(
   if (selected.has("training_feedback")) {
     const feedback = await tx.agentFeedback.deleteMany();
     const training = await tx.trainingArtifact.deleteMany();
-    deleted.training_feedback = feedback.count + training.count;
+    const turnFailureDelegate = (
+      tx as unknown as {
+        turnFailure?: { deleteMany(): Promise<{ count: number }> };
+      }
+    ).turnFailure;
+    const failures = turnFailureDelegate
+      ? await turnFailureDelegate.deleteMany()
+      : { count: 0 };
+    deleted.training_feedback =
+      feedback.count + training.count + failures.count;
   }
 
   if (selected.has("resumes")) {

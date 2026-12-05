@@ -74,7 +74,10 @@ import {
 } from "@/server/validators/provider-secret.schema";
 import type { QStashScheduleRegistrationResult } from "@/server/jarvis/qstash-schedule-service";
 import type { WebhookRegistrationResult } from "@/server/jarvis/telegram-service";
+import Link from "next/link";
+import { AnchorCard } from "@/components/admin/settings/anchor-card";
 import { BrowserlessCard } from "@/components/admin/settings/browserless-card";
+import { KernelCard } from "@/components/admin/settings/kernel-card";
 import { PlacesCard } from "@/components/admin/settings/places-card";
 import {
   KeysSectionTabs,
@@ -110,19 +113,19 @@ function getSourceBadge(source: KeySource) {
   switch (source) {
     case "database":
       return (
-        <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-[11px] gap-1">
+        <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-2xs text-ink">
           <Lock className="size-3" aria-hidden="true" /> Encrypted DB
         </Badge>
       );
     case "environment":
       return (
-        <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-[11px] gap-1">
+        <Badge className="gap-1 border-arc/40 bg-arc/10 font-mono text-2xs text-arc">
           <Shield className="size-3" aria-hidden="true" /> Environment Var
         </Badge>
       );
     default:
       return (
-        <Badge className="border-red/40 bg-red/10 text-red font-mono text-[11px]">
+        <Badge className="border-red/40 bg-red/10 font-mono text-2xs text-red">
           Missing
         </Badge>
       );
@@ -600,7 +603,7 @@ function SettingsDashboardBody({
         {statusMessage && (
           <div
             role="status"
-            className="flex items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 p-3 text-xs font-mono text-gold"
+            className="flex items-center gap-2 rounded-lg border border-line-strong bg-ink/10 p-3 font-mono text-xs text-ink"
           >
             <Check className="size-4 shrink-0" aria-hidden="true" />
             <span>{statusMessage}</span>
@@ -609,13 +612,13 @@ function SettingsDashboardBody({
         {qstashScheduleStatus && (
           <div
             role="status"
-            className={`rounded-lg border p-3 text-xs font-mono ${
+            className={`rounded-lg border p-3 font-mono text-xs ${
               qstashScheduleStatus.registered
                 ? "border-arc/40 bg-arc/10 text-arc"
                 : qstashScheduleStatus.reason === "localhost" ||
                     qstashScheduleStatus.reason === "missing_token" ||
                     qstashScheduleStatus.reason === "missing_url"
-                  ? "border-gold/40 bg-gold/10 text-gold"
+                  ? "border-line-strong bg-ink/10 text-ink"
                   : "border-red/40 bg-red/10 text-red"
             }`}
           >
@@ -625,12 +628,12 @@ function SettingsDashboardBody({
         {webhookStatus && (
           <div
             role="status"
-            className={`rounded-lg border p-3 text-xs font-mono ${
+            className={`rounded-lg border p-3 font-mono text-xs ${
               webhookStatus.registered
                 ? "border-arc/40 bg-arc/10 text-arc"
                 : webhookStatus.reason === "localhost" ||
                     webhookStatus.reason === "missing_pair"
-                  ? "border-gold/40 bg-gold/10 text-gold"
+                  ? "border-line-strong bg-ink/10 text-ink"
                   : "border-red/40 bg-red/10 text-red"
             }`}
           >
@@ -643,21 +646,21 @@ function SettingsDashboardBody({
         <div
           role="alert"
           aria-live="assertive"
-          className="rounded-lg border border-red/40 bg-red/10 p-3 text-xs font-mono text-red"
+          className="rounded-lg border border-red/40 bg-red/10 p-3 font-mono text-xs text-red"
         >
           {errorMessage}
         </div>
       )}
 
       {/* Security Architecture Banner */}
-      <Card className="border-line p-4 bg-surface/40 space-y-2">
-        <div className="flex items-center gap-2 text-gold">
+      <Card className="space-y-2 border-line bg-surface/40 p-4">
+        <div className="flex items-center gap-2 text-ink">
           <Lock className="size-4" aria-hidden="true" />
-          <h2 className="font-display text-sm font-bold uppercase tracking-wider">
+          <h2 className="font-display text-sm font-bold tracking-wider uppercase">
             Zero-Exposure Key Architecture
           </h2>
         </div>
-        <p className="text-xs text-mute font-mono leading-relaxed">
+        <p className="font-mono text-xs/relaxed text-mute">
           Secrets are encrypted at rest with AES-256-GCM using a key derived
           from your server <code className="text-ink">AUTH_SECRET</code>.
           Ciphertext and masked credentials (AI keys, bot token, webhook secret)
@@ -677,16 +680,16 @@ function SettingsDashboardBody({
             <div>
               <h2
                 id="ai-providers-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 AI Provider Keys
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Fast &amp; reasoning failover order: Groq · Gemini · Mistral ·
                 OpenRouter
               </p>
             </div>
-            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs">
+            <Badge className="border-arc/40 bg-arc/10 font-mono text-xs text-arc">
               {configuredAiCount} / 4 configured
             </Badge>
           </div>
@@ -702,21 +705,21 @@ function SettingsDashboardBody({
               return (
                 <Card
                   key={item.provider}
-                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                  className="space-y-4 border-line p-5 transition-colors hover:border-line/80"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
-                        <Key className="size-4 text-gold" aria-hidden="true" />
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-line/20 text-ink">
+                        <Key className="size-4 text-ink" aria-hidden="true" />
                       </div>
                       <div>
                         <h3
                           id={formHeadingId}
-                          className="font-display text-base font-bold uppercase text-ink"
+                          className="font-display text-base font-bold text-ink uppercase"
                         >
                           {item.name}
                         </h3>
-                        <p className="text-xs text-mute font-mono">
+                        <p className="font-mono text-xs text-mute">
                           {item.description}
                         </p>
                       </div>
@@ -725,7 +728,7 @@ function SettingsDashboardBody({
                     <div className="flex items-center gap-3">
                       {getSourceBadge(item.source)}
                       {item.updatedAt && (
-                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        <span className="hidden font-mono text-3xs text-mute sm:inline">
                           Saved {formatIstDate(item.updatedAt)}
                         </span>
                       )}
@@ -733,11 +736,11 @@ function SettingsDashboardBody({
                   </div>
 
                   {/* Status and Masked Preview */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <div className="flex flex-col justify-between gap-2 rounded-md border border-line bg-surface/30 p-3 font-mono text-xs sm:flex-row sm:items-center">
                     <span className="text-mute">Current Resolution:</span>
                     <span className="font-bold text-ink">
                       {isConfigured ? (
-                        <span className="text-gold">
+                        <span className="text-ink">
                           •••• •••• •••• {item.lastFour}
                         </span>
                       ) : (
@@ -757,11 +760,11 @@ function SettingsDashboardBody({
                   >
                     <label
                       htmlFor={inputId}
-                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                      className="block font-mono text-2xs tracking-wider text-mute uppercase"
                     >
                       {item.name} API Key
                     </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         id={inputId}
                         name={`provider_${item.provider}`}
@@ -776,14 +779,14 @@ function SettingsDashboardBody({
                           handleInputChange(item.provider, e.target.value);
                           if (errorMessage) setErrorMessage(null);
                         }}
-                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        className="h-10 flex-1 border-line bg-bg font-mono text-xs text-ink"
                         disabled={isLoading}
                       />
                       <Button
                         type="submit"
                         size="sm"
                         disabled={isLoading}
-                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                        className="h-10 shrink-0 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
                       >
                         {isLoading ? (
                           <RefreshCw
@@ -805,7 +808,7 @@ function SettingsDashboardBody({
                               size="sm"
                               variant="ghost"
                               disabled={isLoading}
-                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                              className="h-10 gap-1 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                             >
                               <Trash2 className="size-3.5" aria-hidden="true" />
                               Clear DB Key{" "}
@@ -837,11 +840,11 @@ function SettingsDashboardBody({
             <div>
               <h2
                 id="voice-search-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 Voice &amp; Web Search
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Murf Falcon 2.1 TTS (Edge fallback) and Firecrawl MCP search.
                 Database secrets override env.
               </p>
@@ -862,16 +865,13 @@ function SettingsDashboardBody({
               return (
                 <Card
                   key={kind}
-                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                  className="space-y-4 border-line p-5 transition-colors hover:border-line/80"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-line/20 text-ink">
                         {isMurf ? (
-                          <Mic
-                            className="size-4 text-gold"
-                            aria-hidden="true"
-                          />
+                          <Mic className="size-4 text-ink" aria-hidden="true" />
                         ) : (
                           <Globe
                             className="size-4 text-arc"
@@ -882,11 +882,11 @@ function SettingsDashboardBody({
                       <div>
                         <h3
                           id={headingId}
-                          className="font-display text-base font-bold uppercase text-ink"
+                          className="font-display text-base font-bold text-ink uppercase"
                         >
                           {meta.name}
                         </h3>
-                        <p className="text-xs text-mute font-mono">
+                        <p className="font-mono text-xs text-mute">
                           {meta.description}
                         </p>
                       </div>
@@ -895,18 +895,18 @@ function SettingsDashboardBody({
                     <div className="flex items-center gap-3">
                       {getSourceBadge(meta.source)}
                       {meta.updatedAt && (
-                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        <span className="hidden font-mono text-3xs text-mute sm:inline">
                           Saved {formatIstDate(meta.updatedAt)}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <div className="flex flex-col justify-between gap-2 rounded-md border border-line bg-surface/30 p-3 font-mono text-xs sm:flex-row sm:items-center">
                     <span className="text-mute">Current Resolution:</span>
                     <span className="font-bold text-ink">
                       {isConfigured ? (
-                        <span className="text-gold">
+                        <span className="text-ink">
                           •••• •••• •••• {meta.lastFour}
                         </span>
                       ) : (
@@ -929,11 +929,11 @@ function SettingsDashboardBody({
                   >
                     <label
                       htmlFor={inputId}
-                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                      className="block font-mono text-2xs tracking-wider text-mute uppercase"
                     >
                       {meta.name} API Key
                     </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         id={inputId}
                         name={`integration_${kind}`}
@@ -948,14 +948,14 @@ function SettingsDashboardBody({
                           handleIntegrationInputChange(kind, e.target.value);
                           if (errorMessage) setErrorMessage(null);
                         }}
-                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        className="h-10 flex-1 border-line bg-bg font-mono text-xs text-ink"
                         disabled={isLoading}
                       />
                       <Button
                         type="submit"
                         size="sm"
                         disabled={isLoading}
-                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                        className="h-10 shrink-0 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
                       >
                         {isLoading ? (
                           <RefreshCw
@@ -977,7 +977,7 @@ function SettingsDashboardBody({
                               size="sm"
                               variant="ghost"
                               disabled={isLoading}
-                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                              className="h-10 gap-1 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                             >
                               <Trash2 className="size-3.5" aria-hidden="true" />
                               Clear DB Key{" "}
@@ -1009,17 +1009,17 @@ function SettingsDashboardBody({
             <div>
               <h2
                 id="upstash-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 Upstash Redis & QStash
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Redis REST for LLM cooldowns. QStash replaces Vercel Hobby Cron
                 with a 15-minute tick on /api/cron/jarvis. Values saved here
                 override env.
               </p>
             </div>
-            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+            <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
               <Clock className="size-3" aria-hidden="true" /> Scheduling
             </Badge>
           </div>
@@ -1039,21 +1039,21 @@ function SettingsDashboardBody({
               return (
                 <Card
                   key={kind}
-                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                  className="space-y-4 border-line p-5 transition-colors hover:border-line/80"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-line/20 text-ink">
                         <Clock className="size-4 text-arc" aria-hidden="true" />
                       </div>
                       <div>
                         <h3
                           id={headingId}
-                          className="font-display text-base font-bold uppercase text-ink"
+                          className="font-display text-base font-bold text-ink uppercase"
                         >
                           {meta.name}
                         </h3>
-                        <p className="text-xs text-mute font-mono">
+                        <p className="font-mono text-xs text-mute">
                           {meta.description}
                         </p>
                       </div>
@@ -1062,23 +1062,23 @@ function SettingsDashboardBody({
                     <div className="flex items-center gap-3">
                       {getSourceBadge(meta.source)}
                       {meta.updatedAt && (
-                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        <span className="hidden font-mono text-3xs text-mute sm:inline">
                           Saved {formatIstDate(meta.updatedAt)}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <div className="flex flex-col justify-between gap-2 rounded-md border border-line bg-surface/30 p-3 font-mono text-xs sm:flex-row sm:items-center">
                     <span className="text-mute">Current Resolution:</span>
                     <span className="font-bold text-ink">
                       {isConfigured ? (
                         isUrlField ? (
-                          <span className="text-gold">
+                          <span className="text-ink">
                             HTTPS URL •••• {meta.lastFour}
                           </span>
                         ) : (
-                          <span className="text-gold">
+                          <span className="text-ink">
                             •••• •••• •••• {meta.lastFour}
                           </span>
                         )
@@ -1098,17 +1098,14 @@ function SettingsDashboardBody({
                   >
                     <label
                       htmlFor={inputId}
-                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                      className="block font-mono text-2xs tracking-wider text-mute uppercase"
                     >
                       {meta.name}
                     </label>
-                    <p
-                      id={helpId}
-                      className="text-[11px] font-mono text-mute/90"
-                    >
+                    <p id={helpId} className="font-mono text-2xs text-mute/90">
                       {upstashHelp[kind]}
                     </p>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         id={inputId}
                         name={kind}
@@ -1122,14 +1119,14 @@ function SettingsDashboardBody({
                           handleUpstashInputChange(kind, e.target.value);
                           if (errorMessage) setErrorMessage(null);
                         }}
-                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        className="h-10 flex-1 border-line bg-bg font-mono text-xs text-ink"
                         disabled={isLoading}
                       />
                       <Button
                         type="submit"
                         size="sm"
                         disabled={isLoading}
-                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                        className="h-10 shrink-0 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
                       >
                         {isLoading ? (
                           <RefreshCw
@@ -1151,7 +1148,7 @@ function SettingsDashboardBody({
                               size="sm"
                               variant="ghost"
                               disabled={isLoading}
-                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                              className="h-10 gap-1 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                             >
                               <Trash2 className="size-3.5" aria-hidden="true" />
                               Clear DB Key{" "}
@@ -1181,16 +1178,16 @@ function SettingsDashboardBody({
             <div>
               <h2
                 id="telegram-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 Telegram Bot Setup
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Managed exclusively on this page. Saving Bot Token or Webhook
                 Secret calls Telegram setWebhook on public HTTPS deployments.
               </p>
             </div>
-            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+            <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
               <MessageSquare className="size-3" aria-hidden="true" /> Admin-Only
               Config
             </Badge>
@@ -1208,11 +1205,11 @@ function SettingsDashboardBody({
               return (
                 <Card
                   key={row.kind}
-                  className="border-line p-5 space-y-4 hover:border-line/80 transition-colors"
+                  className="space-y-4 border-line p-5 transition-colors hover:border-line/80"
                 >
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+                  <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center text-ink shrink-0">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-line/20 text-ink">
                         <MessageSquare
                           className="size-4 text-arc"
                           aria-hidden="true"
@@ -1221,11 +1218,11 @@ function SettingsDashboardBody({
                       <div>
                         <h3
                           id={headingId}
-                          className="font-display text-base font-bold uppercase text-ink"
+                          className="font-display text-base font-bold text-ink uppercase"
                         >
                           {row.meta.name}
                         </h3>
-                        <p className="text-xs text-mute font-mono">
+                        <p className="font-mono text-xs text-mute">
                           {row.meta.description}
                         </p>
                       </div>
@@ -1234,7 +1231,7 @@ function SettingsDashboardBody({
                     <div className="flex items-center gap-3">
                       {getSourceBadge(row.meta.source)}
                       {row.meta.updatedAt && (
-                        <span className="text-[10px] font-mono text-mute hidden sm:inline">
+                        <span className="hidden font-mono text-3xs text-mute sm:inline">
                           Saved {formatIstDate(row.meta.updatedAt)}
                         </span>
                       )}
@@ -1242,20 +1239,20 @@ function SettingsDashboardBody({
                   </div>
 
                   {/* Current Resolution Preview */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface/30 p-3 rounded-md border border-line text-xs font-mono">
+                  <div className="flex flex-col justify-between gap-2 rounded-md border border-line bg-surface/30 p-3 font-mono text-xs sm:flex-row sm:items-center">
                     <span className="text-mute">Current Resolution:</span>
                     <span className="font-bold text-ink">
                       {isConfigured ? (
                         row.kind === "telegram_chat" ? (
                           <span
-                            className="text-gold"
+                            className="text-ink"
                             data-testid="telegram-chat-id-value"
                           >
                             {telegram.chatId.chatId}
                           </span>
                         ) : (
                           <span
-                            className="text-gold"
+                            className="text-ink"
                             data-testid={`telegram-masked-${row.kind}`}
                           >
                             •••• •••• •••• {row.meta.lastFour}
@@ -1278,17 +1275,14 @@ function SettingsDashboardBody({
                   >
                     <label
                       htmlFor={inputId}
-                      className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                      className="block font-mono text-2xs tracking-wider text-mute uppercase"
                     >
                       Telegram {row.meta.name}
                     </label>
-                    <p
-                      id={helpId}
-                      className="text-[11px] font-mono text-mute/90"
-                    >
+                    <p id={helpId} className="font-mono text-2xs text-mute/90">
                       {row.helpText}
                     </p>
-                    <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex flex-col gap-2 sm:flex-row">
                       <Input
                         id={inputId}
                         name={row.kind}
@@ -1305,7 +1299,7 @@ function SettingsDashboardBody({
                           handleTelegramInputChange(row.kind, e.target.value);
                           if (errorMessage) setErrorMessage(null);
                         }}
-                        className="font-mono text-xs h-10 flex-1 border-line bg-bg text-ink"
+                        className="h-10 flex-1 border-line bg-bg font-mono text-xs text-ink"
                         disabled={isLoading}
                       />
                       {row.kind === "telegram_webhook" && (
@@ -1315,7 +1309,7 @@ function SettingsDashboardBody({
                           variant="ghost"
                           disabled={isLoading}
                           onClick={handleGenerateWebhookSecret}
-                          className="border border-line text-ink text-xs font-mono h-10 shrink-0"
+                          className="h-10 shrink-0 border border-line font-mono text-xs text-ink"
                         >
                           Generate
                         </Button>
@@ -1324,7 +1318,7 @@ function SettingsDashboardBody({
                         type="submit"
                         size="sm"
                         disabled={isLoading}
-                        className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 shrink-0 h-10 gap-1"
+                        className="h-10 shrink-0 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
                       >
                         {isLoading ? (
                           <RefreshCw
@@ -1348,7 +1342,7 @@ function SettingsDashboardBody({
                               size="sm"
                               variant="ghost"
                               disabled={isLoading}
-                              className="border border-line text-mute hover:text-red hover:border-red/40 text-xs font-mono h-10 gap-1"
+                              className="h-10 gap-1 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                             >
                               <Trash2 className="size-3.5" aria-hidden="true" />
                               Clear DB Key{" "}
@@ -1370,13 +1364,13 @@ function SettingsDashboardBody({
               );
             })}
 
-            <Card className="border-line p-5 space-y-4">
+            <Card className="space-y-4 border-line p-5">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="font-display text-base font-bold uppercase text-ink">
+                  <h3 className="font-display text-base font-bold text-ink uppercase">
                     Register webhook
                   </h3>
-                  <p className="text-xs font-mono text-mute">
+                  <p className="font-mono text-xs text-mute">
                     Calls Telegram setWebhook with stored Bot Token and Webhook
                     Secret. Does not require re-pasting credentials.
                   </p>
@@ -1386,11 +1380,11 @@ function SettingsDashboardBody({
                       ? `${appUrl.replace(/\/+$/, "")}/api/telegram/webhook`
                       : null;
                     return target ? (
-                      <p className="text-[10px] font-mono text-gold mt-2 break-all">
+                      <p className="mt-2 font-mono text-3xs break-all text-ink">
                         Target: {target}
                       </p>
                     ) : (
-                      <p className="text-[10px] font-mono text-red mt-2">
+                      <p className="mt-2 font-mono text-3xs text-red">
                         Set NEXT_PUBLIC_APP_URL to your public HTTPS site URL.
                       </p>
                     );
@@ -1406,7 +1400,7 @@ function SettingsDashboardBody({
                     telegram.webhookSecret.source === "missing"
                   }
                   onClick={handleRegisterTelegramWebhook}
-                  className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 shrink-0 h-10 gap-1"
+                  className="h-10 shrink-0 gap-1 bg-arc font-mono text-xs font-bold text-bg hover:bg-arc/90"
                 >
                   {activeKeyLoading === "telegram_register_webhook" &&
                   isPending ? (
@@ -1432,11 +1426,11 @@ function SettingsDashboardBody({
             <div>
               <h2
                 id="integrations-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 Storage &amp; Runner Integrations
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Backblaze B2 private S3 bucket and MacBook Stagehand Runner
                 credentials.
               </p>
@@ -1454,18 +1448,28 @@ function SettingsDashboardBody({
 
       <KeysTabPanel tabId="browser" activeTab={activeTab}>
         <section aria-labelledby="browser-heading" className="space-y-4">
-          <div className="border-b border-line pb-2">
-            <h2
-              id="browser-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+            <div>
+              <h2
+                id="browser-heading"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
+              >
+                Browser
+              </h2>
+              <p className="font-mono text-xs text-mute">
+                Kernel, Anchor, and Browserless keys plus Google Places
+                settings.
+              </p>
+            </div>
+            <Link
+              href="/admin/settings/browser-logins"
+              className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-xs text-ink hover:border-line-strong"
             >
-              Browser
-            </h2>
-            <p className="text-xs font-mono text-mute">
-              Browserless token and optional proxy. The test opens a blank page
-              and does not mark a rejected token as verified.
-            </p>
+              Portal Logins &amp; 24h Vault →
+            </Link>
           </div>
+          <KernelCard />
+          <AnchorCard />
           <BrowserlessCard />
           <PlacesCard />
         </section>
@@ -1478,7 +1482,7 @@ export function SettingsDashboard(props: SettingsDashboardProps) {
   return (
     <Suspense
       fallback={
-        <div className="text-xs font-mono text-mute py-4">Loading keys…</div>
+        <div className="py-4 font-mono text-xs text-mute">Loading keys…</div>
       }
     >
       <SettingsDashboardBody {...props} />

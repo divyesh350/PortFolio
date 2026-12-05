@@ -32,6 +32,7 @@
 
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { verifyConstantTimeSecret } from "@/server/auth/timing-safe";
 import { getPrisma } from "@/server/db/prisma";
 import { getUpstashRedisClient } from "./circuit-breaker";
 import {
@@ -53,6 +54,7 @@ import {
   type LifeOsServicePrismaClient,
 } from "./life-os/life-os-service";
 import { validateCareerPageUrl } from "./jobs/domain-policy";
+import { recordTurnFailure } from "./training/failures-service";
 import {
   formatOutboundMessage,
   sanitizeActionChipLabel,
@@ -90,6 +92,11 @@ import {
   type TelegramReplyMarkup,
 } from "./telegram-service";
 import {
+  readRetryPrompt,
+  rememberRetryPrompt,
+  toUserFacingError,
+} from "./user-facing-error";
+import {
   sanitizeForSpeech,
   synthesizeSelectedSpeech,
   transcribeAudio,
@@ -99,11 +106,7 @@ export function isMatchingSecret(
   provided: string | null,
   expected: string | null,
 ): boolean {
-  if (!provided || !expected) return false;
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  return verifyConstantTimeSecret(provided, expected);
 }
 
 export function buildQuestionReplyMarkup(
@@ -166,6 +169,17 @@ export function resolveTelegramReplyText(
 
   if (failedTool) {
     const rawError = (failedTool.result as { error: string }).error;
+    if (
+      /https?:\/\/|proto\s*field|tool_use_failed|api.?key|generativelanguage|langchain/i.test(
+        rawError,
+      )
+    ) {
+      return toUserFacingError({
+        err: new Error(rawError),
+        mutated: false,
+        channel: "telegram",
+      }).text;
+    }
     const cleanError = stripInternalIds(rawError).replace(/\s+/g, " ").trim();
     if (cleanError) {
       return /[.!?]$/.test(cleanError) ? cleanError : `${cleanError}.`;
@@ -196,13 +210,22 @@ export async function dispatchChatResponseToTelegram(
           }),
         )
       : [];
+  const actionChips = result.actionChips ?? [];
+  for (const chip of actionChips) {
+    if (chip.kind === "retry_turn") {
+      const refId = chip.id.startsWith("retry_turn:")
+        ? chip.id.slice("retry_turn:".length)
+        : chip.id;
+      rememberRetryPrompt(refId, chip.retryPrompt);
+    }
+  }
   const replyMarkup = result.pendingQuestion
     ? buildQuestionReplyMarkup(
         result.pendingQuestion.messageId,
         result.pendingQuestion.options,
       )
     : buildActionChipsReplyMarkup(
-        result.actionChips?.length ? result.actionChips : fallbackProposalChips,
+        actionChips.length ? actionChips : fallbackProposalChips,
       );
 
   const replyText = resolveTelegramReplyText(result);
@@ -605,7 +628,7 @@ export async function handleTelegramWebhookRequest(
           ? question.options[optionIdx]
           : null;
 
-      if (!selectedLabel) {
+      if (!messageId || !selectedLabel) {
         await answerTelegramCallbackQuery(
           cb.id,
           "This question was already answered or expired.",
@@ -841,6 +864,53 @@ export async function handleTelegramWebhookRequest(
       }
     }
 
+    if (data.startsWith("retry:")) {
+      const refId = data.slice("retry:".length).trim();
+      const prompt = refId ? await readRetryPrompt(refId) : null;
+      if (!prompt) {
+        await answerTelegramCallbackQuery(
+          cb.id,
+          "Retry expired. Please send your message again.",
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+        return NextResponse.json({ ok: true, callback: "retry_expired" });
+      }
+      await answerTelegramCallbackQuery(cb.id, "Retrying...", options?.prisma, {
+        fetchImpl: options?.fetchImpl,
+      });
+      if (cb.message?.message_id) {
+        await editTelegramMessageReplyMarkup(
+          cbChatId,
+          cb.message.message_id,
+          undefined,
+          options?.prisma,
+          { fetchImpl: options?.fetchImpl },
+        );
+      }
+      try {
+        const result = await submitChatFn(prompt, { channel: "telegram" });
+        await dispatchChatResponseToTelegram(cbChatId, result, {
+          prisma: options?.prisma,
+          fetchImpl: options?.fetchImpl,
+        });
+      } catch (err) {
+        const safeErr = toUserFacingError({
+          err,
+          mutated: false,
+          retryPrompt: prompt,
+          channel: "telegram",
+        });
+        await sendTelegramMessage(cbChatId, safeErr.text, options?.prisma, {
+          fetchImpl: options?.fetchImpl,
+          replyMarkup: safeErr.retryChip
+            ? buildActionChipsReplyMarkup([safeErr.retryChip])
+            : undefined,
+        });
+      }
+      return NextResponse.json({ ok: true, callback: "retry" });
+    }
+
     await answerTelegramCallbackQuery(
       cb.id,
       "Unknown action",
@@ -919,14 +989,28 @@ export async function handleTelegramWebhookRequest(
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
     console.error("[Telegram Webhook] Processing error:", err);
-    const errorMessage =
-      err instanceof Error ? err.message : "Internal system error occurred.";
-    await sendTelegramMessage(
-      incomingChatId,
-      `⚠️ Error executing request: ${errorMessage}`,
-      options?.prisma,
-      { fetchImpl: options?.fetchImpl },
-    );
+    const safeErr = toUserFacingError({
+      err,
+      mutated: false,
+      retryPrompt: userText,
+      channel: isInboundVoice ? "voice" : "telegram",
+    });
+    void recordTurnFailure({
+      channel: isInboundVoice ? "voice" : "telegram",
+      userInput: userText,
+      assistantReply: safeErr.text,
+      errorKind: safeErr.errorKind,
+      errorMessage: err instanceof Error ? err.message : String(err),
+      voiceTranscriptMeta: isInboundVoice
+        ? { source: "telegram_voice", wantsVoiceReply }
+        : null,
+    });
+    await sendTelegramMessage(incomingChatId, safeErr.text, options?.prisma, {
+      fetchImpl: options?.fetchImpl,
+      replyMarkup: safeErr.retryChip
+        ? buildActionChipsReplyMarkup([safeErr.retryChip])
+        : undefined,
+    });
     return NextResponse.json({ ok: true });
   }
 }

@@ -27,14 +27,14 @@ interface GoalProgressRingProps {
 }
 
 const RING_DIMENSIONS = {
-  sm: { box: 38, radius: 15, stroke: 3.5, textClass: "text-[10px]" },
+  sm: { box: 38, radius: 15, stroke: 3.5, textClass: "text-3xs" },
   md: { box: 52, radius: 21, stroke: 4, textClass: "text-xs" },
   lg: { box: 64, radius: 26, stroke: 4.5, textClass: "text-sm" },
 } as const;
 
 export function GoalProgressRing({
   progressPct,
-  accentCssVar = "var(--color-gold)",
+  accentCssVar = "var(--cd-text)",
   size = "md",
   className,
 }: GoalProgressRingProps) {
@@ -84,7 +84,7 @@ export function GoalProgressRing({
       </svg>
       <span
         className={cn(
-          "absolute font-mono font-bold tabular-nums text-ink",
+          "absolute font-mono font-bold text-ink tabular-nums",
           dims.textClass,
         )}
       >

@@ -16,21 +16,25 @@ import {
   listBrowserSiteConfigs,
   saveBrowserSiteConfig,
 } from "@/server/jarvis/browser/session-service";
-import type { BrowserSiteId } from "@/server/jarvis/browser/constants";
+import {
+  BROWSER_PROVIDERS,
+  BROWSER_SITES,
+  type BrowserSiteId,
+} from "@/server/jarvis/browser/constants";
 
 const saveSchema = z.object({
   action: z.literal("save"),
-  site: z.enum(["ats", "naukri", "linkedin"]),
+  site: z.enum(BROWSER_SITES),
   mode: z.enum(["off", "assist", "auto_with_review"]),
   dailyCap: z.number().int().min(1).max(50),
-  provider: z.enum(["browserless", "local"]),
+  provider: z.enum(BROWSER_PROVIDERS),
   profileName: z.string().trim().max(80).optional(),
   riskAcknowledged: z.boolean().optional(),
 });
 
 const pauseSchema = z.object({
   action: z.literal("clear_pause"),
-  site: z.enum(["ats", "naukri", "linkedin"]),
+  site: z.enum(BROWSER_SITES),
 });
 
 async function guard() {

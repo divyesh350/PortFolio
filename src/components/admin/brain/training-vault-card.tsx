@@ -164,22 +164,22 @@ export function TrainingVaultCard({
   }
 
   return (
-    <Card className="p-5 border-line bg-bg-elev/60 space-y-4">
+    <Card className="bg-bg-elev/60 space-y-4 border-line p-5">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="h-4 w-4 text-gold" />
-            <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+            <Sparkles className="size-4 text-ink" />
+            <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
               Living Self-Training Vault
             </h2>
-            <span className="rounded-full border border-gold/45 bg-gold/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-gold">
+            <span className="rounded-full border border-line-strong bg-ink/10 px-2.5 py-0.5 font-mono text-3xs text-ink uppercase">
               {artifact ? `Snapshot v${artifact.version}` : "Awaiting Compile"}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-emerald-300">
-              <ShieldCheck className="h-3 w-3" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 font-mono text-3xs text-emerald-300 uppercase">
+              <ShieldCheck className="size-3" />
               Privacy Redacted ✓
             </span>
-            <span className="rounded-full border border-line bg-bg px-2.5 py-0.5 font-mono text-[10px] uppercase text-mute">
+            <span className="rounded-full border border-line bg-bg px-2.5 py-0.5 font-mono text-3xs text-mute uppercase">
               {artifact?.dossierB2Key
                 ? "B2 Snapshots + Redis Hot"
                 : b2Configured
@@ -189,9 +189,7 @@ export function TrainingVaultCard({
           </div>
           <p className="text-xs text-ink-soft">
             Nightly (03:00 IST) &amp; Resume-Sync compilation of{" "}
-            <span className="font-mono text-gold">
-              jarvis-master-dossier.md
-            </span>{" "}
+            <span className="font-mono text-ink">jarvis-master-dossier.md</span>{" "}
             (cached in{" "}
             <span className="font-mono text-arc">jarvis:hot:dossier:v1</span>),
             ChatML SFT dataset, and DPO alignment pairs.
@@ -204,7 +202,7 @@ export function TrainingVaultCard({
             role="switch"
             aria-checked={sanitizedExport}
             onClick={() => setSanitizedExport((v) => !v)}
-            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-[11px] transition ${
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-mono text-2xs transition ${
               sanitizedExport
                 ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
                 : "border-line bg-bg text-mute hover:text-ink"
@@ -213,7 +211,7 @@ export function TrainingVaultCard({
           >
             <span>Sanitized Export</span>
             <span
-              className={`rounded px-1.5 py-0.5 text-[10px] uppercase ${
+              className={`rounded-sm px-1.5 py-0.5 text-3xs uppercase ${
                 sanitizedExport
                   ? "bg-emerald-500/30 text-emerald-200"
                   : "bg-bg-elev text-mute"
@@ -232,7 +230,7 @@ export function TrainingVaultCard({
             className="font-mono text-xs"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 mr-1.5 ${compiling ? "animate-spin" : ""}`}
+              className={`mr-1.5 size-3.5 ${compiling ? "animate-spin" : ""}`}
             />
             {compiling ? "Compiling..." : "Recompile Now"}
           </Button>
@@ -254,7 +252,7 @@ export function TrainingVaultCard({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-line bg-bg/70 p-3">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+          <p className="font-mono text-3xs tracking-wider text-mute uppercase">
             Dossier Tokens
           </p>
           <p className="mt-1 font-display text-xl font-bold text-ink">
@@ -262,15 +260,15 @@ export function TrainingVaultCard({
           </p>
         </div>
         <div className="rounded-lg border border-line bg-bg/70 p-3">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+          <p className="font-mono text-3xs tracking-wider text-mute uppercase">
             ChatML SFT Examples
           </p>
-          <p className="mt-1 font-display text-xl font-bold text-gold">
+          <p className="mt-1 font-display text-xl font-bold text-ink">
             {artifact ? artifact.sftExampleCount.toLocaleString() : "—"}
           </p>
         </div>
         <div className="rounded-lg border border-line bg-bg/70 p-3">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+          <p className="font-mono text-3xs tracking-wider text-mute uppercase">
             DPO Alignment Pairs
           </p>
           <p className="mt-1 font-display text-xl font-bold text-arc">
@@ -278,7 +276,7 @@ export function TrainingVaultCard({
           </p>
         </div>
         <div className="rounded-lg border border-line bg-bg/70 p-3">
-          <p className="font-mono text-[10px] uppercase tracking-wider text-mute">
+          <p className="font-mono text-3xs tracking-wider text-mute uppercase">
             Last Compiled
           </p>
           <p className="mt-1 font-mono text-xs text-ink">
@@ -290,7 +288,7 @@ export function TrainingVaultCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        <p className="font-mono text-[11px] text-mute">
+        <p className="font-mono text-2xs text-mute">
           {sanitizedExport
             ? "Sanitized mode strips ₹ / INR / paise / salary / loan figures for safe external LLM use."
             : "Raw redacted mode preserves rupee figures for private fine-tuning (API keys & tokens still scrubbed)."}
@@ -300,9 +298,9 @@ export function TrainingVaultCard({
             type="button"
             disabled={!artifact}
             onClick={() => previewDialogRef.current?.showModal()}
-            className="inline-flex items-center gap-1.5 rounded border border-line bg-bg px-3 py-1.5 font-mono text-[11px] text-ink transition hover:border-gold/50 disabled:opacity-45"
+            className="inline-flex items-center gap-1.5 rounded-sm border border-line bg-bg px-3 py-1.5 font-mono text-2xs text-ink transition hover:border-ink/40 disabled:opacity-45"
           >
-            <Eye className="h-3.5 w-3.5 text-gold" />
+            <Eye className="size-3.5 text-ink" />
             Preview Dossier
           </button>
           <a
@@ -311,11 +309,11 @@ export function TrainingVaultCard({
             onClick={(e) => {
               if (!artifact) e.preventDefault();
             }}
-            className={`inline-flex items-center gap-1.5 rounded border border-gold/40 bg-gold/10 px-3 py-1.5 font-mono text-[11px] text-gold transition hover:bg-gold/20 ${
+            className={`inline-flex items-center gap-1.5 rounded-sm border border-line-strong bg-ink/10 px-3 py-1.5 font-mono text-2xs text-ink transition hover:bg-white/10 ${
               !artifact ? "pointer-events-none opacity-45" : ""
             }`}
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="size-3.5" />
             Dossier .md
           </a>
           <a
@@ -324,11 +322,11 @@ export function TrainingVaultCard({
             onClick={(e) => {
               if (!artifact) e.preventDefault();
             }}
-            className={`inline-flex items-center gap-1.5 rounded border border-arc/40 bg-arc/10 px-3 py-1.5 font-mono text-[11px] text-arc transition hover:bg-arc/20 ${
+            className={`inline-flex items-center gap-1.5 rounded-sm border border-arc/40 bg-arc/10 px-3 py-1.5 font-mono text-2xs text-arc transition hover:bg-arc/20 ${
               !artifact ? "pointer-events-none opacity-45" : ""
             }`}
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="size-3.5" />
             SFT .jsonl
           </a>
           <a
@@ -337,11 +335,11 @@ export function TrainingVaultCard({
             onClick={(e) => {
               if (!artifact) e.preventDefault();
             }}
-            className={`inline-flex items-center gap-1.5 rounded border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 font-mono text-[11px] text-cyan-300 transition hover:bg-cyan-500/20 ${
+            className={`inline-flex items-center gap-1.5 rounded-sm border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 font-mono text-2xs text-cyan-300 transition hover:bg-cyan-500/20 ${
               !artifact ? "pointer-events-none opacity-45" : ""
             }`}
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="size-3.5" />
             DPO .jsonl
           </a>
         </div>
@@ -350,14 +348,14 @@ export function TrainingVaultCard({
       {/* Native <dialog> Preview Modal */}
       <dialog
         ref={previewDialogRef}
-        className="m-auto w-full max-w-3xl rounded-xl border border-line bg-bg-elev p-5 text-ink backdrop:bg-black/80 overscroll-contain"
+        className="bg-bg-elev m-auto w-full max-w-3xl overscroll-contain rounded-xl border border-line p-5 text-ink backdrop:bg-black/80"
       >
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div>
-            <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+            <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
               Compiled Master Dossier {artifact ? `v${artifact.version}` : ""}
             </h3>
-            <p className="font-mono text-[11px] text-mute">
+            <p className="font-mono text-2xs text-mute">
               {sanitizedExport
                 ? "Sanitized external export view (financial figures stripped)"
                 : "Private JARVIS internal view (secrets scrubbed)"}
@@ -367,12 +365,12 @@ export function TrainingVaultCard({
             type="button"
             onClick={() => previewDialogRef.current?.close()}
             aria-label="Close dossier preview"
-            className="rounded border border-line bg-bg p-1.5 text-mute hover:text-ink"
+            className="rounded-sm border border-line bg-bg p-1.5 text-mute hover:text-ink"
           >
-            <X className="h-4 w-4" />
+            <X className="size-4" />
           </button>
         </div>
-        <pre className="mt-4 max-h-[65vh] overflow-y-auto whitespace-pre-wrap rounded-lg border border-line bg-bg p-4 font-mono text-xs leading-relaxed text-ink-soft">
+        <pre className="mt-4 max-h-[65vh] overflow-y-auto rounded-lg border border-line bg-bg p-4 font-mono text-xs/relaxed whitespace-pre-wrap text-ink-soft">
           {previewText || "No compiled dossier content available yet."}
         </pre>
       </dialog>

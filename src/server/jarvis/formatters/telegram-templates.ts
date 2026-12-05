@@ -126,6 +126,15 @@ function actionChipToTelegramButton(
     }
     case "gmail_open_draft":
       return chip.draftUrl ? { text, url: chip.draftUrl } : null;
+    case "retry_turn": {
+      const refId = chip.id.startsWith("retry_turn:")
+        ? chip.id.slice("retry_turn:".length)
+        : chip.id;
+      const data = `retry:${refId}`;
+      return Buffer.byteLength(data, "utf8") <= TELEGRAM_CALLBACK_MAX_BYTES
+        ? { text, callback_data: data }
+        : null;
+    }
   }
 }
 

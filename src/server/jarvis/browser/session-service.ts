@@ -188,9 +188,31 @@ export async function createQueuedBrowserSession(
   if (site === "linkedin" && payload.mode === "auto_with_review") {
     throw new Error("LinkedIn cannot auto-apply.");
   }
+  const requestedProvider =
+    typeof payload.provider === "string" && payload.provider !== "smart"
+      ? payload.provider
+      : null;
+
+  let resolvedProvider = requestedProvider || "browserless";
+  let executionMode = resolvedProvider === "kernel" ? "remote_exec" : "cdp";
+
+  if (!client && !requestedProvider) {
+    try {
+      const { routeBrowserProvider } = await import("./provider-router");
+      const routed = await routeBrowserProvider({ site });
+      if (routed) {
+        resolvedProvider = routed.provider;
+        executionMode = routed.executionMode;
+      }
+    } catch {
+      // Fallback to existing default when router or secrets unavailable
+    }
+  }
+
   const created = await prisma.browserSession.create({
     data: {
-      provider: String(payload.provider || "browserless"),
+      provider: resolvedProvider,
+      executionMode,
       site,
       sourceUrl: String(payload.sourceUrl || ""),
       mode: String(payload.mode || "assist"),
@@ -217,6 +239,22 @@ export async function createQueuedBrowserSession(
       stepLogJson: [{ at: new Date().toISOString(), step: "plan_approved" }],
     },
   });
+
+  if (
+    !client &&
+    executionMode === "remote_exec" &&
+    resolvedProvider === "kernel"
+  ) {
+    await import("@/inngest/client")
+      .then(({ inngest }) =>
+        inngest.send({
+          name: "jarvis/browser.apply",
+          data: { sessionId: created.id },
+        }),
+      )
+      .catch(() => {});
+  }
+
   return created;
 }
 
@@ -247,6 +285,19 @@ export async function markBrowserSubmitApproved(
   });
   const redis = await redisOrNull();
   if (redis) await enqueueBrowserCommand(redis, sessionId, "submit_approved");
+  if (
+    !client &&
+    (session as { executionMode?: string }).executionMode === "remote_exec"
+  ) {
+    await import("@/inngest/client")
+      .then(({ inngest }) =>
+        inngest.send({
+          name: "jarvis/browser.submit_approved",
+          data: { sessionId },
+        }),
+      )
+      .catch(() => {});
+  }
   return { sessionId };
 }
 
@@ -351,6 +402,11 @@ export async function pollBrowserWorker(
   const timeoutMs = sessionMinutes * 60_000;
   const sessions: WorkerAssignment[] = [];
   for (const session of open) {
+    if (
+      (session as { executionMode?: string }).executionMode === "remote_exec"
+    ) {
+      continue;
+    }
     if (session.status === "queued") {
       await prisma.browserSession.update({
         where: { id: session.id },
@@ -651,8 +707,13 @@ export async function readWorkerBrowserConfig(sessionId: string): Promise<{
   const settings = await getJarvisSettings();
   const { resolveBrowserlessToken, resolveBrowserlessProxy } =
     await import("./browserless-secret-service");
+  const { resolveAnchorApiKey } = await import("./anchor-secret-service");
   const token =
-    session.provider === "browserless" ? await resolveBrowserlessToken() : null;
+    session.provider === "browserless"
+      ? await resolveBrowserlessToken()
+      : session.provider === "anchor"
+        ? await resolveAnchorApiKey()
+        : null;
   const proxy =
     session.provider === "browserless" ? await resolveBrowserlessProxy() : null;
   return {

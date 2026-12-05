@@ -62,6 +62,11 @@ import {
 import { executeLlmCompletion, executeLlmStream } from "./llm-router";
 import { scrapeUrlViaFirecrawl, searchWebViaFirecrawl } from "./mcp/firecrawl";
 import { formatINR } from "./money";
+import {
+  makeChangedWriteResult,
+  makeNoopWriteResult,
+  makeProposalWriteResult,
+} from "./write-result";
 import { getCachedMasterDossier } from "./rag/dossier-cache";
 import {
   CANONICAL_GOAL_KINDS,
@@ -324,6 +329,53 @@ export async function dispatchTool(
         : null;
 
       if (existing) {
+        const targetMatches =
+          args.target === undefined || existing.target === args.target;
+        const unitMatches =
+          args.unit === undefined ||
+          (existing.unit ?? "").toLowerCase() === args.unit.toLowerCase();
+        const titleMatches =
+          !args.title ||
+          existing.title.trim().toLowerCase() ===
+            args.title.trim().toLowerCase();
+        const currentMatches =
+          args.current === undefined || existing.current === args.current;
+        const noteMatches =
+          args.note === undefined || existing.note === args.note;
+
+        if (
+          targetMatches &&
+          unitMatches &&
+          titleMatches &&
+          currentMatches &&
+          noteMatches
+        ) {
+          return {
+            success: true,
+            unchanged: true,
+            status: "noop",
+            reason: "already_matches",
+            goal: {
+              id: existing.id,
+              kind: existing.kind,
+              title: existing.title,
+              target: existing.target,
+              unit: existing.unit,
+            },
+            writeResult: makeNoopWriteResult({
+              entity: "life_goal",
+              id: existing.id,
+              data: {
+                kind: existing.kind,
+                title: existing.title,
+                target: existing.target,
+                unit: existing.unit,
+              },
+              message: `${existing.title} already matches (${existing.target ?? "unset"}${existing.unit ? ` ${existing.unit}` : ""}). No duplicate proposal created.`,
+            }),
+          };
+        }
+
         const summaryParts: string[] = [`Update ${args.title}`];
         if (args.target !== undefined) {
           summaryParts.push(
@@ -354,10 +406,18 @@ export async function dispatchTool(
         ctx.createdProposals.push(proposal);
         return {
           proposed: true,
+          status: "proposal",
           proposalId: proposal.id,
           summary: proposal.summary,
           message:
             "Goal already exists; created an approval proposal instead of overwriting.",
+          writeResult: makeProposalWriteResult({
+            entity: "life_goal",
+            proposalId: proposal.id,
+            summary: proposal.summary,
+            message:
+              "Goal already exists; created an approval proposal instead of overwriting.",
+          }),
         };
       }
 
@@ -374,7 +434,22 @@ export async function dispatchTool(
       );
       ctx.mutatedDomains.add("goals");
       ctx.mutatedDomains.add("finance");
-      return { success: true, goal };
+      return {
+        success: true,
+        status: "changed",
+        goal,
+        writeResult: makeChangedWriteResult({
+          entity: "life_goal",
+          id: goal.id,
+          data: {
+            kind: goal.kind,
+            title: goal.title,
+            target: goal.target,
+            unit: goal.unit,
+          },
+          message: `Saved ${goal.title}.`,
+        }),
+      };
     }
 
     case "addHabitDefinition": {
@@ -662,6 +737,7 @@ export async function dispatchTool(
       }
       return {
         success: true,
+        status: "changed",
         task: {
           ...task,
           ...(matchedProjectTitle
@@ -669,6 +745,16 @@ export async function dispatchTool(
             : {}),
           ...(matchedGoalTitle ? { goalTitle: matchedGoalTitle } : {}),
         },
+        writeResult: makeChangedWriteResult({
+          entity: "task",
+          id: task.id,
+          data: {
+            title: task.title,
+            status: task.status,
+            priority: task.priority,
+          },
+          message: `Created task "${task.title}".`,
+        }),
       };
     }
 
@@ -761,10 +847,18 @@ export async function dispatchTool(
       ctx.createdProposals.push(proposal);
       return {
         proposed: true,
+        status: "proposal",
         proposalId: proposal.id,
         summary: proposal.summary,
         message:
           "Loan payment queued as a proposal awaiting approval. Nothing written to finance ledger yet.",
+        writeResult: makeProposalWriteResult({
+          entity: "loan_payment",
+          proposalId: proposal.id,
+          summary: proposal.summary,
+          message:
+            "Loan payment queued as a proposal awaiting approval. Nothing written to finance ledger yet.",
+        }),
       };
     }
 

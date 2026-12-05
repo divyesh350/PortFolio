@@ -21,7 +21,12 @@ import {
   formatTaskDueDateIst,
   getTodayTasksSummary,
 } from "../../task-repository";
+import {
+  getAuthoritativeStateSnapshot,
+  renderAuthoritativeStateBlock,
+} from "../../state-snapshot-service";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
+import { selectOpsToolSlice } from "../tool-slice";
 import type { JarvisGraphStateType } from "../state";
 
 function formatReminderDueIst(date: Date | string): string {
@@ -91,6 +96,8 @@ function formatCurrentIstAndNextMorning(now = new Date()): {
 export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "OpsAgent",
   profile: "ops",
+  selectToolsForTask: (task, allAllowed) =>
+    selectOpsToolSlice(task.instruction, allAllowed),
   allowedTools: [
     "getProfile",
     "readSelfDossier",
@@ -237,10 +244,19 @@ export const OPS_AGENT_CONFIG: SpecialistAgentConfig = {
             .join("\n")
         : "- None";
 
+    const authoritativeSnapshot = !runtime.prisma
+      ? await getAuthoritativeStateSnapshot({
+          pendingProposalsCount: pendingProposals.length,
+        }).catch(() => null)
+      : null;
+    const authoritativeBlock = authoritativeSnapshot
+      ? `\n\n${renderAuthoritativeStateBlock(authoritativeSnapshot)}`
+      : "";
+
     return `Current IST Timestamp: ${istNowIso}
 Next 08:00 Asia/Kolkata: ${nextMorningIso}
 Today IST window: timeMinIso=${todayIst.timeMinIso}, timeMaxIso=${todayIst.timeMaxIso}
-JARVIS OS Google Calendar ID: ${jarvisOsCalendarId}
+JARVIS OS Google Calendar ID: ${jarvisOsCalendarId}${authoritativeBlock}
 
 Stored LifeGoals:
 ${goalLines}

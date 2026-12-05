@@ -6,7 +6,7 @@
  *
  * @responsibilities
  * - Generate a Fibonacci-distributed 3D point-cloud sphere with subtle multi-shell depth.
- * - Color points exclusively from CSS design tokens (--color-arc and --color-gold).
+ * - Color points exclusively from monochrome Command Deck CSS tokens (--cd-text and --cd-muted).
  * - Provide smooth idle rotation, pointer-nudge response, and audio-amplitude scaling.
  * - Dispose geometries, materials, and textures cleanly on unmount.
  *
@@ -73,7 +73,7 @@ function createGlowSpriteTexture(): THREE.CanvasTexture | null {
 }
 
 /**
- * Generates a Three.js Points sphere colored with --color-arc and --color-gold.
+ * Generates a Three.js Points sphere colored with --cd-text and --cd-muted.
  */
 export function createParticleSphereField(
   options?: ParticleSphereOptions,
@@ -83,8 +83,8 @@ export function createParticleSphereField(
   const basePointSize = options?.basePointSize ?? 0.045;
   const arcRatio = options?.arcRatio ?? 0.78;
 
-  const arcColor = new THREE.Color(cssVarToHex("--color-arc"));
-  const goldColor = new THREE.Color(cssVarToHex("--color-gold"));
+  const arcColor = new THREE.Color(cssVarToHex("--cd-text"));
+  const secondaryColor = new THREE.Color(cssVarToHex("--cd-muted"));
 
   const positions = new Float32Array(count * 3);
   const basePositions = new Float32Array(count * 3);
@@ -118,7 +118,7 @@ export function createParticleSphereField(
     phases[i] = (i % 97) * 0.064;
 
     const useArc = (i % 100) / 100 < arcRatio;
-    const color = useArc ? arcColor : goldColor;
+    const color = useArc ? arcColor : secondaryColor;
     const brightness = useArc ? 0.85 + 0.15 * (i % 3) * 0.5 : 0.95;
 
     colors[idx] = color.r * brightness;

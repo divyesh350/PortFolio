@@ -180,7 +180,7 @@ export function NewTaskSheet({ open, onOpenChange }: NewTaskSheetProps) {
                 id="new-task-tag"
                 value={projectTag}
                 onChange={(e) => setProjectTag(e.target.value)}
-                className="min-h-9.5 w-full rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] px-3 py-2 text-[13px] text-[var(--cd-text,#e9e9e7)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-signal,#f5a524)]"
+                className="min-h-9.5 w-full rounded-lg border border-cd-line bg-cd-surface px-3 py-2 text-compact text-cd-text focus-visible:ring-2 focus-visible:ring-cd-text focus-visible:outline-hidden"
               >
                 <option value="personal">Personal</option>
                 <option value="career">Career</option>
@@ -201,11 +201,11 @@ export function NewTaskSheet({ open, onOpenChange }: NewTaskSheetProps) {
           </Field>
 
           {duplicateMatch ? (
-            <div className="rounded-lg border border-[var(--cd-signal,#f5a524)]/45 bg-[var(--cd-signal,#f5a524)]/10 p-3 text-xs">
+            <div className="rounded-lg border border-cd-line-strong bg-cd-surface-2 p-3 text-xs">
               <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[var(--cd-signal,#f5a524)]" />
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-cd-text" />
                 <div className="space-y-2">
-                  <p className="text-[var(--cd-text,#e9e9e7)]">
+                  <p className="text-cd-text">
                     An open task already looks similar:{" "}
                     <strong>{duplicateMatch.title}</strong>.
                   </p>
@@ -233,7 +233,7 @@ export function NewTaskSheet({ open, onOpenChange }: NewTaskSheetProps) {
             </div>
           ) : null}
 
-          <div className="flex items-center justify-end gap-2 border-t border-[var(--cd-line,#222226)] pt-4">
+          <div className="flex items-center justify-end gap-2 border-t border-cd-line pt-4">
             <Button
               type="button"
               variant="ghost"

@@ -72,6 +72,7 @@ import {
 import { searchSimilarMemory } from "./memory-repository";
 import { formatINR } from "./money";
 import { getActivePersona } from "./persona-repository";
+import { loadTurnState, saveTurnState } from "./turn-state-service";
 import {
   getUserProfileSnapshot,
   type UserProfileSnapshot,
@@ -1601,8 +1602,16 @@ async function prepareChatTurn(
     }
 
     if (EXPLICIT_APPROVE_WORD_RE.test(cleanInput)) {
+      const channelForTurnState: JarvisChannel =
+        options?.channel ?? (options?.voiceMode ? "voice" : "web");
+      const priorTurnState = await loadTurnState(channelForTurnState).catch(
+        () => null,
+      );
+      const pendingQReminder = priorTurnState?.lastPendingQuestion
+        ? ` Earlier I asked: ${priorTurnState.lastPendingQuestion}`
+        : "";
       const replyText =
-        "There are no pending proposals to approve right now. Nothing was changed in the ledger.";
+        `There are no pending proposals to approve right now. Nothing was changed in the ledger.${pendingQReminder}`.trim();
 
       const persistence = await saveOrDeferTurnMessages({
         prisma,
@@ -1611,6 +1620,14 @@ async function prepareChatTurn(
         assistantMessageId: upfrontAssistantId,
         deferPersistence: options?.deferPersistence,
       });
+
+      await saveTurnState(channelForTurnState, {
+        lastRouteClass: "approval",
+        lastAgent: "proposal-gate",
+        lastPendingQuestion: priorTurnState?.lastPendingQuestion ?? null,
+        lastProposalIds: [],
+        lastTopic: priorTurnState?.lastTopic ?? null,
+      }).catch(() => {});
 
       return {
         kind: "intercepted",
@@ -1686,6 +1703,7 @@ async function prepareChatTurn(
         )?.content;
       const { classifyTurnIntent, resolveFollowUpWithContext } =
         await import("./graph/planner");
+      const priorTurnState = await loadTurnState(channel).catch(() => null);
       const followUp = resolveFollowUpWithContext(
         cleanInput,
         lastAssistantMessage ? `JARVIS: ${lastAssistantMessage}` : "",
@@ -1699,6 +1717,55 @@ async function prepareChatTurn(
         hasPendingQuestion: hasUnansweredAskUser,
         definedHabitNames,
       });
+
+      const isBareAffirmative =
+        /^(?:yes|yeah|yep|yup|confirm|approve|do\s+it|go\s+ahead)[.!?\s]*$/i.test(
+          cleanInput,
+        );
+      const hasLastOffer =
+        Boolean(lastAssistantMessage) &&
+        (/\?\s*$/.test(lastAssistantMessage ?? "") ||
+          /\b(?:would\s+you\s+like|shall\s+i|want\s+me\s+to|confirm|approve)\b/i.test(
+            lastAssistantMessage ?? "",
+          ));
+      if (
+        isBareAffirmative &&
+        pendingProposals.length === 0 &&
+        !hasUnansweredAskUser &&
+        !hasLastOffer &&
+        channel !== "voice"
+      ) {
+        const replyText = priorTurnState?.lastPendingQuestion
+          ? `Nothing is pending approval right now. Earlier I asked: ${priorTurnState.lastPendingQuestion}`
+          : "Nothing is pending approval or awaiting a confirmation right now. Let me know what you'd like to do next.";
+        const persistence = await saveOrDeferTurnMessages({
+          prisma,
+          userContent: cleanInput,
+          assistantContent: replyText,
+          assistantMessageId: upfrontAssistantId,
+          deferPersistence: options?.deferPersistence,
+        });
+        return {
+          kind: "intercepted",
+          cleanInput,
+          response: {
+            reply: replyText,
+            assistantMessageId: persistence.assistantMessageId,
+            provider: "system",
+            model: "turn-state-guard",
+            latencyMs: Math.round(performance.now() - startTime),
+            extractedFacts: [],
+            retrievedMemories: [],
+            executedTools: [],
+            createdProposals: [],
+            pendingQuestion: null,
+            mutatedDomains: [],
+            ...(persistence.persistTurnFn
+              ? { persistTurnFn: persistence.persistTurnFn }
+              : {}),
+          },
+        };
+      }
 
       if (routeClass === "state-query") {
         const { answerStateQuery } = await import("./state-query-service");
@@ -1990,6 +2057,13 @@ async function runAutoModeTurn(
   };
 
   const assistantMessageId = options?.assistantMessageId ?? crypto.randomUUID();
+  await saveTurnState(prepared.channel, {
+    lastRouteClass: graphResult.routeTrace.routeClass,
+    lastAgent: graphResult.routeTrace.agents[0]?.agent,
+    lastPendingQuestion: graphResult.pendingQuestion?.question ?? null,
+    lastProposalIds: graphResult.createdProposals.map((p) => p.id),
+    lastTopic: prepared.cleanInput.slice(0, 80),
+  }).catch(() => {});
   const [persistence, financeSummary, pendingProposals] = await Promise.all([
     saveOrDeferTurnMessages({
       prisma: prepared.prisma,

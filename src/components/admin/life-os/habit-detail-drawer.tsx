@@ -218,16 +218,16 @@ function HabitInspectorBody({
   return (
     <div className="space-y-6">
       {/* Summary Strip */}
-      <div className="rounded-xl border border-line bg-bg/70 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-bg/70 p-4">
         <div className="flex items-center gap-3">
-          <span className="inline-flex size-10 items-center justify-center rounded-lg border border-gold/35 bg-gold/10 text-gold">
+          <span className="inline-flex size-10 items-center justify-center rounded-lg border border-line-strong bg-ink/10 text-ink">
             <Flame className="size-5" aria-hidden="true" />
           </span>
           <div>
             <p className="font-display text-2xl font-black text-ink tabular-nums">
               {habit.streak} day{habit.streak === 1 ? "" : "s"}
             </p>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Current consecutive streak
             </p>
           </div>
@@ -236,7 +236,7 @@ function HabitInspectorBody({
         <div className="flex flex-wrap items-center gap-1.5">
           {habit.area && (
             <span
-              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-mono"
+              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-3xs"
               style={areaTheme.badgeStyle}
             >
               <span
@@ -247,7 +247,7 @@ function HabitInspectorBody({
               {habit.area.name}
             </span>
           )}
-          <Badge className="border-emerald/40 bg-emerald/10 text-emerald font-mono text-[10px] tabular-nums">
+          <Badge className="border-emerald/40 bg-emerald/10 font-mono text-3xs text-emerald tabular-nums">
             {habit.weeklyRow.completedScheduledCount}/
             {habit.weeklyRow.scheduledCount} this week
           </Badge>
@@ -257,7 +257,7 @@ function HabitInspectorBody({
       {error && (
         <p
           role="alert"
-          className="rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 text-xs font-mono text-danger"
+          className="rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 font-mono text-xs text-danger"
         >
           {error}
         </p>
@@ -265,7 +265,7 @@ function HabitInspectorBody({
       {feedback && (
         <p
           role="status"
-          className="rounded-lg border border-emerald/45 bg-emerald/10 px-3 py-2 text-xs font-mono text-emerald"
+          className="rounded-lg border border-emerald/45 bg-emerald/10 px-3 py-2 font-mono text-xs text-emerald"
         >
           {feedback}
         </p>
@@ -276,7 +276,7 @@ function HabitInspectorBody({
         <div className="space-y-1.5">
           <label
             htmlFor={`${formIdPrefix}-name`}
-            className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
           >
             Habit Name
           </label>
@@ -294,7 +294,7 @@ function HabitInspectorBody({
         <div className="space-y-1.5">
           <label
             htmlFor={`${formIdPrefix}-desc`}
-            className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
           >
             Notes / Cue (optional)
           </label>
@@ -310,10 +310,10 @@ function HabitInspectorBody({
         </div>
 
         <fieldset className="space-y-2">
-          <legend className="text-[10px] font-mono font-bold uppercase tracking-wider text-mute">
+          <legend className="font-mono text-3xs font-bold tracking-wider text-mute uppercase">
             Cadence
           </legend>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {HABIT_CADENCES.map((opt) => {
               const active = cadence === opt;
               return (
@@ -323,9 +323,9 @@ function HabitInspectorBody({
                   aria-pressed={active}
                   onClick={() => handleCadenceChange(opt)}
                   className={cn(
-                    "rounded-lg border px-3 py-2 text-left text-xs font-mono transition-colors cursor-pointer",
+                    "cursor-pointer rounded-lg border px-3 py-2 text-left font-mono text-xs transition-colors",
                     active
-                      ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                      ? "border-line-strong bg-ink/10 font-bold text-ink"
                       : "border-line bg-bg/60 text-mute hover:text-ink",
                   )}
                 >
@@ -337,7 +337,7 @@ function HabitInspectorBody({
         </fieldset>
 
         <fieldset className="space-y-2">
-          <legend className="text-[10px] font-mono font-bold uppercase tracking-wider text-mute">
+          <legend className="font-mono text-3xs font-bold tracking-wider text-mute uppercase">
             Scheduled Days
           </legend>
           <div className="flex flex-wrap gap-1.5">
@@ -355,9 +355,9 @@ function HabitInspectorBody({
                   aria-pressed={active}
                   onClick={() => toggleDay(day)}
                   className={cn(
-                    "min-h-9 min-w-11 rounded-md border px-2.5 py-1 text-xs font-mono uppercase transition-colors cursor-pointer",
+                    "min-h-9 min-w-11 cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs uppercase transition-colors",
                     active
-                      ? "border-emerald/50 bg-emerald/15 text-emerald font-bold"
+                      ? "border-emerald/50 bg-emerald/15 font-bold text-emerald"
                       : "border-line bg-bg/50 text-mute hover:text-ink",
                   )}
                 >
@@ -368,11 +368,11 @@ function HabitInspectorBody({
           </div>
         </fieldset>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <label
               htmlFor={`${formIdPrefix}-target`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Weekly Target
             </label>
@@ -395,7 +395,7 @@ function HabitInspectorBody({
           <div className="space-y-1.5">
             <label
               htmlFor={`${formIdPrefix}-area`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Life Area
             </label>
@@ -404,7 +404,7 @@ function HabitInspectorBody({
               name="areaId"
               value={areaId}
               onChange={(e) => setAreaId(e.target.value)}
-              className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
             >
               <option value="">No area</option>
               {areas.map((a) => (
@@ -418,7 +418,7 @@ function HabitInspectorBody({
           <div className="space-y-1.5">
             <label
               htmlFor={`${formIdPrefix}-goal`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Linked Goal
             </label>
@@ -427,7 +427,7 @@ function HabitInspectorBody({
               name="goalId"
               value={goalId}
               onChange={(e) => setGoalId(e.target.value)}
-              className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+              className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
             >
               <option value="">No goal</option>
               {goals.map((g) => (
@@ -439,14 +439,14 @@ function HabitInspectorBody({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
           {!confirmDelete ? (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => setConfirmDelete(true)}
-              className="text-danger hover:text-danger hover:bg-danger/10 font-mono text-xs gap-1.5"
+              className="gap-1.5 font-mono text-xs text-danger hover:bg-danger/10 hover:text-danger"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
               Delete Habit
@@ -458,7 +458,7 @@ function HabitInspectorBody({
                 size="sm"
                 disabled={deleting}
                 onClick={() => void handleDelete()}
-                className="border-danger/60 bg-danger/20 text-danger hover:bg-danger/30 font-mono text-xs"
+                className="border-danger/60 bg-danger/20 font-mono text-xs text-danger hover:bg-danger/30"
               >
                 {deleting ? "Deleting..." : "Confirm Delete"}
               </Button>
@@ -478,7 +478,7 @@ function HabitInspectorBody({
             type="submit"
             size="sm"
             disabled={saving}
-            className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+            className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
           >
             {saving ? "Saving..." : "Save Habit"}
           </Button>
@@ -493,17 +493,17 @@ function HabitInspectorBody({
               className="size-4 text-emerald"
               aria-hidden="true"
             />
-            <h2 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+            <h2 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
               Streak History (IST)
             </h2>
           </div>
-          <span className="text-[11px] font-mono text-mute">
+          <span className="font-mono text-2xs text-mute">
             {habit.recentCompletedDates.length} recent logs
           </span>
         </div>
 
         {habit.recentCompletedDates.length === 0 ? (
-          <p className="rounded-lg border border-line/60 bg-bg/50 p-3 text-xs font-mono text-mute">
+          <p className="rounded-lg border border-line/60 bg-bg/50 p-3 font-mono text-xs text-mute">
             No completions recorded in the last 90 days yet. Tap any day cell in
             the weekly grid to start your streak.
           </p>
@@ -512,7 +512,7 @@ function HabitInspectorBody({
             {habit.recentCompletedDates.map((dateKey) => (
               <span
                 key={dateKey}
-                className="rounded-md border border-emerald/35 bg-emerald/10 px-2 py-1 text-[11px] font-mono text-emerald"
+                className="rounded-md border border-emerald/35 bg-emerald/10 px-2 py-1 font-mono text-2xs text-emerald"
               >
                 {formatIstDate(`${dateKey}T12:00:00+05:30`) ?? dateKey}
               </span>

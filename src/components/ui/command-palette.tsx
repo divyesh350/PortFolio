@@ -55,17 +55,17 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/75 px-4 pt-[14vh] backdrop-blur-[2px]"
+      className="fixed inset-0 z-80 flex items-start justify-center bg-black/75 px-4 pt-[14vh] backdrop-blur-[2px]"
       onClick={closePalette}
     >
       <div
-        className="admin-command-deck w-full max-w-[540px] overflow-hidden rounded-xl border border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] shadow-2xl"
+        className="admin-command-deck w-full max-w-palette overflow-hidden rounded-xl border border-cd-line-strong bg-cd-surface shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <Command label="Command Deck Navigation & Actions" className="w-full">
-          <div className="flex items-center gap-2.5 border-b border-[var(--cd-line,#222226)] px-4 py-3">
+          <div className="flex items-center gap-2.5 border-b border-cd-line px-4 py-3">
             <Search
-              className="size-4 shrink-0 text-[var(--cd-faint,#7d7d86)]"
+              className="size-4 shrink-0 text-cd-faint"
               aria-hidden="true"
             />
             <Command.Input
@@ -73,35 +73,33 @@ export function CommandPalette({
               value={search}
               onValueChange={setSearch}
               placeholder="Jump to a screen, ask JARVIS, or create a task..."
-              className="w-full bg-transparent text-sm text-[var(--cd-text,#e9e9e7)] placeholder:text-[var(--cd-faint,#7d7d86)] focus:outline-none"
+              className="w-full bg-transparent text-sm text-cd-text placeholder:text-cd-faint focus:outline-hidden"
             />
-            <kbd className="rounded border border-[var(--cd-line-strong,#2e2e33)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cd-faint,#7d7d86)]">
+            <kbd className="rounded-sm border border-cd-line-strong px-1.5 py-0.5 font-mono text-3xs text-cd-faint">
               ESC
             </kbd>
           </div>
 
-          <Command.List className="max-h-[340px] overflow-y-auto p-2 text-[13px]">
-            <Command.Empty className="px-3 py-6 text-center text-xs text-[var(--cd-muted,#9b9ba3)]">
+          <Command.List className="max-h-[340px] overflow-y-auto p-2 text-compact">
+            <Command.Empty className="px-3 py-6 text-center text-xs text-cd-muted">
               No matching command. Press Enter to ask JARVIS in Chat.
             </Command.Empty>
 
             <Command.Group
               heading="Quick actions"
-              className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-[var(--cd-faint,#7d7d86)]"
+              className="**:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:font-mono **:[[cmdk-group-heading]]:text-3xs **:[[cmdk-group-heading]]:tracking-label **:[[cmdk-group-heading]]:text-cd-faint **:[[cmdk-group-heading]]:uppercase"
             >
               {onOpenNewTask ? (
                 <Command.Item
                   value="new task create add todo"
                   onSelect={() => runAndClose(onOpenNewTask)}
-                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-[var(--cd-text,#e9e9e7)] aria-selected:bg-[var(--cd-surface-2,#17171b)]"
+                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-cd-text aria-selected:bg-cd-surface-2"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Plus className="size-3.5 text-[var(--cd-signal,#f5a524)]" />
+                    <Plus className="size-3.5 text-cd-text" />
                     <span>New task</span>
                   </span>
-                  <kbd className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)]">
-                    n
-                  </kbd>
+                  <kbd className="font-mono text-2xs text-cd-faint">n</kbd>
                 </Command.Item>
               ) : null}
 
@@ -115,13 +113,13 @@ export function CommandPalette({
                       ),
                     )
                   }
-                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-[var(--cd-text,#e9e9e7)] aria-selected:bg-[var(--cd-surface-2,#17171b)]"
+                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-cd-text aria-selected:bg-cd-surface-2"
                 >
                   <span className="flex items-center gap-2.5">
-                    <MessageSquare className="size-3.5 text-[var(--cd-text,#e9e9e7)]" />
+                    <MessageSquare className="size-3.5 text-cd-text" />
                     <span>Ask JARVIS: &ldquo;{search.trim()}&rdquo;</span>
                   </span>
-                  <ArrowRight className="size-3.5 text-[var(--cd-muted,#9b9ba3)]" />
+                  <ArrowRight className="size-3.5 text-cd-muted" />
                 </Command.Item>
               ) : null}
 
@@ -129,22 +127,20 @@ export function CommandPalette({
                 <Command.Item
                   value="keyboard shortcuts help hotkeys"
                   onSelect={() => runAndClose(onOpenShortcuts)}
-                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-[var(--cd-text,#e9e9e7)] aria-selected:bg-[var(--cd-surface-2,#17171b)]"
+                  className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-cd-text aria-selected:bg-cd-surface-2"
                 >
                   <span className="flex items-center gap-2.5">
-                    <Keyboard className="size-3.5 text-[var(--cd-muted,#9b9ba3)]" />
+                    <Keyboard className="size-3.5 text-cd-muted" />
                     <span>Keyboard shortcuts</span>
                   </span>
-                  <kbd className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)]">
-                    ?
-                  </kbd>
+                  <kbd className="font-mono text-2xs text-cd-faint">?</kbd>
                 </Command.Item>
               ) : null}
             </Command.Group>
 
             <Command.Group
               heading="Navigate"
-              className="mt-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:font-mono [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-[0.06em] [&_[cmdk-group-heading]]:text-[var(--cd-faint,#7d7d86)]"
+              className="mt-1 **:[[cmdk-group-heading]]:px-2 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:font-mono **:[[cmdk-group-heading]]:text-3xs **:[[cmdk-group-heading]]:tracking-label **:[[cmdk-group-heading]]:text-cd-faint **:[[cmdk-group-heading]]:uppercase"
             >
               {allNavItems.map((item) => {
                 const chord = ADMIN_HOTKEYS.find((h) => h.href === item.href);
@@ -153,16 +149,16 @@ export function CommandPalette({
                     key={item.href}
                     value={`${item.label} ${item.groupLabel} ${item.href}`}
                     onSelect={() => runAndClose(() => onNavigate(item.href))}
-                    className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-[var(--cd-text,#e9e9e7)] aria-selected:bg-[var(--cd-surface-2,#17171b)]"
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-cd-text aria-selected:bg-cd-surface-2"
                   >
                     <span className="flex items-center gap-2.5">
                       <span>{item.label}</span>
-                      <span className="text-[11px] text-[var(--cd-faint,#7d7d86)]">
+                      <span className="text-2xs text-cd-faint">
                         {item.groupLabel}
                       </span>
                     </span>
                     {chord ? (
-                      <kbd className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)]">
+                      <kbd className="font-mono text-2xs text-cd-faint">
                         {chord.keys}
                       </kbd>
                     ) : null}

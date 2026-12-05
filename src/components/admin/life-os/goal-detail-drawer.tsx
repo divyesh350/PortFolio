@@ -294,7 +294,7 @@ function GoalInspectorBody({
   return (
     <div className="space-y-4">
       {/* Top Rollup & Goal Architect Trigger */}
-      <div className="rounded-xl border border-line bg-bg/60 p-4 space-y-3">
+      <div className="space-y-3 rounded-xl border border-line bg-bg/60 p-4">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <GoalProgressRing
@@ -304,16 +304,14 @@ function GoalInspectorBody({
             />
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge className="text-[10px] font-mono uppercase border-gold/40 bg-gold/10 text-gold">
+                <Badge className="border-line-strong bg-ink/10 font-mono text-3xs text-ink uppercase">
                   {GOAL_TYPE_LABELS[goal.goalType] ?? goal.goalType}
                 </Badge>
-                <Badge
-                  className={cn("text-[10px] font-mono", driftBadge.classes)}
-                >
+                <Badge className={cn("font-mono text-3xs", driftBadge.classes)}>
                   {driftBadge.label}
                 </Badge>
               </div>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Target Date:{" "}
                 <span className="text-ink-soft">
                   {formatIstDate(goal.targetDate) ?? "No deadline set"}
@@ -327,7 +325,7 @@ function GoalInspectorBody({
             size="sm"
             onClick={handleDecompose}
             disabled={decomposeLoading}
-            className="border-arc/40 bg-arc/10 text-arc hover:bg-arc/20 font-mono text-xs shrink-0"
+            className="shrink-0 border-arc/40 bg-arc/10 font-mono text-xs text-arc hover:bg-arc/20"
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
             {decomposeLoading ? "Checking..." : "Break Down with JARVIS"}
@@ -339,7 +337,7 @@ function GoalInspectorBody({
             role="status"
             className="rounded-lg border border-arc/35 bg-arc/10 px-3 py-2 text-xs text-ink-soft"
           >
-            <p className="font-mono text-[10px] uppercase tracking-wider text-arc mb-0.5">
+            <p className="mb-0.5 font-mono text-3xs tracking-wider text-arc uppercase">
               Goal Architect · Milestone 4
             </p>
             <p>{decomposeMessage}</p>
@@ -373,7 +371,7 @@ function GoalInspectorBody({
         <div className="space-y-1">
           <label
             htmlFor="inspector-goal-title"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Title
           </label>
@@ -387,11 +385,11 @@ function GoalInspectorBody({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-horizon"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Horizon
             </label>
@@ -400,7 +398,7 @@ function GoalInspectorBody({
               name="horizon"
               value={horizon}
               onChange={(e) => setHorizon(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {GOAL_HORIZONS.map((h) => (
                 <option key={h} value={h}>
@@ -413,7 +411,7 @@ function GoalInspectorBody({
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-type"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Type
             </label>
@@ -422,7 +420,7 @@ function GoalInspectorBody({
               name="goalType"
               value={goalType}
               onChange={(e) => setGoalType(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {GOAL_TYPES.map((t) => (
                 <option key={t} value={t}>
@@ -435,7 +433,7 @@ function GoalInspectorBody({
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-status"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Status
             </label>
@@ -444,7 +442,7 @@ function GoalInspectorBody({
               name="status"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {GOAL_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -455,11 +453,11 @@ function GoalInspectorBody({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-area"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Life Area
             </label>
@@ -468,7 +466,7 @@ function GoalInspectorBody({
               name="areaId"
               value={areaId}
               onChange={(e) => setAreaId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">Unassigned</option>
               {areas.map((a) => (
@@ -482,7 +480,7 @@ function GoalInspectorBody({
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-parent"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Parent Goal
             </label>
@@ -491,7 +489,7 @@ function GoalInspectorBody({
               name="parentGoalId"
               value={parentGoalId}
               onChange={(e) => setParentGoalId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">Top-Level (No Parent)</option>
               {eligibleParents.map((p) => (
@@ -503,11 +501,11 @@ function GoalInspectorBody({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-current"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Current
             </label>
@@ -519,14 +517,14 @@ function GoalInspectorBody({
               value={current}
               onChange={(e) => setCurrent(e.target.value)}
               placeholder="0"
-              className="text-xs font-mono"
+              className="font-mono text-xs"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-target"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Target
             </label>
@@ -538,14 +536,14 @@ function GoalInspectorBody({
               value={target}
               onChange={(e) => setTarget(e.target.value)}
               placeholder="100"
-              className="text-xs font-mono"
+              className="font-mono text-xs"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-unit"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Unit
             </label>
@@ -555,14 +553,14 @@ function GoalInspectorBody({
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
               placeholder="INR / %"
-              className="text-xs font-mono"
+              className="font-mono text-xs"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="inspector-goal-deadline"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Deadline
             </label>
@@ -572,7 +570,7 @@ function GoalInspectorBody({
               type="date"
               value={targetDate}
               onChange={(e) => setTargetDate(e.target.value)}
-              className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+              className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
             />
           </div>
         </div>
@@ -580,7 +578,7 @@ function GoalInspectorBody({
         <div className="space-y-1">
           <label
             htmlFor="inspector-goal-note"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Notes &amp; Criteria
           </label>
@@ -591,21 +589,21 @@ function GoalInspectorBody({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Definition of done, constraints, or milestones..."
-            className="text-xs min-h-20"
+            className="min-h-20 text-xs"
           />
         </div>
       </form>
 
       {/* Linked Workspace Projects */}
-      <section className="space-y-2.5 pt-2 border-t border-line/70">
+      <section className="space-y-2.5 border-t border-line/70 pt-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink-soft flex items-center gap-1.5">
-            <FolderKanban className="size-3.5 text-gold" aria-hidden="true" />
+          <h2 className="flex items-center gap-1.5 font-mono text-xs font-bold tracking-wider text-ink-soft uppercase">
+            <FolderKanban className="size-3.5 text-ink" aria-hidden="true" />
             Linked Projects ({goal.projects.length})
           </h2>
           <Link
             href="/admin/workspace"
-            className="inline-flex items-center gap-1 text-[11px] font-mono text-arc hover:underline"
+            className="inline-flex items-center gap-1 font-mono text-2xs text-arc hover:underline"
           >
             Open Workspace{" "}
             <ArrowUpRight className="size-3" aria-hidden="true" />
@@ -613,7 +611,7 @@ function GoalInspectorBody({
         </div>
 
         {goal.projects.length === 0 ? (
-          <p className="text-xs font-mono text-mute rounded-lg border border-dashed border-line px-3 py-2.5">
+          <p className="rounded-lg border border-dashed border-line px-3 py-2.5 font-mono text-xs text-mute">
             No Workspace projects linked to this goal yet.
           </p>
         ) : (
@@ -621,13 +619,13 @@ function GoalInspectorBody({
             {goal.projects.map((proj) => (
               <div
                 key={proj.id}
-                className="rounded-lg border border-line bg-bg/50 px-3 py-2.5 space-y-1.5"
+                className="space-y-1.5 rounded-lg border border-line bg-bg/50 px-3 py-2.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-ink truncate">
+                  <span className="truncate text-xs font-medium text-ink">
                     {proj.title}
                   </span>
-                  <span className="text-[11px] font-mono text-mute tabular-nums shrink-0">
+                  <span className="shrink-0 font-mono text-2xs text-mute tabular-nums">
                     {proj.completedTaskCount}/{proj.taskCount} done ·{" "}
                     {proj.progressPct}%
                   </span>
@@ -645,8 +643,8 @@ function GoalInspectorBody({
       </section>
 
       {/* Direct Goal Tasks */}
-      <section className="space-y-2.5 pt-2 border-t border-line/70">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink-soft">
+      <section className="space-y-2.5 border-t border-line/70 pt-2">
+        <h2 className="font-mono text-xs font-bold tracking-wider text-ink-soft uppercase">
           Direct Tasks ({goal.directTasks.length})
         </h2>
 
@@ -665,7 +663,7 @@ function GoalInspectorBody({
             type="submit"
             size="sm"
             disabled={taskBusy || !newTaskTitle.trim()}
-            className="h-9 px-3 text-xs font-mono shrink-0"
+            className="h-9 shrink-0 px-3 font-mono text-xs"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             Add
@@ -673,7 +671,7 @@ function GoalInspectorBody({
         </form>
 
         {goal.directTasks.length === 0 ? (
-          <p className="text-xs font-mono text-mute rounded-lg border border-dashed border-line px-3 py-2.5">
+          <p className="rounded-lg border border-dashed border-line px-3 py-2.5 font-mono text-xs text-mute">
             No direct tasks attached to this goal.
           </p>
         ) : (
@@ -689,7 +687,7 @@ function GoalInspectorBody({
                     type="button"
                     disabled={taskBusy}
                     onClick={() => handleToggleDirectTask(task.id, done)}
-                    className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                     aria-label={
                       done
                         ? `Reopen task ${task.title}`
@@ -698,25 +696,25 @@ function GoalInspectorBody({
                   >
                     {done ? (
                       <CheckCircle2
-                        className="size-4 text-emerald shrink-0"
+                        className="size-4 shrink-0 text-emerald"
                         aria-hidden="true"
                       />
                     ) : (
                       <Circle
-                        className="size-4 text-mute shrink-0"
+                        className="size-4 shrink-0 text-mute"
                         aria-hidden="true"
                       />
                     )}
                     <span
                       className={cn(
-                        "text-xs truncate",
-                        done ? "line-through text-mute" : "text-ink",
+                        "truncate text-xs",
+                        done ? "text-mute line-through" : "text-ink",
                       )}
                     >
                       {task.title}
                     </span>
                   </button>
-                  <span className="text-[10px] font-mono uppercase text-mute shrink-0">
+                  <span className="shrink-0 font-mono text-3xs text-mute uppercase">
                     {task.priority}
                   </span>
                 </li>
@@ -727,14 +725,14 @@ function GoalInspectorBody({
       </section>
 
       {/* Footer Actions inside form scope */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         {!confirmDelete ? (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setConfirmDelete(true)}
-            className="text-danger hover:text-danger hover:bg-danger/10 font-mono text-xs"
+            className="font-mono text-xs text-danger hover:bg-danger/10 hover:text-danger"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             Delete Goal
@@ -778,7 +776,7 @@ function GoalInspectorBody({
             form="goal-inspector-form"
             size="sm"
             disabled={saving}
-            className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+            className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
           >
             {saving ? "Saving..." : "Save Changes"}
           </Button>

@@ -1,0 +1,3 @@
+{"id":"s3-01-daily-plan-web","suite":"S3","module":"T6","kind":"route","input":{"text":"What is the plan for a day?","channel":"web"},"expected":{"preRouteAgent":"OpsAgent","maxToolTokens":2200}}
+{"id":"s3-02-daily-plan-today","suite":"S3","module":"T6","kind":"route","input":{"text":"Give me today's plan","channel":"telegram"},"expected":{"preRouteAgent":"OpsAgent","maxToolTokens":2200}}
+{"id":"s3-03-daily-plan-slice","suite":"S3","module":"T7","kind":"tool_slice","input":{"instruction":"What is the plan for today? Schedule & tasks & habits"},"expected":{"includesTools":["listTasks","listCalendarEvents","createTask"],"excludesTools":["logJobApplication"],"maxTokens":2200}}

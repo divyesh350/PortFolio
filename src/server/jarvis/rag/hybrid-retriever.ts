@@ -381,7 +381,7 @@ export class NeonHybridRetriever extends BaseRetriever {
     };
   }
 
-  async _getRelevantDocuments(
+  override async _getRelevantDocuments(
     query: string,
     _runManager?: CallbackManagerForRetrieverRun,
   ): Promise<Document[]> {

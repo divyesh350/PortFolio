@@ -371,7 +371,7 @@ export async function getWeekHabitCompletions(
 
   for (const log of logs) {
     if (log.habitName in counts) {
-      counts[log.habitName]++;
+      counts[log.habitName] = (counts[log.habitName] ?? 0) + 1;
     }
   }
 

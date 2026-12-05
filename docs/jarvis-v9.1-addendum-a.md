@@ -1,14 +1,15 @@
 # JARVIS v9.1 Addendum A — Browser Agent & Google Places
 
-Shipped on top of [jarvis-v8-prd.md](./jarvis-v8-prd.md). This addendum adds an approved browser apply path and Google Places Text Search. Job Scout discovery is unchanged: it still refuses LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala.
+Shipped on top of [jarvis-v8-prd.md](./jarvis-v8-prd.md) and extended in **JARVIS v10** (`20261204000000_jarvis_v10_architecture`). This addendum covers the approved browser apply pipeline and Google Places Text Search. Job Scout discovery still refuses LinkedIn, Naukri, Instahyre, Hirist.tech, Apna, Indeed, Glassdoor, and Internshala.
 
-Apply the schema with `pnpm db:migrate` (Neon `DIRECT_DATABASE_URL`) before using the new tables in production. Migration: `prisma/migrations/20261203000000_jarvis_v9_1_addendum_a_browser_places`.
+Apply the schema with `pnpm db:migrate` (Neon `DIRECT_DATABASE_URL`) before using the new tables in production. Migrations: `prisma/migrations/20261203000000_jarvis_v9_1_addendum_a_browser_places` and `prisma/migrations/20261204000000_jarvis_v10_architecture`.
 
 ## What it does
 
 - **Two approvals.** `browser_apply_plan` queues a session. `browser_apply_submit` is the only path that may click Submit. Nothing opens a browser before the plan is approved. LinkedIn never gets a submit proposal.
-- **Sites.** Company career pages and ATS hosts (`ats`) may use `auto_with_review`. Naukri may use assist or `auto_with_review` after a risk acknowledgement. LinkedIn is assist-only: the worker never clicks Apply or Submit, and `auto_with_review` cannot be saved. Every site defaults to `off`. Naukri’s default daily cap is 5.
-- **Worker.** `pnpm jarvis:worker` is an always-on process inside `scripts/job-runner` (Docker on an Ubuntu VM, or Browserless over CDP). `pnpm jarvis:apply` remains the MacBook Stagehand runner and still only opens direct career pages. Playwright and Stagehand stay out of `src/app` and `src/server`.
+- **Sites.** Company career pages and ATS hosts (`ats`) may use `auto_with_review` (default daily cap 10). Naukri, Instahyre, and Hirist.tech (`naukri`, `instahyre`, `hirist`) may use `assist` or `auto_with_review` after a risk acknowledgement (default daily cap 5 each). LinkedIn (`linkedin`) is assist-only (default daily cap 3): the worker never clicks Apply or Submit, and `auto_with_review` cannot be saved. Every site defaults to `off`.
+- **Hybrid execution (Kernel `remote_exec` primary + CDP worker fallback).** In v10, **Kernel `remote_exec`** is the default serverless path driven step-by-step via Inngest (`jarvis/browser.apply`, timeout <= 35s per step, `stealth: false`), routed by the Smart Provider Router (`browserProviderStrategy`: `smart` default). `pnpm jarvis:worker` remains an optional fallback for **Anchor Browser** (free-tier CDP), **Browserless**, or local Chromium (`BROWSER_PROVIDER=local`). `pnpm jarvis:apply` remains the MacBook Stagehand runner for direct career pages. Playwright and Stagehand stay out of `src/app` and `src/server`.
+- **24h Session Vault & Pre-Flight Health.** `/admin/settings/browser-logins` provides interactive human login capture + AES-256-GCM 24h Session Vault storage (`min(now + 24h, earliestCookieExpiry)`, max 64 KB, domain-filtered, admin password re-auth required). `browser_apply_plan` checks `SiteConnection` expiry pre-flight and daily cron `jarvis/browser.login_health` (`06:30 IST`) sweeps expired sessions with sanitized Telegram alerts.
 - **Places.** `placesSearch` on ResearchAgent calls Places API (New) Text Search. Results render in Center chat with Save to Brain, Export CSV, and Create tasks.
 
 ## Browser policy
@@ -57,9 +58,9 @@ Usage is logged as surface `search`, operation `web_search`, provider `google_pl
 | Worker                            | `scripts/job-runner/src/worker.ts`, `src/providers/`, `src/playbooks/` (`ats`, `naukri`, `linkedin` assist)                                                              |
 | Tests                             | `tests/jarvis-v9-addendum-a.test.ts`                                                                                                                                     |
 
-`browserless_token`, `browserless_proxy`, and `google_places_api_key` are AES-256-GCM `ProviderSecret` rows (database, then env). Admin status shows `lastFour` only. They stay out of `AI_PROVIDERS`, `HOT_KEY_NAMES`, and `CachedProviderKeys`.
+`browserless_token`, `browserless_proxy`, `kernel_api_key`, `anchor_api_key`, and `google_places_api_key` are AES-256-GCM `ProviderSecret` rows (database, then env). Admin status shows `lastFour` only. They stay out of `AI_PROVIDERS`, `HOT_KEY_NAMES`, and `CachedProviderKeys`.
 
-`BrowserSiteConfig` is protected from selective reset. `BrowserSession` rows and their proof keys are removed with the `career_pipeline` reset.
+`BrowserSiteConfig`, `BrowserProviderConfig`, and `SiteConnection` (alongside expired `SessionVaultEntry` sweeps) are protected from unintended selective reset wiping. `BrowserSession` rows and their proof keys are removed with the `career_pipeline` reset.
 
 ## Routes
 
@@ -94,6 +95,6 @@ docker compose up -d --build
 ## Still refused
 
 - `gmail.send` and `/messages/send`.
-- Scout or bulk scraping of LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala.
+- Scout or bulk scraping of LinkedIn, Naukri, Instahyre, Hirist.tech, Apna, Indeed, Glassdoor, and Internshala.
 - CAPTCHA or OTP solving, stealth flags, and automatic retry of a blocked step.
-- Writing a live URL, Browserless token, or Places key into Postgres, logs, or Telegram.
+- Writing a live URL, session cookies, Browserless/Kernel/Anchor token, or Places key into Postgres, logs, Failures Inbox exports, or Telegram.

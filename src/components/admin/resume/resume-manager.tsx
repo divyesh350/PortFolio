@@ -59,10 +59,10 @@ function diffBadgeClass(
     return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
   }
   if (status === "updated") {
-    return "border-gold/50 bg-gold/15 text-gold";
+    return "border-line-strong bg-ink/10 text-ink";
   }
   if (status === "possible_match") {
-    return "border-amber-500/50 bg-amber-500/15 text-amber-300";
+    return "border-line-strong bg-surface-2 text-ink";
   }
   return "border-line bg-bg text-mute";
 }
@@ -302,7 +302,7 @@ export function ResumeManager({
             <a
               href="/api/resume"
               download="Divyesh-Bakaraniya-Resume.pdf"
-              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-gold/40 bg-gold/10 px-3.5 py-2 font-mono text-xs font-semibold text-gold no-underline transition hover:bg-gold/20"
+              className="inline-flex min-h-10 items-center gap-2 rounded-md border border-line-strong bg-ink/10 px-3.5 py-2 font-mono text-xs font-semibold text-ink no-underline transition hover:bg-white/10"
             >
               <span>Download Live v{activeVersion.version}</span>
             </a>
@@ -326,11 +326,11 @@ export function ResumeManager({
       {/* Upload & Parse Card */}
       <form
         onSubmit={handleUpload}
-        className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-4"
+        className="bg-bg-elev/60 space-y-4 rounded-xl border border-line p-5"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+            <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
               Upload Resume PDF
             </h2>
             <p className="text-xs text-mute">
@@ -339,15 +339,15 @@ export function ResumeManager({
             </p>
           </div>
           {activeVersion && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono text-2xs text-emerald-300">
+              <span className="size-1.5 rounded-full bg-emerald-400" />
               Live on /: v{activeVersion.version}
             </span>
           )}
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <label className="flex-1 cursor-pointer rounded-lg border border-dashed border-line bg-bg/70 px-4 py-3 transition hover:border-gold/50">
+          <label className="flex-1 cursor-pointer rounded-lg border border-dashed border-line bg-bg/70 px-4 py-3 transition hover:border-ink/40">
             <span className="block text-xs font-medium text-ink">
               {file
                 ? `${file.name} (${formatBytes(file.size)})`
@@ -364,18 +364,18 @@ export function ResumeManager({
           <button
             type="submit"
             disabled={uploading || !file}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-gold px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-bg transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg bg-cd-btn-bg px-5 py-2.5 font-mono text-xs font-bold tracking-wider text-bg uppercase transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {uploading ? "Parsing PDF..." : "Upload & Extract Diff"}
           </button>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs text-mute select-none cursor-pointer">
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-mute select-none">
           <input
             type="checkbox"
             checked={setLiveOnUpload}
             onChange={(e) => setSetLiveOnUpload(e.target.checked)}
-            className="h-4 w-4 accent-gold"
+            className="size-4 accent-ink"
           />
           <span>Set as live downloadable PDF immediately after upload</span>
         </label>
@@ -383,18 +383,18 @@ export function ResumeManager({
 
       {/* Safe CMS Diff Preview */}
       {selectedResume && diff && (
-        <section className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-5">
+        <section className="bg-bg-elev/60 space-y-5 rounded-xl border border-line p-5">
           <div className="flex flex-col gap-3 border-b border-line pb-4 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+                <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
                   Portfolio CMS Diff — v{selectedResume.version}
                 </h2>
                 <span
-                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                  className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                     selectedResume.isActive
                       ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                      : "border-gold/40 bg-gold/10 text-gold"
+                      : "border-line-strong bg-ink/10 text-ink"
                   }`}
                 >
                   {selectedResume.isActive ? "Live PDF" : "Staged Version"}
@@ -409,12 +409,12 @@ export function ResumeManager({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-ink">
                 <input
                   type="checkbox"
                   checked={activateOnSync}
                   onChange={(e) => setActivateOnSync(e.target.checked)}
-                  className="h-4 w-4 accent-gold"
+                  className="size-4 accent-ink"
                 />
                 <span>Activate PDF for /</span>
               </label>
@@ -422,7 +422,7 @@ export function ResumeManager({
                 type="button"
                 onClick={handleSyncPortfolio}
                 disabled={syncing}
-                className="inline-flex min-h-10 items-center justify-center rounded-lg border border-gold/60 bg-gold px-4 py-2 font-mono text-xs font-bold uppercase tracking-wider text-bg transition hover:opacity-90 disabled:opacity-50"
+                className="inline-flex min-h-10 items-center justify-center rounded-lg border border-line-strong bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold tracking-wider text-bg uppercase transition hover:opacity-90 disabled:opacity-50"
               >
                 {syncing ? "Publishing..." : "Publish Resume & Sync Portfolio"}
               </button>
@@ -430,22 +430,22 @@ export function ResumeManager({
           </div>
 
           <div className="rounded-lg border border-line bg-bg/70 p-3.5">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-gold mb-1">
+            <p className="mb-1 font-mono text-3xs tracking-widest text-ink uppercase">
               Extracted Summary & Brain RAG Payload
             </p>
-            <p className="whitespace-pre-line text-xs text-ink-soft leading-relaxed line-clamp-5">
+            <p className="line-clamp-5 text-xs/relaxed whitespace-pre-line text-ink-soft">
               {selectedResume.summaryText}
             </p>
           </div>
 
           {/* Projects Diff Table */}
           <div className="space-y-2">
-            <h3 className="font-mono text-xs font-bold uppercase tracking-widest text-mute">
+            <h3 className="font-mono text-xs font-bold tracking-widest text-mute uppercase">
               Projects ({diff.projects.length})
             </h3>
             <div className="overflow-x-auto rounded-lg border border-line">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+                <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
                   <tr>
                     <th scope="col" className="w-10 px-3 py-2.5">
                       Sync
@@ -485,26 +485,26 @@ export function ResumeManager({
                               toggleSetItem(setSelectedProjects, item.key)
                             }
                             aria-label={`Sync project ${item.title}`}
-                            className="mt-0.5 h-4 w-4 accent-gold"
+                            className="mt-0.5 size-4 accent-ink"
                           />
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           <span
-                            className={`inline-block rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${diffBadgeClass(item.status)}`}
+                            className={`inline-block rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${diffBadgeClass(item.status)}`}
                           >
                             {item.status}
                           </span>
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           <p className="font-medium text-ink">{item.title}</p>
-                          <p className="mt-0.5 font-mono text-[10px] text-mute">
+                          <p className="mt-0.5 font-mono text-3xs text-mute">
                             {item.proposedTechStack.join(" · ") || "—"}
                           </p>
                         </td>
-                        <td className="px-3 py-2.5 align-top text-ink-soft max-w-md">
+                        <td className="max-w-md px-3 py-2.5 align-top text-ink-soft">
                           {item.proposedSummary}
                         </td>
-                        <td className="px-3 py-2.5 align-top font-mono text-[10px] text-mute">
+                        <td className="px-3 py-2.5 align-top font-mono text-3xs text-mute">
                           {item.existingLiveUrl || item.proposedLiveUrl
                             ? `Live: ${item.proposedLiveUrl ?? `${item.existingLiveUrl} (kept)`}`
                             : "Live: none"}
@@ -523,12 +523,12 @@ export function ResumeManager({
 
           {/* Experience Diff Table */}
           <div className="space-y-2">
-            <h3 className="font-mono text-xs font-bold uppercase tracking-widest text-mute">
+            <h3 className="font-mono text-xs font-bold tracking-widest text-mute uppercase">
               Experience ({diff.experience.length})
             </h3>
             <div className="overflow-x-auto rounded-lg border border-line">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+                <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
                   <tr>
                     <th scope="col" className="w-10 px-3 py-2.5">
                       Sync
@@ -568,12 +568,12 @@ export function ResumeManager({
                               toggleSetItem(setSelectedExperience, item.key)
                             }
                             aria-label={`Sync experience ${item.company} ${item.role}`}
-                            className="mt-0.5 h-4 w-4 accent-gold"
+                            className="mt-0.5 size-4 accent-ink"
                           />
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           <span
-                            className={`inline-block rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${diffBadgeClass(item.status)}`}
+                            className={`inline-block rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${diffBadgeClass(item.status)}`}
                           >
                             {item.status}
                           </span>
@@ -582,14 +582,14 @@ export function ResumeManager({
                           <p className="font-medium text-ink">{item.role}</p>
                           <p className="text-mute">{item.company}</p>
                         </td>
-                        <td className="px-3 py-2.5 align-top font-mono text-[11px] text-ink-soft">
+                        <td className="px-3 py-2.5 align-top font-mono text-2xs text-ink-soft">
                           {item.proposedPeriod}
                           <br />
                           <span className="text-mute">
                             {item.proposedLocation}
                           </span>
                         </td>
-                        <td className="px-3 py-2.5 align-top text-ink-soft max-w-md">
+                        <td className="max-w-md px-3 py-2.5 align-top text-ink-soft">
                           {item.proposedHighlights.length} bullet(s)
                           {item.proposedHighlights[0]
                             ? ` — "${item.proposedHighlights[0]}"`
@@ -605,12 +605,12 @@ export function ResumeManager({
 
           {/* Skill Groups Diff Table */}
           <div className="space-y-2">
-            <h3 className="font-mono text-xs font-bold uppercase tracking-widest text-mute">
+            <h3 className="font-mono text-xs font-bold tracking-widest text-mute uppercase">
               Skill Groups ({diff.skills.length})
             </h3>
             <div className="overflow-x-auto rounded-lg border border-line">
               <table className="w-full border-collapse text-left text-xs">
-                <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+                <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
                   <tr>
                     <th scope="col" className="w-10 px-3 py-2.5">
                       Sync
@@ -637,12 +637,12 @@ export function ResumeManager({
                             toggleSetItem(setSelectedSkills, item.key)
                           }
                           aria-label={`Sync skill group ${item.category}`}
-                          className="mt-0.5 h-4 w-4 accent-gold"
+                          className="mt-0.5 size-4 accent-ink"
                         />
                       </td>
                       <td className="px-3 py-2.5 align-top">
                         <span
-                          className={`inline-block rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${diffBadgeClass(item.status)}`}
+                          className={`inline-block rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${diffBadgeClass(item.status)}`}
                         >
                           {item.status}
                         </span>
@@ -650,7 +650,7 @@ export function ResumeManager({
                       <td className="px-3 py-2.5 align-top font-medium text-ink">
                         {item.category}
                         {item.addedItems.length > 0 && (
-                          <span className="ml-2 font-mono text-[10px] text-emerald-300">
+                          <span className="ml-2 font-mono text-3xs text-emerald-300">
                             +{item.addedItems.length} new
                           </span>
                         )}
@@ -668,13 +668,13 @@ export function ResumeManager({
       )}
 
       {/* Version History & 1-Click Rollback */}
-      <section className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-3">
-        <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
+        <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           Resume Version History ({versions.length})
         </h2>
         <div className="overflow-x-auto rounded-lg border border-line">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+            <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
               <tr>
                 <th scope="col" className="px-3 py-2.5">
                   Version
@@ -706,13 +706,13 @@ export function ResumeManager({
                   <tr
                     key={v.id}
                     className={
-                      v.id === selectedId ? "bg-gold/5" : "hover:bg-bg/40"
+                      v.id === selectedId ? "bg-ink/10" : "hover:bg-bg/40"
                     }
                   >
                     <td className="px-3 py-2.5 font-mono font-bold text-ink">
                       v{v.version}
                       {v.isActive && (
-                        <span className="ml-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                        <span className="ml-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-3xs font-semibold text-emerald-300 uppercase">
                           Live
                         </span>
                       )}
@@ -730,7 +730,7 @@ export function ResumeManager({
                           type="button"
                           onClick={() => handleSelectVersion(v.id)}
                           disabled={loadingDiffId === v.id}
-                          className="rounded border border-line bg-bg px-2.5 py-1 font-mono text-[11px] text-ink transition hover:border-gold/50"
+                          className="rounded-sm border border-line bg-bg px-2.5 py-1 font-mono text-2xs text-ink transition hover:border-ink/40"
                         >
                           {loadingDiffId === v.id
                             ? "Loading..."
@@ -745,7 +745,7 @@ export function ResumeManager({
                               handleActivateRollback(v.id, v.version)
                             }
                             disabled={activatingId === v.id}
-                            className="rounded border border-gold/40 bg-gold/10 px-2.5 py-1 font-mono text-[11px] text-gold transition hover:bg-gold/20 disabled:opacity-50"
+                            className="rounded-sm border border-line-strong bg-ink/10 px-2.5 py-1 font-mono text-2xs text-ink transition hover:bg-white/10 disabled:opacity-50"
                           >
                             {activatingId === v.id
                               ? "Switching..."

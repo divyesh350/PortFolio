@@ -11,7 +11,7 @@ export default function PortfolioLayout({
   return (
     <PersonalInfoProvider>
       <SmoothScrollProvider>
-        <div className="portfolio-shell relative z-content">
+        <div className="portfolio-shell z-content relative">
           <IronManCanvas />
           <PortfolioMotion>{children}</PortfolioMotion>
         </div>

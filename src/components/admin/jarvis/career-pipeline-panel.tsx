@@ -70,9 +70,9 @@ function applyStatusBadgeClass(applyStatus?: string): string {
     case "queued":
       return "border-arc/40 bg-arc/15 text-arc";
     case "applied_auto":
-      return "border-gold/50 bg-gold/15 text-gold";
+      return "border-line-strong bg-ink/10 text-ink";
     case "needs_attention":
-      return "border-amber/50 bg-amber/15 text-amber";
+      return "border-line-strong bg-surface-2 text-ink";
     case "failed":
       return "border-rose/50 bg-rose/15 text-rose";
     default:
@@ -296,20 +296,20 @@ export function CareerPipelinePanel({
   }
 
   return (
-    <Card className="border-line p-5 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-3">
+    <Card className="space-y-5 border-line p-5">
+      <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <Briefcase className="size-4 text-gold" aria-hidden="true" />
-            <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+            <Briefcase className="size-4 text-ink" aria-hidden="true" />
+            <h2 className="font-display text-base font-bold tracking-wider text-ink uppercase">
               Career Page Scout &amp; Runner Pipeline
             </h2>
           </div>
-          <p className="text-[11px] font-mono text-mute mt-0.5">
+          <p className="mt-0.5 font-mono text-2xs text-mute">
             Scout still blocks job boards. An approved browser plan can open a
             career page, Naukri, or LinkedIn assist when Preferences allows it.
-            <code className="text-gold"> pnpm jarvis:apply</code> stays on
-            direct pages.
+            <code className="text-ink"> pnpm jarvis:apply</code> stays on direct
+            pages.
           </p>
         </div>
 
@@ -319,7 +319,7 @@ export function CareerPipelinePanel({
             size="sm"
             disabled={scoutBusy}
             onClick={() => void handleRunScoutNow()}
-            className="border border-gold/50 bg-gold/15 hover:bg-gold/25 text-xs font-mono text-gold"
+            className="border border-line-strong bg-ink/10 font-mono text-xs text-ink hover:bg-white/10"
           >
             {scoutBusy ? "Scouting ATS..." : "Run Scout Now"}
           </Button>
@@ -327,7 +327,7 @@ export function CareerPipelinePanel({
             type="button"
             size="sm"
             onClick={() => setShowScoutConfig((v) => !v)}
-            className="border border-line bg-bg hover:border-gold/40 text-xs font-mono text-ink"
+            className="border border-line bg-bg font-mono text-xs text-ink hover:border-ink/40"
           >
             Scout Rules
           </Button>
@@ -335,7 +335,7 @@ export function CareerPipelinePanel({
             type="button"
             size="sm"
             onClick={() => setIsAddingJob((v) => !v)}
-            className="border border-line bg-line/20 hover:bg-line/40 text-xs font-mono gap-1 text-ink"
+            className="gap-1 border border-line bg-line/20 font-mono text-xs text-ink hover:bg-line/40"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             {isAddingJob ? "Cancel" : "Add Role"}
@@ -344,9 +344,9 @@ export function CareerPipelinePanel({
       </div>
 
       {/* Funnel & Local Runner Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
         <div className="rounded-md border border-arc/35 bg-arc/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-arc uppercase">
+          <span className="block font-mono text-3xs text-arc uppercase">
             Queued (Scout)
           </span>
           <span className="font-mono text-lg font-bold text-arc tabular-nums">
@@ -354,39 +354,39 @@ export function CareerPipelinePanel({
           </span>
         </div>
         <div className="rounded-md border border-emerald/35 bg-emerald/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-emerald uppercase">
+          <span className="block font-mono text-3xs text-emerald uppercase">
             Approved Runner
           </span>
           <span className="font-mono text-lg font-bold text-emerald tabular-nums">
             {funnelData.metrics.approvedToApply ?? 0}
           </span>
         </div>
-        <div className="rounded-md border border-gold/40 bg-gold/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-gold uppercase">
+        <div className="rounded-md border border-line-strong bg-ink/10 p-3 text-center">
+          <span className="block font-mono text-3xs text-ink uppercase">
             Applied ({funnelData.metrics.appliedAuto ?? 0} Auto)
           </span>
-          <span className="font-mono text-lg font-bold text-gold tabular-nums">
+          <span className="font-mono text-lg font-bold text-ink tabular-nums">
             {funnelData.metrics.applied}
           </span>
         </div>
-        <div className="rounded-md border border-amber/35 bg-amber/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-amber uppercase">
+        <div className="bg-surface-2 rounded-md border border-line-strong p-3 text-center">
+          <span className="block font-mono text-3xs text-ink uppercase">
             Needs Attention
           </span>
-          <span className="font-mono text-lg font-bold text-amber tabular-nums">
+          <span className="font-mono text-lg font-bold text-ink tabular-nums">
             {funnelData.metrics.needsAttention ?? 0}
           </span>
         </div>
-        <div className="rounded-md border border-gold/40 bg-gold/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-gold uppercase">
+        <div className="rounded-md border border-line-strong bg-ink/10 p-3 text-center">
+          <span className="block font-mono text-3xs text-ink uppercase">
             Interviews
           </span>
-          <span className="font-mono text-lg font-bold text-gold">
+          <span className="font-mono text-lg font-bold text-ink">
             {funnelData.metrics.interview}
           </span>
         </div>
         <div className="rounded-md border border-line bg-line/10 p-3 text-center">
-          <span className="block text-[10px] font-mono text-mute uppercase">
+          <span className="block font-mono text-3xs text-mute uppercase">
             Offers
           </span>
           <span className="font-mono text-lg font-bold text-ink">
@@ -398,7 +398,7 @@ export function CareerPipelinePanel({
       {jobMessage && (
         <p
           role="status"
-          className="rounded border border-gold/40 bg-gold/10 px-3 py-2 text-xs font-mono text-gold"
+          className="rounded-sm border border-line-strong bg-ink/10 px-3 py-2 font-mono text-xs text-ink"
         >
           {jobMessage}
         </p>
@@ -408,36 +408,36 @@ export function CareerPipelinePanel({
       {showScoutConfig && (
         <form
           onSubmit={handleSaveScoutConfig}
-          className="rounded-md border border-line bg-bg/70 p-4 space-y-3"
+          className="space-y-3 rounded-md border border-line bg-bg/70 p-4"
         >
-          <span className="text-xs font-display font-bold uppercase text-gold block">
+          <span className="block font-display text-xs font-bold text-ink uppercase">
             Daily 08:30 IST Career Page Scout Preferences
           </span>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[10px] font-mono uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Target Roles (comma-separated)
               </label>
               <Input
                 value={rolesInput}
                 onChange={(e) => setRolesInput(e.target.value)}
-                className="font-mono text-xs border-line bg-bg text-ink"
+                className="border-line bg-bg font-mono text-xs text-ink"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-mono uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Preferred Locations
               </label>
               <Input
                 value={locationsInput}
                 onChange={(e) => setLocationsInput(e.target.value)}
-                className="font-mono text-xs border-line bg-bg text-ink"
+                className="border-line bg-bg font-mono text-xs text-ink"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+          <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
             <div>
-              <label className="block text-[10px] font-mono uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Min Match Score (%)
               </label>
               <Input
@@ -446,11 +446,11 @@ export function CareerPipelinePanel({
                 max={99}
                 value={minMatchScore}
                 onChange={(e) => setMinMatchScore(Number(e.target.value))}
-                className="font-mono text-xs border-line bg-bg text-ink"
+                className="border-line bg-bg font-mono text-xs text-ink"
               />
             </div>
             <div>
-              <label className="block text-[10px] font-mono uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Daily Max Queued
               </label>
               <Input
@@ -459,14 +459,14 @@ export function CareerPipelinePanel({
                 max={25}
                 value={dailyMaxQueued}
                 onChange={(e) => setDailyMaxQueued(Number(e.target.value))}
-                className="font-mono text-xs border-line bg-bg text-ink"
+                className="border-line bg-bg font-mono text-xs text-ink"
               />
             </div>
             <Button
               type="submit"
               size="sm"
               disabled={scoutBusy}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:opacity-90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:opacity-90"
             >
               Save Scout Rules
             </Button>
@@ -478,24 +478,24 @@ export function CareerPipelinePanel({
       {isAddingJob && (
         <form
           onSubmit={handleJobSubmit}
-          className="rounded-md border border-line bg-line/10 p-4 space-y-3"
+          className="space-y-3 rounded-md border border-line bg-line/10 p-4"
         >
-          <span className="text-xs font-display font-bold uppercase tracking-wider text-ink block">
+          <span className="block font-display text-xs font-bold tracking-wider text-ink uppercase">
             New Application
           </span>
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <Input
               placeholder="Company Name"
               value={jobCompany}
               onChange={(e) => setJobCompany(e.target.value)}
-              className="font-mono text-xs sm:col-span-3 border-line bg-bg text-ink"
+              className="border-line bg-bg font-mono text-xs text-ink sm:col-span-3"
               required
             />
             <Input
               placeholder="Role (e.g. AI Engineer)"
               value={jobRole}
               onChange={(e) => setJobRole(e.target.value)}
-              className="font-mono text-xs sm:col-span-3 border-line bg-bg text-ink"
+              className="border-line bg-bg font-mono text-xs text-ink sm:col-span-3"
               required
             />
             <Input
@@ -503,7 +503,7 @@ export function CareerPipelinePanel({
               placeholder="Direct Career/ATS URL (optional)"
               value={jobSourceUrl}
               onChange={(e) => setJobSourceUrl(e.target.value)}
-              className="font-mono text-xs sm:col-span-3 border-line bg-bg text-ink"
+              className="border-line bg-bg font-mono text-xs text-ink sm:col-span-3"
             />
             <select
               aria-label="Application status"
@@ -511,7 +511,7 @@ export function CareerPipelinePanel({
               onChange={(e) =>
                 setJobStatus(e.target.value as JobApplicationStatus)
               }
-              className="rounded-md border border-line bg-bg px-2.5 py-1.5 text-xs font-mono text-ink sm:col-span-1 focus:border-gold focus:outline-none"
+              className="rounded-md border border-line bg-bg px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ink focus:outline-hidden sm:col-span-1"
             >
               {JOB_APPLICATION_STATUSES.map((status) => (
                 <option key={status} value={status}>
@@ -522,7 +522,7 @@ export function CareerPipelinePanel({
             <Button
               type="submit"
               size="sm"
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 sm:col-span-2"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white sm:col-span-2"
               disabled={isLoggingJob || !jobCompany.trim() || !jobRole.trim()}
             >
               {isLoggingJob ? "Saving..." : "Add Role"}
@@ -532,26 +532,26 @@ export function CareerPipelinePanel({
             placeholder="Notes, salary details, referrals, interview stage..."
             value={jobNotes}
             onChange={(e) => setJobNotes(e.target.value)}
-            className="font-mono text-xs border-line bg-bg text-ink"
+            className="border-line bg-bg font-mono text-xs text-ink"
           />
         </form>
       )}
 
       {/* Pipeline Table */}
       <div className="space-y-2">
-        <span className="text-xs font-display font-bold uppercase tracking-wider text-ink block">
+        <span className="block font-display text-xs font-bold tracking-wider text-ink uppercase">
           Pipeline Activity ({funnelData.recentApplications.length})
         </span>
 
         {funnelData.recentApplications.length === 0 ? (
-          <div className="rounded-md border border-line/40 p-6 text-center text-xs text-mute font-mono">
+          <div className="rounded-md border border-line/40 p-6 text-center font-mono text-xs text-mute">
             No applications logged yet. Click &ldquo;Run Scout Now&rdquo; or add
             a role manually.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-md border border-line">
-            <table className="w-full text-left text-xs font-mono">
-              <thead className="border-b border-line bg-line/20 text-mute uppercase text-[10px]">
+            <table className="w-full text-left font-mono text-xs">
+              <thead className="border-b border-line bg-line/20 text-3xs text-mute uppercase">
                 <tr>
                   <th scope="col" className="p-3">
                     Company &amp; ATS
@@ -574,13 +574,13 @@ export function CareerPipelinePanel({
                 {funnelData.recentApplications.map((app) => (
                   <tr
                     key={app.id}
-                    className="hover:bg-line/10 transition-colors"
+                    className="transition-colors hover:bg-line/10"
                   >
                     <td className="p-3 align-top">
                       <div className="font-bold text-ink">{app.company}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-3xs">
                         {app.atsPlatform && (
-                          <span className="rounded border border-line bg-bg px-1.5 py-0.5 uppercase text-gold">
+                          <span className="rounded-sm border border-line bg-bg px-1.5 py-0.5 text-ink uppercase">
                             {app.atsPlatform}
                           </span>
                         )}
@@ -590,10 +590,10 @@ export function CareerPipelinePanel({
                       </div>
                     </td>
                     <td className="p-3 align-top">
-                      <div className="text-ink font-medium">{app.role}</div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px]">
+                      <div className="font-medium text-ink">{app.role}</div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-3xs">
                         {app.matchScore != null && (
-                          <span className="text-emerald font-bold">
+                          <span className="font-bold text-emerald">
                             {app.matchScore}% match
                           </span>
                         )}
@@ -609,7 +609,7 @@ export function CareerPipelinePanel({
                         )}
                       </div>
                       {app.jdSummary && (
-                        <p className="mt-1 text-[10px] text-mute line-clamp-2 max-w-sm">
+                        <p className="mt-1 line-clamp-2 max-w-sm text-3xs text-mute">
                           {app.jdSummary}
                         </p>
                       )}
@@ -625,7 +625,7 @@ export function CareerPipelinePanel({
                           )
                         }
                         disabled={updatingJobId === app.id}
-                        className="rounded border border-line bg-bg px-2 py-1 text-[11px] font-mono text-ink focus:border-gold focus:outline-none"
+                        className="rounded-sm border border-line bg-bg px-2 py-1 font-mono text-2xs text-ink focus:border-ink focus:outline-hidden"
                       >
                         {JOB_APPLICATION_STATUSES.map((st) => (
                           <option key={st} value={st}>
@@ -633,15 +633,15 @@ export function CareerPipelinePanel({
                           </option>
                         ))}
                       </select>
-                      <div className="mt-1 text-[10px] text-mute">
+                      <div className="mt-1 text-3xs text-mute">
                         {app.appliedAt
                           ? formatIstDate(app.appliedAt)
                           : "Queued"}
                       </div>
                     </td>
-                    <td className="p-3 align-top space-y-1.5">
+                    <td className="space-y-1.5 p-3 align-top">
                       <span
-                        className={`inline-block rounded-full border px-2 py-0.5 text-[10px] uppercase ${applyStatusBadgeClass(app.applyStatus)}`}
+                        className={`inline-block rounded-full border px-2 py-0.5 text-3xs uppercase ${applyStatusBadgeClass(app.applyStatus)}`}
                       >
                         {app.applyStatus ?? "manual"}
                       </span>
@@ -651,10 +651,10 @@ export function CareerPipelinePanel({
                             type="button"
                             disabled={updatingJobId === app.id}
                             onClick={() => void handleToggleRunnerApproval(app)}
-                            className={`rounded border px-2 py-0.5 text-[10px] transition ${
+                            className={`rounded-sm border px-2 py-0.5 text-3xs transition ${
                               app.applyStatus === "approved_to_apply"
                                 ? "border-emerald/40 bg-emerald/15 text-emerald hover:bg-emerald/25"
-                                : "border-line bg-bg text-ink hover:border-gold/50"
+                                : "border-line bg-bg text-ink hover:border-ink/40"
                             }`}
                           >
                             {app.applyStatus === "approved_to_apply"
@@ -664,7 +664,7 @@ export function CareerPipelinePanel({
                         </div>
                       )}
                       {app.applyNotes && (
-                        <p className="text-[10px] text-mute max-w-xs line-clamp-2">
+                        <p className="line-clamp-2 max-w-xs text-3xs text-mute">
                           {app.applyNotes}
                         </p>
                       )}
@@ -675,7 +675,7 @@ export function CareerPipelinePanel({
                           type="button"
                           disabled={prepLoadingId === app.id}
                           onClick={() => void handleOpenPrepKit(app)}
-                          className="rounded border border-gold/40 bg-gold/10 px-2.5 py-1 text-[10px] text-gold hover:bg-gold/20 disabled:opacity-50"
+                          className="rounded-sm border border-line-strong bg-ink/10 px-2.5 py-1 text-3xs text-ink hover:bg-white/10 disabled:opacity-50"
                         >
                           {prepLoadingId === app.id
                             ? "Drafting..."
@@ -697,7 +697,7 @@ export function CareerPipelinePanel({
                               });
                               proofDialogRef.current?.showModal();
                             }}
-                            className="rounded border border-emerald/40 bg-emerald/10 px-2.5 py-1 text-[10px] text-emerald hover:bg-emerald/20"
+                            className="rounded-sm border border-emerald/40 bg-emerald/10 px-2.5 py-1 text-3xs text-emerald hover:bg-emerald/20"
                           >
                             View Proof
                           </button>
@@ -716,7 +716,7 @@ export function CareerPipelinePanel({
       <dialog
         ref={prepDialogRef}
         aria-labelledby={prepTitleId}
-        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        className="m-auto w-full max-w-2xl overscroll-contain rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75"
       >
         {prepKitTarget && (
           <div className="space-y-4">
@@ -724,7 +724,7 @@ export function CareerPipelinePanel({
               <div>
                 <h1
                   id={prepTitleId}
-                  className="font-display text-lg font-bold uppercase text-gold"
+                  className="font-display text-lg font-bold text-ink uppercase"
                 >
                   Interview Prep Kit — {prepKitTarget.company}
                 </h1>
@@ -735,7 +735,7 @@ export function CareerPipelinePanel({
               <button
                 type="button"
                 onClick={() => prepDialogRef.current?.close()}
-                className="rounded border border-line px-2.5 py-1 font-mono text-xs text-mute hover:text-ink"
+                className="rounded-sm border border-line px-2.5 py-1 font-mono text-xs text-mute hover:text-ink"
               >
                 Close
               </button>
@@ -743,23 +743,23 @@ export function CareerPipelinePanel({
 
             <div className="space-y-3 text-xs">
               <div>
-                <p className="font-mono text-[10px] uppercase text-gold mb-1">
+                <p className="mb-1 font-mono text-3xs text-ink uppercase">
                   3-Line Pitch
                 </p>
-                <p className="whitespace-pre-line rounded-lg border border-line bg-bg p-3 text-ink-soft">
+                <p className="rounded-lg border border-line bg-bg p-3 whitespace-pre-line text-ink-soft">
                   {prepKitTarget.kit.threeLinePitch}
                 </p>
               </div>
 
               <div>
-                <p className="font-mono text-[10px] uppercase text-gold mb-1">
+                <p className="mb-1 font-mono text-3xs text-ink uppercase">
                   Missing JD Keywords
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {prepKitTarget.kit.missingKeywords.map((kw) => (
                     <span
                       key={kw}
-                      className="rounded-full border border-amber/40 bg-amber/10 px-2.5 py-0.5 font-mono text-[10px] text-amber"
+                      className="bg-surface-2 rounded-full border border-line-strong px-2.5 py-0.5 font-mono text-3xs text-ink"
                     >
                       {kw}
                     </span>
@@ -768,7 +768,7 @@ export function CareerPipelinePanel({
               </div>
 
               <div>
-                <p className="font-mono text-[10px] uppercase text-gold mb-1">
+                <p className="mb-1 font-mono text-3xs text-ink uppercase">
                   Cold Outreach DM
                 </p>
                 <p className="rounded-lg border border-line bg-bg p-3 text-ink-soft">
@@ -777,10 +777,10 @@ export function CareerPipelinePanel({
               </div>
 
               <div>
-                <p className="font-mono text-[10px] uppercase text-gold mb-1">
+                <p className="mb-1 font-mono text-3xs text-ink uppercase">
                   Resume Tailoring Suggestions
                 </p>
-                <ul className="list-disc pl-5 space-y-1 text-ink-soft">
+                <ul className="list-disc space-y-1 pl-5 text-ink-soft">
                   {prepKitTarget.kit.resumeTailoringTips.map((tip, idx) => (
                     <li key={idx}>{tip}</li>
                   ))}
@@ -788,19 +788,19 @@ export function CareerPipelinePanel({
               </div>
 
               <div>
-                <p className="font-mono text-[10px] uppercase text-gold mb-1">
+                <p className="mb-1 font-mono text-3xs text-ink uppercase">
                   Top Technical Questions
                 </p>
                 <div className="space-y-2">
                   {prepKitTarget.kit.topInterviewQuestions.map((q, idx) => (
                     <div
                       key={idx}
-                      className="rounded-lg border border-line bg-bg p-3 space-y-1"
+                      className="space-y-1 rounded-lg border border-line bg-bg p-3"
                     >
                       <p className="font-medium text-ink">
                         {idx + 1}. {q.question}
                       </p>
-                      <p className="font-mono text-[10px] text-gold">
+                      <p className="font-mono text-3xs text-ink">
                         Focus: {q.focusArea}
                       </p>
                       <p className="text-ink-soft">{q.talkingPoints}</p>
@@ -817,7 +817,7 @@ export function CareerPipelinePanel({
       <dialog
         ref={proofDialogRef}
         aria-labelledby={proofTitleId}
-        className="m-auto w-full max-w-2xl rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        className="m-auto w-full max-w-2xl overscroll-contain rounded-xl border border-line bg-surface p-6 text-ink backdrop:bg-black/75"
       >
         {proofTarget && (
           <div className="space-y-4">
@@ -825,7 +825,7 @@ export function CareerPipelinePanel({
               <div>
                 <h1
                   id={proofTitleId}
-                  className="font-display text-lg font-bold uppercase text-ink"
+                  className="font-display text-lg font-bold text-ink uppercase"
                 >
                   Submission Proof — {proofTarget.company}
                 </h1>
@@ -836,13 +836,13 @@ export function CareerPipelinePanel({
               <button
                 type="button"
                 onClick={() => proofDialogRef.current?.close()}
-                className="rounded border border-line px-2.5 py-1 font-mono text-xs text-mute hover:text-ink"
+                className="rounded-sm border border-line px-2.5 py-1 font-mono text-xs text-mute hover:text-ink"
               >
                 Close
               </button>
             </div>
             {proofTarget.notes && (
-              <p className="rounded border border-line bg-bg p-2.5 font-mono text-xs text-ink-soft">
+              <p className="rounded-sm border border-line bg-bg p-2.5 font-mono text-xs text-ink-soft">
                 {proofTarget.notes}
               </p>
             )}
@@ -854,7 +854,7 @@ export function CareerPipelinePanel({
                   : `data:image/jpeg;base64,${proofTarget.base64 ?? ""}`
               }
               alt={`Proof screenshot for ${proofTarget.company} ${proofTarget.role}`}
-              className="w-full rounded-lg border border-line object-contain max-h-[65vh]"
+              className="max-h-[65vh] w-full rounded-lg border border-line object-contain"
             />
           </div>
         )}

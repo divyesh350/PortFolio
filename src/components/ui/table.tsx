@@ -11,10 +11,10 @@ export function Table({
   ...props
 }: HTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="w-full overflow-x-auto rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)]">
+    <div className="w-full overflow-x-auto rounded-xl border border-cd-line bg-cd-surface">
       <table
         className={cn(
-          "w-full border-collapse text-left text-[13px]",
+          "w-full border-collapse text-left text-compact",
           className,
         )}
         {...props}
@@ -30,7 +30,7 @@ export function TableHeader({
   return (
     <thead
       className={cn(
-        "border-b border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]/60 font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-faint,#7d7d86)]",
+        "border-b border-cd-line bg-cd-bg/60 font-mono text-2xs tracking-label text-cd-faint uppercase",
         className,
       )}
       {...props}
@@ -43,10 +43,7 @@ export function TableBody({
   ...props
 }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
-    <tbody
-      className={cn("divide-y divide-[var(--cd-line,#222226)]", className)}
-      {...props}
-    />
+    <tbody className={cn("divide-y divide-cd-line", className)} {...props} />
   );
 }
 
@@ -56,10 +53,7 @@ export function TableRow({
 }: HTMLAttributes<HTMLTableRowElement>) {
   return (
     <tr
-      className={cn(
-        "transition-colors hover:bg-[var(--cd-surface-2,#17171b)]/70",
-        className,
-      )}
+      className={cn("transition-colors hover:bg-cd-surface-2/70", className)}
       {...props}
     />
   );
@@ -84,7 +78,7 @@ export function TableCell({
   return (
     <td
       className={cn(
-        "px-4 py-3 text-[var(--cd-text,#e9e9e7)] align-middle tabular-nums",
+        "px-4 py-3 align-middle text-cd-text tabular-nums",
         className,
       )}
       {...props}

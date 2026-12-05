@@ -62,11 +62,11 @@ export function SiteHeader() {
 
   return (
     <>
-      <header className="fixed top-0 right-0 left-0 z-(--z-header) flex items-center justify-between px-(--gutter-x) pt-[calc(var(--safe-top)+20px)] pb-5 mix-blend-difference">
+      <header className="fixed inset-x-0 top-0 z-(--z-header) flex items-center justify-between px-(--gutter-x) pt-[calc(var(--safe-top)+20px)] pb-5 mix-blend-difference">
         <a
           href="#hero"
           onClick={(event) => handleNavClick(event, "#hero")}
-          className="brand font-display text-brand-size font-black tracking-brand header-on-difference no-underline transition-[letter-spacing,opacity] duration-300 hover:tracking-widest hover:opacity-100"
+          className="brand text-brand-size tracking-brand header-on-difference font-display font-black no-underline transition-[letter-spacing,opacity] duration-300 hover:tracking-widest hover:opacity-100"
         >
           {identity.brandMark}
         </a>
@@ -77,7 +77,7 @@ export function SiteHeader() {
               key={item.href}
               href={item.href}
               onClick={(event) => handleNavClick(event, item.href)}
-              className="nav-link header-on-difference relative text-ui-nav no-underline opacity-80 transition-[opacity,transform] duration-300 hover:opacity-100 hover:-translate-y-px"
+              className="nav-link header-on-difference text-ui-nav relative no-underline opacity-80 transition-[opacity,transform] duration-300 hover:-translate-y-px hover:opacity-100"
             >
               {item.label}
             </a>
@@ -86,7 +86,7 @@ export function SiteHeader() {
 
         <button
           type="button"
-          className="header-on-difference flex h-11 min-w-11 items-center justify-center border border-line bg-bg/40 text-ui-nav backdrop-blur-sm transition-colors hover:border-red md:hidden"
+          className="header-on-difference text-ui-nav flex h-11 min-w-11 items-center justify-center border border-line bg-bg/40 backdrop-blur-sm transition-colors hover:border-red md:hidden"
           aria-expanded={menuOpen}
           aria-controls={menuId}
           aria-label={menuOpen ? "Close menu" : "Open menu"}
@@ -132,7 +132,7 @@ export function SiteHeader() {
               key={item.href}
               href={item.href}
               onClick={(event) => handleNavClick(event, item.href)}
-              className="font-display text-4xl font-black uppercase text-ink no-underline transition-colors hover:text-red"
+              className="font-display text-4xl font-black text-ink uppercase no-underline transition-colors hover:text-red"
             >
               {item.label}
             </a>

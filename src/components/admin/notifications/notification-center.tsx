@@ -640,7 +640,7 @@ export function NotificationCenterProvider({
         <div
           role="region"
           aria-label="Live JARVIS notifications"
-          className="fixed bottom-4 right-4 z-40 flex flex-col gap-2 w-[min(360px,calc(100vw-2rem))]"
+          className="fixed right-4 bottom-4 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
           onMouseEnter={() => {
             toastPauseRef.current = true;
           }}
@@ -657,15 +657,15 @@ export function NotificationCenterProvider({
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className="notification-toast rounded-xl border border-amber/60 bg-surface/95 backdrop-blur-md p-3 shadow-2xl space-y-1.5"
+              className="notification-toast space-y-1.5 rounded-xl border border-line-strong bg-surface/95 p-3 shadow-2xl backdrop-blur-md"
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <BellRing
-                    className="size-3.5 text-amber shrink-0"
+                    className="size-3.5 shrink-0 text-ink"
                     aria-hidden="true"
                   />
-                  <p className="text-xs font-mono font-bold text-ink truncate">
+                  <p className="truncate font-mono text-xs font-bold text-ink">
                     {toast.title}
                   </p>
                 </div>
@@ -675,22 +675,22 @@ export function NotificationCenterProvider({
                     setToasts((prev) => prev.filter((t) => t.id !== toast.id))
                   }
                   aria-label={`Close notification: ${toast.title}`}
-                  className="text-mute hover:text-ink p-0.5 rounded focus-visible:outline-2 focus-visible:outline-gold cursor-pointer"
+                  className="cursor-pointer rounded-sm p-0.5 text-mute hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
-              <p className="text-xs text-ink-body leading-snug line-clamp-2">
+              <p className="line-clamp-2 text-xs/snug text-ink-body">
                 {toast.body}
               </p>
               <div className="flex items-center justify-between pt-0.5">
-                <span className="text-[10px] font-mono text-mute tabular-nums">
+                <span className="font-mono text-3xs text-mute tabular-nums">
                   {formatIstDateTime(toast.createdAt)}
                 </span>
                 <button
                   type="button"
                   onClick={openDrawer}
-                  className="text-[10px] font-mono font-bold text-arc hover:underline cursor-pointer"
+                  className="cursor-pointer font-mono text-3xs font-bold text-arc hover:underline"
                 >
                   Open Inbox
                 </button>
@@ -709,17 +709,17 @@ export function NotificationCenterProvider({
       >
         <div className="flex h-full flex-col border-l border-line bg-surface text-ink shadow-2xl">
           {/* Drawer Header */}
-          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3.5 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Bell className="size-4 text-gold shrink-0" aria-hidden="true" />
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Bell className="size-4 shrink-0 text-ink" aria-hidden="true" />
               <h1
                 id={headingId}
-                className="font-display text-xl font-black uppercase tracking-wider text-gold"
+                className="font-display text-xl font-black tracking-wider text-ink uppercase"
               >
                 Notification Center
               </h1>
               {snapshot.unreadCount > 0 && (
-                <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-[10px] tabular-nums">
+                <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink tabular-nums">
                   {snapshot.unreadCount} unread
                 </Badge>
               )}
@@ -741,7 +741,7 @@ export function NotificationCenterProvider({
               role="status"
               aria-live="polite"
               className={cn(
-                "mx-4 mt-3 rounded-lg border px-3 py-1.5 text-xs font-mono",
+                "mx-4 mt-3 rounded-lg border px-3 py-1.5 font-mono text-xs",
                 feedback.tone === "emerald"
                   ? "border-emerald/45 bg-emerald/10 text-emerald"
                   : "border-danger/45 bg-danger/10 text-danger",
@@ -757,22 +757,22 @@ export function NotificationCenterProvider({
             onValueChange={(val) =>
               setActiveTab(val === "reminders" ? "reminders" : "alerts")
             }
-            className="flex flex-1 flex-col min-h-0 px-4 pt-3 pb-4"
+            className="flex min-h-0 flex-1 flex-col px-4 pt-3 pb-4"
           >
-            <TabsList className="mb-3 w-full sm:w-full shrink-0">
-              <TabsTrigger value="alerts" className="font-mono text-xs flex-1">
+            <TabsList className="mb-3 w-full shrink-0 sm:w-full">
+              <TabsTrigger value="alerts" className="flex-1 font-mono text-xs">
                 Alerts ({snapshot.notifications.length})
               </TabsTrigger>
               <TabsTrigger
                 value="reminders"
-                className="font-mono text-xs flex-1"
+                className="flex-1 font-mono text-xs"
               >
                 Reminders Log ({snapshot.upcomingReminders.length})
               </TabsTrigger>
             </TabsList>
 
             <TabsContent value="alerts">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-line/60">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
                 <Switch
                   checked={browserAlertsEnabled}
                   onCheckedChange={(c) => void handleToggleBrowserAlerts(c)}
@@ -784,7 +784,7 @@ export function NotificationCenterProvider({
                   size="sm"
                   disabled={snapshot.unreadCount === 0 || isPending}
                   onClick={handleMarkAllRead}
-                  className="h-7 px-2.5 text-[11px] font-mono text-arc hover:text-ink gap-1 disabled:opacity-40"
+                  className="h-7 gap-1 px-2.5 font-mono text-2xs text-arc hover:text-ink disabled:opacity-40"
                 >
                   <CheckCheck className="size-3.5" aria-hidden="true" />
                   Mark all read
@@ -792,18 +792,18 @@ export function NotificationCenterProvider({
               </div>
 
               {browserPermissionHint && (
-                <p className="text-[11px] font-mono text-amber">
+                <p className="font-mono text-2xs text-ink">
                   {browserPermissionHint}
                 </p>
               )}
 
-              <div className="max-h-[calc(100dvh-13.5rem)] overflow-y-auto space-y-2.5 pr-0.5">
+              <div className="max-h-[calc(100dvh-13.5rem)] space-y-2.5 overflow-y-auto pr-0.5">
                 {snapshot.notifications.length === 0 ? (
-                  <div className="rounded-xl border border-line bg-bg/60 p-8 text-center space-y-1">
-                    <p className="font-display text-lg uppercase text-ink">
+                  <div className="space-y-1 rounded-xl border border-line bg-bg/60 p-8 text-center">
+                    <p className="font-display text-lg text-ink uppercase">
                       All clear
                     </p>
-                    <p className="text-xs font-mono text-mute">
+                    <p className="font-mono text-xs text-mute">
                       AI reminders, due task nudges, and habit check-ins appear
                       here and on Telegram.
                     </p>
@@ -816,40 +816,40 @@ export function NotificationCenterProvider({
                         <li
                           key={item.id}
                           className={cn(
-                            "rounded-xl border p-3 space-y-2 transition-colors",
+                            "space-y-2 rounded-xl border p-3 transition-colors",
                             item.priority === "urgent"
                               ? "border-danger/55 bg-danger/10"
                               : item.priority === "high"
-                                ? "border-amber/50 bg-amber/5"
+                                ? "bg-surface-2 border-line-strong"
                                 : "border-line bg-bg/70",
                             isUnread && "ring-1 ring-arc/30",
                           )}
                         >
                           <div className="flex items-start justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                               {isUnread && (
                                 <span
                                   aria-label="Unread"
-                                  className="size-2 rounded-full bg-arc shrink-0"
+                                  className="size-2 shrink-0 rounded-full bg-arc"
                                 />
                               )}
-                              <Badge className="border-line bg-surface text-ink-soft font-mono text-[10px]">
+                              <Badge className="border-line bg-surface font-mono text-3xs text-ink-soft">
                                 {formatKindLabel(item.kind)}
                               </Badge>
-                              <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-[10px]">
+                              <Badge className="border-arc/40 bg-arc/10 font-mono text-3xs text-arc">
                                 Web
                               </Badge>
                               {item.telegramSentAt ? (
-                                <Badge className="border-emerald/45 bg-emerald/10 text-emerald font-mono text-[10px]">
+                                <Badge className="border-emerald/45 bg-emerald/10 font-mono text-3xs text-emerald">
                                   Telegram ✓
                                 </Badge>
                               ) : item.telegramError ? (
-                                <Badge className="border-danger/45 bg-danger/10 text-danger font-mono text-[10px]">
+                                <Badge className="border-danger/45 bg-danger/10 font-mono text-3xs text-danger">
                                   Telegram !
                                 </Badge>
                               ) : null}
                               {item.aiGenerated && (
-                                <Badge className="border-gold/45 bg-gold/10 text-gold font-mono text-[10px] gap-0.5">
+                                <Badge className="gap-0.5 border-line-strong bg-ink/10 font-mono text-3xs text-ink">
                                   <Sparkles
                                     className="size-2.5"
                                     aria-hidden="true"
@@ -858,7 +858,7 @@ export function NotificationCenterProvider({
                                 </Badge>
                               )}
                             </div>
-                            <span className="text-[10px] font-mono text-mute shrink-0 tabular-nums">
+                            <span className="shrink-0 font-mono text-3xs text-mute tabular-nums">
                               {formatIstDateTime(item.createdAt)}
                             </span>
                           </div>
@@ -867,7 +867,7 @@ export function NotificationCenterProvider({
                             <p className="text-xs font-semibold text-ink">
                               {item.title}
                             </p>
-                            <p className="text-xs text-ink-body leading-relaxed">
+                            <p className="text-xs/relaxed text-ink-body">
                               {item.body}
                             </p>
                           </div>
@@ -884,7 +884,7 @@ export function NotificationCenterProvider({
                                     item.sourceId!,
                                   )
                                 }
-                                className="h-7 px-2.5 text-[11px] font-mono bg-emerald text-bg font-bold hover:bg-emerald/90 gap-1"
+                                className="h-7 gap-1 bg-emerald px-2.5 font-mono text-2xs font-bold text-bg hover:bg-emerald/90"
                               >
                                 <Check className="size-3" aria-hidden="true" />
                                 Complete Task
@@ -902,7 +902,7 @@ export function NotificationCenterProvider({
                                     item.sourceId!,
                                   )
                                 }
-                                className="h-7 px-2.5 text-[11px] font-mono bg-emerald text-bg font-bold hover:bg-emerald/90 gap-1"
+                                className="h-7 gap-1 bg-emerald px-2.5 font-mono text-2xs font-bold text-bg hover:bg-emerald/90"
                               >
                                 <Check className="size-3" aria-hidden="true" />
                                 Log Habit
@@ -913,7 +913,7 @@ export function NotificationCenterProvider({
                               <Link
                                 href={item.actionHref}
                                 onClick={closeDrawer}
-                                className="inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-[11px] font-mono text-ink-soft hover:border-arc/50 hover:text-arc"
+                                className="inline-flex items-center gap-1 rounded-sm border border-line px-2 py-1 font-mono text-2xs text-ink-soft hover:border-arc/50 hover:text-arc"
                               >
                                 Open
                                 <ExternalLink
@@ -930,7 +930,7 @@ export function NotificationCenterProvider({
                                 size="sm"
                                 disabled={isPending}
                                 onClick={() => handleMarkRead(item.id)}
-                                className="h-7 px-2 text-[11px] font-mono text-mute hover:text-ink"
+                                className="h-7 px-2 font-mono text-2xs text-mute hover:text-ink"
                               >
                                 Mark read
                               </Button>
@@ -943,7 +943,7 @@ export function NotificationCenterProvider({
                               disabled={isPending}
                               onClick={() => handleDismissNotification(item.id)}
                               aria-label={`Dismiss notification: ${item.title}`}
-                              className="h-7 px-2 text-[11px] font-mono text-mute hover:text-danger ml-auto"
+                              className="ml-auto h-7 px-2 font-mono text-2xs text-mute hover:text-danger"
                             >
                               Dismiss
                             </Button>
@@ -957,15 +957,15 @@ export function NotificationCenterProvider({
             </TabsContent>
 
             <TabsContent value="reminders">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-line/60">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/60 pb-2">
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setReminderFilter("pending")}
                     className={cn(
-                      "rounded-md px-2.5 py-1 text-[11px] font-mono cursor-pointer border",
+                      "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-2xs",
                       reminderFilter === "pending"
-                        ? "border-gold/50 bg-gold/15 text-gold font-bold"
+                        ? "border-line-strong bg-ink/10 font-bold text-ink"
                         : "border-transparent text-mute hover:text-ink",
                     )}
                   >
@@ -975,9 +975,9 @@ export function NotificationCenterProvider({
                     type="button"
                     onClick={() => setReminderFilter("completed")}
                     className={cn(
-                      "rounded-md px-2.5 py-1 text-[11px] font-mono cursor-pointer border",
+                      "cursor-pointer rounded-md border px-2.5 py-1 font-mono text-2xs",
                       reminderFilter === "completed"
-                        ? "border-gold/50 bg-gold/15 text-gold font-bold"
+                        ? "border-line-strong bg-ink/10 font-bold text-ink"
                         : "border-transparent text-mute hover:text-ink",
                     )}
                   >
@@ -999,7 +999,7 @@ export function NotificationCenterProvider({
                       return next;
                     })
                   }
-                  className="h-7 px-2.5 text-[11px] font-mono border-arc/50 bg-arc/10 text-arc hover:bg-arc/20 gap-1"
+                  className="h-7 gap-1 border-arc/50 bg-arc/10 px-2.5 font-mono text-2xs text-arc hover:bg-arc/20"
                 >
                   <Plus className="size-3" aria-hidden="true" />
                   Add Reminder
@@ -1009,12 +1009,12 @@ export function NotificationCenterProvider({
               {showAddReminder && (
                 <form
                   onSubmit={handleCreateReminder}
-                  className="rounded-xl border border-line bg-bg/80 p-3 space-y-2.5"
+                  className="space-y-2.5 rounded-xl border border-line bg-bg/80 p-3"
                 >
                   <div className="space-y-1">
                     <label
                       htmlFor="notif-reminder-message"
-                      className="block text-[11px] font-mono text-mute"
+                      className="block font-mono text-2xs text-mute"
                     >
                       Message
                     </label>
@@ -1024,14 +1024,14 @@ export function NotificationCenterProvider({
                       onChange={(e) => setNewMessage(e.target.value)}
                       placeholder="e.g. Review cloud billing before Friday"
                       required
-                      className="h-8 text-xs font-mono"
+                      className="h-8 font-mono text-xs"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <div className="space-y-1">
                       <label
                         htmlFor="notif-reminder-due"
-                        className="block text-[11px] font-mono text-mute"
+                        className="block font-mono text-2xs text-mute"
                       >
                         Due (IST)
                       </label>
@@ -1041,13 +1041,13 @@ export function NotificationCenterProvider({
                         value={newTriggerAt}
                         onChange={(e) => setNewTriggerAt(e.target.value)}
                         required
-                        className="h-8 text-[11px] font-mono"
+                        className="h-8 font-mono text-2xs"
                       />
                     </div>
                     <div className="space-y-1">
                       <label
                         htmlFor="notif-reminder-recurrence"
-                        className="block text-[11px] font-mono text-mute"
+                        className="block font-mono text-2xs text-mute"
                       >
                         Recurrence
                       </label>
@@ -1059,7 +1059,7 @@ export function NotificationCenterProvider({
                             e.target.value as "once" | "daily" | "weekly",
                           )
                         }
-                        className="jarvis-select w-full h-8 rounded-md border border-line bg-bg px-2 text-xs font-mono text-ink"
+                        className="jarvis-select h-8 w-full rounded-md border border-line bg-bg px-2 font-mono text-xs text-ink"
                       >
                         <option value="once">Once</option>
                         <option value="daily">Daily</option>
@@ -1069,7 +1069,7 @@ export function NotificationCenterProvider({
                     <div className="space-y-1">
                       <label
                         htmlFor="notif-reminder-category"
-                        className="block text-[11px] font-mono text-mute"
+                        className="block font-mono text-2xs text-mute"
                       >
                         Category
                       </label>
@@ -1082,7 +1082,7 @@ export function NotificationCenterProvider({
                               "general" | "task" | "habit" | "finance",
                           )
                         }
-                        className="jarvis-select w-full h-8 rounded-md border border-line bg-bg px-2 text-xs font-mono text-ink"
+                        className="jarvis-select h-8 w-full rounded-md border border-line bg-bg px-2 font-mono text-xs text-ink"
                       >
                         <option value="general">General</option>
                         <option value="task">Task</option>
@@ -1097,7 +1097,7 @@ export function NotificationCenterProvider({
                       variant="ghost"
                       size="sm"
                       onClick={() => setShowAddReminder(false)}
-                      className="h-7 px-2.5 text-[11px] font-mono text-mute"
+                      className="h-7 px-2.5 font-mono text-2xs text-mute"
                     >
                       Cancel
                     </Button>
@@ -1105,7 +1105,7 @@ export function NotificationCenterProvider({
                       type="submit"
                       size="sm"
                       disabled={isPending || !newMessage.trim()}
-                      className="h-7 px-3 text-[11px] font-mono bg-gold text-bg font-bold hover:bg-gold/90"
+                      className="h-7 bg-cd-btn-bg px-3 font-mono text-2xs font-bold text-bg hover:bg-white"
                     >
                       Save Reminder
                     </Button>
@@ -1122,7 +1122,7 @@ export function NotificationCenterProvider({
                 {displayedReminders.length === 0 ? (
                   <p
                     id={reminderTableCaptionId}
-                    className="p-6 text-center text-xs font-mono text-mute"
+                    className="p-6 text-center font-mono text-xs text-mute"
                   >
                     {reminderFilter === "pending"
                       ? "No upcoming reminders logged by AI, voice, Telegram, or admin."
@@ -1135,35 +1135,35 @@ export function NotificationCenterProvider({
                         ? "Pending AI and manual reminders"
                         : "Completed reminders"}
                     </caption>
-                    <thead className="bg-surface text-[10px] font-mono uppercase tracking-wider text-mute">
+                    <thead className="bg-surface font-mono text-3xs tracking-wider text-mute uppercase">
                       <tr>
                         <th
                           scope="col"
-                          className="px-3 py-2 border-b border-line"
+                          className="border-b border-line px-3 py-2"
                         >
                           Reminder
                         </th>
                         <th
                           scope="col"
-                          className="px-3 py-2 border-b border-line"
+                          className="border-b border-line px-3 py-2"
                         >
                           Due (IST)
                         </th>
                         <th
                           scope="col"
-                          className="px-3 py-2 border-b border-line"
+                          className="border-b border-line px-3 py-2"
                         >
                           Recur
                         </th>
                         <th
                           scope="col"
-                          className="px-3 py-2 border-b border-line"
+                          className="border-b border-line px-3 py-2"
                         >
                           Source
                         </th>
                         <th
                           scope="col"
-                          className="px-3 py-2 border-b border-line text-right"
+                          className="border-b border-line px-3 py-2 text-right"
                         >
                           Actions
                         </th>
@@ -1174,14 +1174,14 @@ export function NotificationCenterProvider({
                         <tr key={rem.id} className="hover:bg-surface/40">
                           <th
                             scope="row"
-                            className="px-3 py-2 font-medium text-ink align-top"
+                            className="px-3 py-2 align-top font-medium text-ink"
                           >
                             <div className="space-y-0.5">
                               <p className="leading-snug">
                                 {rem.message || rem.title}
                               </p>
                               {rem.category && rem.category !== "general" && (
-                                <span className="inline-block text-[10px] font-mono uppercase text-arc">
+                                <span className="inline-block font-mono text-3xs text-arc uppercase">
                                   {rem.category}
                                 </span>
                               )}
@@ -1189,7 +1189,7 @@ export function NotificationCenterProvider({
                           </th>
                           <td
                             data-label="Due"
-                            className="px-3 py-2 font-mono text-[11px] text-amber whitespace-nowrap tabular-nums align-top"
+                            className="px-3 py-2 align-top font-mono text-2xs whitespace-nowrap text-ink tabular-nums"
                           >
                             <span className="inline-flex items-center gap-1">
                               <Clock className="size-3" aria-hidden="true" />
@@ -1198,15 +1198,15 @@ export function NotificationCenterProvider({
                           </td>
                           <td
                             data-label="Recur"
-                            className="px-3 py-2 font-mono text-[11px] text-ink-soft capitalize align-top"
+                            className="px-3 py-2 align-top font-mono text-2xs text-ink-soft capitalize"
                           >
                             {rem.recurrence}
                           </td>
                           <td
                             data-label="Source"
-                            className="px-3 py-2 font-mono text-[10px] uppercase align-top"
+                            className="px-3 py-2 align-top font-mono text-3xs uppercase"
                           >
-                            <Badge className="border-line bg-surface text-gold font-mono text-[10px] uppercase">
+                            <Badge className="border-line bg-surface font-mono text-3xs text-ink uppercase">
                               {rem.source || "ai"}
                             </Badge>
                           </td>
@@ -1221,7 +1221,7 @@ export function NotificationCenterProvider({
                                   disabled={isPending}
                                   onClick={() => handleCompleteReminder(rem.id)}
                                   aria-label={`Complete reminder: ${rem.message || rem.title}`}
-                                  className="rounded p-1 text-emerald hover:bg-emerald/15 cursor-pointer disabled:opacity-40"
+                                  className="cursor-pointer rounded-sm p-1 text-emerald hover:bg-emerald/15 disabled:opacity-40"
                                 >
                                   <Check
                                     className="size-3.5"
@@ -1234,7 +1234,7 @@ export function NotificationCenterProvider({
                                 disabled={isPending}
                                 onClick={() => handleDeleteReminder(rem.id)}
                                 aria-label={`Delete reminder: ${rem.message || rem.title}`}
-                                className="rounded p-1 text-mute hover:text-danger hover:bg-danger/10 cursor-pointer disabled:opacity-40"
+                                className="cursor-pointer rounded-sm p-1 text-mute hover:bg-danger/10 hover:text-danger disabled:opacity-40"
                               >
                                 <Trash2
                                   className="size-3.5"
@@ -1281,8 +1281,8 @@ export function NotificationBellButton({
       }
       data-testid="notification-bell-button"
       className={cn(
-        "relative inline-flex items-center justify-center rounded-lg border border-line bg-bg/70 text-ink-soft hover:border-gold/60 hover:text-gold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
-        compact ? "h-8 w-8" : "h-8 px-2.5 gap-1.5 text-xs font-mono",
+        "relative inline-flex cursor-pointer items-center justify-center rounded-lg border border-line bg-bg/70 text-ink-soft transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink",
+        compact ? "size-8" : "h-8 gap-1.5 px-2.5 font-mono text-xs",
       )}
     >
       <Bell className="size-3.5 shrink-0" aria-hidden="true" />
@@ -1290,7 +1290,7 @@ export function NotificationBellButton({
       {ctx.unreadCount > 0 && (
         <span
           data-testid="notification-unread-badge"
-          className="inline-flex min-w-4 h-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-mono font-bold text-bg tabular-nums"
+          className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-cd-btn-bg px-1 font-mono text-3xs font-bold text-bg tabular-nums"
         >
           {badgeText}
         </span>

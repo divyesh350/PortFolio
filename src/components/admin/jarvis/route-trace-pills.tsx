@@ -74,9 +74,9 @@ export function RouteTraceBadges({ route }: { route: RouteTrace }) {
   return (
     <div
       data-testid="route-trace-badges"
-      className="flex flex-wrap gap-1.5 mb-1.5 max-w-xl"
+      className="mb-1.5 flex max-w-xl flex-wrap gap-1.5"
     >
-      <Badge className="border-gold/40 bg-gold/10 text-gold text-[10px] font-mono px-2 py-0.5 gap-1">
+      <Badge className="gap-1 border-line-strong bg-ink/10 px-2 py-0.5 font-mono text-3xs text-ink">
         <Brain className="size-2.5" aria-hidden="true" />
         <span>{entryBadgeLabel(route.entry, route.plan.length)}</span>
       </Badge>
@@ -87,8 +87,8 @@ export function RouteTraceBadges({ route }: { route: RouteTrace }) {
           data-testid="route-agent-pill"
           className={
             agent.ok
-              ? "border-emerald/45 bg-emerald/10 text-emerald text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
-              : "border-danger/45 bg-danger/10 text-danger text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
+              ? "gap-1 border-emerald/45 bg-emerald/10 px-2 py-0.5 font-mono text-3xs text-emerald tabular-nums"
+              : "gap-1 border-danger/45 bg-danger/10 px-2 py-0.5 font-mono text-3xs text-danger tabular-nums"
           }
         >
           {agent.ok ? (
@@ -107,7 +107,7 @@ export function RouteTraceBadges({ route }: { route: RouteTrace }) {
       {route.rag && (
         <Badge
           data-testid="route-rag-pill"
-          className="border-arc/40 bg-arc/10 text-arc text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
+          className="gap-1 border-arc/40 bg-arc/10 px-2 py-0.5 font-mono text-3xs text-arc tabular-nums"
         >
           <Database className="size-2.5" aria-hidden="true" />
           <span>
@@ -119,7 +119,7 @@ export function RouteTraceBadges({ route }: { route: RouteTrace }) {
       {route.tts && (
         <Badge
           data-testid="route-tts-pill"
-          className="border-amber/40 bg-amber/10 text-amber text-[10px] font-mono px-2 py-0.5 gap-1"
+          className="bg-surface-2 gap-1 border-line-strong px-2 py-0.5 font-mono text-3xs text-ink"
         >
           <Mic className="size-2.5" aria-hidden="true" />
           <span>
@@ -142,9 +142,9 @@ export function LiveStreamingRouteBadges({
   return (
     <div
       data-testid="route-trace-streaming"
-      className="flex flex-wrap gap-1.5 mb-1.5 max-w-xl"
+      className="mb-1.5 flex max-w-xl flex-wrap gap-1.5"
     >
-      <Badge className="border-gold/40 bg-gold/10 text-gold text-[10px] font-mono px-2 py-0.5 gap-1">
+      <Badge className="gap-1 border-line-strong bg-ink/10 px-2 py-0.5 font-mono text-3xs text-ink">
         <Brain className="size-2.5" aria-hidden="true" />
         <span>{entryBadgeLabel(liveRoute.entry, liveRoute.planCount)}</span>
       </Badge>
@@ -155,10 +155,10 @@ export function LiveStreamingRouteBadges({
           data-testid="route-agent-pill"
           className={
             agent.status === "done"
-              ? "border-emerald/45 bg-emerald/10 text-emerald text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
+              ? "gap-1 border-emerald/45 bg-emerald/10 px-2 py-0.5 font-mono text-3xs text-emerald tabular-nums"
               : agent.status === "error"
-                ? "border-danger/45 bg-danger/10 text-danger text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
-                : "border-arc/45 bg-arc/10 text-arc text-[10px] font-mono px-2 py-0.5 gap-1"
+                ? "gap-1 border-danger/45 bg-danger/10 px-2 py-0.5 font-mono text-3xs text-danger tabular-nums"
+                : "gap-1 border-arc/45 bg-arc/10 px-2 py-0.5 font-mono text-3xs text-arc"
           }
         >
           {agent.status === "running" ? (
@@ -181,7 +181,7 @@ export function LiveStreamingRouteBadges({
       {liveRoute.rag && (
         <Badge
           data-testid="route-rag-pill"
-          className="border-arc/40 bg-arc/10 text-arc text-[10px] font-mono px-2 py-0.5 gap-1 tabular-nums"
+          className="gap-1 border-arc/40 bg-arc/10 px-2 py-0.5 font-mono text-3xs text-arc tabular-nums"
         >
           <Database className="size-2.5" aria-hidden="true" />
           <span>

@@ -75,11 +75,11 @@ export function KeysSectionTabs({ className }: KeysSectionTabsProps) {
             tabIndex={activeTab === id ? 0 : -1}
             onClick={() => setTab(id)}
             className={cn(
-              "rounded-md px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider transition-colors",
-              "focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2",
+              "rounded-md px-3 py-2 font-mono text-2xs font-bold tracking-wider uppercase transition-colors",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
               activeTab === id
-                ? "bg-gold/15 text-gold border border-gold/35"
-                : "text-mute border border-transparent hover:text-ink hover:bg-surface/50",
+                ? "border border-line-strong bg-ink/10 text-ink"
+                : "border border-transparent text-mute hover:bg-surface/50 hover:text-ink",
             )}
           >
             {TAB_LABELS[id]}

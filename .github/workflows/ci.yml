@@ -36,7 +36,7 @@ jobs:
         run: pnpm lint
 
       - name: Run typecheck
-        run: pnpm typecheck
+        run: pnpm typecheck && pnpm --dir scripts/job-runner exec tsc --noEmit
 
-      - name: Run database-free unit tests
-        run: pnpm test
+      - name: Run database-free unit tests & golden evals
+        run: pnpm test && pnpm test:evals

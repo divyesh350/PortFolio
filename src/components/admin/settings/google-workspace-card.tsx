@@ -220,30 +220,30 @@ export function GoogleWorkspaceCard({
   }
 
   return (
-    <Card className="border-line p-5 space-y-5">
+    <Card className="space-y-5 border-line p-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <Calendar className="size-4 text-arc" aria-hidden="true" />
-            <h3 className="font-display text-base font-bold uppercase text-ink">
+            <h3 className="font-display text-base font-bold text-ink uppercase">
               Google Workspace (Calendar &amp; Gmail Read/Draft)
             </h3>
             {status.connected ? (
-              <Badge className="border-emerald/45 bg-emerald/15 text-emerald font-mono text-[10px]">
-                <CheckCircle2 className="size-3 mr-1" aria-hidden="true" />
+              <Badge className="border-emerald/45 bg-emerald/15 font-mono text-3xs text-emerald">
+                <CheckCircle2 className="mr-1 size-3" aria-hidden="true" />
                 Connected
               </Badge>
             ) : status.credentialsConfigured ? (
-              <Badge className="border-amber/45 bg-amber/15 text-amber font-mono text-[10px]">
+              <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink">
                 Awaiting OAuth Sign-In
               </Badge>
             ) : (
-              <Badge className="border-line bg-bg text-mute font-mono text-[10px]">
+              <Badge className="border-line bg-bg font-mono text-3xs text-mute">
                 Not Configured
               </Badge>
             )}
           </div>
-          <p className="text-xs font-mono text-mute leading-relaxed">
+          <p className="font-mono text-xs/relaxed text-mute">
             Syncs secondary &ldquo;JARVIS OS&rdquo; calendar schedule blocks,
             enriches Morning Briefings, and lets JARVIS read unread threads or
             save Gmail drafts. Zero autonomous send scope (`gmail.send`
@@ -251,12 +251,12 @@ export function GoogleWorkspaceCard({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {status.credentialsConfigured && (
             <a
               href="/api/admin/settings/google/connect"
               data-testid="google-connect-link"
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-arc px-3 font-mono text-xs font-bold text-bg hover:bg-arc/90 transition-colors focus-visible:outline-2 focus-visible:outline-arc"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-arc px-3 font-mono text-xs font-bold text-bg transition-colors hover:bg-arc/90 focus-visible:outline-2 focus-visible:outline-arc"
             >
               <ExternalLink className="size-3.5" aria-hidden="true" />
               {status.connected ? "Reconnect Google" : "Connect Google"}
@@ -269,7 +269,7 @@ export function GoogleWorkspaceCard({
               variant="default"
               disabled={busyAction !== null}
               onClick={handleTestConnection}
-              className="h-9 border-line font-mono text-xs gap-1.5"
+              className="h-9 gap-1.5 border-line font-mono text-xs"
             >
               <RefreshCw
                 className={`size-3.5 ${busyAction === "test" ? "animate-spin" : ""}`}
@@ -287,8 +287,8 @@ export function GoogleWorkspaceCard({
           aria-live="polite"
           className={
             activeBanner.type === "ok"
-              ? "rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 text-xs font-mono text-emerald"
-              : "rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs font-mono text-danger"
+              ? "rounded-lg border border-emerald/40 bg-emerald/10 px-3 py-2 font-mono text-xs text-emerald"
+              : "rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 font-mono text-xs text-danger"
           }
         >
           {activeBanner.text}
@@ -297,34 +297,34 @@ export function GoogleWorkspaceCard({
 
       {/* Connected Metadata Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-line bg-bg/60 p-3 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-mute">
+        <div className="space-y-1 rounded-lg border border-line bg-bg/60 p-3">
+          <div className="flex items-center gap-1.5 font-mono text-3xs tracking-wider text-mute uppercase">
             <Mail className="size-3" aria-hidden="true" />
             Connected Account
           </div>
-          <p className="text-xs font-mono text-ink truncate">
+          <p className="truncate font-mono text-xs text-ink">
             {status.connectedEmail ?? "Not linked yet"}
           </p>
         </div>
 
-        <div className="rounded-lg border border-line bg-bg/60 p-3 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-mute">
+        <div className="space-y-1 rounded-lg border border-line bg-bg/60 p-3">
+          <div className="flex items-center gap-1.5 font-mono text-3xs tracking-wider text-mute uppercase">
             <Calendar className="size-3" aria-hidden="true" />
             Synced Calendar
           </div>
-          <p className="text-xs font-mono text-ink truncate">
+          <p className="truncate font-mono text-xs text-ink">
             {status.calendarSyncId
               ? "JARVIS OS (Active)"
               : "Pending first sync"}
           </p>
         </div>
 
-        <div className="rounded-lg border border-line bg-bg/60 p-3 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-mute">
+        <div className="space-y-1 rounded-lg border border-line bg-bg/60 p-3">
+          <div className="flex items-center gap-1.5 font-mono text-3xs tracking-wider text-mute uppercase">
             <Shield className="size-3" aria-hidden="true" />
             Security Guard
           </div>
-          <p className="text-xs font-mono text-emerald">
+          <p className="font-mono text-xs text-emerald">
             Read &amp; Draft Only (No Send)
           </p>
         </div>
@@ -339,10 +339,10 @@ export function GoogleWorkspaceCard({
           <div className="space-y-1.5">
             <label
               htmlFor="google-client-id-input"
-              className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-ink-soft"
+              className="flex items-center justify-between font-mono text-2xs tracking-wider text-ink-soft uppercase"
             >
               <span>OAuth Client ID</span>
-              <span className="text-[10px] text-mute">
+              <span className="text-3xs text-mute">
                 {status.sources.google_client_id === "database"
                   ? `DB ••••${status.clientIdLastFour ?? ""}`
                   : status.sources.google_client_id === "environment"
@@ -364,10 +364,10 @@ export function GoogleWorkspaceCard({
           <div className="space-y-1.5">
             <label
               htmlFor="google-client-secret-input"
-              className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-ink-soft"
+              className="flex items-center justify-between font-mono text-2xs tracking-wider text-ink-soft uppercase"
             >
               <span>OAuth Client Secret</span>
-              <span className="text-[10px] text-mute">
+              <span className="text-3xs text-mute">
                 {status.sources.google_client_secret === "database"
                   ? "DB Encrypted"
                   : status.sources.google_client_secret === "environment"
@@ -389,7 +389,7 @@ export function GoogleWorkspaceCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex items-center gap-1.5 text-[11px] font-mono text-mute">
+          <p className="flex items-center gap-1.5 font-mono text-2xs text-mute">
             <Lock className="size-3 shrink-0" aria-hidden="true" />
             AES-256-GCM encrypted in ProviderSecret; excluded from AI key ring.
           </p>
@@ -406,7 +406,7 @@ export function GoogleWorkspaceCard({
                     size="sm"
                     variant="default"
                     disabled={busyAction !== null}
-                    className="h-9 border-line font-mono text-xs text-danger hover:border-danger/60 gap-1"
+                    className="h-9 gap-1 border-line font-mono text-xs text-danger hover:border-danger/60"
                   >
                     Disconnect OAuth
                   </Button>
@@ -425,7 +425,7 @@ export function GoogleWorkspaceCard({
                     size="sm"
                     variant="default"
                     disabled={busyAction !== null}
-                    className="h-9 border-line font-mono text-xs text-mute hover:text-danger gap-1"
+                    className="h-9 gap-1 border-line font-mono text-xs text-mute hover:text-danger"
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                     Clear Keys
@@ -440,7 +440,7 @@ export function GoogleWorkspaceCard({
                 busyAction !== null ||
                 (!clientId.trim() && !clientSecret.trim())
               }
-              className="h-9 bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="h-9 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               {busyAction === "save" ? "Saving..." : "Save Credentials"}
             </Button>

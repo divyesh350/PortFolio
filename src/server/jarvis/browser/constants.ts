@@ -42,7 +42,13 @@ export const BROWSER_ERROR_KINDS = [
 
 export type BrowserErrorKind = (typeof BROWSER_ERROR_KINDS)[number];
 
-export const BROWSER_SITES = ["ats", "naukri", "linkedin"] as const;
+export const BROWSER_SITES = [
+  "ats",
+  "naukri",
+  "instahyre",
+  "hirist",
+  "linkedin",
+] as const;
 export type BrowserSiteId = (typeof BROWSER_SITES)[number];
 
 export const BROWSER_SITE_MODES = [
@@ -52,7 +58,13 @@ export const BROWSER_SITE_MODES = [
 ] as const;
 export type BrowserSiteMode = (typeof BROWSER_SITE_MODES)[number];
 
-export const BROWSER_PROVIDERS = ["browserless", "local"] as const;
+export const BROWSER_PROVIDERS = [
+  "smart",
+  "kernel",
+  "anchor",
+  "browserless",
+  "local",
+] as const;
 export type BrowserProviderName = (typeof BROWSER_PROVIDERS)[number];
 
 export const BROWSERLESS_REGIONS = ["sfo", "lon", "ams"] as const;
@@ -70,8 +82,10 @@ export const DEFAULT_SITE_POLICY: Record<
   BrowserSiteId,
   { mode: BrowserSiteMode; dailyCap: number; provider: BrowserProviderName }
 > = {
-  ats: { mode: "off", dailyCap: 10, provider: "browserless" },
-  naukri: { mode: "off", dailyCap: 5, provider: "local" },
+  ats: { mode: "off", dailyCap: 10, provider: "smart" },
+  naukri: { mode: "off", dailyCap: 5, provider: "smart" },
+  instahyre: { mode: "off", dailyCap: 5, provider: "smart" },
+  hirist: { mode: "off", dailyCap: 5, provider: "smart" },
   linkedin: { mode: "off", dailyCap: 3, provider: "local" },
 };
 

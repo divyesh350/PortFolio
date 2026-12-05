@@ -1,7 +1,7 @@
 /**
  * @file page-header.tsx
  * @description Standardized executive page header for all admin views.
- *              Displays Stark-aesthetic gold eyebrow, bold display title,
+ *              Displays monochrome Command Deck eyebrow, bold display title,
  *              description, and optional action buttons/badges.
  *
  * @responsibilities
@@ -35,17 +35,17 @@ export function PageHeader({
   actions,
 }: PageHeaderProps) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-4 mb-6">
+    <div className="mb-6 flex flex-col gap-4 border-b border-line pb-4 sm:flex-row sm:items-center sm:justify-between">
       <div>
         {eyebrow && (
-          <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-gold">
+          <p className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
             {eyebrow}
           </p>
         )}
-        <h1 className="font-display text-2xl sm:text-3xl font-black uppercase tracking-tight text-ink mt-0.5">
+        <h1 className="mt-0.5 font-display text-2xl font-black tracking-tight text-ink uppercase sm:text-3xl">
           {title}
         </h1>
-        <p className="text-xs sm:text-sm text-mute mt-1 max-w-2xl">
+        <p className="mt-1 max-w-2xl text-xs text-mute sm:text-sm">
           {description}
         </p>
       </div>

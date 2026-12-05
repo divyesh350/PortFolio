@@ -72,6 +72,7 @@ import {
   normalizeTaskStatus,
   type ProgressGoalInput,
 } from "./progress-engine";
+import { computeDerivedGoalProgress } from "../state-selectors";
 
 export class LifeOsError extends Error {
   constructor(
@@ -652,10 +653,19 @@ export async function listGoalsTree(
     }
 
     const isCanonicalLoan = goal.kind === "loan_principal";
-    const effectiveCurrent =
-      isCanonicalLoan && goal.current == null && goal.target != null
-        ? Math.max(0, goal.target - loanPaidRupees)
-        : goal.current;
+    const derivedLoan = isCanonicalLoan
+      ? computeDerivedGoalProgress({
+          kind: goal.kind,
+          status: goal.status,
+          target: goal.target,
+          current: goal.current,
+          financialMode: "debt",
+          loanTotalPaidRupees: loanPaidRupees,
+        })
+      : null;
+    const effectiveCurrent = derivedLoan
+      ? derivedLoan.effectiveCurrent
+      : goal.current;
 
     return {
       id: goal.id,
@@ -725,9 +735,8 @@ export async function listGoalsTree(
     const nextVisited = new Set(visited);
     nextVisited.add(goal.id);
 
-    const progressPct = computeGoalProgressPct(
-      buildProgressInput(goal, new Set()),
-    );
+    const progressInput = buildProgressInput(goal, new Set());
+    const progressPct = computeGoalProgressPct(progressInput);
     const driftDays = daysSinceLastActivity(
       collectActivityTimestamps(goal, new Set()),
       now,
@@ -771,7 +780,10 @@ export async function listGoalsTree(
       goalType: goal.goalType,
       status: goal.status,
       target: goal.target,
-      current: goal.current,
+      current:
+        goal.kind === "loan_principal" && progressInput.current !== undefined
+          ? progressInput.current
+          : goal.current,
       unit: goal.unit,
       note: goal.note,
       targetDate: goal.targetDate,

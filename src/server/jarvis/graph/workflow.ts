@@ -460,6 +460,7 @@ export async function runJarvisGraph(
       provider: a.provider,
       model: a.model,
       thinkingLevel: a.thinkingLevel,
+      ...(a.rotationReason ? { rotationReason: a.rotationReason } : {}),
       latencyMs: a.latencyMs,
       ok: a.ok,
       inputTokens: a.inputTokens,

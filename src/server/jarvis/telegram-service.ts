@@ -60,6 +60,109 @@ export interface TelegramFlexibleReplyMarkup {
   inline_keyboard: TelegramKeyboardButton[][];
 }
 
+export const MAX_TELEGRAM_CHARS = 3800;
+
+const TELEGRAM_SELF_CLOSING_OR_VOID = new Set<string>();
+
+function balanceTelegramHtmlChunk(rawChunk: string): {
+  chunk: string;
+  reopenPrefix: string;
+} {
+  const openStack: Array<{ tag: string; openText: string }> = [];
+  const tagRe = /<\/?([a-zA-Z0-9]+)(?:\s+[^>]*)?>/g;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(rawChunk)) !== null) {
+    const full = match[0];
+    const tag = match[1]!.toLowerCase();
+    if (TELEGRAM_SELF_CLOSING_OR_VOID.has(tag)) continue;
+    if (full.startsWith("</")) {
+      for (let i = openStack.length - 1; i >= 0; i--) {
+        if (openStack[i]!.tag === tag) {
+          openStack.splice(i, 1);
+          break;
+        }
+      }
+    } else {
+      openStack.push({ tag, openText: full });
+    }
+  }
+  const closingSuffix = [...openStack]
+    .reverse()
+    .map((entry) => `</${entry.tag}>`)
+    .join("");
+  const reopenPrefix = openStack.map((entry) => entry.openText).join("");
+  return {
+    chunk: `${rawChunk}${closingSuffix}`,
+    reopenPrefix,
+  };
+}
+
+/**
+ * Splits outbound Telegram HTML or plain-text messages into chunks <= `maxChars`
+ * (default 3,800 chars, safely below Telegram's 4,096-char cap) while keeping HTML tags balanced.
+ */
+export function chunkTelegramMessage(
+  text: string,
+  maxChars: number = MAX_TELEGRAM_CHARS,
+  isHtml = false,
+): string[] {
+  const limit = Math.max(200, Math.min(4000, maxChars));
+  const normalized = text.trim();
+  if (!normalized) return [];
+  if (normalized.length <= limit) return [normalized];
+
+  const chunks: string[] = [];
+  let remaining = normalized;
+  let carryPrefix = "";
+
+  while (remaining.length > 0) {
+    const budget = Math.max(
+      100,
+      limit - carryPrefix.length - (isHtml ? 32 : 0),
+    );
+    const candidate = `${carryPrefix}${remaining}`;
+    if (candidate.length <= limit) {
+      chunks.push(candidate.trim());
+      break;
+    }
+
+    let splitAt = remaining.lastIndexOf("\n\n", budget);
+    if (splitAt < Math.floor(budget * 0.35)) {
+      splitAt = remaining.lastIndexOf("\n", budget);
+    }
+    if (splitAt < Math.floor(budget * 0.35)) {
+      splitAt = remaining.lastIndexOf(" ", budget);
+    }
+    if (splitAt <= 0) {
+      splitAt = budget;
+    }
+
+    // Avoid slicing inside an HTML tag `<...` or entity `&...;`
+    if (isHtml) {
+      const sliceHead = remaining.slice(0, splitAt);
+      const lastLt = sliceHead.lastIndexOf("<");
+      const lastGt = sliceHead.lastIndexOf(">");
+      if (lastLt > lastGt && lastLt > 0) {
+        splitAt = lastLt;
+      }
+    }
+
+    const rawPart = `${carryPrefix}${remaining.slice(0, splitAt).trimEnd()}`;
+    remaining = remaining.slice(splitAt).trimStart();
+
+    if (isHtml) {
+      const balanced = balanceTelegramHtmlChunk(rawPart);
+      chunks.push(balanced.chunk.trim());
+      carryPrefix = balanced.reopenPrefix;
+    } else {
+      chunks.push(rawPart.trim());
+      carryPrefix = "";
+    }
+  }
+
+  return chunks.filter((c) => c.length > 0);
+}
+
 async function getBotToken(
   client?: OptionalProviderPrismaClient,
 ): Promise<string | null> {
@@ -266,74 +369,86 @@ export async function sendTelegramMessage(
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   const fetchFn = options?.fetchImpl ?? fetch;
 
-  const extraPayload = options?.replyMarkup
-    ? { reply_markup: options.replyMarkup }
-    : {};
+  const htmlChunks = chunkTelegramMessage(htmlText, MAX_TELEGRAM_CHARS, true);
+  const plainChunks = chunkTelegramMessage(
+    plainFallbackText,
+    MAX_TELEGRAM_CHARS,
+    false,
+  );
 
-  // First try with sanitized Telegram HTML
-  try {
-    const res = await fetchFn(url, {
+  let lastMessageId: number | undefined;
+
+  for (let i = 0; i < htmlChunks.length; i++) {
+    const isLast = i === htmlChunks.length - 1;
+    const extraPayload =
+      isLast && options?.replyMarkup
+        ? { reply_markup: options.replyMarkup }
+        : {};
+    const htmlChunk = htmlChunks[i]!;
+    const plainChunk =
+      plainChunks[i] ??
+      stripTelegramHtmlToPlainText(htmlChunk).slice(0, MAX_TELEGRAM_CHARS);
+
+    let htmlSucceeded = false;
+    try {
+      const res = await fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: htmlChunk,
+          parse_mode: "HTML",
+          ...extraPayload,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        ok: boolean;
+        result?: { message_id: number };
+      };
+      if (data.ok) {
+        lastMessageId = data.result?.message_id;
+        htmlSucceeded = true;
+      }
+    } catch {
+      // ignore and fallback
+    }
+
+    if (htmlSucceeded) continue;
+
+    const fallbackRes = await fetchFn(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
-        text: htmlText,
-        parse_mode: "HTML",
+        text: plainChunk,
         ...extraPayload,
       }),
     });
 
-    const data = (await res.json()) as {
+    const fallbackData = (await fallbackRes.json()) as {
       ok: boolean;
       result?: { message_id: number };
+      description?: string;
     };
-    if (data.ok) {
+
+    if (!fallbackData.ok) {
+      const latencyMs = Math.round(performance.now() - startTime);
       recordApiUsage({
         surface: "telegram",
         operation: "send_message",
         provider: "telegram",
         model: "sendMessage",
-        latencyMs: Math.round(performance.now() - startTime),
-        statusCode: 200,
+        latencyMs,
+        statusCode: fallbackRes.status || 500,
+        errorMessage: "SEND_FAILED",
       });
-      return { ok: true, messageId: data.result?.message_id };
+      throw new Error(
+        `Telegram sendMessage failed: ${fallbackData.description || "Unknown error"}`,
+      );
     }
-  } catch {
-    // ignore and fallback
-  }
 
-  // Fallback to clean plain text without parse_mode or raw **
-  const fallbackRes = await fetchFn(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: plainFallbackText,
-      ...extraPayload,
-    }),
-  });
-
-  const fallbackData = (await fallbackRes.json()) as {
-    ok: boolean;
-    result?: { message_id: number };
-    description?: string;
-  };
-
-  const latencyMs = Math.round(performance.now() - startTime);
-
-  if (!fallbackData.ok) {
-    recordApiUsage({
-      surface: "telegram",
-      operation: "send_message",
-      provider: "telegram",
-      model: "sendMessage",
-      latencyMs,
-      statusCode: fallbackRes.status || 500,
-      errorMessage: "SEND_FAILED",
-    });
-    throw new Error(
-      `Telegram sendMessage failed: ${fallbackData.description || "Unknown error"}`,
-    );
+    lastMessageId = fallbackData.result?.message_id;
   }
 
   recordApiUsage({
@@ -341,11 +456,11 @@ export async function sendTelegramMessage(
     operation: "send_message",
     provider: "telegram",
     model: "sendMessage",
-    latencyMs,
+    latencyMs: Math.round(performance.now() - startTime),
     statusCode: 200,
   });
 
-  return { ok: true, messageId: fallbackData.result?.message_id };
+  return { ok: true, messageId: lastMessageId };
 }
 
 /**

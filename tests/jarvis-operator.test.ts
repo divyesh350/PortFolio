@@ -626,7 +626,9 @@ describe("JARVIS Operator: Proposals Gate Money Writes", () => {
       "FinanceEntry must stay empty before approval",
     );
 
-    const proposalId = loopResult.createdProposals[0].id;
+    const firstCreated = loopResult.createdProposals[0];
+    assert.ok(firstCreated);
+    const proposalId = firstCreated.id;
 
     // 2. First approve writes exactly one FinanceEntry (500,000 paise = ₹5,000)
     const firstApprove = await approveProposal(proposalId, {
@@ -635,8 +637,8 @@ describe("JARVIS Operator: Proposals Gate Money Writes", () => {
     assert.strictEqual(firstApprove.ok, true);
     assert.strictEqual(firstApprove.status, "approved");
     assert.strictEqual(fake.financeEntries.length, 1);
-    assert.strictEqual(fake.financeEntries[0].type, "loan_payment");
-    assert.strictEqual(fake.financeEntries[0].amountPaise, 500000);
+    assert.strictEqual(fake.financeEntries[0]?.type, "loan_payment");
+    assert.strictEqual(fake.financeEntries[0]?.amountPaise, 500000);
 
     // 3. Second approve must be a no-op; finance table stays unchanged
     const secondApprove = await approveProposal(proposalId, {
@@ -817,10 +819,12 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
         "Gym cron MUST NOT write HabitLog automatically",
       );
       assert.strictEqual(fake.proposals.length, 1);
-      assert.strictEqual(fake.proposals[0].kind, "log_habit");
+      const firstProposal = fake.proposals[0];
+      assert.ok(firstProposal);
+      assert.strictEqual(firstProposal.kind, "log_habit");
 
       // Telegram message has Yes and Not yet buttons
-      const sendBody = sentTelegramPayloads[0].body as {
+      const sendBody = sentTelegramPayloads[0]?.body as {
         reply_markup: {
           inline_keyboard: Array<
             Array<{ text: string; callback_data: string }>
@@ -828,16 +832,16 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
         };
       };
       assert.strictEqual(
-        sendBody.reply_markup.inline_keyboard[0][0].text,
+        sendBody.reply_markup.inline_keyboard[0]?.[0]?.text,
         "Yes",
       );
       assert.strictEqual(
-        sendBody.reply_markup.inline_keyboard[0][1].text,
+        sendBody.reply_markup.inline_keyboard[0]?.[1]?.text,
         "Not yet",
       );
 
-      const proposalId = fake.proposals[0].id;
-      fake.proposals[0].expiresAt = new Date(Date.now() + 3_600_000);
+      const proposalId = firstProposal.id;
+      firstProposal.expiresAt = new Date(Date.now() + 3_600_000);
 
       // 2. Forged callback from unauthorized chat ID does not write
       const forgedReq = new Request(
@@ -888,8 +892,8 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
       assert.strictEqual(yesJson.ok, true);
       assert.strictEqual(yesJson.status, "approved");
       assert.strictEqual(fake.habitLogs.length, 1);
-      assert.strictEqual(fake.habitLogs[0].habitName, "Gym");
-      assert.strictEqual(fake.habitLogs[0].completed, true);
+      assert.strictEqual(fake.habitLogs[0]?.habitName, "Gym");
+      assert.strictEqual(fake.habitLogs[0]?.completed, true);
 
       // 4. Late / duplicate callback does not write again
       const lateReq = new Request(
@@ -975,9 +979,9 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
       assert.strictEqual(res.proposalsCreated, 0);
       assert.strictEqual(fake.habitLogs.length, 0);
       assert.strictEqual(fake.habitDefinitions.length, 0);
-      assert.ok(sentTexts[0].includes("Gym"));
-      assert.ok(sentTexts[0].includes("19:15 IST"));
-      assert.strictEqual(sentTexts[0].includes("Did you complete"), false);
+      assert.ok(sentTexts[0]?.includes("Gym"));
+      assert.ok(sentTexts[0]?.includes("19:15 IST"));
+      assert.strictEqual(sentTexts[0]?.includes("Did you complete"), false);
     } finally {
       if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
       else delete process.env.AUTH_SECRET;
@@ -1038,8 +1042,10 @@ describe("JARVIS Operator: Gym Cron & Telegram Callback Gating", () => {
         fetchImpl: fakeFetch,
       });
 
-      const proposalId = fake.proposals[0].id;
-      fake.proposals[0].expiresAt = new Date(Date.now() + 3_600_000);
+      const firstGymProposal = fake.proposals[0];
+      assert.ok(firstGymProposal);
+      const proposalId = firstGymProposal.id;
+      firstGymProposal.expiresAt = new Date(Date.now() + 3_600_000);
 
       // Tap "Not yet" -> prop:reject:<id>
       const notYetReq = new Request(
@@ -1234,12 +1240,12 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
 
       assert.deepStrictEqual(tueRes.briefingsDispatched, ["win_tue_custom"]);
       assert.strictEqual(sentPayloads.length, 1);
-      assert.ok(sentPayloads[0].includes("Portfolio Polish"));
-      assert.ok(sentPayloads[0].includes("Tuesday"));
-      assert.ok(sentPayloads[0].includes("19:15 – 20:30 IST"));
-      assert.strictEqual(sentPayloads[0].includes("Morning Briefing"), false);
+      assert.ok(sentPayloads[0]?.includes("Portfolio Polish"));
+      assert.ok(sentPayloads[0]?.includes("Tuesday"));
+      assert.ok(sentPayloads[0]?.includes("19:15 – 20:30 IST"));
+      assert.strictEqual(sentPayloads[0]?.includes("Morning Briefing"), false);
       assert.strictEqual(
-        sentPayloads[0].includes("Sunday Weekly Review"),
+        sentPayloads[0]?.includes("Sunday Weekly Review"),
         false,
       );
 
@@ -1270,7 +1276,9 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
       assert.strictEqual(sundayTick.briefingsDispatched.length, 0);
       assert.strictEqual(sentPayloads.length, 1);
 
-      const formatted = buildScheduleWindowMessage(fake.scheduleWindows[0]);
+      const firstWindow = fake.scheduleWindows[0];
+      assert.ok(firstWindow);
+      const formatted = buildScheduleWindowMessage(firstWindow);
       const forbidden = [
         "66,000",
         "66000",
@@ -1405,8 +1413,8 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
     );
 
     assert.strictEqual(fake.scheduleWindows.length, 1);
-    assert.strictEqual(fake.scheduleWindows[0].name, "Sunday review");
-    assert.strictEqual(fake.scheduleWindows[0].kind, "custom");
+    assert.strictEqual(fake.scheduleWindows[0]?.name, "Sunday review");
+    assert.strictEqual(fake.scheduleWindows[0]?.kind, "custom");
 
     const sentTexts: string[] = [];
     const fakeFetch = (async (
@@ -1431,12 +1439,12 @@ describe("JARVIS Operator: Prompt-Driven ScheduleWindows & Rail Active Resolutio
         skipReminders: true,
         fetchImpl: fakeFetch,
       });
-      assert.deepStrictEqual(res.briefingsDispatched, [
-        fake.scheduleWindows[0].id,
-      ]);
-      assert.ok(sentTexts[0].includes("Sunday review"));
-      assert.ok(sentTexts[0].includes("Sunday"));
-      assert.ok(sentTexts[0].includes("18:00 IST"));
+      const savedWin = fake.scheduleWindows[0];
+      assert.ok(savedWin);
+      assert.deepStrictEqual(res.briefingsDispatched, [savedWin.id]);
+      assert.ok(sentTexts[0]?.includes("Sunday review"));
+      assert.ok(sentTexts[0]?.includes("Sunday"));
+      assert.ok(sentTexts[0]?.includes("18:00 IST"));
     } finally {
       if (origAuth !== undefined) process.env.AUTH_SECRET = origAuth;
       else delete process.env.AUTH_SECRET;
@@ -1613,7 +1621,7 @@ describe("JARVIS Operator: Empty Profile Onboarding via askUser", () => {
     });
 
     assert.strictEqual(fake.goals.length, 1);
-    assert.strictEqual(fake.goals[0].target, 50000);
+    assert.strictEqual(fake.goals[0]?.target, 50000);
 
     // 3. Changing an already-stored goal creates an update_goal proposal instead of overwriting
     let hop3 = 0;
@@ -1667,17 +1675,19 @@ describe("JARVIS Operator: Empty Profile Onboarding via askUser", () => {
     );
 
     assert.strictEqual(changeRes.createdProposals.length, 1);
-    assert.strictEqual(changeRes.createdProposals[0].kind, "update_goal");
+    const createdProp = changeRes.createdProposals[0];
+    assert.ok(createdProp);
+    assert.strictEqual(createdProp.kind, "update_goal");
     assert.strictEqual(
-      fake.goals[0].target,
+      fake.goals[0]?.target,
       50000,
       "Stored goal must remain 50000 until proposal is approved",
     );
 
-    await approveProposal(changeRes.createdProposals[0].id, {
+    await approveProposal(createdProp.id, {
       prisma: fake.client,
     });
-    assert.strictEqual(fake.goals[0].target, 45000);
+    assert.strictEqual(fake.goals[0]?.target, 45000);
   });
 });
 

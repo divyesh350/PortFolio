@@ -129,7 +129,7 @@ function engineBadgeMeta(engine?: string | null): {
   if (engine === "inngest") {
     return {
       label: "Inngest",
-      classes: "border-gold/45 bg-gold/15 text-gold",
+      classes: "border-line-strong bg-ink/10 text-ink",
     };
   }
   if (engine === "manual") {
@@ -149,7 +149,7 @@ function statusBadgeClasses(status: string | null): string {
     return "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
   }
   if (status === "skipped") {
-    return "border-amber-500/40 bg-amber-500/15 text-amber-300";
+    return "border-line-strong bg-surface-2 text-ink";
   }
   if (status === "error") {
     return "border-red/50 bg-red/15 text-red";
@@ -370,14 +370,14 @@ export function SchedulesDashboard({
             <button
               type="button"
               onClick={openNewWindowModal}
-              className="rounded-lg border border-gold/50 bg-gold/15 px-3 py-2 font-mono text-xs font-semibold text-gold transition hover:bg-gold/25"
+              className="rounded-lg border border-line-strong bg-ink/10 px-3 py-2 font-mono text-xs font-semibold text-ink transition hover:bg-white/10"
             >
               + New Routine
             </button>
             <button
               type="button"
               onClick={openNewReminderModal}
-              className="rounded-lg border border-line bg-bg-elev px-3 py-2 font-mono text-xs font-semibold text-ink transition hover:border-gold/50"
+              className="bg-bg-elev rounded-lg border border-line px-3 py-2 font-mono text-xs font-semibold text-ink transition hover:border-ink/40"
             >
               + New Reminder
             </button>
@@ -400,8 +400,8 @@ export function SchedulesDashboard({
 
       {/* Top Telemetry Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-emerald-500/30 bg-bg-elev/70 p-4">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-emerald-300">
+        <div className="bg-bg-elev/70 rounded-xl border border-emerald-500/30 p-4">
+          <p className="font-mono text-3xs tracking-widest text-emerald-300 uppercase">
             Active
           </p>
           <p className="mt-1 font-display text-3xl font-black text-ink">
@@ -412,8 +412,8 @@ export function SchedulesDashboard({
           </p>
         </div>
 
-        <div className="rounded-xl border border-amber-500/30 bg-bg-elev/70 p-4">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-amber-300">
+        <div className="bg-bg-elev/70 rounded-xl border border-line-strong p-4">
+          <p className="font-mono text-3xs tracking-widest text-ink uppercase">
             Paused
           </p>
           <p className="mt-1 font-display text-3xl font-black text-ink">
@@ -424,8 +424,8 @@ export function SchedulesDashboard({
           </p>
         </div>
 
-        <div className="rounded-xl border border-cyan-500/30 bg-bg-elev/70 p-4">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-cyan-300">
+        <div className="bg-bg-elev/70 rounded-xl border border-cyan-500/30 p-4">
+          <p className="font-mono text-3xs tracking-widest text-cyan-300 uppercase">
             Sends Messages
           </p>
           <p className="mt-1 font-display text-3xl font-black text-ink">
@@ -439,10 +439,10 @@ export function SchedulesDashboard({
 
       {/* Execution Engines Meter */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-cyan-500/25 bg-bg-elev/60 p-4">
+        <div className="bg-bg-elev/60 rounded-xl border border-cyan-500/25 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-widest text-cyan-300">
+              <p className="font-mono text-3xs tracking-widest text-cyan-300 uppercase">
                 Engine 1 · Upstash QStash (*/15 Pulse)
               </p>
               <p className="mt-1 font-display text-xl font-bold text-ink">
@@ -451,7 +451,7 @@ export function SchedulesDashboard({
                 today
               </p>
             </div>
-            <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+            <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-3xs text-cyan-300 uppercase">
               QStash Active
             </span>
           </div>
@@ -477,13 +477,13 @@ export function SchedulesDashboard({
         <div
           className={`rounded-xl border p-4 ${
             data.executionEngines.inngest.overFailoverLimit
-              ? "border-amber-500/50 bg-amber-500/10"
-              : "border-gold/30 bg-bg-elev/60"
+              ? "bg-surface-2 border-line-strong"
+              : "bg-bg-elev/60 border-line-strong"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-widest text-gold">
+              <p className="font-mono text-3xs tracking-widest text-ink uppercase">
                 Engine 2 · Inngest Durable Pipelines (
                 {data.executionEngines.inngest.monthKey} IST)
               </p>
@@ -494,11 +494,11 @@ export function SchedulesDashboard({
               </p>
             </div>
             {data.executionEngines.inngest.overFailoverLimit ? (
-              <span className="rounded-full border border-amber-500/50 bg-amber-500/20 px-2.5 py-0.5 font-mono text-[10px] uppercase text-amber-300">
+              <span className="bg-surface-2 rounded-full border border-line-strong px-2.5 py-0.5 font-mono text-3xs text-ink uppercase">
                 85% Quota Failover Active
               </span>
             ) : (
-              <span className="rounded-full border border-gold/45 bg-gold/15 px-2.5 py-0.5 font-mono text-[10px] uppercase text-gold">
+              <span className="rounded-full border border-line-strong bg-ink/10 px-2.5 py-0.5 font-mono text-3xs text-ink uppercase">
                 {data.executionEngines.inngest.configured
                   ? "Inngest Armed"
                   : "Inline Fallback"}
@@ -509,8 +509,8 @@ export function SchedulesDashboard({
             <div
               className={`h-full rounded-full transition-all ${
                 data.executionEngines.inngest.overFailoverLimit
-                  ? "bg-amber-400"
-                  : "bg-gold"
+                  ? "bg-ink"
+                  : "bg-cd-btn-bg"
               }`}
               style={{
                 width: `${Math.min(100, data.executionEngines.inngest.percentUsed)}%`,
@@ -528,38 +528,38 @@ export function SchedulesDashboard({
 
       {/* Section 1: System Automation Jobs */}
       <section className="space-y-3">
-        <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+        <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           System Automation Jobs
         </h2>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {data.systemJobs.map((job) => (
             <article
               key={job.jobKey}
-              className="rounded-xl border border-line bg-bg-elev/60 p-4 flex flex-col justify-between gap-4"
+              className="bg-bg-elev/60 flex flex-col justify-between gap-4 rounded-xl border border-line p-4"
             >
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+                      <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
                         {job.title}
                       </h3>
                       <span
-                        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                        className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                           job.isPaused
-                            ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            ? "bg-surface-2 border-line-strong text-ink"
                             : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                         }`}
                       >
                         {job.isPaused ? "Paused" : "Active"}
                       </span>
                       <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${engineBadgeMeta(job.engine).classes}`}
+                        className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${engineBadgeMeta(job.engine).classes}`}
                       >
                         {engineBadgeMeta(job.engine).label}
                       </span>
                     </div>
-                    <p className="mt-0.5 font-mono text-[11px] text-gold">
+                    <p className="mt-0.5 font-mono text-2xs text-ink">
                       {job.scheduleLabel}
                     </p>
                   </div>
@@ -590,7 +590,7 @@ export function SchedulesDashboard({
                       }`}
                     >
                       <span
-                        className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                        className={`inline-block size-4 rounded-full transition-transform ${
                           job.isPaused
                             ? "translate-x-1 bg-mute"
                             : "translate-x-6 bg-emerald-300"
@@ -605,13 +605,13 @@ export function SchedulesDashboard({
                 </p>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded border border-line bg-bg px-2 py-0.5 font-mono text-[10px] text-mute">
+                  <span className="rounded-sm border border-line bg-bg px-2 py-0.5 font-mono text-3xs text-mute">
                     {job.endpointBadge}
                   </span>
                   {job.deliveryChannels.map((ch) => (
                     <span
                       key={ch}
-                      className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300"
+                      className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300"
                     >
                       {ch}
                     </span>
@@ -620,9 +620,9 @@ export function SchedulesDashboard({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-2xs">
                   <span
-                    className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClasses(job.lastRunStatus)}`}
+                    className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${statusBadgeClasses(job.lastRunStatus)}`}
                   >
                     {job.lastRunStatus ?? "never"}
                   </span>
@@ -643,7 +643,7 @@ export function SchedulesDashboard({
                       `Triggered ${job.title}.`,
                     )
                   }
-                  className="rounded border border-gold/40 bg-gold/10 px-3 py-1 font-mono text-[11px] font-semibold text-gold transition hover:bg-gold/20 disabled:opacity-50"
+                  className="rounded-sm border border-line-strong bg-ink/10 px-3 py-1 font-mono text-2xs font-semibold text-ink transition hover:bg-white/10 disabled:opacity-50"
                 >
                   {busyKey === `run:${job.jobKey}` ? "Running..." : "Run Now"}
                 </button>
@@ -655,13 +655,13 @@ export function SchedulesDashboard({
 
       {/* Section 2: AI & User Scheduled Jobs */}
       <section className="space-y-3">
-        <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+        <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           AI & User Scheduled Jobs (
           {data.scheduleWindows.length + data.reminders.length})
         </h2>
         <div className="space-y-3">
           {data.scheduleWindows.length === 0 && data.reminders.length === 0 ? (
-            <div className="rounded-xl border border-line bg-bg-elev/40 p-6 text-center text-xs text-mute">
+            <div className="bg-bg-elev/40 rounded-xl border border-line p-6 text-center text-xs text-mute">
               No recurring routines or pending reminders yet. Ask JARVIS in
               Command Center or click &ldquo;+ New Routine&rdquo;.
             </div>
@@ -670,39 +670,39 @@ export function SchedulesDashboard({
               {data.scheduleWindows.map((w) => (
                 <article
                   key={w.id}
-                  className="rounded-xl border border-line bg-bg-elev/60 p-4 space-y-3"
+                  className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-4"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+                        <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
                           {w.name}
                         </h3>
                         <span
-                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                          className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                             w.isPaused || !w.isActive
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                              ? "bg-surface-2 border-line-strong text-ink"
                               : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                           }`}
                         >
                           {w.isPaused || !w.isActive ? "Paused" : "Active"}
                         </span>
-                        <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-3xs text-cyan-300 uppercase">
                           QStash
                         </span>
-                        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300">
                           Telegram
                         </span>
                         {w.voiceBriefing && (
-                          <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                          <span className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300">
                             Voice
                           </span>
                         )}
-                        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300">
                           Web Alert
                         </span>
                       </div>
-                      <p className="font-mono text-[11px] text-gold">
+                      <p className="font-mono text-2xs text-ink">
                         {w.weekdays.map((d) => d.toUpperCase()).join("/")} at{" "}
                         {w.startTime}
                         {w.endTime ? `–${w.endTime}` : ""} IST ·{" "}
@@ -729,7 +729,7 @@ export function SchedulesDashboard({
                             `${w.name} is now ${!w.isPaused ? "paused" : "active"}.`,
                           )
                         }
-                        className="rounded border border-line bg-bg px-2.5 py-1 font-mono text-[11px] text-ink transition hover:border-gold/50"
+                        className="rounded-sm border border-line bg-bg px-2.5 py-1 font-mono text-2xs text-ink transition hover:border-ink/40"
                       >
                         {w.isPaused ? "Resume" : "Pause"}
                       </button>
@@ -744,14 +744,14 @@ export function SchedulesDashboard({
                             `Executed "${w.name}".`,
                           )
                         }
-                        className="rounded border border-gold/40 bg-gold/10 px-2.5 py-1 font-mono text-[11px] text-gold transition hover:bg-gold/20"
+                        className="rounded-sm border border-line-strong bg-ink/10 px-2.5 py-1 font-mono text-2xs text-ink transition hover:bg-white/10"
                       >
                         {busyKey === `run-w:${w.id}` ? "Running..." : "Run Now"}
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditWindowModal(w)}
-                        className="rounded border border-line bg-bg px-2.5 py-1 font-mono text-[11px] text-mute hover:text-ink"
+                        className="rounded-sm border border-line bg-bg px-2.5 py-1 font-mono text-2xs text-mute hover:text-ink"
                       >
                         Edit
                       </button>
@@ -766,7 +766,7 @@ export function SchedulesDashboard({
                             `Deleted "${w.name}".`,
                           )
                         }
-                        className="rounded border border-red/30 bg-red/10 px-2.5 py-1 font-mono text-[11px] text-red hover:bg-red/20"
+                        className="rounded-sm border border-red/30 bg-red/10 px-2.5 py-1 font-mono text-2xs text-red hover:bg-red/20"
                       >
                         Delete
                       </button>
@@ -774,16 +774,16 @@ export function SchedulesDashboard({
                   </div>
 
                   <p className="rounded-lg border border-line/70 bg-bg/70 px-3 py-2 text-xs text-ink-soft">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-gold mr-2">
+                    <span className="mr-2 font-mono text-3xs tracking-wider text-ink uppercase">
                       Rationale:
                     </span>
                     {w.rationale ||
                       `Automated ${w.kind} routine briefing configured in IST.`}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-mute">
+                  <div className="flex flex-wrap items-center gap-2 text-2xs text-mute">
                     <span
-                      className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClasses(w.lastRunStatus)}`}
+                      className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${statusBadgeClasses(w.lastRunStatus)}`}
                     >
                       {w.lastRunStatus ?? "pending"}
                     </span>
@@ -802,37 +802,37 @@ export function SchedulesDashboard({
               {data.reminders.map((r) => (
                 <article
                   key={r.id}
-                  className="rounded-xl border border-line bg-bg-elev/60 p-4 space-y-3"
+                  className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-4"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+                        <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
                           {r.title || r.message.slice(0, 60)}
                         </h3>
                         <span
-                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                          className={`rounded-full border px-2 py-0.5 font-mono text-3xs uppercase ${
                             r.isPaused
-                              ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                              ? "bg-surface-2 border-line-strong text-ink"
                               : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
                           }`}
                         >
                           {r.isPaused ? "Paused" : "Active"}
                         </span>
-                        <span className="rounded border border-line bg-bg px-2 py-0.5 font-mono text-[10px] uppercase text-gold">
+                        <span className="rounded-sm border border-line bg-bg px-2 py-0.5 font-mono text-3xs text-ink uppercase">
                           {r.recurrence}
                         </span>
-                        <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-3xs text-cyan-300 uppercase">
                           QStash
                         </span>
-                        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300">
                           Telegram
                         </span>
-                        <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
+                        <span className="rounded-sm border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-3xs text-cyan-300">
                           Web Alert
                         </span>
                       </div>
-                      <p className="font-mono text-[11px] text-gold">
+                      <p className="font-mono text-2xs text-ink">
                         Due {new Date(r.dueAt).toLocaleString()} ·{" "}
                         <span className="text-mute">reminder:{r.id}</span>
                       </p>
@@ -857,7 +857,7 @@ export function SchedulesDashboard({
                             `Reminder ${!r.isPaused ? "paused" : "resumed"}.`,
                           )
                         }
-                        className="rounded border border-line bg-bg px-2.5 py-1 font-mono text-[11px] text-ink hover:border-gold/50"
+                        className="rounded-sm border border-line bg-bg px-2.5 py-1 font-mono text-2xs text-ink hover:border-ink/40"
                       >
                         {r.isPaused ? "Resume" : "Pause"}
                       </button>
@@ -872,14 +872,14 @@ export function SchedulesDashboard({
                             `Dispatched reminder now.`,
                           )
                         }
-                        className="rounded border border-gold/40 bg-gold/10 px-2.5 py-1 font-mono text-[11px] text-gold hover:bg-gold/20"
+                        className="rounded-sm border border-line-strong bg-ink/10 px-2.5 py-1 font-mono text-2xs text-ink hover:bg-white/10"
                       >
                         {busyKey === `run-r:${r.id}` ? "Running..." : "Run Now"}
                       </button>
                       <button
                         type="button"
                         onClick={() => openEditReminderModal(r)}
-                        className="rounded border border-line bg-bg px-2.5 py-1 font-mono text-[11px] text-mute hover:text-ink"
+                        className="rounded-sm border border-line bg-bg px-2.5 py-1 font-mono text-2xs text-mute hover:text-ink"
                       >
                         Edit
                       </button>
@@ -894,7 +894,7 @@ export function SchedulesDashboard({
                             `Deleted reminder.`,
                           )
                         }
-                        className="rounded border border-red/30 bg-red/10 px-2.5 py-1 font-mono text-[11px] text-red hover:bg-red/20"
+                        className="rounded-sm border border-red/30 bg-red/10 px-2.5 py-1 font-mono text-2xs text-red hover:bg-red/20"
                       >
                         Delete
                       </button>
@@ -902,7 +902,7 @@ export function SchedulesDashboard({
                   </div>
 
                   <p className="rounded-lg border border-line/70 bg-bg/70 px-3 py-2 text-xs text-ink-soft">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-gold mr-2">
+                    <span className="mr-2 font-mono text-3xs tracking-wider text-ink uppercase">
                       Rationale:
                     </span>
                     {r.rationale || r.message}
@@ -916,12 +916,12 @@ export function SchedulesDashboard({
 
       {/* Section 3: Recent Cron Run Logs */}
       <section className="space-y-3">
-        <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+        <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
           Recent Execution Telemetry ({data.recentLogs.length})
         </h2>
-        <div className="overflow-x-auto rounded-xl border border-line bg-bg-elev/60">
+        <div className="bg-bg-elev/60 overflow-x-auto rounded-xl border border-line">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+            <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
               <tr>
                 <th scope="col" className="px-3 py-2.5">
                   Timestamp
@@ -955,22 +955,22 @@ export function SchedulesDashboard({
                   const eng = engineBadgeMeta(log.engine);
                   return (
                     <tr key={log.id} className="hover:bg-bg/40">
-                      <td className="px-3 py-2 font-mono text-[11px] text-mute whitespace-nowrap">
+                      <td className="px-3 py-2 font-mono text-2xs whitespace-nowrap text-mute">
                         {new Date(log.ranAt).toLocaleString()}
                       </td>
-                      <td className="px-3 py-2 font-mono text-[11px] text-ink">
+                      <td className="px-3 py-2 font-mono text-2xs text-ink">
                         {log.jobKey}
                       </td>
                       <td className="px-3 py-2">
                         <span
-                          className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${eng.classes}`}
+                          className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${eng.classes}`}
                         >
                           {eng.label}
                         </span>
                       </td>
                       <td className="px-3 py-2">
                         <span
-                          className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${statusBadgeClasses(log.status)}`}
+                          className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${statusBadgeClasses(log.status)}`}
                         >
                           {log.status}
                         </span>
@@ -993,24 +993,24 @@ export function SchedulesDashboard({
       {/* Native <dialog> for Create / Edit Schedule Window */}
       <dialog
         ref={windowDialogRef}
-        className="m-auto w-full max-w-lg rounded-xl border border-line bg-bg-elev p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        className="bg-bg-elev m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line p-6 text-ink backdrop:bg-black/75"
       >
         <form onSubmit={handleSaveWindow} className="space-y-4">
           <div className="flex items-center justify-between border-b border-line pb-3">
-            <h3 className="font-display text-lg font-bold uppercase text-ink">
+            <h3 className="font-display text-lg font-bold text-ink uppercase">
               {editingWindowId ? "Edit Routine Window" : "New Routine Window"}
             </h3>
             <button
               type="button"
               onClick={() => windowDialogRef.current?.close()}
-              className="rounded border border-line px-2 py-1 font-mono text-xs text-mute hover:text-ink"
+              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-mute hover:text-ink"
             >
               Esc
             </button>
           </div>
 
           <div className="space-y-1">
-            <label className="block font-mono text-[11px] uppercase text-mute">
+            <label className="block font-mono text-2xs text-mute uppercase">
               Title
             </label>
             <input
@@ -1018,12 +1018,12 @@ export function SchedulesDashboard({
               value={winName}
               onChange={(e) => setWinName(e.target.value)}
               placeholder="Gym Check-In"
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-gold"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-hidden focus:border-ink"
             />
           </div>
 
           <div className="space-y-1">
-            <span className="block font-mono text-[11px] uppercase text-mute">
+            <span className="block font-mono text-2xs text-mute uppercase">
               Weekdays (IST)
             </span>
             <div className="flex flex-wrap gap-1.5">
@@ -1042,9 +1042,9 @@ export function SchedulesDashboard({
                           : [...prev, d.key],
                       )
                     }
-                    className={`rounded border px-2.5 py-1 font-mono text-xs transition ${
+                    className={`rounded-sm border px-2.5 py-1 font-mono text-xs transition ${
                       active
-                        ? "border-gold bg-gold/20 text-gold"
+                        ? "border-line-strong bg-ink/10 text-ink"
                         : "border-line bg-bg text-mute"
                     }`}
                   >
@@ -1057,7 +1057,7 @@ export function SchedulesDashboard({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="block font-mono text-[11px] uppercase text-mute">
+              <label className="block font-mono text-2xs text-mute uppercase">
                 Start Time (HH:mm IST)
               </label>
               <input
@@ -1066,24 +1066,24 @@ export function SchedulesDashboard({
                 onChange={(e) => setWinStart(e.target.value)}
                 pattern="^([01]?\d|2[0-3]):[0-5]\d$"
                 placeholder="19:30"
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-ink outline-hidden focus:border-ink"
               />
             </div>
             <div className="space-y-1">
-              <label className="block font-mono text-[11px] uppercase text-mute">
+              <label className="block font-mono text-2xs text-mute uppercase">
                 End Time (Optional)
               </label>
               <input
                 value={winEnd}
                 onChange={(e) => setWinEnd(e.target.value)}
                 placeholder="20:30"
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-sm text-ink outline-hidden focus:border-ink"
               />
             </div>
           </div>
 
           <div className="space-y-1">
-            <label className="block font-mono text-[11px] uppercase text-mute">
+            <label className="block font-mono text-2xs text-mute uppercase">
               Plain-English Rationale
             </label>
             <textarea
@@ -1092,16 +1092,16 @@ export function SchedulesDashboard({
               value={winRationale}
               onChange={(e) => setWinRationale(e.target.value)}
               placeholder="Enforces evening gym consistency on Mon/Wed/Fri."
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-gold"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-hidden focus:border-ink"
             />
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-ink">
             <input
               type="checkbox"
               checked={winVoice}
               onChange={(e) => setWinVoice(e.target.checked)}
-              className="h-4 w-4 accent-gold"
+              className="size-4 accent-ink"
             />
             <span>Include Telegram voice note briefing</span>
           </label>
@@ -1117,7 +1117,7 @@ export function SchedulesDashboard({
             <button
               type="submit"
               disabled={busyKey !== null}
-              className="rounded-lg bg-gold px-4 py-2 font-mono text-xs font-bold uppercase text-bg hover:opacity-90"
+              className="rounded-lg bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold text-bg uppercase hover:opacity-90"
             >
               {editingWindowId ? "Save Changes" : "Create Routine"}
             </button>
@@ -1128,36 +1128,36 @@ export function SchedulesDashboard({
       {/* Native <dialog> for Create / Edit Reminder */}
       <dialog
         ref={reminderDialogRef}
-        className="m-auto w-full max-w-lg rounded-xl border border-line bg-bg-elev p-6 text-ink backdrop:bg-black/75 overscroll-contain"
+        className="bg-bg-elev m-auto w-full max-w-lg overscroll-contain rounded-xl border border-line p-6 text-ink backdrop:bg-black/75"
       >
         <form onSubmit={handleSaveReminder} className="space-y-4">
           <div className="flex items-center justify-between border-b border-line pb-3">
-            <h3 className="font-display text-lg font-bold uppercase text-ink">
+            <h3 className="font-display text-lg font-bold text-ink uppercase">
               {editingReminderId ? "Edit Reminder" : "New Scheduled Reminder"}
             </h3>
             <button
               type="button"
               onClick={() => reminderDialogRef.current?.close()}
-              className="rounded border border-line px-2 py-1 font-mono text-xs text-mute hover:text-ink"
+              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-mute hover:text-ink"
             >
               Esc
             </button>
           </div>
 
           <div className="space-y-1">
-            <label className="block font-mono text-[11px] uppercase text-mute">
+            <label className="block font-mono text-2xs text-mute uppercase">
               Title
             </label>
             <input
               value={remTitle}
               onChange={(e) => setRemTitle(e.target.value)}
               placeholder="Submit credit card bill"
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-gold"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-hidden focus:border-ink"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="block font-mono text-[11px] uppercase text-mute">
+            <label className="block font-mono text-2xs text-mute uppercase">
               Message
             </label>
             <textarea
@@ -1165,13 +1165,13 @@ export function SchedulesDashboard({
               rows={2}
               value={remMessage}
               onChange={(e) => setRemMessage(e.target.value)}
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-gold"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-hidden focus:border-ink"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="block font-mono text-[11px] uppercase text-mute">
+              <label className="block font-mono text-2xs text-mute uppercase">
                 Trigger Date & Time
               </label>
               <input
@@ -1179,11 +1179,11 @@ export function SchedulesDashboard({
                 type="datetime-local"
                 value={remDueAt}
                 onChange={(e) => setRemDueAt(e.target.value)}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-hidden focus:border-ink"
               />
             </div>
             <div className="space-y-1">
-              <label className="block font-mono text-[11px] uppercase text-mute">
+              <label className="block font-mono text-2xs text-mute uppercase">
                 Recurrence
               </label>
               <select
@@ -1193,7 +1193,7 @@ export function SchedulesDashboard({
                     e.target.value as "once" | "daily" | "weekly",
                   )
                 }
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-hidden focus:border-ink"
               >
                 <option value="once">Once</option>
                 <option value="daily">Daily</option>
@@ -1203,7 +1203,7 @@ export function SchedulesDashboard({
           </div>
 
           <div className="space-y-1">
-            <label className="block font-mono text-[11px] uppercase text-mute">
+            <label className="block font-mono text-2xs text-mute uppercase">
               Plain-English Rationale
             </label>
             <textarea
@@ -1212,7 +1212,7 @@ export function SchedulesDashboard({
               value={remRationale}
               onChange={(e) => setRemRationale(e.target.value)}
               placeholder="Prevents late payment fee on monthly statement."
-              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-gold"
+              className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-hidden focus:border-ink"
             />
           </div>
 
@@ -1227,7 +1227,7 @@ export function SchedulesDashboard({
             <button
               type="submit"
               disabled={busyKey !== null}
-              className="rounded-lg bg-gold px-4 py-2 font-mono text-xs font-bold uppercase text-bg hover:opacity-90"
+              className="rounded-lg bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold text-bg uppercase hover:opacity-90"
             >
               {editingReminderId ? "Save Changes" : "Create Reminder"}
             </button>

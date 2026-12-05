@@ -22,6 +22,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { verifyBearerSecret } from "@/server/auth/timing-safe";
 import {
   executeCronDispatcher,
   getKolkataTimeInfo,
@@ -117,6 +118,15 @@ async function runDispatcher(req: NextRequest) {
         });
       }
     }
+    // 06:30 IST window [06:30, 06:44] -> Browser Login & 24h Session Vault Health Sweep
+    if (timeInfo.hour === 6 && timeInfo.minute >= 30 && timeInfo.minute < 45) {
+      await dispatchJarvisJob("browser_login_health", {
+        triggerSource: "qstash",
+        istDate: getIstDateKey(now),
+      }).catch((err) => {
+        console.warn("[Cron Route] Browser login health dispatch failed:", err);
+      });
+    }
     // 08:30 IST window [08:30, 08:44] -> Daily Career Page Job Scout
     if (timeInfo.hour === 8 && timeInfo.minute >= 30 && timeInfo.minute < 45) {
       if (settings?.systemJobStates?.jobScoutPaused) {
@@ -153,11 +163,8 @@ async function runDispatcher(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const expectedSecret = process.env.CRON_SECRET?.trim();
   const authHeader = req.headers.get("authorization");
-  const bearerToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : null;
 
-  if (!expectedSecret || !bearerToken || bearerToken !== expectedSecret) {
+  if (!verifyBearerSecret(authHeader, expectedSecret)) {
     recordApiUsage({
       surface: "qstash",
       operation: "tick",
@@ -177,7 +184,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: err instanceof Error ? err.message : "Unknown error",
+        error: "Cron dispatcher execution failed.",
       },
       { status: 500 },
     );
@@ -215,7 +222,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: err instanceof Error ? err.message : "Unknown error",
+        error: "Cron dispatcher execution failed.",
       },
       { status: 500 },
     );

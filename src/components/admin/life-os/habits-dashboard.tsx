@@ -74,8 +74,8 @@ function getHeatmapCellStyle(intensity: 0 | 1 | 2 | 3 | 4): CSSProperties {
   switch (intensity) {
     case 4:
       return {
-        backgroundColor: "var(--color-gold)",
-        borderColor: "var(--color-gold)",
+        backgroundColor: "var(--cd-btn-bg)",
+        borderColor: "var(--cd-btn-bg)",
       };
     case 3:
       return {
@@ -343,7 +343,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
               resetNewModal();
               setNewOpen(true);
             }}
-            className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 gap-1.5"
+            className="gap-1.5 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             New Habit
@@ -354,10 +354,10 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
       {/* KPI Strip */}
       <section
         aria-label="Habit key metrics"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+        className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4"
       >
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
+        <article className="space-y-1.5 rounded-xl border border-line bg-surface/85 p-4">
+          <div className="flex items-center justify-between font-mono text-2xs tracking-wider text-mute uppercase">
             <span>Today Completed</span>
             <CalendarCheck2
               className="size-3.5 text-emerald"
@@ -369,7 +369,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
               ? `${studio.kpis.todayCompletedCount}/${studio.kpis.totalActiveHabits}`
               : "0/0"}
           </p>
-          <p className="text-[11px] font-mono text-mute">
+          <p className="font-mono text-2xs text-mute">
             {studio.kpis.totalActiveHabits === 0
               ? "No habits configured yet"
               : studio.kpis.todayCompletedCount ===
@@ -379,28 +379,28 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
           </p>
         </article>
 
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
+        <article className="space-y-1.5 rounded-xl border border-line bg-surface/85 p-4">
+          <div className="flex items-center justify-between font-mono text-2xs tracking-wider text-mute uppercase">
             <span>Best Active Streak</span>
-            <Flame className="size-3.5 text-gold" aria-hidden="true" />
+            <Flame className="size-3.5 text-ink" aria-hidden="true" />
           </div>
-          <p className="font-display text-3xl font-black text-gold tabular-nums">
+          <p className="font-display text-3xl font-black text-ink tabular-nums">
             {studio.kpis.bestActiveStreak}d
           </p>
-          <p className="text-[11px] font-mono text-mute">
+          <p className="font-mono text-2xs text-mute">
             Consecutive IST calendar days
           </p>
         </article>
 
-        <article className="rounded-xl border border-line bg-surface/85 p-4 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-mono uppercase tracking-wider text-mute">
+        <article className="space-y-1.5 rounded-xl border border-line bg-surface/85 p-4">
+          <div className="flex items-center justify-between font-mono text-2xs tracking-wider text-mute uppercase">
             <span>Weekly Adherence</span>
             <Target className="size-3.5 text-arc" aria-hidden="true" />
           </div>
           <p className="font-display text-3xl font-black text-ink tabular-nums">
             {studio.kpis.weeklyAdherencePct}%
           </p>
-          <p className="text-[11px] font-mono text-mute tabular-nums">
+          <p className="font-mono text-2xs text-mute tabular-nums">
             {studio.kpis.completedScheduledCells}/
             {studio.kpis.totalScheduledCells} scheduled cells
           </p>
@@ -412,17 +412,17 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             resetNewModal();
             setNewOpen(true);
           }}
-          className="group rounded-xl border border-dashed border-gold/45 bg-gold/5 hover:bg-gold/10 p-4 text-left transition-colors cursor-pointer flex flex-col justify-between space-y-2 focus-visible:outline-2 focus-visible:outline-gold"
+          className="group flex cursor-pointer flex-col justify-between space-y-2 rounded-xl border border-dashed border-line-strong bg-ink/10 p-4 text-left transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-ink"
         >
-          <div className="flex items-center justify-between w-full text-[11px] font-mono uppercase tracking-wider text-gold">
+          <div className="flex w-full items-center justify-between font-mono text-2xs tracking-wider text-ink uppercase">
             <span>Habit Studio</span>
             <Plus className="size-4" aria-hidden="true" />
           </div>
           <div>
-            <p className="font-display text-2xl font-black uppercase text-ink group-hover:text-gold transition-colors">
+            <p className="font-display text-2xl font-black text-ink uppercase transition-colors group-hover:text-ink">
               + New Habit
             </p>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Daily, weekdays, or custom cadence
             </p>
           </div>
@@ -432,46 +432,46 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
       {statusError && (
         <p
           role="alert"
-          className="rounded-lg border border-danger/50 bg-danger/10 px-4 py-2.5 text-xs font-mono text-danger"
+          className="rounded-lg border border-danger/50 bg-danger/10 px-4 py-2.5 font-mono text-xs text-danger"
         >
           {statusError}
         </p>
       )}
 
       {/* Monday–Sunday Check-in Grid */}
-      <section className="rounded-xl border border-line bg-surface/85 p-4 sm:p-5 space-y-4">
+      <section className="space-y-4 rounded-xl border border-line bg-surface/85 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div>
-            <h2 className="font-display text-lg font-bold uppercase tracking-wider text-ink">
+            <h2 className="font-display text-lg font-bold tracking-wider text-ink uppercase">
               This Week (Mon–Sun · IST)
             </h2>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               One tap logs or unlogs today or any past day. Future days stay
               locked.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-mute">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-3xs text-mute">
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-3 rounded border border-emerald/50 bg-emerald/20 inline-block" />
+              <span className="inline-block size-3 rounded-sm border border-emerald/50 bg-emerald/20" />
               Done
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-3 rounded border border-line bg-bg inline-block" />
+              <span className="inline-block size-3 rounded-sm border border-line bg-bg" />
               Scheduled
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="size-3 rounded border border-dashed border-line/60 bg-bg/40 inline-block" />
+              <span className="inline-block size-3 rounded-sm border border-dashed border-line/60 bg-bg/40" />
               Rest Day
             </span>
           </div>
         </div>
 
         {studio.habits.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-line bg-bg/50 p-8 text-center space-y-3">
-            <p className="font-display text-xl font-bold uppercase text-ink">
+          <div className="space-y-3 rounded-xl border border-dashed border-line bg-bg/50 p-8 text-center">
+            <p className="font-display text-xl font-bold text-ink uppercase">
               No Active Habits Yet
             </p>
-            <p className="text-xs font-mono text-mute max-w-md mx-auto">
+            <p className="mx-auto max-w-md font-mono text-xs text-mute">
               Create your first daily, weekday, or custom habit to unlock the
               weekly check-in matrix and 90-day consistency heatmap.
             </p>
@@ -482,7 +482,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                 resetNewModal();
                 setNewOpen(true);
               }}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               Create First Habit
             </Button>
@@ -492,11 +492,11 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             tabIndex={0}
             role="region"
             aria-label="Weekly habit check-in grid"
-            className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-gold rounded-lg"
+            className="overflow-x-auto rounded-lg focus-visible:outline-2 focus-visible:outline-ink"
           >
             <table className="w-full min-w-170 border-collapse text-left">
               <thead>
-                <tr className="border-b border-line text-[10px] font-mono uppercase text-mute">
+                <tr className="border-b border-line font-mono text-3xs text-mute uppercase">
                   <th scope="col" className="py-2.5 pr-4 font-bold">
                     Habit &amp; Links
                   </th>
@@ -505,12 +505,12 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                       key={day.dateKey}
                       scope="col"
                       className={cn(
-                        "py-2.5 px-1.5 text-center w-14",
-                        day.isToday && "text-gold",
+                        "w-14 px-1.5 py-2.5 text-center",
+                        day.isToday && "text-ink",
                       )}
                     >
                       <span className="block font-bold">{day.shortLabel}</span>
-                      <span className="block text-[9px] font-normal opacity-80">
+                      <span className="block text-4xs font-normal opacity-80">
                         {day.dateLabel}
                       </span>
                     </th>
@@ -526,25 +526,25 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                   return (
                     <tr
                       key={habit.id}
-                      className="hover:bg-bg/40 transition-colors"
+                      className="transition-colors hover:bg-bg/40"
                     >
                       <td className="py-3 pr-4 align-middle">
                         <button
                           type="button"
                           onClick={() => setSelectedHabitId(habit.id)}
-                          className="group text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                          className="group cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                         >
-                          <span className="block text-sm font-semibold text-ink group-hover:text-gold transition-colors">
+                          <span className="block text-sm font-semibold text-ink transition-colors group-hover:text-ink">
                             {habit.name}
                           </span>
                         </button>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-mono text-mute">
+                          <span className="font-mono text-3xs text-mute">
                             {formatCadenceSummary(habit)}
                           </span>
                           {habit.area && (
                             <span
-                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono"
+                              className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-3xs"
                               style={areaTheme.badgeStyle}
                             >
                               <span
@@ -556,7 +556,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                             </span>
                           )}
                           {habit.goal && (
-                            <Badge className="border-gold/35 bg-gold/10 text-gold font-mono text-[10px]">
+                            <Badge className="border-line-strong bg-ink/10 font-mono text-3xs text-ink">
                               {habit.goal.title}
                             </Badge>
                           )}
@@ -580,8 +580,8 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                           <td
                             key={cell.dateKey}
                             className={cn(
-                              "py-2.5 px-1.5 text-center align-middle",
-                              cell.isToday && "bg-gold/5",
+                              "px-1.5 py-2.5 text-center align-middle",
+                              cell.isToday && "bg-ink/10",
                             )}
                           >
                             <button
@@ -598,14 +598,14 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                                 )
                               }
                               className={cn(
-                                "mx-auto flex size-9 items-center justify-center rounded-lg border text-xs font-mono transition-colors focus-visible:outline-2 focus-visible:outline-gold",
+                                "mx-auto flex size-9 items-center justify-center rounded-lg border font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ink",
                                 cell.isFuture
-                                  ? "border-dashed border-line/40 bg-bg/25 text-mute/30 cursor-not-allowed opacity-40"
+                                  ? "cursor-not-allowed border-dashed border-line/40 bg-bg/25 text-mute/30 opacity-40"
                                   : cell.completed
-                                    ? "border-emerald/60 bg-emerald/20 text-emerald hover:bg-emerald/30 cursor-pointer"
+                                    ? "cursor-pointer border-emerald/60 bg-emerald/20 text-emerald hover:bg-emerald/30"
                                     : cell.scheduled
-                                      ? "border-line bg-bg/70 text-mute hover:border-gold/60 hover:text-ink cursor-pointer"
-                                      : "border-dashed border-line/60 bg-bg/35 text-mute/50 hover:border-line cursor-pointer",
+                                      ? "cursor-pointer border-line bg-bg/70 text-mute hover:border-ink/40 hover:text-ink"
+                                      : "cursor-pointer border-dashed border-line/60 bg-bg/35 text-mute/50 hover:border-line",
                               )}
                             >
                               {cell.completed ? (
@@ -630,9 +630,9 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                           type="button"
                           onClick={() => setSelectedHabitId(habit.id)}
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-mono font-bold tabular-nums cursor-pointer transition-colors",
+                            "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-2xs font-bold tabular-nums transition-colors",
                             habit.streak > 0
-                              ? "border-gold/45 bg-gold/10 text-gold hover:bg-gold/20"
+                              ? "border-line-strong bg-ink/10 text-ink hover:bg-white/10"
                               : "border-line bg-bg/60 text-mute hover:text-ink",
                           )}
                         >
@@ -650,41 +650,41 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
       </section>
 
       {/* 90-Day Consistency Heatmap */}
-      <section className="rounded-xl border border-line bg-surface/85 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-3">
+      <section className="space-y-4 rounded-xl border border-line bg-surface/85 p-4 sm:p-5">
+        <div className="flex flex-col gap-2 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold uppercase tracking-wider text-ink">
+            <h2 className="font-display text-lg font-bold tracking-wider text-ink uppercase">
               90-Day Consistency Heatmap
             </h2>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Asia/Kolkata daily completions across active habits. Gold marks
               100% completion days.
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 text-[10px] font-mono text-mute">
+          <div className="flex items-center gap-1.5 font-mono text-3xs text-mute">
             <span>Less</span>
             {([0, 1, 2, 3, 4] as const).map((lvl) => (
               <span
                 key={lvl}
-                className="size-3.5 rounded-[3px] border inline-block"
+                className="inline-block size-3.5 rounded-[3px] border"
                 style={getHeatmapCellStyle(lvl)}
                 aria-hidden="true"
               />
             ))}
-            <span className="text-gold">All</span>
+            <span className="text-ink">All</span>
           </div>
         </div>
 
         {/* Accessible hover / focus / tap readout */}
         <div
           aria-live="polite"
-          className="rounded-lg border border-line/80 bg-bg/60 px-3 py-2 text-xs font-mono text-ink-soft min-h-9 flex items-center justify-between gap-2"
+          className="flex min-h-9 items-center justify-between gap-2 rounded-lg border border-line/80 bg-bg/60 px-3 py-2 font-mono text-xs text-ink-soft"
         >
           {inspectedCell ? (
             <>
               <span>{inspectedCell.tooltip}</span>
-              <span className="text-[10px] uppercase text-gold shrink-0">
+              <span className="shrink-0 text-3xs text-ink uppercase">
                 {inspectedCell.isToday ? "Today · IST" : "IST Day"}
               </span>
             </>
@@ -698,7 +698,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
         <div className="overflow-x-auto pb-1">
           <div className="inline-flex items-start gap-2">
             <div
-              className="grid grid-rows-7 gap-1.5 pt-0.5 text-[9px] font-mono uppercase text-mute select-none pr-1"
+              className="grid grid-rows-7 gap-1.5 pt-0.5 pr-1 font-mono text-4xs text-mute uppercase select-none"
               aria-hidden="true"
             >
               <span className="h-3.5 leading-3.5">Mon</span>
@@ -738,7 +738,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                         onClick={() => setInspectedCell(cell)}
                         style={getHeatmapCellStyle(cell.intensity)}
                         className={cn(
-                          "size-3.5 sm:size-4 rounded-[3px] border transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-gold cursor-pointer",
+                          "size-3.5 cursor-pointer rounded-[3px] border transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-ink sm:size-4",
                           cell.isToday &&
                             "ring-1 ring-arc ring-offset-1 ring-offset-bg",
                           isInspected && "scale-110",
@@ -765,7 +765,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
           {createError && (
             <p
               role="alert"
-              className="rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 text-xs font-mono text-danger"
+              className="rounded-lg border border-danger/50 bg-danger/10 px-3 py-2 font-mono text-xs text-danger"
             >
               {createError}
             </p>
@@ -774,7 +774,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${newFormId}-name`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Habit Name
             </label>
@@ -794,7 +794,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
           <div className="space-y-1.5">
             <label
               htmlFor={`${newFormId}-desc`}
-              className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
             >
               Description / Cue (optional)
             </label>
@@ -811,7 +811,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
           </div>
 
           <fieldset className="space-y-2">
-            <legend className="text-[10px] font-mono font-bold uppercase tracking-wider text-mute">
+            <legend className="font-mono text-3xs font-bold tracking-wider text-mute uppercase">
               Cadence
             </legend>
             <div className="grid grid-cols-3 gap-2">
@@ -822,9 +822,9 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                   aria-pressed={newCadence === opt}
                   onClick={() => handleNewCadenceChange(opt)}
                   className={cn(
-                    "rounded-lg border px-2.5 py-2 text-xs font-mono capitalize transition-colors cursor-pointer",
+                    "cursor-pointer rounded-lg border px-2.5 py-2 font-mono text-xs capitalize transition-colors",
                     newCadence === opt
-                      ? "border-gold/60 bg-gold/15 text-gold font-bold"
+                      ? "border-line-strong bg-ink/10 font-bold text-ink"
                       : "border-line bg-bg/60 text-mute hover:text-ink",
                   )}
                 >
@@ -836,7 +836,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
 
           {newCadence === "custom" && (
             <fieldset className="space-y-2">
-              <legend className="text-[10px] font-mono font-bold uppercase tracking-wider text-mute">
+              <legend className="font-mono text-3xs font-bold tracking-wider text-mute uppercase">
                 Custom Days
               </legend>
               <div className="flex flex-wrap gap-1.5">
@@ -849,9 +849,9 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                       aria-pressed={active}
                       onClick={() => toggleNewCustomDay(day)}
                       className={cn(
-                        "min-h-9 min-w-11 rounded-md border px-2.5 py-1 text-xs font-mono uppercase transition-colors cursor-pointer",
+                        "min-h-9 min-w-11 cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs uppercase transition-colors",
                         active
-                          ? "border-emerald/50 bg-emerald/15 text-emerald font-bold"
+                          ? "border-emerald/50 bg-emerald/15 font-bold text-emerald"
                           : "border-line bg-bg/50 text-mute hover:text-ink",
                       )}
                     >
@@ -863,11 +863,11 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             </fieldset>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1.5">
               <label
                 htmlFor={`${newFormId}-target`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Target / Week
               </label>
@@ -890,7 +890,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor={`${newFormId}-area`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Life Area
               </label>
@@ -899,7 +899,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                 name="areaId"
                 value={newAreaId}
                 onChange={(e) => setNewAreaId(e.target.value)}
-                className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+                className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
               >
                 <option value="">No area</option>
                 {studio.areas.map((a) => (
@@ -913,7 +913,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor={`${newFormId}-goal`}
-                className="block text-[10px] font-mono font-bold uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs font-bold tracking-wider text-mute uppercase"
               >
                 Linked Goal
               </label>
@@ -922,7 +922,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
                 name="goalId"
                 value={newGoalId}
                 onChange={(e) => setNewGoalId(e.target.value)}
-                className="jarvis-select h-10 w-full rounded-md border border-line px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+                className="jarvis-select h-10 w-full rounded-md border border-line px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
               >
                 <option value="">No goal</option>
                 {studio.goals.map((g) => (
@@ -934,7 +934,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
             </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-line">
+          <div className="flex justify-end gap-2 border-t border-line pt-2">
             <Button
               type="button"
               variant="ghost"
@@ -948,7 +948,7 @@ export function HabitsDashboard({ initialData }: HabitsDashboardProps) {
               type="submit"
               size="sm"
               disabled={creating}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               {creating ? "Creating..." : "Create Habit"}
             </Button>

@@ -27,7 +27,7 @@ import { recordApiUsage } from "./usage-log";
 export class EmbeddingError extends Error {
   constructor(
     message: string,
-    public readonly cause?: unknown,
+    public override readonly cause?: unknown,
   ) {
     super(message);
     this.name = "EmbeddingError";

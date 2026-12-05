@@ -7,6 +7,8 @@
  */
 
 import { brainIngestFunction } from "./brain-ingest";
+import { browserApplyFunction } from "./browser-apply";
+import { browserLoginHealthFunction } from "./browser-login-health";
 import { jobScoutFunction } from "./job-scout";
 import { memoryCompactorFunction } from "./memory-compactor";
 import { selfTrainerFunction } from "./self-trainer";
@@ -16,4 +18,6 @@ export const inngestFunctions = [
   memoryCompactorFunction,
   brainIngestFunction,
   selfTrainerFunction,
+  browserApplyFunction,
+  browserLoginHealthFunction,
 ];

@@ -49,12 +49,12 @@ const AREA_COLOR_DEFS: Record<
   LifeAreaColorToken,
   { label: string; cssVar: string }
 > = {
-  gold: { label: "Gold", cssVar: "var(--color-gold)" },
-  cyan: { label: "Cyan", cssVar: "var(--color-arc)" },
-  emerald: { label: "Emerald", cssVar: "var(--color-emerald)" },
-  amber: { label: "Amber", cssVar: "var(--color-amber)" },
-  violet: { label: "Violet", cssVar: "var(--color-violet)" },
-  rose: { label: "Rose", cssVar: "var(--color-rose)" },
+  gold: { label: "Primary", cssVar: "var(--cd-text)" },
+  cyan: { label: "Slate", cssVar: "var(--cd-muted)" },
+  emerald: { label: "Emerald", cssVar: "var(--cd-ok)" },
+  amber: { label: "Neutral", cssVar: "var(--cd-text)" },
+  violet: { label: "Muted", cssVar: "var(--cd-faint)" },
+  rose: { label: "Crimson", cssVar: "var(--cd-bad)" },
 };
 
 export function getAreaColorTheme(token?: string | null): AreaTokenTheme {
@@ -139,11 +139,11 @@ export const PROJECT_STATUS_META: Record<
   },
   paused: {
     label: "Paused",
-    classes: "border-amber/45 bg-amber/15 text-amber",
+    classes: "border-line-strong bg-surface-2 text-ink-soft",
   },
   completed: {
     label: "Done",
-    classes: "border-gold/45 bg-gold/15 text-gold",
+    classes: "border-line-strong bg-ink/10 text-ink",
   },
   archived: {
     label: "Archived",
@@ -176,7 +176,7 @@ export const TASK_STATUS_BADGES: Record<
   },
   in_progress: {
     label: "In Progress",
-    classes: "border-amber/40 bg-amber/15 text-amber",
+    classes: "border-line-strong bg-surface-2 text-ink",
   },
   completed: {
     label: "Done",
@@ -194,11 +194,11 @@ export const PRIORITY_META: Record<
   },
   high: {
     label: "High",
-    classes: "border-amber/50 bg-amber/15 text-amber",
+    classes: "border-line-strong bg-ink/10 text-ink font-semibold",
   },
   medium: {
     label: "Medium",
-    classes: "border-gold/40 bg-gold/10 text-gold",
+    classes: "border-line bg-surface-2 text-ink-soft",
   },
   low: {
     label: "Low",
@@ -257,7 +257,7 @@ export function formatDriftBadge(
   if (driftDays !== null && driftDays >= 7) {
     return {
       label: `Stalled ${driftDays}d`,
-      classes: "border-amber/50 bg-amber/15 text-amber",
+      classes: "border-line-strong bg-surface-2 text-ink font-medium",
     };
   }
   if (status === "at_risk") {

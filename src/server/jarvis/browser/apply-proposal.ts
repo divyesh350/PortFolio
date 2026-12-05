@@ -25,6 +25,13 @@ interface ApplyPrisma {
   browserSiteConfig?: {
     findMany(args?: unknown): Promise<BrowserSiteConfigRecord[]>;
   };
+  siteConnection?: {
+    findUnique(args: { where: { site: string } }): Promise<{
+      site: string;
+      loginState: string;
+      expiresAt: Date | null;
+    } | null>;
+  };
   browserSession?: {
     count(args: unknown): Promise<number>;
     findMany(args: unknown): Promise<Array<{ unitsEstimate: number | null }>>;
@@ -144,6 +151,23 @@ export async function proposeBrowserApplication(
       proposed: false,
       error: decision.reason || "This application cannot be queued.",
     };
+  }
+
+  // Pre-flight login check for portals requiring authentication before spending browser minutes
+  if (decision.site !== "ats" && prisma?.siteConnection?.findUnique) {
+    const conn = await prisma.siteConnection
+      .findUnique({ where: { site: decision.site } })
+      .catch(() => null);
+    const expired =
+      conn?.expiresAt !== null &&
+      conn?.expiresAt !== undefined &&
+      new Date(conn.expiresAt).getTime() <= now.getTime();
+    if (!conn || conn.loginState !== "verified" || expired) {
+      return {
+        proposed: false,
+        error: `${decision.site} login is ${expired ? "expired" : "not verified"}. Reconnect on Settings → Browser Logins before starting a browser session.`,
+      };
+    }
   }
 
   const drafted = deps?.draft

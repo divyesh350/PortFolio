@@ -5,13 +5,15 @@
  *              and top 5 interview questions using Gemini 4 Hydrogen (`thinkingLevel: "high"`).
  *
  * @responsibilities
- * - Authenticate admin session via requireAdminSession().
+ * - Authenticate admin session cleanly via `guardAdminSessionResponse()`.
+ * - Validate optional JSON options via `parseJsonBody()` with `allowEmpty: true`.
  * - Delegate generation/caching to `generateJobPrepKit()`.
  *
  * @dependencies
  * - next/server: NextRequest, NextResponse
- * - src/server/auth/session.ts: requireAdminSession
- * - src/server/jarvis/jobs/prep-kit-service.ts: generateJobPrepKit
+ * - zod: z
+ * - @/server/http/api-route: guardAdminSessionResponse, parseJsonBody
+ * - @/server/jarvis/jobs/prep-kit-service: generateJobPrepKit
  *
  * @usedBy
  * - src/components/admin/jarvis/career-pipeline-panel.tsx
@@ -21,41 +23,46 @@
  */
 
 import { type NextRequest, NextResponse } from "next/server";
-import { requireAdminSession } from "@/server/auth/session";
+import { z } from "zod";
+import {
+  guardAdminSessionResponse,
+  parseJsonBody,
+} from "@/server/http/api-route";
 import { generateJobPrepKit } from "@/server/jarvis/jobs/prep-kit-service";
 
 export const maxDuration = 60;
+
+const prepKitRequestSchema = z.object({
+  forceRegenerate: z.boolean().optional(),
+});
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  try {
-    await requireAdminSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const unauthorized = await guardAdminSessionResponse();
+  if (unauthorized) return unauthorized;
 
   const { id } = await context.params;
-  if (!id) {
-    return NextResponse.json({ error: "Job ID is required." }, { status: 400 });
+  if (!id || id.length > 64) {
+    return NextResponse.json({ error: "Invalid job ID." }, { status: 400 });
   }
 
-  const body = await req.json().catch(() => ({}));
-  const forceRegenerate = Boolean(body?.forceRegenerate);
+  const parsed = await parseJsonBody(req, prepKitRequestSchema, {
+    maxBytes: 8 * 1024,
+    allowEmpty: true,
+  });
+  if (!parsed.ok) return parsed.response;
 
   try {
-    const prepKit = await generateJobPrepKit(id, { forceRegenerate });
+    const prepKit = await generateJobPrepKit(id, {
+      forceRegenerate: Boolean(parsed.data.forceRegenerate),
+    });
     return NextResponse.json({ success: true, prepKit });
   } catch (err) {
     console.error("[POST /api/jarvis/jobs/[id]/prep-kit] Failed:", err);
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to generate interview prep kit.",
-      },
+      { error: "Failed to generate interview prep kit." },
       { status: 500 },
     );
   }

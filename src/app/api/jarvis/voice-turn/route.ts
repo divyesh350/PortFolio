@@ -37,7 +37,9 @@
  */
 
 import { after, NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireAdminSession } from "@/server/auth/session";
+import { parseJsonBody } from "@/server/http/api-route";
 import {
   getChatMessageById,
   handleTestChatSubmission,
@@ -52,6 +54,8 @@ import {
   loadJarvisTurnHotContext,
 } from "@/server/jarvis/hot-cache";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
+import { toUserFacingError } from "@/server/jarvis/user-facing-error";
+import { recordTurnFailure } from "@/server/jarvis/training/failures-service";
 import {
   buildAsrAlternativesHint,
   isLiveCallSpeechDurationSufficient,
@@ -157,6 +161,27 @@ async function executeVoiceTurnPipeline({
             }
           },
         },
+      }).catch(async (err) => {
+        const safeErr = toUserFacingError({
+          err,
+          mutated: false,
+          retryPrompt: transcript,
+          channel: "voice",
+        });
+        await recordTurnFailure({
+          channel: "voice",
+          userInput: transcript,
+          assistantReply: safeErr.text,
+          errorKind: safeErr.errorKind,
+          errorMessage: err instanceof Error ? err.message : String(err),
+          voiceTranscriptMeta: {
+            sttSource,
+            sttMs,
+            vadMs: vadMs ?? null,
+            asrAlternativesHint: asrAlternativesHint ?? null,
+          },
+        });
+        throw err;
       });
 
   const llmEndAt = performance.now();
@@ -300,6 +325,20 @@ async function executeVoiceTurnPipeline({
   });
 }
 
+const VOICE_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+const voiceJsonPayloadSchema = z.object({
+  messageId: z.string().trim().max(128).optional(),
+  replayText: z.string().max(4000).optional(),
+  transcript: z.string().max(4000).optional(),
+  alternatives: z.array(z.string().max(500)).max(10).optional(),
+  confidence: z.number().finite().min(0).max(1).optional(),
+  sttSource: z.string().trim().max(64).optional(),
+  vadMs: z.number().finite().min(0).max(300_000).optional(),
+  interviewMode: z.boolean().optional(),
+  jobId: z.string().trim().max(128).nullable().optional(),
+});
+
 export async function POST(req: NextRequest) {
   const requestStartAt = performance.now();
 
@@ -326,19 +365,14 @@ export async function POST(req: NextRequest) {
   const contentType = req.headers.get("content-type") || "";
 
   if (contentType.includes("application/json")) {
+    const parsedJson = await parseJsonBody(
+      req,
+      voiceJsonPayloadSchema,
+      64 * 1024,
+    );
+    if (!parsedJson.ok) return parsedJson.response;
+    const body = parsedJson.data;
     try {
-      const body = (await req.json()) as {
-        messageId?: string;
-        replayText?: string;
-        transcript?: string;
-        alternatives?: string[];
-        confidence?: number;
-        sttSource?: string;
-        vadMs?: number;
-        interviewMode?: boolean;
-        jobId?: string | null;
-      };
-
       // Web Speech fast path (0ms STT, zero audio upload)
       if (
         body.sttSource === "webspeech" ||
@@ -439,12 +473,15 @@ export async function POST(req: NextRequest) {
         });
       });
     } catch (err) {
+      const safeErr = toUserFacingError({
+        err,
+        mutated: false,
+        channel: "voice",
+      });
       return NextResponse.json(
         {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Failed to process voice request.",
+          error: safeErr.text,
+          refId: safeErr.refId,
         },
         { status: 500 },
       );
@@ -459,6 +496,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Audio recording is required." },
         { status: 400 },
+      );
+    }
+
+    if (audioFile.size > VOICE_MAX_AUDIO_BYTES) {
+      return NextResponse.json(
+        { error: "Audio recording exceeds 25 MB limit." },
+        { status: 413 },
       );
     }
 
@@ -530,10 +574,23 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("[JARVIS VoiceTurn] Failed:", err);
+    const safeErr = toUserFacingError({
+      err,
+      mutated: false,
+      channel: "voice",
+    });
+    await recordTurnFailure({
+      channel: "voice",
+      userInput: "[audio voice turn failed during transcription/synthesis]",
+      assistantReply: safeErr.text,
+      errorKind: safeErr.errorKind,
+      errorMessage: err instanceof Error ? err.message : String(err),
+      voiceTranscriptMeta: { stage: "multipart_voice_turn" },
+    });
     return NextResponse.json(
       {
-        error:
-          err instanceof Error ? err.message : "Voice turn processing failed.",
+        error: safeErr.text,
+        refId: safeErr.refId,
       },
       { status: 500 },
     );

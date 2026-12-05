@@ -1,6 +1,6 @@
 /**
  * @file progress-line.tsx
- * @description Hairline horizontal progress indicator (3px track `#222226`) for Goals & Habits.
+ * @description Hairline horizontal progress indicator using Command Deck hairline tokens for Goals & Habits.
  */
 
 import { cn } from "@/lib/cn";
@@ -13,10 +13,10 @@ interface ProgressLineProps {
 }
 
 const FILL_TONE = {
-  default: "bg-[var(--cd-btn-bg,#ececea)]",
-  ok: "bg-[var(--cd-ok,#4ade80)]",
-  signal: "bg-[var(--cd-signal,#f5a524)]",
-  bad: "bg-[var(--cd-bad,#f87171)]",
+  default: "bg-cd-btn-bg",
+  ok: "bg-cd-ok",
+  signal: "bg-cd-btn-bg",
+  bad: "bg-cd-bad",
 } as const;
 
 export function ProgressLine({
@@ -38,7 +38,7 @@ export function ProgressLine({
       aria-valuemax={100}
       aria-label={label ?? "Progress"}
       className={cn(
-        "h-[3px] w-full overflow-hidden rounded-full bg-[var(--cd-line,#222226)]",
+        "h-0.75 w-full overflow-hidden rounded-full bg-cd-line",
         className,
       )}
     >

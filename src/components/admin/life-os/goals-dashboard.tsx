@@ -143,12 +143,12 @@ function GoalCardItem({
       className={cn(
         "rounded-xl border border-line transition-colors",
         depth === 0
-          ? "bg-surface/85 p-4 sm:p-5 space-y-4"
-          : "bg-bg/55 p-3.5 space-y-3",
+          ? "space-y-4 bg-surface/85 p-4 sm:p-5"
+          : "space-y-3 bg-bg/55 p-3.5",
       )}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 items-start gap-3.5">
           <GoalProgressRing
             progressPct={goal.progressPct}
             accentCssVar={areaTheme.cssVar}
@@ -157,19 +157,19 @@ function GoalCardItem({
 
           <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Badge className="text-[10px] font-mono uppercase border-gold/40 bg-gold/10 text-gold">
+              <Badge className="border-line-strong bg-ink/10 font-mono text-3xs text-ink uppercase">
                 {GOAL_TYPE_LABELS[goal.goalType] ?? goal.goalType}
               </Badge>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-mute">
+              <span className="font-mono text-3xs tracking-wider text-mute uppercase">
                 {HORIZON_LABELS[goal.horizon] ?? goal.horizon}
               </span>
               {goal.area && (
                 <span
-                  className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-mono"
+                  className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-3xs"
                   style={areaTheme.badgeStyle}
                 >
                   <span
-                    className="size-1.5 rounded-full shrink-0"
+                    className="size-1.5 shrink-0 rounded-full"
                     style={areaTheme.dotStyle}
                     aria-hidden="true"
                   />
@@ -177,7 +177,7 @@ function GoalCardItem({
                 </span>
               )}
               {depth === 0 && goal.parentGoalTitle && (
-                <span className="text-[10px] font-mono text-mute">
+                <span className="font-mono text-3xs text-mute">
                   under {goal.parentGoalTitle}
                 </span>
               )}
@@ -186,11 +186,11 @@ function GoalCardItem({
             <button
               type="button"
               onClick={() => onSelectGoal(goal)}
-              className="block w-full text-left group cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+              className="group block w-full cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
             >
               <h2
                 className={cn(
-                  "font-display font-bold tracking-tight text-ink group-hover:text-gold transition-colors",
+                  "font-display font-bold tracking-tight text-ink transition-colors group-hover:text-ink",
                   depth === 0 ? "text-xl sm:text-2xl" : "text-base sm:text-lg",
                 )}
               >
@@ -198,7 +198,7 @@ function GoalCardItem({
               </h2>
             </button>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-mute tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-mute tabular-nums">
               {hasNumericMetric && (
                 <span>
                   Metric:{" "}
@@ -225,8 +225,8 @@ function GoalCardItem({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-start">
-          <Badge className={cn("text-[10px] font-mono", driftBadge.classes)}>
+        <div className="flex shrink-0 items-center gap-2 self-start">
+          <Badge className={cn("font-mono text-3xs", driftBadge.classes)}>
             {driftBadge.label}
           </Badge>
           <Button
@@ -234,7 +234,7 @@ function GoalCardItem({
             variant="default"
             size="sm"
             onClick={() => onSelectGoal(goal)}
-            className="h-8 px-2.5 text-xs font-mono"
+            className="h-8 px-2.5 font-mono text-xs"
           >
             Inspect
           </Button>
@@ -248,7 +248,7 @@ function GoalCardItem({
                   ? `Collapse child goals of ${goal.title}`
                   : `Expand child goals of ${goal.title}`
               }
-              className="inline-flex size-8 items-center justify-center rounded-md border border-line bg-surface text-mute hover:text-ink hover:border-gold/40 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold"
+              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md border border-line bg-surface text-mute hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
             >
               {isExpanded ? (
                 <ChevronDown className="size-4" aria-hidden="true" />
@@ -268,13 +268,13 @@ function GoalCardItem({
               key={proj.id}
               type="button"
               onClick={() => onSelectGoal(goal)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-bg/70 px-2.5 py-1 text-[11px] font-mono text-ink-soft hover:border-gold/40 transition-colors cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line bg-bg/70 px-2.5 py-1 font-mono text-2xs text-ink-soft transition-colors hover:border-ink/40"
             >
               <FolderKanban
-                className="size-3 text-gold shrink-0"
+                className="size-3 shrink-0 text-ink"
                 aria-hidden="true"
               />
-              <span className="truncate max-w-48">{proj.title}</span>
+              <span className="max-w-48 truncate">{proj.title}</span>
               <span className="text-mute tabular-nums">
                 {proj.progressPct}%
               </span>
@@ -548,7 +548,7 @@ export function GoalsDashboard() {
                 );
                 setNewGoalOpen(true);
               }}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90 text-xs"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               New Goal
@@ -562,7 +562,7 @@ export function GoalsDashboard() {
         <div
           role="tablist"
           aria-label="Goal horizon filter"
-          className="flex items-center gap-1 overflow-x-auto no-scrollbar border-b border-line"
+          className="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-line"
         >
           {HORIZON_TABS.map((tab) => {
             const selected = horizonFilter === tab.value;
@@ -574,8 +574,8 @@ export function GoalsDashboard() {
                 aria-selected={selected}
                 onClick={() => setHorizonFilter(tab.value)}
                 className={cn(
-                  "life-os-tab shrink-0 px-3.5 py-2.5 text-xs font-mono uppercase tracking-wider transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
-                  selected ? "text-gold font-bold" : "text-mute hover:text-ink",
+                  "life-os-tab shrink-0 cursor-pointer px-3.5 py-2.5 font-mono text-xs tracking-wider uppercase transition-colors focus-visible:outline-2 focus-visible:outline-ink",
+                  selected ? "font-bold text-ink" : "text-mute hover:text-ink",
                 )}
               >
                 {tab.label}
@@ -594,9 +594,9 @@ export function GoalsDashboard() {
             onClick={() => setAreaFilter("")}
             aria-pressed={areaFilter === ""}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-mono transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
+              "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ink",
               areaFilter === ""
-                ? "border-gold/50 bg-gold/15 text-gold font-bold"
+                ? "border-line-strong bg-ink/10 font-bold text-ink"
                 : "border-line bg-surface/60 text-mute hover:text-ink",
             )}
           >
@@ -614,13 +614,13 @@ export function GoalsDashboard() {
                 aria-pressed={active}
                 style={active ? theme.activePillStyle : undefined}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-mono transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
+                  "inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-ink",
                   !active &&
-                    "border-line bg-surface/60 text-ink-soft hover:border-gold/35",
+                    "border-line bg-surface/60 text-ink-soft hover:border-ink/40",
                 )}
               >
                 <span
-                  className="size-2 rounded-full shrink-0"
+                  className="size-2 shrink-0 rounded-full"
                   style={theme.dotStyle}
                   aria-hidden="true"
                 />
@@ -635,7 +635,7 @@ export function GoalsDashboard() {
               setAreaError(null);
               setNewAreaOpen(true);
             }}
-            className="inline-flex items-center gap-1 rounded-full border border-dashed border-line px-3 py-1 text-xs font-mono text-mute hover:text-gold hover:border-gold/40 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-dashed border-line px-3 py-1 font-mono text-xs text-mute transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
           >
             <Plus className="size-3" aria-hidden="true" />
             New Area
@@ -658,20 +658,20 @@ export function GoalsDashboard() {
           {[1, 2, 3].map((item) => (
             <div
               key={item}
-              className="h-28 rounded-xl border border-line bg-surface/60 animate-pulse motion-reduce:animate-none"
+              className="h-28 animate-pulse rounded-xl border border-line bg-surface/60 motion-reduce:animate-none"
             />
           ))}
         </div>
       ) : goals.length === 0 ? (
-        <section className="rounded-xl border border-dashed border-line bg-surface/50 p-8 text-center space-y-3">
-          <div className="mx-auto inline-flex size-10 items-center justify-center rounded-full border border-gold/30 bg-gold/10 text-gold">
+        <section className="space-y-3 rounded-xl border border-dashed border-line bg-surface/50 p-8 text-center">
+          <div className="mx-auto inline-flex size-10 items-center justify-center rounded-full border border-line-strong bg-ink/10 text-ink">
             <Target className="size-5" aria-hidden="true" />
           </div>
           <div className="space-y-1">
-            <h2 className="font-display text-xl font-bold uppercase text-ink">
+            <h2 className="font-display text-xl font-bold text-ink uppercase">
               No goals in this view yet
             </h2>
-            <p className="text-xs font-mono text-mute max-w-md mx-auto">
+            <p className="mx-auto max-w-md font-mono text-xs text-mute">
               Create a Life Area (Career, Wealth, Health) and add a Long-Term
               Vision or Short-Term Goal to start automatic rollup tracking.
             </p>
@@ -684,7 +684,7 @@ export function GoalsDashboard() {
                 setGoalError(null);
                 setNewGoalOpen(true);
               }}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
             >
               + New Goal
             </Button>
@@ -737,7 +737,7 @@ export function GoalsDashboard() {
               form="create-area-form"
               size="sm"
               disabled={areaSubmitting}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
             >
               {areaSubmitting ? "Creating..." : "Create Area"}
             </Button>
@@ -761,7 +761,7 @@ export function GoalsDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-area-name"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Area Name
             </label>
@@ -777,7 +777,7 @@ export function GoalsDashboard() {
           </div>
 
           <fieldset className="space-y-2">
-            <legend className="text-[10px] font-mono uppercase tracking-wider text-mute">
+            <legend className="font-mono text-3xs tracking-wider text-mute uppercase">
               Accent Token
             </legend>
             <div className="grid grid-cols-3 gap-2">
@@ -788,9 +788,9 @@ export function GoalsDashboard() {
                   <label
                     key={token}
                     className={cn(
-                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-mono cursor-pointer transition-colors",
+                      "flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 font-mono text-xs transition-colors",
                       checked
-                        ? "border-gold bg-bg text-ink font-semibold"
+                        ? "border-line-strong bg-bg font-semibold text-ink"
                         : "border-line bg-bg/40 text-mute hover:text-ink",
                     )}
                   >
@@ -803,7 +803,7 @@ export function GoalsDashboard() {
                       className="sr-only"
                     />
                     <span
-                      className="size-2.5 rounded-full shrink-0"
+                      className="size-2.5 shrink-0 rounded-full"
                       style={theme.dotStyle}
                       aria-hidden="true"
                     />
@@ -817,7 +817,7 @@ export function GoalsDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-area-icon"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Icon Key
             </label>
@@ -826,7 +826,7 @@ export function GoalsDashboard() {
               name="icon"
               value={areaIcon}
               onChange={(e) => setAreaIcon(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {LIFE_AREA_ICON_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -839,7 +839,7 @@ export function GoalsDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-area-description"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Description
             </label>
@@ -850,7 +850,7 @@ export function GoalsDashboard() {
               value={areaDescription}
               onChange={(e) => setAreaDescription(e.target.value)}
               placeholder="Optional scope for this life pillar"
-              className="text-xs min-h-16"
+              className="min-h-16 text-xs"
             />
           </div>
         </form>
@@ -879,7 +879,7 @@ export function GoalsDashboard() {
               form="create-goal-form"
               size="sm"
               disabled={goalSubmitting}
-              className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
             >
               {goalSubmitting ? "Creating..." : "Create Goal"}
             </Button>
@@ -903,7 +903,7 @@ export function GoalsDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-goal-title"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Goal Title
             </label>
@@ -918,11 +918,11 @@ export function GoalsDashboard() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-horizon"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Horizon
               </label>
@@ -931,7 +931,7 @@ export function GoalsDashboard() {
                 name="horizon"
                 value={goalHorizon}
                 onChange={(e) => setGoalHorizon(e.target.value as GoalHorizon)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {GOAL_HORIZONS.map((h) => (
                   <option key={h} value={h}>
@@ -944,7 +944,7 @@ export function GoalsDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-type"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Goal Type
               </label>
@@ -953,7 +953,7 @@ export function GoalsDashboard() {
                 name="goalType"
                 value={goalType}
                 onChange={(e) => setGoalType(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 {GOAL_TYPES.map((t) => (
                   <option key={t} value={t}>
@@ -964,11 +964,11 @@ export function GoalsDashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-area"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Life Area
               </label>
@@ -977,7 +977,7 @@ export function GoalsDashboard() {
                 name="areaId"
                 value={goalAreaId}
                 onChange={(e) => setGoalAreaId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">Unassigned</option>
                 {areas.map((a) => (
@@ -991,7 +991,7 @@ export function GoalsDashboard() {
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-parent"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Parent Goal
               </label>
@@ -1000,7 +1000,7 @@ export function GoalsDashboard() {
                 name="parentGoalId"
                 value={goalParentId}
                 onChange={(e) => setGoalParentId(e.target.value)}
-                className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+                className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
               >
                 <option value="">Top-Level (No Parent)</option>
                 {flatGoals.map((g) => (
@@ -1012,11 +1012,11 @@ export function GoalsDashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-current"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Current
               </label>
@@ -1027,14 +1027,14 @@ export function GoalsDashboard() {
                 value={goalCurrent}
                 onChange={(e) => setGoalCurrent(e.target.value)}
                 placeholder="0"
-                className="text-xs font-mono"
+                className="font-mono text-xs"
               />
             </div>
 
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-target"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Target
               </label>
@@ -1045,14 +1045,14 @@ export function GoalsDashboard() {
                 value={goalTarget}
                 onChange={(e) => setGoalTarget(e.target.value)}
                 placeholder="100"
-                className="text-xs font-mono"
+                className="font-mono text-xs"
               />
             </div>
 
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-unit"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Unit
               </label>
@@ -1061,14 +1061,14 @@ export function GoalsDashboard() {
                 value={goalUnit}
                 onChange={(e) => setGoalUnit(e.target.value)}
                 placeholder="INR / %"
-                className="text-xs font-mono"
+                className="font-mono text-xs"
               />
             </div>
 
             <div className="space-y-1">
               <label
                 htmlFor="new-goal-date"
-                className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-3xs tracking-wider text-mute uppercase"
               >
                 Deadline
               </label>
@@ -1077,7 +1077,7 @@ export function GoalsDashboard() {
                 type="date"
                 value={goalDate}
                 onChange={(e) => setGoalDate(e.target.value)}
-                className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+                className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
               />
             </div>
           </div>
@@ -1085,7 +1085,7 @@ export function GoalsDashboard() {
           <div className="space-y-1">
             <label
               htmlFor="new-goal-note"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Notes
             </label>
@@ -1095,7 +1095,7 @@ export function GoalsDashboard() {
               value={goalNote}
               onChange={(e) => setGoalNote(e.target.value)}
               placeholder="Optional target context..."
-              className="text-xs min-h-16"
+              className="min-h-16 text-xs"
             />
           </div>
         </form>

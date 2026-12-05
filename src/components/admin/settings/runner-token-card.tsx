@@ -91,20 +91,20 @@ export function RunnerTokenCard() {
     : null;
 
   return (
-    <div className="rounded-xl border border-line bg-surface/40 p-5 space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-3">
+    <div className="space-y-4 rounded-xl border border-line bg-surface/40 p-5">
+      <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="font-display text-base font-bold uppercase text-ink">
+          <h3 className="font-display text-base font-bold text-ink uppercase">
             MacBook Local Stagehand Job Runner
           </h3>
-          <p className="text-xs font-mono text-mute">
-            Authenticates <code className="text-gold">pnpm jarvis:apply</code>{" "}
-            on your local MacBook against approved career-page applications
-            without ever bundling Playwright into Vercel.
+          <p className="font-mono text-xs text-mute">
+            Authenticates <code className="text-ink">pnpm jarvis:apply</code> on
+            your local MacBook against approved career-page applications without
+            ever bundling Playwright into Vercel.
           </p>
         </div>
         <span
-          className={`self-start rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase ${
+          className={`self-start rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase ${
             status.source !== "missing"
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
               : "border-line bg-bg text-mute"
@@ -117,15 +117,15 @@ export function RunnerTokenCard() {
       </div>
 
       {error && (
-        <p className="rounded border border-red/40 bg-red/10 px-3 py-2 font-mono text-xs text-red">
+        <p className="rounded-sm border border-red/40 bg-red/10 px-3 py-2 font-mono text-xs text-red">
           {error}
         </p>
       )}
 
       {cliSnippet && (
-        <div className="rounded-lg border border-gold/40 bg-gold/10 p-3.5 space-y-2">
+        <div className="space-y-2 rounded-lg border border-line-strong bg-ink/10 p-3.5">
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-gold font-bold">
+            <span className="font-mono text-3xs font-bold tracking-wider text-ink uppercase">
               Copy Token Now (shown once)
             </span>
             <button
@@ -134,12 +134,12 @@ export function RunnerTokenCard() {
                 void navigator.clipboard.writeText(cliSnippet);
                 setCopied(true);
               }}
-              className="rounded border border-gold/50 bg-bg px-2.5 py-1 font-mono text-[10px] text-gold hover:bg-gold/15"
+              className="rounded-sm border border-line-strong bg-bg px-2.5 py-1 font-mono text-3xs text-ink hover:bg-white/10"
             >
               {copied ? "Copied CLI!" : "Copy Run Command"}
             </button>
           </div>
-          <pre className="overflow-x-auto rounded bg-bg p-2.5 font-mono text-[11px] text-ink">
+          <pre className="overflow-x-auto rounded-sm bg-bg p-2.5 font-mono text-2xs text-ink">
             {cliSnippet}
           </pre>
         </div>
@@ -150,7 +150,7 @@ export function RunnerTokenCard() {
           type="button"
           disabled={busy}
           onClick={() => void handleGenerate()}
-          className="rounded-lg bg-gold px-4 py-2 font-mono text-xs font-bold uppercase text-bg hover:opacity-90 disabled:opacity-50"
+          className="rounded-lg bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold text-bg uppercase hover:opacity-90 disabled:opacity-50"
         >
           {busy
             ? "Working..."

@@ -10,7 +10,7 @@ export function ContactSection({ hasResume = false }: { hasResume?: boolean }) {
       id="contact"
       className="flex min-h-[75svh] flex-col justify-center px-(--gutter-x) py-16 md:min-h-[92svh] md:py-0"
     >
-      <h2 className="m-0 font-display text-(length:--text-contact) leading-contact font-black uppercase">
+      <h2 className="leading-contact m-0 font-display text-(length:--text-contact) font-black uppercase">
         {contact.heading}
       </h2>
       <a

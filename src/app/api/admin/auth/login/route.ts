@@ -1,25 +1,24 @@
 import { NextResponse } from "next/server";
-
-import { checkRateLimit } from "@/server/auth/rate-limit";
-import { verifyPassword } from "@/server/auth/password";
+import { verifyPasswordConstantTime } from "@/server/auth/password";
+import { checkDistributedRateLimit } from "@/server/auth/rate-limit";
 import { createSessionToken, setSessionCookie } from "@/server/auth/session";
+import { getTrustedClientIp, parseJsonBody } from "@/server/http/api-route";
 import { findAdminByEmail } from "@/server/repositories/admin-user.repository";
 import { loginSchema } from "@/server/validators/auth.schema";
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  const parsed = loginSchema.safeParse(body);
-
-  if (!parsed.success) {
+  const parsedBody = await parseJsonBody(request, loginSchema, 16 * 1024);
+  if (!parsedBody.ok) {
     return NextResponse.json(
       { error: "Invalid email or password" },
       { status: 400 },
     );
   }
 
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
-  const rate = checkRateLimit(`${ip}:${parsed.data.email}`);
+  const ip = getTrustedClientIp(request);
+  const rate = await checkDistributedRateLimit(
+    `login:${ip}:${parsedBody.data.email.toLowerCase()}`,
+  );
 
   if (!rate.allowed) {
     return NextResponse.json(
@@ -28,18 +27,13 @@ export async function POST(request: Request) {
     );
   }
 
-  const admin = await findAdminByEmail(parsed.data.email);
+  const admin = await findAdminByEmail(parsedBody.data.email);
+  const valid = await verifyPasswordConstantTime(
+    parsedBody.data.password,
+    admin?.passwordHash,
+  );
 
-  if (!admin) {
-    return NextResponse.json(
-      { error: "Invalid email or password" },
-      { status: 401 },
-    );
-  }
-
-  const valid = await verifyPassword(parsed.data.password, admin.passwordHash);
-
-  if (!valid) {
+  if (!admin || !valid) {
     return NextResponse.json(
       { error: "Invalid email or password" },
       { status: 401 },

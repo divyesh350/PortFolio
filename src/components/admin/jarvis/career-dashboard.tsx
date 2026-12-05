@@ -60,7 +60,7 @@ function getScoreBadgeClasses(score: number): string {
     return "border-emerald/45 bg-emerald/15 text-emerald";
   }
   if (score >= 60) {
-    return "border-amber/45 bg-amber/15 text-amber";
+    return "border-line-strong bg-surface-2 text-ink";
   }
   return "border-rose/45 bg-rose/15 text-rose";
 }
@@ -84,7 +84,7 @@ export function CareerDashboard({
             size="sm"
             className="font-mono text-xs"
           >
-            <Link href="/admin/jarvis">Open Commute Interview</Link>
+            <Link href="/admin/chat">Open Commute Interview</Link>
           </Button>
         }
       />
@@ -97,64 +97,64 @@ export function CareerDashboard({
       />
 
       {/* Recent Commute Interview Scorecards */}
-      <Card className="border-line p-5 space-y-4">
+      <Card className="space-y-4 border-line p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
           <div className="flex items-center gap-2">
-            <Award className="size-4 text-gold" aria-hidden="true" />
-            <h2 className="font-display text-base font-bold uppercase tracking-wider text-ink">
+            <Award className="size-4 text-ink" aria-hidden="true" />
+            <h2 className="font-display text-base font-bold tracking-wider text-ink uppercase">
               Recent Commute Scorecards
             </h2>
           </div>
-          <span className="text-xs font-mono text-mute">
+          <span className="font-mono text-xs text-mute">
             {initialScorecards.length} recorded
           </span>
         </div>
 
         {initialScorecards.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center space-y-2">
-            <Mic className="size-5 text-arc mx-auto" aria-hidden="true" />
-            <p className="text-xs font-mono text-ink-soft">
+          <div className="space-y-2 rounded-lg border border-dashed border-line/70 bg-bg/50 p-6 text-center">
+            <Mic className="mx-auto size-5 text-arc" aria-hidden="true" />
+            <p className="font-mono text-xs text-ink-soft">
               No commute mock interview scorecards recorded yet.
             </p>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Run a Commute Interview inside Center Live Call and end the
               session to generate a structured scorecard.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
             {initialScorecards.map((card) => (
               <article
                 key={card.key}
-                className="rounded-xl border border-line bg-bg/65 p-4 space-y-2.5"
+                className="space-y-2.5 rounded-xl border border-line bg-bg/65 p-4"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-mono text-mute">
+                  <span className="font-mono text-2xs text-mute">
                     {formatIstDate(card.createdAt) ?? "Recent"}
                   </span>
                   <div className="flex items-center gap-1.5">
                     <Badge
-                      className={`font-mono text-[11px] font-bold tabular-nums ${getScoreBadgeClasses(card.overallScore)}`}
+                      className={`font-mono text-2xs font-bold tabular-nums ${getScoreBadgeClasses(card.overallScore)}`}
                     >
                       {card.overallScore}/100
                     </Badge>
-                    <Badge className="border-line bg-surface text-mute font-mono text-[10px] tabular-nums">
+                    <Badge className="border-line bg-surface font-mono text-3xs text-mute tabular-nums">
                       Clarity {card.clarityScore}/10 · Depth{" "}
                       {card.technicalDepthScore}/10
                     </Badge>
                   </div>
                 </div>
 
-                <p className="text-xs leading-relaxed text-ink-soft">
+                <p className="text-xs/relaxed text-ink-soft">
                   {card.summaryVerdict}
                 </p>
 
                 {card.improvements.length > 0 && (
-                  <div className="pt-1 border-t border-line/60 flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1.5 border-t border-line/60 pt-1">
                     {card.improvements.slice(0, 2).map((imp, idx) => (
                       <span
                         key={idx}
-                        className="rounded border border-amber/35 bg-amber/10 px-2 py-0.5 text-[10px] font-mono text-amber"
+                        className="bg-surface-2 rounded-sm border border-line-strong px-2 py-0.5 font-mono text-3xs text-ink"
                       >
                         Focus: {imp}
                       </span>

@@ -38,6 +38,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { recordApiUsage } from "../usage-log";
 import { type B2Config, resolveB2Config } from "./b2-secret-service";
 
 export const TRAINING_LATEST_B2_KEYS = {
@@ -275,13 +276,38 @@ export async function uploadB2Object(
     contentType: params.contentType,
   });
 
-  const result = (await resolved.client.send(new PutObjectCommand(input))) as
-    { ETag?: string } | undefined;
+  const startedAt = performance.now();
+  try {
+    const result = (await resolved.client.send(new PutObjectCommand(input))) as
+      { ETag?: string } | undefined;
 
-  return {
-    key: input.Key!,
-    etag: result?.ETag,
-  };
+    recordApiUsage({
+      surface: "b2",
+      operation: "storage",
+      backend: "provider",
+      provider: "backblaze",
+      model: "s3",
+      latencyMs: Math.round(performance.now() - startedAt),
+      statusCode: 200,
+    });
+
+    return {
+      key: input.Key!,
+      etag: result?.ETag,
+    };
+  } catch (err) {
+    recordApiUsage({
+      surface: "b2",
+      operation: "storage",
+      backend: "provider",
+      provider: "backblaze",
+      model: "s3",
+      latencyMs: Math.round(performance.now() - startedAt),
+      statusCode: 500,
+      errorMessage: err instanceof Error ? err.message : "B2 PutObject failed",
+    });
+    throw err;
+  }
 }
 
 export async function getB2ObjectBytes(
@@ -294,14 +320,39 @@ export async function getB2ObjectBytes(
   }
 
   const cleanKey = key.replace(/^\/+/, "");
-  const response = (await resolved.client.send(
-    new GetObjectCommand({
-      Bucket: resolved.config.bucket,
-      Key: cleanKey,
-    }),
-  )) as { Body?: unknown } | undefined;
+  const startedAt = performance.now();
+  try {
+    const response = (await resolved.client.send(
+      new GetObjectCommand({
+        Bucket: resolved.config.bucket,
+        Key: cleanKey,
+      }),
+    )) as { Body?: unknown } | undefined;
 
-  return bodyToBuffer(response?.Body);
+    recordApiUsage({
+      surface: "b2",
+      operation: "storage",
+      backend: "provider",
+      provider: "backblaze",
+      model: "s3",
+      latencyMs: Math.round(performance.now() - startedAt),
+      statusCode: 200,
+    });
+
+    return bodyToBuffer(response?.Body);
+  } catch (err) {
+    recordApiUsage({
+      surface: "b2",
+      operation: "storage",
+      backend: "provider",
+      provider: "backblaze",
+      model: "s3",
+      latencyMs: Math.round(performance.now() - startedAt),
+      statusCode: 500,
+      errorMessage: err instanceof Error ? err.message : "B2 GetObject failed",
+    });
+    throw err;
+  }
 }
 
 export async function getB2ObjectText(

@@ -10,28 +10,27 @@ import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md border text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cd-signal,#f5a524)] disabled:pointer-events-none disabled:opacity-45 cursor-pointer",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-compact font-medium transition-colors focus-visible:ring-2 focus-visible:ring-cd-signal focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {
         default:
-          "border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] text-[var(--cd-text,#e9e9e7)] hover:border-[var(--cd-muted,#9b9ba3)] hover:bg-[var(--cd-surface-2,#17171b)]",
+          "border-cd-line-strong bg-cd-surface text-cd-text hover:border-cd-muted hover:bg-cd-surface-2",
         primary:
-          "border-transparent bg-[var(--cd-btn-bg,#ececea)] text-[var(--cd-btn-ink,#0b0b0c)] hover:bg-white",
+          "border-transparent bg-cd-btn-bg text-cd-btn-ink hover:bg-white",
         signal:
-          "border-[var(--cd-signal,#f5a524)]/40 bg-[var(--cd-signal,#f5a524)]/12 text-[var(--cd-signal,#f5a524)] hover:bg-[var(--cd-signal,#f5a524)]/20",
+          "border-cd-line-strong bg-cd-surface-2 text-cd-text hover:bg-cd-btn-bg/15",
         outline:
-          "border-[var(--cd-line,#222226)] bg-transparent text-[var(--cd-text,#e9e9e7)] hover:border-[var(--cd-line-strong,#2e2e33)] hover:bg-[var(--cd-surface,#111113)]",
-        danger:
-          "border-[var(--cd-bad,#f87171)]/40 bg-[var(--cd-bad,#f87171)]/12 text-[var(--cd-bad,#f87171)] hover:bg-[var(--cd-bad,#f87171)]/20",
+          "border-cd-line bg-transparent text-cd-text hover:border-cd-line-strong hover:bg-cd-surface",
+        danger: "border-cd-bad/40 bg-cd-bad/12 text-cd-bad hover:bg-cd-bad/20",
         ghost:
-          "border-transparent bg-transparent text-[var(--cd-muted,#9b9ba3)] hover:bg-[var(--cd-surface,#111113)] hover:text-[var(--cd-text,#e9e9e7)]",
+          "border-transparent bg-transparent text-cd-muted hover:bg-cd-surface hover:text-cd-text",
       },
       size: {
         default: "min-h-9 px-3.5 py-1.5",
         sm: "h-7.5 px-2.5 text-xs",
         lg: "min-h-10 px-5 text-sm",
-        icon: "h-8 w-8 p-0",
+        icon: "size-8 p-0",
       },
     },
     defaultVariants: {

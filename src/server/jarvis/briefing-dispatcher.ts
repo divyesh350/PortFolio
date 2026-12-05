@@ -157,7 +157,7 @@ export function getKolkataTimeInfo(now = new Date()): KolkataTimeInfo {
 
   const weekdayIdx = WEEKDAYS.indexOf(weekday as (typeof WEEKDAYS)[number]);
   const previousWeekday =
-    weekdayIdx >= 0 ? WEEKDAYS[(weekdayIdx + 6) % 7] : weekday;
+    (weekdayIdx >= 0 ? WEEKDAYS[(weekdayIdx + 6) % 7] : undefined) ?? weekday;
 
   const totalMinutes = hour * 60 + minute;
 

@@ -11,6 +11,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Activity,
   Brain,
   Briefcase,
   CalendarDays,
@@ -75,6 +76,8 @@ function renderNavIcon(iconName: AdminNavLink["iconName"]) {
       return <Plug className={cls} aria-hidden="true" />;
     case "preferences":
       return <Sliders className={cls} aria-hidden="true" />;
+    case "usage":
+      return <Activity className={cls} aria-hidden="true" />;
     default:
       return <CalendarDays className={cls} aria-hidden="true" />;
   }
@@ -92,17 +95,17 @@ export function Sidebar({
   const navBody = (onLinkClick?: () => void) => (
     <div className="flex h-full flex-col">
       {/* Brand + Command Palette Trigger */}
-      <div className="space-y-3 border-b border-[var(--cd-line,#222226)] px-3.5 py-3.5">
+      <div className="space-y-3 border-b border-cd-line p-3.5">
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/admin"
             onClick={onLinkClick}
-            className="flex min-w-0 items-center gap-2 rounded-md focus-visible:outline-none"
+            className="flex min-w-0 items-center gap-2 rounded-md focus-visible:outline-hidden"
           >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] font-mono text-[11px] font-semibold text-[var(--cd-text,#e9e9e7)]">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-cd-line-strong bg-cd-surface font-mono text-2xs font-semibold text-cd-text">
               J
             </span>
-            <span className="truncate text-[13px] font-semibold tracking-tight text-[var(--cd-text,#e9e9e7)]">
+            <span className="truncate text-compact font-semibold tracking-tight text-cd-text">
               JARVIS Deck
             </span>
           </Link>
@@ -115,13 +118,13 @@ export function Sidebar({
             onLinkClick?.();
             onOpenCommandPalette();
           }}
-          className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] px-2.5 py-1.5 text-left text-xs text-[var(--cd-faint,#7d7d86)] transition-colors hover:border-[var(--cd-line-strong,#2e2e33)] hover:text-[var(--cd-muted,#9b9ba3)] cursor-pointer"
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1.5 text-left text-xs text-cd-faint transition-colors hover:border-cd-line-strong hover:text-cd-muted"
         >
           <span className="flex items-center gap-2">
             <Search className="size-3.5" aria-hidden="true" />
             <span>Search or run...</span>
           </span>
-          <kbd className="rounded border border-[var(--cd-line-strong,#2e2e33)] px-1.5 py-0.5 font-mono text-[10px]">
+          <kbd className="rounded-sm border border-cd-line-strong px-1.5 py-0.5 font-mono text-3xs">
             ⌘K
           </kbd>
         </button>
@@ -135,7 +138,7 @@ export function Sidebar({
         {ADMIN_NAV_GROUPS.map((group) => (
           <div key={group.label}>
             {group.label !== "Command" ? (
-              <p className="mb-1.5 px-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--cd-faint,#7d7d86)]">
+              <p className="mb-1.5 px-2 font-mono text-3xs tracking-eyebrow text-cd-faint uppercase">
                 {group.label}
               </p>
             ) : null}
@@ -155,10 +158,10 @@ export function Sidebar({
                       href={item.href}
                       onClick={onLinkClick}
                       className={cn(
-                        "group flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-[13px] transition-colors",
+                        "group flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-compact transition-colors",
                         isActive
-                          ? "bg-[var(--cd-surface-2,#17171b)] font-medium text-[var(--cd-text,#e9e9e7)]"
-                          : "text-[var(--cd-muted,#9b9ba3)] hover:bg-[var(--cd-surface,#111113)] hover:text-[var(--cd-text,#e9e9e7)]",
+                          ? "bg-cd-surface-2 font-medium text-cd-text"
+                          : "text-cd-muted hover:bg-cd-surface hover:text-cd-text",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
@@ -166,8 +169,8 @@ export function Sidebar({
                           className={cn(
                             "transition-colors",
                             isActive
-                              ? "text-[var(--cd-text,#e9e9e7)]"
-                              : "text-[var(--cd-faint,#7d7d86)] group-hover:text-[var(--cd-muted,#9b9ba3)]",
+                              ? "text-cd-text"
+                              : "text-cd-faint group-hover:text-cd-muted",
                           )}
                         >
                           {renderNavIcon(item.iconName)}
@@ -175,7 +178,7 @@ export function Sidebar({
                         <span className="truncate">{item.label}</span>
                       </span>
                       {item.shortcut ? (
-                        <kbd className="hidden font-mono text-[10px] text-[var(--cd-faint,#7d7d86)] opacity-0 transition-opacity group-hover:opacity-100 lg:inline">
+                        <kbd className="hidden font-mono text-3xs text-cd-faint opacity-0 transition-opacity group-hover:opacity-100 lg:inline">
                           {item.shortcut}
                         </kbd>
                       ) : null}
@@ -189,17 +192,17 @@ export function Sidebar({
       </nav>
 
       {/* Footer: Status + Operator Identity + Shortcuts + Sign Out */}
-      <div className="space-y-2.5 border-t border-[var(--cd-line,#222226)] px-3 py-3">
+      <div className="space-y-2.5 border-t border-cd-line p-3">
         <StatusChip onNavigate={onLinkClick} />
 
-        <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs text-[var(--cd-muted,#9b9ba3)]">
+        <div className="flex items-center justify-between gap-2 px-1 pt-0.5 text-xs text-cd-muted">
           <div className="min-w-0">
-            <p className="truncate text-[12px] font-medium text-[var(--cd-text,#e9e9e7)]">
+            <p className="truncate text-xs font-medium text-cd-text">
               {userNameSlot}
             </p>
             <Link
               href="/"
-              className="text-[11px] text-[var(--cd-faint,#7d7d86)] hover:text-[var(--cd-muted,#9b9ba3)]"
+              className="text-2xs text-cd-faint hover:text-cd-muted"
             >
               View portfolio
             </Link>
@@ -214,7 +217,7 @@ export function Sidebar({
               }}
               aria-label="Keyboard shortcuts"
               title="Keyboard shortcuts (?)"
-              className="rounded-md p-1.5 text-[var(--cd-faint,#7d7d86)] transition-colors hover:bg-[var(--cd-surface,#111113)] hover:text-[var(--cd-text,#e9e9e7)] cursor-pointer"
+              className="cursor-pointer rounded-md p-1.5 text-cd-faint transition-colors hover:bg-cd-surface hover:text-cd-text"
             >
               <Keyboard className="size-3.5" aria-hidden="true" />
             </button>
@@ -224,7 +227,7 @@ export function Sidebar({
                 type="submit"
                 aria-label="Sign out"
                 title="Sign out"
-                className="rounded-md p-1.5 text-[var(--cd-faint,#7d7d86)] transition-colors hover:bg-[var(--cd-surface,#111113)] hover:text-[var(--cd-bad,#f87171)] cursor-pointer"
+                className="cursor-pointer rounded-md p-1.5 text-cd-faint transition-colors hover:bg-cd-surface hover:text-cd-bad"
               >
                 <LogOut className="size-3.5" aria-hidden="true" />
               </button>
@@ -238,24 +241,24 @@ export function Sidebar({
   return (
     <>
       {/* Desktop 232px fixed left rail */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[232px] lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--cd-line,#222226)] lg:bg-[var(--cd-bg,#0b0b0c)]">
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[232px] lg:shrink-0 lg:flex-col lg:border-r lg:border-cd-line lg:bg-cd-bg">
         {navBody()}
       </aside>
 
       {/* Narrow-viewport compact top bar (desktop-first collapsible drawer, no bottom tab bar) */}
-      <header className="sticky top-0 z-40 flex h-12 items-center justify-between gap-3 border-b border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]/95 px-3.5 backdrop-blur lg:hidden">
+      <header className="sticky top-0 z-40 flex h-12 items-center justify-between gap-3 border-b border-cd-line bg-cd-bg/95 px-3.5 backdrop-blur-sm lg:hidden">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
             aria-label="Open navigation menu"
-            className="rounded-md border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] p-1.5 text-[var(--cd-text,#e9e9e7)]"
+            className="rounded-md border border-cd-line bg-cd-surface p-1.5 text-cd-text"
           >
             <Menu className="size-4" />
           </button>
           <Link
             href="/admin"
-            className="truncate text-[13px] font-semibold text-[var(--cd-text,#e9e9e7)]"
+            className="truncate text-compact font-semibold text-cd-text"
           >
             JARVIS Deck
           </Link>
@@ -267,8 +270,8 @@ export function Sidebar({
             className={cn(
               "rounded-md px-2 py-1 text-xs",
               activeHref === "/admin"
-                ? "bg-[var(--cd-surface-2,#17171b)] text-[var(--cd-text,#e9e9e7)]"
-                : "text-[var(--cd-muted,#9b9ba3)]",
+                ? "bg-cd-surface-2 text-cd-text"
+                : "text-cd-muted",
             )}
           >
             Today
@@ -278,8 +281,8 @@ export function Sidebar({
             className={cn(
               "rounded-md px-2 py-1 text-xs",
               activeHref === "/admin/chat" || activeHref === "/admin/jarvis"
-                ? "bg-[var(--cd-surface-2,#17171b)] text-[var(--cd-text,#e9e9e7)]"
-                : "text-[var(--cd-muted,#9b9ba3)]",
+                ? "bg-cd-surface-2 text-cd-text"
+                : "text-cd-muted",
             )}
           >
             Chat
@@ -288,7 +291,7 @@ export function Sidebar({
             type="button"
             onClick={onOpenCommandPalette}
             aria-label="Open command palette"
-            className="rounded-md border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] p-1.5 text-[var(--cd-muted,#9b9ba3)]"
+            className="rounded-md border border-cd-line bg-cd-surface p-1.5 text-cd-muted"
           >
             <Search className="size-3.5" />
           </button>
@@ -303,14 +306,14 @@ export function Sidebar({
           onClick={() => setMobileDrawerOpen(false)}
         >
           <div
-            className="relative flex h-full w-[264px] max-w-[82vw] flex-col border-r border-[var(--cd-line,#222226)] bg-[var(--cd-bg,#0b0b0c)]"
+            className="relative flex h-full w-[264px] max-w-[82vw] flex-col border-r border-cd-line bg-cd-bg"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               aria-label="Close navigation menu"
               onClick={() => setMobileDrawerOpen(false)}
-              className="absolute top-3.5 right-3 z-10 rounded-md p-1 text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+              className="absolute top-3.5 right-3 z-10 rounded-md p-1 text-cd-muted hover:text-cd-text"
             >
               <X className="size-4" />
             </button>

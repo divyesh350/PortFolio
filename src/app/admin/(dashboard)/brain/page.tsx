@@ -53,7 +53,7 @@ async function AdminBrainPageContent() {
   if (!result.success || !result.data) {
     return (
       <div className="rounded-lg border border-red/40 bg-red/10 p-6 text-red">
-        <h2 className="font-display text-xl font-bold uppercase mb-2">
+        <h2 className="mb-2 font-display text-xl font-bold uppercase">
           Failed to load JARVIS Brain
         </h2>
         <p className="text-sm">

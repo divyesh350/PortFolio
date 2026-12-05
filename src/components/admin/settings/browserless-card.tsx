@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { apiFetchJson } from "@/lib/http/api-client";
 
 interface BrowserlessStatus {
   status: {
@@ -27,19 +28,22 @@ export function BrowserlessCard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function reload() {
-    const res = await fetch("/api/admin/settings/browserless");
-    if (!res.ok) return;
-    const json = (await res.json()) as BrowserlessStatus;
-    setStatus(json);
-    setRegion(json.region);
-    setSessionMinutes(json.sessionMinutes);
-    setMonthlyUnitCap(json.monthlyUnitCap);
-  }
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
-    void reload();
+    const controller = new AbortController();
+    void apiFetchJson<BrowserlessStatus>("/api/admin/settings/browserless", {
+      signal: controller.signal,
+    })
+      .then((json) => {
+        if (controller.signal.aborted) return;
+        setStatus(json);
+        setRegion(json.region);
+        setSessionMinutes(json.sessionMinutes);
+        setMonthlyUnitCap(json.monthlyUnitCap);
+      })
+      .catch(() => {
+        /* ignore aborted or unavailable settings fetch */
+      });
+    return () => controller.abort();
   }, []);
 
   async function save() {
@@ -106,12 +110,12 @@ export function BrowserlessCard() {
     : "Not configured";
 
   return (
-    <Card className="border-line p-4 space-y-3">
+    <Card className="space-y-3 border-line p-4">
       <div>
-        <h3 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+        <h3 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
           Browserless
         </h3>
-        <p className="text-[11px] font-mono text-mute">
+        <p className="font-mono text-2xs text-mute">
           Token {tokenHint}. This key is not counted with the AI providers.
         </p>
       </div>
@@ -132,21 +136,21 @@ export function BrowserlessCard() {
         className="font-mono text-xs"
       />
       <div className="grid gap-2 sm:grid-cols-3">
-        <label className="text-[11px] font-mono text-mute">
+        <label className="font-mono text-2xs text-mute">
           Region
           <select
             value={region}
             onChange={(event) =>
               setRegion(event.target.value as "sfo" | "lon" | "ams")
             }
-            className="mt-1 w-full rounded-md border border-line bg-bg px-2 py-2 text-xs text-ink"
+            className="mt-1 w-full rounded-md border border-line bg-bg p-2 text-xs text-ink"
           >
             <option value="lon">London</option>
             <option value="ams">Amsterdam</option>
             <option value="sfo">San Francisco</option>
           </select>
         </label>
-        <label className="text-[11px] font-mono text-mute">
+        <label className="font-mono text-2xs text-mute">
           Session minutes
           <Input
             type="number"
@@ -157,7 +161,7 @@ export function BrowserlessCard() {
             className="mt-1 font-mono text-xs"
           />
         </label>
-        <label className="text-[11px] font-mono text-mute">
+        <label className="font-mono text-2xs text-mute">
           Monthly units
           <Input
             type="number"
@@ -168,10 +172,8 @@ export function BrowserlessCard() {
           />
         </label>
       </div>
-      {message ? (
-        <p className="text-xs font-mono text-gold">{message}</p>
-      ) : null}
-      {error ? <p className="text-xs font-mono text-red">{error}</p> : null}
+      {message ? <p className="font-mono text-xs text-ink">{message}</p> : null}
+      {error ? <p className="font-mono text-xs text-red">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"

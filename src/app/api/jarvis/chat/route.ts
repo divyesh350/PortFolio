@@ -36,6 +36,7 @@ import { buildReadToolSummaryExcerpt } from "@/server/jarvis/graph/tool-result-d
 import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summary";
 import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
 import { redactSecrets } from "@/server/jarvis/redaction";
+import { toUserFacingError } from "@/server/jarvis/user-facing-error";
 import { runWithUsageCollector } from "@/server/jarvis/usage-log";
 import { sendChatMessageSchema } from "@/server/validators/jarvis.schema";
 
@@ -214,11 +215,16 @@ export async function POST(request: NextRequest): Promise<Response> {
         });
       } catch (err: unknown) {
         if (!request.signal.aborted) {
+          const safeErr = toUserFacingError({
+            err,
+            mutated: false,
+            retryPrompt: cleanInput,
+            channel: voiceMode ? "voice" : "web",
+          });
           send("error", {
-            message:
-              err instanceof Error
-                ? err.message
-                : "JARVIS encountered an error while responding.",
+            message: safeErr.text,
+            refId: safeErr.refId,
+            actionChips: safeErr.retryChip ? [safeErr.retryChip] : [],
           });
         }
       } finally {

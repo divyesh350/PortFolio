@@ -144,8 +144,9 @@ function digestEmails(result: unknown): string[] {
  */
 export function buildReadToolDigest(
   executedTools: ExecutedToolRecord[],
-  _opts?: { channel?: "web" | "voice" | "telegram" },
+  opts?: { channel?: "web" | "voice" | "telegram" },
 ): string {
+  void opts;
   const readTools = executedTools.filter((t) => READ_TOOL_NAMES.has(t.name));
   if (readTools.length === 0) return "";
 

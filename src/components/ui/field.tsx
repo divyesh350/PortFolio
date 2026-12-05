@@ -27,19 +27,15 @@ export function Field({
       <div className="flex items-baseline justify-between gap-2">
         <label
           htmlFor={htmlFor}
-          className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--cd-muted,#9b9ba3)]"
+          className="block font-mono text-2xs tracking-label text-cd-muted uppercase"
         >
           {label}
         </label>
-        {hint ? (
-          <span className="text-[11px] text-[var(--cd-faint,#7d7d86)]">
-            {hint}
-          </span>
-        ) : null}
+        {hint ? <span className="text-2xs text-cd-faint">{hint}</span> : null}
       </div>
       {children}
       {error ? (
-        <p role="alert" className="text-xs text-[var(--cd-bad,#f87171)]">
+        <p role="alert" className="text-xs text-cd-bad">
           {error}
         </p>
       ) : null}

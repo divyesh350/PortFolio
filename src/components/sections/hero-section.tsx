@@ -24,7 +24,7 @@ export function HeroSection({ hasResume = false }: { hasResume?: boolean }) {
       id="hero"
       className="relative flex min-h-svh flex-col justify-between px-(--gutter-x) pt-[calc(var(--safe-top)+88px)] pb-[calc(var(--safe-bottom)+24px)] md:h-svh md:min-h-155 md:justify-center md:py-0"
     >
-      <h1 className="name relative z-0 m-0 font-display text-(length:--text-hero) leading-hero font-black uppercase tracking-hero">
+      <h1 className="name leading-hero tracking-hero relative z-0 m-0 font-display text-(length:--text-hero) font-black uppercase">
         <span className="block overflow-hidden pt-[0.04em] whitespace-nowrap">
           <SplitNameLine text={identity.firstName} />
         </span>
@@ -32,16 +32,16 @@ export function HeroSection({ hasResume = false }: { hasResume?: boolean }) {
           <SplitNameLine text={identity.lastName} stroke />
         </span>
       </h1>
-      <div className="foot static z-(--z-hero-foot) mt-8 flex flex-col items-start gap-4 md:absolute md:right-(--gutter-x) md:bottom-[calc(var(--safe-bottom)+32px)] md:left-(--gutter-x) md:mt-0 md:flex-row md:items-end md:justify-between">
+      <div className="foot static z-(--z-hero-foot) mt-8 flex flex-col items-start gap-4 md:absolute md:inset-x-(--gutter-x) md:bottom-[calc(var(--safe-bottom)+32px)] md:mt-0 md:flex-row md:items-end md:justify-between">
         <div className="flex flex-col items-start gap-3">
-          <p className="m-0 max-w-tagline text-ui-tagline text-ink-soft">
+          <p className="max-w-tagline text-ui-tagline m-0 text-ink-soft">
             {hero.tagline}
           </p>
           {hasResume ? (
             <a
               href="/api/resume"
               download="Divyesh-Bakaraniya-Resume.pdf"
-              className="group inline-flex min-h-9 items-center gap-2 border border-line bg-bg/75 px-3.5 py-1.5 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-ink no-underline backdrop-blur-xs transition-colors hover:border-red hover:text-red"
+              className="group inline-flex min-h-9 items-center gap-2 border border-line bg-bg/75 px-3.5 py-1.5 font-sans text-2xs font-semibold tracking-wide-brand text-ink uppercase no-underline backdrop-blur-xs transition-colors hover:border-red hover:text-red"
             >
               <span>Download Resume</span>
               <span
@@ -53,10 +53,10 @@ export function HeroSection({ hasResume = false }: { hasResume?: boolean }) {
             </a>
           ) : null}
         </div>
-        <div className="meta text-left text-ui-nav leading-meta text-mute md:text-right">
+        <div className="meta text-ui-nav leading-meta text-left text-mute md:text-right">
           {hero.isAvailable ? (
             <>
-              <span className="status-dot mr-2 inline-block h-1.75 w-1.75 rounded-full" />
+              <span className="status-dot mr-2 inline-block size-1.75 rounded-full" />
               <b className="font-medium text-ink">{hero.availabilityLabel}</b>
               <br />
             </>

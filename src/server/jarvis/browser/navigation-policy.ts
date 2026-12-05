@@ -8,6 +8,7 @@
  * @created 2026-12-03
  */
 
+import { validateExternalHttpUrl } from "@/server/net/ssrf-guard";
 import type { BrowserSiteId } from "./constants";
 
 const ATS_HOST_SUFFIXES = [
@@ -24,6 +25,8 @@ export function allowedHostsForApply(
   jobHostname: string,
 ): string[] {
   if (site === "naukri") return ["naukri.com"];
+  if (site === "instahyre") return ["instahyre.com"];
+  if (site === "hirist") return ["hirist.tech"];
   if (site === "linkedin") return ["linkedin.com"];
   const host = jobHostname.trim().toLowerCase().replace(/\.$/, "");
   const hosts = new Set<string>();
@@ -38,14 +41,9 @@ export function isHostAllowedForSession(
   rawUrl: string,
   allowedHosts: readonly string[],
 ): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl.trim());
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  const checked = validateExternalHttpUrl(rawUrl, { requireHttps: true });
+  if (!checked.ok) return false;
+  const host = checked.url.hostname.toLowerCase().replace(/\.$/, "");
   return allowedHosts.some((allowed) => {
     const suffix = allowed.trim().toLowerCase().replace(/\.$/, "");
     if (!suffix) return false;

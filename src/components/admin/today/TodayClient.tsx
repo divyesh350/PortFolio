@@ -46,10 +46,10 @@ interface TodayClientProps {
 type TaskFilter = "open" | "due" | "done";
 
 const PRIORITY_DOT: Record<string, string> = {
-  urgent: "bg-[var(--cd-bad,#f87171)]",
-  high: "bg-[var(--cd-signal,#f5a524)]",
-  medium: "bg-[var(--cd-muted,#9b9ba3)]",
-  low: "bg-[var(--cd-faint,#7d7d86)]",
+  urgent: "bg-cd-bad",
+  high: "bg-cd-text",
+  medium: "bg-cd-muted",
+  low: "bg-cd-faint",
 };
 
 function formatGoalValue(
@@ -266,11 +266,11 @@ export function TodayClient({
 
   if (!summary && (isError || initialError)) {
     return (
-      <div className="mx-auto max-w-xl rounded-xl border border-[var(--cd-bad,#f87171)]/40 bg-[var(--cd-surface,#111113)] p-6 text-center">
-        <p className="text-sm font-medium text-[var(--cd-text,#e9e9e7)]">
+      <div className="mx-auto max-w-xl rounded-xl border border-cd-bad/40 bg-cd-surface p-6 text-center">
+        <p className="text-sm font-medium text-cd-text">
           Could not load Today state summary.
         </p>
-        <p className="mt-1 text-xs text-[var(--cd-muted,#9b9ba3)]">
+        <p className="mt-1 text-xs text-cd-muted">
           {initialError ?? "The state summary query returned an error."}
         </p>
         <Button
@@ -288,10 +288,10 @@ export function TodayClient({
 
   if (!summary) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-20 rounded-xl bg-[var(--cd-surface,#111113)]" />
-        <div className="h-11 rounded-xl bg-[var(--cd-surface,#111113)]" />
-        <div className="h-24 rounded-xl bg-[var(--cd-surface,#111113)]" />
+      <div className="animate-pulse space-y-6">
+        <div className="h-20 rounded-xl bg-cd-surface" />
+        <div className="h-11 rounded-xl bg-cd-surface" />
+        <div className="h-24 rounded-xl bg-cd-surface" />
       </div>
     );
   }
@@ -377,13 +377,13 @@ export function TodayClient({
       {/* Header row: Serif Greeting + Date Eyebrow + Single Primary Action */}
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 space-y-1">
-          <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--cd-faint,#7d7d86)]">
+          <p className="font-mono text-2xs tracking-eyebrow text-cd-faint uppercase">
             {summary.dateLabel}
           </p>
-          <h1 className="font-serif-editorial text-3xl tracking-tight text-[var(--cd-text,#e9e9e7)] sm:text-[40px] sm:leading-[1.1]">
+          <h1 className="font-serif-editorial text-3xl tracking-tight text-cd-text sm:text-[40px] sm:leading-[1.1]">
             {summary.greeting}, {summary.salutation}.
           </h1>
-          <p className="text-[13px] text-[var(--cd-muted,#9b9ba3)]">
+          <p className="text-compact text-cd-muted">
             {subtitleParts.length > 0
               ? subtitleParts.join(" · ")
               : "Workspace clear for today."}
@@ -412,28 +412,25 @@ export function TodayClient({
           if (!trimmed) return;
           router.push(`/admin/chat?prompt=${encodeURIComponent(trimmed)}`);
         }}
-        className="flex items-center gap-2.5 rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] px-3.5 py-2.5 transition-colors focus-within:border-[var(--cd-line-strong,#2e2e33)]"
+        className="flex items-center gap-2.5 rounded-xl border border-cd-line bg-cd-surface px-3.5 py-2.5 transition-colors focus-within:border-cd-line-strong"
       >
-        <Sparkles
-          className="size-4 shrink-0 text-[var(--cd-signal,#f5a524)]"
-          aria-hidden="true"
-        />
+        <Sparkles className="size-4 shrink-0 text-cd-text" aria-hidden="true" />
         <input
           ref={commandInputRef}
           type="text"
           value={commandInput}
           onChange={(e) => setCommandInput(e.target.value)}
           placeholder="Ask JARVIS or enter a command (e.g. 'With complete details, what tasks do I have?')"
-          className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--cd-text,#e9e9e7)] placeholder:text-[var(--cd-faint,#7d7d86)] focus:outline-none"
+          className="min-w-0 flex-1 bg-transparent text-compact text-cd-text placeholder:text-cd-faint focus:outline-hidden"
         />
         <div className="hidden items-center gap-1.5 sm:flex">
-          <kbd className="rounded border border-[var(--cd-line-strong,#2e2e33)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cd-faint,#7d7d86)]">
+          <kbd className="rounded-sm border border-cd-line-strong px-1.5 py-0.5 font-mono text-3xs text-cd-faint">
             /
           </kbd>
           {commandInput.trim() ? (
             <button
               type="submit"
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--cd-btn-bg,#ececea)] px-2.5 py-1 text-xs font-medium text-[var(--cd-btn-ink,#0b0b0c)] cursor-pointer"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-cd-btn-bg px-2.5 py-1 text-xs font-medium text-cd-btn-ink"
             >
               Ask
               <CornerDownLeft className="size-3" />
@@ -450,17 +447,15 @@ export function TodayClient({
         {/* Left column: Tasks + Habits */}
         <div className="space-y-6 lg:col-span-7">
           {/* Tasks Section */}
-          <section className="rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)]">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cd-line,#222226)] px-4 py-3">
+          <section className="rounded-xl border border-cd-line bg-cd-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cd-line px-4 py-3">
               <div className="flex items-center gap-2">
-                <h2 className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
-                  Tasks
-                </h2>
-                <span className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)] tabular-nums">
+                <h2 className="text-compact font-medium text-cd-text">Tasks</h2>
+                <span className="font-mono text-2xs text-cd-faint tabular-nums">
                   {summary.tasks.openCount} open
                 </span>
                 {isFetching ? (
-                  <RefreshCw className="size-3 animate-spin text-[var(--cd-faint,#7d7d86)]" />
+                  <RefreshCw className="size-3 animate-spin text-cd-faint" />
                 ) : null}
               </div>
 
@@ -476,7 +471,7 @@ export function TodayClient({
               />
             </div>
 
-            <div className="divide-y divide-[var(--cd-line,#222226)]">
+            <div className="divide-y divide-cd-line">
               {taskFilter === "done" ? (
                 completedTasks.length === 0 ? (
                   <div className="p-4">
@@ -534,7 +529,7 @@ export function TodayClient({
                   (task) => (
                     <div
                       key={task.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--cd-surface-2,#17171b)]/60"
+                      className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-cd-surface-2/60"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <Checkbox
@@ -553,7 +548,7 @@ export function TodayClient({
 
                       <div className="flex shrink-0 items-center gap-2">
                         {task.projectTag && task.projectTag !== "personal" ? (
-                          <span className="hidden font-mono text-[11px] text-[var(--cd-faint,#7d7d86)] sm:inline">
+                          <span className="hidden font-mono text-2xs text-cd-faint sm:inline">
                             {task.projectTag}
                           </span>
                         ) : null}
@@ -567,7 +562,7 @@ export function TodayClient({
                         <span
                           title={`Priority: ${task.priority}`}
                           className={cn(
-                            "h-2 w-2 rounded-full",
+                            "size-2 rounded-full",
                             PRIORITY_DOT[task.priority] ?? PRIORITY_DOT.medium,
                           )}
                         />
@@ -580,19 +575,19 @@ export function TodayClient({
           </section>
 
           {/* Habits Section */}
-          <section className="rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)]">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--cd-line,#222226)] px-4 py-3">
+          <section className="rounded-xl border border-cd-line bg-cd-surface">
+            <div className="flex items-center justify-between gap-2 border-b border-cd-line px-4 py-3">
               <div className="flex items-center gap-2">
-                <h2 className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
+                <h2 className="text-compact font-medium text-cd-text">
                   Habits
                 </h2>
-                <span className="font-mono text-[11px] text-[var(--cd-faint,#7d7d86)] tabular-nums">
+                <span className="font-mono text-2xs text-cd-faint tabular-nums">
                   {summary.habits.doneToday}/{summary.habits.total} today
                 </span>
               </div>
               <Link
                 href="/admin/habits"
-                className="text-xs text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+                className="text-xs text-cd-muted hover:text-cd-text"
               >
                 Manage
               </Link>
@@ -612,7 +607,7 @@ export function TodayClient({
                 />
               </div>
             ) : (
-              <div className="divide-y divide-[var(--cd-line,#222226)]">
+              <div className="divide-y divide-cd-line">
                 {summary.habits.items.map((habit) => (
                   <div
                     key={habit.name}
@@ -646,14 +641,12 @@ export function TodayClient({
         {/* Right column: Goals + Finish Setup (if blockers exist) */}
         <div className="space-y-6 lg:col-span-5">
           {/* Active Goals */}
-          <section className="rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)]">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--cd-line,#222226)] px-4 py-3">
-              <h2 className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
-                Goals
-              </h2>
+          <section className="rounded-xl border border-cd-line bg-cd-surface">
+            <div className="flex items-center justify-between gap-2 border-b border-cd-line px-4 py-3">
+              <h2 className="text-compact font-medium text-cd-text">Goals</h2>
               <Link
                 href="/admin/goals"
-                className="text-xs text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]"
+                className="text-xs text-cd-muted hover:text-cd-text"
               >
                 View all
               </Link>
@@ -672,14 +665,14 @@ export function TodayClient({
                 />
               </div>
             ) : (
-              <div className="divide-y divide-[var(--cd-line,#222226)]">
+              <div className="divide-y divide-cd-line">
                 {summary.goals.items.slice(0, 5).map((goal) => (
                   <div key={goal.id} className="space-y-2 px-4 py-3.5">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
+                      <span className="truncate text-compact font-medium text-cd-text">
                         {goal.title}
                       </span>
-                      <span className="shrink-0 font-mono text-[11px] text-[var(--cd-muted,#9b9ba3)] tabular-nums">
+                      <span className="shrink-0 font-mono text-2xs text-cd-muted tabular-nums">
                         {formatGoalValue(
                           goal.current,
                           goal.target,
@@ -707,26 +700,26 @@ export function TodayClient({
 
           {/* Dynamic Finish Setup Card (renders ONLY when real DB blockers exist) */}
           {summary.setup.remainingCount > 0 ? (
-            <section className="rounded-xl border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)]">
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--cd-line,#222226)] px-4 py-3">
-                <h2 className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
+            <section className="rounded-xl border border-cd-line bg-cd-surface">
+              <div className="flex items-center justify-between gap-2 border-b border-cd-line px-4 py-3">
+                <h2 className="text-compact font-medium text-cd-text">
                   Finish setup
                 </h2>
                 <Badge tone="signal" className="font-mono tabular-nums">
                   {summary.setup.remainingCount} remaining
                 </Badge>
               </div>
-              <div className="divide-y divide-[var(--cd-line,#222226)]">
+              <div className="divide-y divide-cd-line">
                 {summary.setup.items.map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-3 px-4 py-3"
                   >
                     <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
+                      <p className="text-compact font-medium text-cd-text">
                         {item.label}
                       </p>
-                      <p className="mt-0.5 text-xs text-[var(--cd-muted,#9b9ba3)]">
+                      <p className="mt-0.5 text-xs text-cd-muted">
                         {item.detail}
                       </p>
                     </div>

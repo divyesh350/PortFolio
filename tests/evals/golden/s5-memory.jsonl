@@ -1,0 +1,4 @@
+{"id":"s5-01-typed-state-loan-balance","suite":"S5","module":"T10","kind":"memory_hygiene","input":{"content":"Divyesh loan remaining is ₹56,000 today"},"expected":{"hasTypedStateHome":true,"shouldPersistRag":false}}
+{"id":"s5-02-typed-state-commitment-paid","suite":"S5","module":"T10","kind":"memory_hygiene","input":{"content":"Rent recurring commitment is paid this month"},"expected":{"hasTypedStateHome":true,"shouldPersistRag":false}}
+{"id":"s5-03-durable-income-goal","suite":"S5","module":"T11","kind":"memory_hygiene","input":{"content":"Monthly income goal ₹1,50,000","category":"finance"},"expected":{"hasTypedStateHome":false,"kind":"goal","entityKey":"goal:monthly-income","shouldPersistRag":true}}
+{"id":"s5-04-durable-venture-fact","suite":"S5","module":"T11","kind":"memory_hygiene","input":{"content":"Divyesh builds Fresh Pallet and Mezudion","category":"venture"},"expected":{"hasTypedStateHome":false,"kind":"fact","shouldPersistRag":true}}

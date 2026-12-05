@@ -48,6 +48,26 @@
   --text-contact: clamp(4.4rem, 17vw, 15rem);
   --text-mail: clamp(1.5rem, 3.4vw, 2.6rem);
 
+  --cd-bg: #0b0b0c;
+  --cd-surface: #111113;
+  --cd-surface-2: #17171b;
+  --cd-line: #222226;
+  --cd-line-strong: #2e2e33;
+  --cd-text: #e9e9e7;
+  --cd-muted: #9b9ba3;
+  --cd-faint: #7d7d86;
+  --cd-btn-bg: #ececea;
+  --cd-btn-ink: #0b0b0c;
+  --cd-signal: #e9e9e7;
+  --cd-ok: #4ade80;
+  --cd-bad: #f87171;
+  --color-surface-elevated: #17171b;
+  --color-line-strong: #2e2e33;
+  --color-faint: #7d7d86;
+  --color-crimson: #f87171;
+  --color-violet: #d4d4d8;
+  --color-rose: #d4d4d8;
+
   --text-ui-nav: 0.92rem;
   --text-ui-body: 0.98rem;
   --text-ui-foot: 0.88rem;
@@ -101,21 +121,59 @@
   --color-bg: var(--color-bg);
   --color-surface: var(--color-surface);
   --color-surface-card: var(--color-surface-card);
+  --color-surface-elevated: var(--color-surface-elevated);
   --color-ink: var(--color-ink);
   --color-ink-soft: var(--color-ink-soft);
   --color-ink-body: var(--color-ink-body);
   --color-mute: var(--color-mute);
+  --color-faint: var(--color-faint);
   --color-primary: var(--color-primary);
   --color-red: var(--color-red);
+  --color-crimson: var(--color-crimson);
   --color-gold: var(--color-gold);
   --color-arc: var(--color-arc);
   --color-amber: var(--color-amber);
   --color-emerald: var(--color-emerald);
+  --color-violet: var(--color-violet);
+  --color-rose: var(--color-rose);
   --color-danger: var(--color-danger);
   --color-line: var(--color-line);
+  --color-line-strong: var(--color-line-strong);
   --color-on-difference: var(--color-on-difference);
+
+  /* Unified Command Deck monochrome tokens */
+  --color-cd-bg: var(--cd-bg);
+  --color-cd-surface: var(--cd-surface);
+  --color-cd-surface-2: var(--cd-surface-2);
+  --color-cd-line: var(--cd-line);
+  --color-cd-line-strong: var(--cd-line-strong);
+  --color-cd-text: var(--cd-text);
+  --color-cd-muted: var(--cd-muted);
+  --color-cd-faint: var(--cd-faint);
+  --color-cd-btn-bg: var(--cd-btn-bg);
+  --color-cd-btn-ink: var(--cd-btn-ink);
+  --color-cd-signal: var(--cd-signal);
+  --color-cd-ok: var(--cd-ok);
+  --color-cd-bad: var(--cd-bad);
+
+  /* Shared typography & scale tokens */
   --font-display: var(--font-display);
   --font-body: var(--font-body);
+  --font-sans: var(--cd-font-sans, var(--font-body));
+  --font-mono: var(--cd-font-mono, ui-monospace, SFMono-Regular, monospace);
+  --font-serif-editorial: var(--cd-font-serif, Georgia, serif);
+  --text-4xs: 0.5625rem;
+  --text-3xs: 0.625rem;
+  --text-2xs: 0.6875rem;
+  --text-compact: 0.8125rem;
+  --text-subhead: 0.9375rem;
+  --tracking-label: 0.06em;
+  --tracking-eyebrow: 0.08em;
+  --tracking-wide-brand: 0.14em;
+  --container-sheet: 28.75rem;
+  --container-palette: 33.75rem;
+  --container-thread: 45rem;
+  --container-deck: 73.75rem;
 }
 
 *,
@@ -505,13 +563,15 @@ progress.jarvis-progress::-webkit-progress-bar {
 }
 
 progress.jarvis-progress::-webkit-progress-value {
-  background: var(--progress-bar-fill, var(--color-gold));
+  --progress-bar-fill: var(--cd-btn-bg, #ececea);
+  background: var(--progress-bar-fill, #ececea);
   border-radius: 9999px;
   transition: inline-size 0.3s ease;
 }
 
 progress.jarvis-progress::-moz-progress-bar {
-  background: var(--progress-bar-fill, var(--color-gold));
+  --progress-bar-fill: var(--cd-btn-bg, #ececea);
+  background: var(--progress-bar-fill, #ececea);
   border-radius: 9999px;
   transition: inline-size 0.3s ease;
 }
@@ -520,7 +580,7 @@ select.jarvis-select {
   appearance: none;
   -webkit-appearance: none;
   background-color: var(--color-surface);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23b99a5b' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239b9ba3' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 0.65rem center;
   background-size: 1rem;
@@ -532,12 +592,8 @@ select.jarvis-select {
 }
 
 select.jarvis-select:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--color-gold) 35%, var(--color-line));
-  background-color: color-mix(
-    in srgb,
-    var(--color-surface) 90%,
-    var(--color-gold) 4%
-  );
+  border-color: var(--cd-line-strong, #2e2e33);
+  background-color: var(--cd-surface-2, #17171b);
 }
 
 @supports (appearance: base-select) {
@@ -564,33 +620,182 @@ select.jarvis-select:hover:not(:disabled) {
   }
 
   select.jarvis-select option:hover {
-    background-color: rgba(185, 154, 91, 0.14);
+    background-color: rgba(233, 233, 231, 0.08);
   }
 
   select.jarvis-select option::checkmark {
-    color: var(--color-gold);
+    color: var(--cd-text, #e9e9e7);
   }
 }
 
-/* Admin-scoped Command Deck tokens (leaves public Iron Man portfolio untouched) */
+/* Admin-scoped monochrome Command Deck tokens (single CSS authority; public / untouched) */
 .admin-command-deck {
-  --color-bg: #090b10;
-  --color-surface: #11151e;
-  --color-surface-card: #11151e;
-  --color-surface-card-hover: #161c29;
-  --color-line: rgba(255, 255, 255, 0.08);
-  --color-arc: #38bdf8;
-  --color-amber: #f59e0b;
-  --color-emerald: #10b981;
-  --color-violet: #a78bfa;
-  --color-rose: #fb7185;
-  --color-danger: #ef4444;
-  --color-red: #ef4444;
-  --color-primary: #ef4444;
-  --color-red-glow: rgba(239, 68, 68, 0.24);
-  --shadow-arc: 0 0 12px var(--color-arc);
-  --shadow-arc-sm: 0 0 6px var(--color-arc);
-  font-family: var(--font-body);
+  --cd-bg: #0b0b0c;
+  --cd-surface: #111113;
+  --cd-surface-2: #17171b;
+  --cd-line: #222226;
+  --cd-line-strong: #2e2e33;
+
+  --cd-text: #e9e9e7;
+  --cd-muted: #9b9ba3;
+  --cd-faint: #7d7d86;
+
+  --cd-btn-bg: #ececea;
+  --cd-btn-ink: #0b0b0c;
+
+  --cd-signal: #e9e9e7;
+  --cd-ok: #4ade80;
+  --cd-bad: #f87171;
+
+  --color-bg: var(--cd-bg);
+  --color-surface: var(--cd-surface);
+  --color-surface-card: var(--cd-surface);
+  --color-surface-card-hover: var(--cd-surface-2);
+  --color-surface-elevated: var(--cd-surface-2);
+  --color-line: var(--cd-line);
+  --color-line-strong: var(--cd-line-strong);
+  --color-ink: var(--cd-text);
+  --color-ink-soft: #d6d6d2;
+  --color-ink-body: #d6d6d2;
+  --color-mute: var(--cd-muted);
+  --color-faint: var(--cd-faint);
+  --color-gold: var(--cd-text);
+  --color-amber: #d4d4d8;
+  --color-arc: #e9e9e7;
+  --color-emerald: var(--cd-ok);
+  --color-violet: #d4d4d8;
+  --color-rose: #d4d4d8;
+  --color-danger: var(--cd-bad);
+  --color-red: var(--cd-bad);
+  --color-crimson: var(--cd-bad);
+  --color-primary: var(--cd-btn-bg);
+  --color-red-glow: rgba(248, 113, 113, 0.2);
+  --shadow-arc: 0 0 12px rgba(233, 233, 231, 0.35);
+  --shadow-arc-sm: 0 0 6px rgba(233, 233, 231, 0.25);
+
+  /* Knowledge Graph SVG tokens */
+  --kg-canvas: #07080b;
+  --kg-edge-idle: #3f4654;
+  --kg-edge-active: #e9e9e7;
+  --kg-node-core-ink: #090a0d;
+  --kg-public-dot: #10b981;
+  --kg-persona-fill: #ececea;
+  --kg-persona-stroke: #ffffff;
+  --kg-persona-text: #0b0b0c;
+  --kg-goal-fill: #10b98133;
+  --kg-goal-stroke: #34d399;
+  --kg-goal-text: #ecfdf5;
+  --kg-habit-fill: #d4d4d826;
+  --kg-habit-stroke: #d4d4d8;
+  --kg-habit-text: #f4f4f5;
+  --kg-memory-fill: #e9e9e726;
+  --kg-memory-stroke: #e9e9e7;
+  --kg-memory-text: #f4f4f5;
+  --kg-career-fill: #e11d4833;
+  --kg-career-stroke: #fb7185;
+  --kg-career-text: #fff1f2;
+  --kg-routine-fill: #64748b33;
+  --kg-routine-stroke: #cbd5e1;
+  --kg-routine-text: #f8fafc;
+  --kg-rule-fill: #a1a1aa26;
+  --kg-rule-stroke: #a1a1aa;
+  --kg-rule-text: #f4f4f5;
+  --kg-channel-fill: #14b8a633;
+  --kg-channel-stroke: #5eead4;
+  --kg-channel-text: #f0fdfa;
+
+  /* Centralized Admin Fonts */
+  --cd-font-sans:
+    var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --cd-font-mono:
+    var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --cd-font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-display: var(--cd-font-sans);
+  --font-body: var(--cd-font-sans);
+
+  font-family: var(--cd-font-sans);
+  background-color: var(--cd-bg);
+  color: var(--cd-text);
+  font-feature-settings:
+    "ss01" on,
+    "cv02" on;
+  -webkit-font-smoothing: antialiased;
+}
+
+.admin-command-deck .font-serif-editorial {
+  font-family: var(--cd-font-serif);
+}
+
+.admin-command-deck .font-mono,
+.admin-command-deck code,
+.admin-command-deck kbd {
+  font-family: var(--cd-font-mono);
+}
+
+.admin-command-deck .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-command-deck :focus-visible {
+  outline: 2px solid var(--cd-signal);
+  outline-offset: 2px;
+}
+
+.admin-command-deck ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-command-deck ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-command-deck ::-webkit-scrollbar-thumb {
+  background: var(--cd-line-strong);
+  border-radius: 9999px;
+}
+
+.kg-canvas-shell {
+  background-color: var(--kg-canvas);
+}
+
+.kg-blueprint-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(233, 233, 231, 0.2) 1px,
+    transparent 0
+  );
+  background-size: 28px 28px;
+}
+
+@utility type-eyebrow {
+  font-family: var(--cd-font-mono, var(--font-mono));
+  font-size: var(--text-3xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-eyebrow);
+  color: var(--cd-muted);
+}
+
+@utility type-label {
+  font-family: var(--cd-font-mono, var(--font-mono));
+  font-size: var(--text-2xs);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  color: var(--cd-muted);
+}
+
+@utility type-meta {
+  font-family: var(--cd-font-mono, var(--font-mono));
+  font-size: var(--text-2xs);
+  color: var(--cd-faint);
+}
+
+@utility type-caption {
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--cd-muted);
 }
 
 /* Native top-layer Live Call Drawer & mobile bottom sheet */
@@ -618,7 +823,7 @@ select.jarvis-select:hover:not(:disabled) {
 }
 
 .live-call-dialog::backdrop {
-  background: rgba(9, 11, 16, 0.72);
+  background: rgba(11, 11, 12, 0.78);
   backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -653,7 +858,7 @@ select.jarvis-select:hover:not(:disabled) {
     from 0deg,
     color-mix(in oklab, var(--color-arc) 65%, transparent) 0deg 80deg,
     transparent 80deg 180deg,
-    color-mix(in oklab, var(--color-amber) 55%, transparent) 180deg 250deg,
+    color-mix(in oklab, var(--cd-muted, #9b9ba3) 55%, transparent) 180deg 250deg,
     transparent 250deg 360deg
   );
   opacity: calc(0.45 + var(--reactor-level, 0) * 0.55);
@@ -729,7 +934,7 @@ select.jarvis-select:hover:not(:disabled) {
 }
 
 .notification-drawer::backdrop {
-  background: rgba(9, 11, 16, 0.72);
+  background: rgba(11, 11, 12, 0.78);
   backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -846,7 +1051,7 @@ select.jarvis-select:hover:not(:disabled) {
 
 .life-os-drawer::backdrop,
 .life-os-modal::backdrop {
-  background: rgba(9, 11, 16, 0.72);
+  background: rgba(11, 11, 12, 0.78);
   backdrop-filter: blur(8px);
   overflow: hidden;
   overscroll-behavior: contain;
@@ -870,7 +1075,7 @@ select.jarvis-select:hover:not(:disabled) {
   content: "";
   position: absolute;
   inset: auto 0.5rem 0;
-  border-block-end: 2px solid var(--color-gold);
+  border-block-end: 2px solid var(--cd-text, #e9e9e7);
 }
 
 /* Responsive container-queried Life OS / Money OS Ledger Table */

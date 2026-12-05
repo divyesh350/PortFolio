@@ -5,8 +5,21 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
-import { getUpstashRedisClient, isCoolingDown } from "./circuit-breaker";
+import {
+  clearCooldown,
+  clearSchemaBreaker,
+  getCooldownRemainingSeconds,
+  getUpstashRedisClient,
+  isCoolingDown,
+} from "./circuit-breaker";
+import { getInngestMonthlyUsage } from "./jobs/execution-router";
 import { PROVIDER_SOFT_DAILY_CAPS } from "./router/model-factory";
+import {
+  getLiveModelQuotaSnapshots,
+  TRACKED_QUOTA_MODELS,
+  type LiveModelQuotaSnapshot,
+} from "./router/quota-rotator";
+import { getServiceHealth } from "./service-health";
 import {
   aggregateUsageErrors,
   aggregateUsageRows,
@@ -227,4 +240,377 @@ export async function getApiUsageErrorsBreakdown(options?: {
   });
 
   return aggregateUsageErrors(rows as UsageLogRow[], range, now);
+}
+
+export interface ThirdPartyApiTelemetryItem {
+  id: string;
+  name: string;
+  category: "voice_tts" | "search" | "google" | "storage" | "infra" | "browser";
+  calls: number;
+  errors: number;
+  avgLatencyMs: number;
+  quotaUsed: number | null;
+  quotaLimit: number | null;
+  quotaUnit: string | null;
+  status: "live" | "degraded" | "unconfigured";
+  detail: string;
+}
+
+export interface ModelRotationStateItem extends LiveModelQuotaSnapshot {
+  cooldownRemainingSeconds: number;
+  schemaBreakerActive: boolean;
+}
+
+export interface UsageObservabilityHubPayload {
+  overview: UsageOverviewResult;
+  errors: UsageErrorsBreakdownResult;
+  modelQuotas: ModelRotationStateItem[];
+  thirdPartyApis: ThirdPartyApiTelemetryItem[];
+  browserProviders: Array<{
+    provider: string;
+    label: string;
+    configured: boolean;
+    budgetUsedPct: number;
+    spentMicros: number;
+    monthlyBudgetMicros: number;
+    lastLatencyMs: number | null;
+    breakerUntil: string | null;
+  }>;
+  recentErrors: UsageErrorsBreakdownResult["recentErrors"];
+  generatedAt: string;
+}
+
+/**
+ * Pure aggregator building complete third-party API rows from `UsageOverviewResult` buckets,
+ * service health checks, Murf quota, and Inngest monthly step usage.
+ */
+export function buildThirdPartyApiTelemetry(params: {
+  overview: UsageOverviewResult;
+  inngestUsage?: {
+    usedSteps: number;
+    limit: number;
+    failoverThreshold: number;
+    configured: boolean;
+  } | null;
+  services?: Array<{
+    id: string;
+    name: string;
+    state: string;
+    detail: string;
+  }>;
+}): ThirdPartyApiTelemetryItem[] {
+  const { overview, inngestUsage, services = [] } = params;
+  const serviceMap = new Map(services.map((s) => [s.id, s]));
+
+  const sumBuckets = (
+    pred: (b: UsageOverviewResult["buckets"][number]) => boolean,
+  ) => {
+    const matched = overview.buckets.filter(pred);
+    const calls = matched.reduce((s, b) => s + b.callCount, 0);
+    const errors = matched.reduce((s, b) => s + b.errorCount, 0);
+    const avgLatencyMs =
+      calls > 0
+        ? Math.round(
+            matched.reduce((s, b) => s + b.avgLatencyMs * b.callCount, 0) /
+              calls,
+          )
+        : 0;
+    return { calls, errors, avgLatencyMs };
+  };
+
+  const healthToStatus = (
+    serviceId: string,
+    fallback: "live" | "degraded" | "unconfigured",
+  ): { status: "live" | "degraded" | "unconfigured"; detail: string } => {
+    const svc = serviceMap.get(serviceId);
+    if (!svc) return { status: fallback, detail: "Telemetry active" };
+    if (svc.state === "live" || svc.state === "keyless") {
+      return { status: "live", detail: svc.detail };
+    }
+    if (svc.state === "degraded") {
+      return { status: "degraded", detail: svc.detail };
+    }
+    return { status: "unconfigured", detail: svc.detail };
+  };
+
+  const murfStats = sumBuckets((b) => b.key.provider === "murf");
+  const edgeStats = sumBuckets((b) => b.key.provider === "edge-tts");
+  const firecrawlStats = sumBuckets((b) => b.key.provider === "firecrawl");
+  const placesStats = sumBuckets((b) => b.key.provider === "google_places");
+  const gCalStats = sumBuckets(
+    (b) =>
+      b.key.surface === "google_workspace" && b.key.operation === "calendar",
+  );
+  const gGmailStats = sumBuckets(
+    (b) => b.key.surface === "google_workspace" && b.key.operation === "gmail",
+  );
+  const b2Stats = sumBuckets((b) => b.key.surface === "b2");
+  const redisStats = sumBuckets((b) => b.key.surface === "redis");
+  const qstashStats = sumBuckets((b) => b.key.surface === "qstash");
+  const inngestStats = sumBuckets((b) => b.key.surface === "inngest");
+  const telegramStats = sumBuckets((b) => b.key.surface === "telegram");
+  const browserStats = sumBuckets((b) => b.key.surface === "browser");
+
+  const items: ThirdPartyApiTelemetryItem[] = [
+    {
+      id: "murf",
+      name: "Murf Falcon 2.1 TTS",
+      category: "voice_tts",
+      ...murfStats,
+      quotaUsed: overview.murfQuota?.usedChars ?? 0,
+      quotaLimit: overview.murfQuota?.monthlyCap ?? 100000,
+      quotaUnit: "chars/mo",
+      status:
+        (overview.murfQuota?.percentUsed ?? 0) >= 96
+          ? "degraded"
+          : healthToStatus("murf", "live").status,
+      detail: `${overview.murfQuota?.usedChars ?? 0}/${overview.murfQuota?.monthlyCap ?? 100000} chars (${overview.murfQuota?.percentUsed ?? 0}%)`,
+    },
+    {
+      id: "edge-tts",
+      name: "Microsoft Edge-TTS",
+      category: "voice_tts",
+      ...edgeStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "unlimited",
+      status: "live",
+      detail: "Keyless fallback voice engine",
+    },
+    {
+      id: "firecrawl",
+      name: "Firecrawl Web & Scrape",
+      category: "search",
+      ...firecrawlStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "credits",
+      ...healthToStatus("firecrawl", "live"),
+    },
+    {
+      id: "google_places",
+      name: "Google Places API v1",
+      category: "search",
+      ...placesStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "calls",
+      ...healthToStatus("google_places", "live"),
+    },
+    {
+      id: "google_calendar",
+      name: "Google Calendar API v3",
+      category: "google",
+      ...gCalStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "calls",
+      ...healthToStatus("google_workspace", "live"),
+    },
+    {
+      id: "google_gmail",
+      name: "Google Gmail API (read/draft)",
+      category: "google",
+      ...gGmailStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "calls",
+      ...healthToStatus("google_workspace", "live"),
+    },
+    {
+      id: "backblaze_b2",
+      name: "Backblaze B2 S3 Storage",
+      category: "storage",
+      ...b2Stats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "ops",
+      ...healthToStatus("b2", "live"),
+    },
+    {
+      id: "upstash_redis",
+      name: "Upstash Redis REST",
+      category: "infra",
+      ...redisStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "cmds",
+      ...healthToStatus("redis", "live"),
+    },
+    {
+      id: "qstash",
+      name: "Upstash QStash Cron",
+      category: "infra",
+      ...qstashStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "ticks",
+      ...healthToStatus("qstash", "live"),
+    },
+    {
+      id: "inngest",
+      name: "Inngest Durable Workflows",
+      category: "infra",
+      ...inngestStats,
+      quotaUsed: inngestUsage?.usedSteps ?? 0,
+      quotaLimit: inngestUsage?.limit ?? 50000,
+      quotaUnit: "steps/mo",
+      status: !inngestUsage?.configured
+        ? "unconfigured"
+        : inngestUsage.usedSteps >= inngestUsage.failoverThreshold
+          ? "degraded"
+          : "live",
+      detail: inngestUsage
+        ? `${inngestUsage.usedSteps}/${inngestUsage.limit} steps (85% failover at ${inngestUsage.failoverThreshold})`
+        : "Monthly quota counter",
+    },
+    {
+      id: "telegram",
+      name: "Telegram Bot API",
+      category: "infra",
+      ...telegramStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "msgs",
+      ...healthToStatus("telegram", "live"),
+    },
+    {
+      id: "browser_providers",
+      name: "Browser Automation (Kernel / Anchor / Browserless)",
+      category: "browser",
+      ...browserStats,
+      quotaUsed: null,
+      quotaLimit: null,
+      quotaUnit: "sessions",
+      status: browserStats.errors > 0 ? "degraded" : "live",
+      detail: `${browserStats.calls} session calls in window`,
+    },
+  ];
+
+  return items;
+}
+
+/**
+ * Unified `/admin/usage` payload aggregating AI tokens, live TPM/RPD/TPD rotation state,
+ * active 429 cooldowns & schema breakers, drillable AI errors, and all 3rd-party APIs.
+ */
+export async function getUsageObservabilityHubData(options?: {
+  range?: string;
+}): Promise<UsageObservabilityHubPayload> {
+  const range = parseUsageRange(options?.range);
+  const now = new Date();
+
+  const [
+    overview,
+    errors,
+    quotaSnapshots,
+    inngestUsage,
+    health,
+    browserProviders,
+  ] = await Promise.all([
+    getApiUsageOverview(range),
+    getApiUsageErrorsBreakdown({ range }),
+    getLiveModelQuotaSnapshots(now).catch(() => []),
+    getInngestMonthlyUsage().catch(() => null),
+    getServiceHealth().catch(() => null),
+    import("./browser/provider-router")
+      .then((m) => m.listBrowserProviderStatuses())
+      .catch(() => []),
+  ]);
+
+  const modelQuotas: ModelRotationStateItem[] = await Promise.all(
+    quotaSnapshots.map(async (snap) => {
+      const cooldownRemainingSeconds = await getCooldownRemainingSeconds(
+        snap.provider,
+        snap.model,
+      ).catch(() => 0);
+      return {
+        ...snap,
+        cooldownRemainingSeconds,
+        schemaBreakerActive: false,
+      };
+    }),
+  );
+
+  // Also check Redis for any active deployment-scoped schema breakers matching tracked models
+  const redis = await getUpstashRedisClient().catch(() => null);
+  if (redis && modelQuotas.length > 0) {
+    try {
+      const activeKeys = await redis.keys("cooldown:schema:*").catch(() => []);
+      if (Array.isArray(activeKeys) && activeKeys.length > 0) {
+        for (const item of modelQuotas) {
+          item.schemaBreakerActive = activeKeys.some((k) =>
+            k.includes(`:${item.provider}:${item.model}:`),
+          );
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const thirdPartyApis = buildThirdPartyApiTelemetry({
+    overview,
+    inngestUsage,
+    services: health?.services,
+  });
+
+  return {
+    overview,
+    errors,
+    modelQuotas,
+    thirdPartyApis,
+    browserProviders,
+    recentErrors: errors.recentErrors ?? [],
+    generatedAt: now.toISOString(),
+  };
+}
+
+/**
+ * Resets a model's 429 cooldown and/or deployment-scoped schema breaker from `/admin/usage`.
+ */
+export async function resetModelCircuitBreakers(input: {
+  provider: string;
+  model: string;
+  kind?: "cooldown" | "schema" | "all";
+}): Promise<{ clearedCooldown: boolean; clearedSchemaKeys: number }> {
+  const kind = input.kind ?? "all";
+  let clearedCooldown = false;
+  let clearedSchemaKeys = 0;
+
+  if (kind === "cooldown" || kind === "all") {
+    await clearCooldown(input.provider, input.model);
+    clearedCooldown = true;
+  }
+
+  if (kind === "schema" || kind === "all") {
+    const redis = await getUpstashRedisClient().catch(() => null);
+    if (redis) {
+      try {
+        const keys = await redis
+          .keys(`cooldown:schema:*:${input.provider}:${input.model}:*`)
+          .catch(() => []);
+        if (Array.isArray(keys) && keys.length > 0) {
+          await redis.del(...keys);
+          clearedSchemaKeys = keys.length;
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+    await clearSchemaBreaker(input.provider, input.model, "none").catch(
+      () => {},
+    );
+  }
+
+  // Ensure tracked model reference stays clean
+  if (
+    !TRACKED_QUOTA_MODELS.some(
+      (m) => m.provider === input.provider && m.model === input.model,
+    )
+  ) {
+    // Still cleared generically above
+  }
+
+  return { clearedCooldown, clearedSchemaKeys };
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
+import { apiFetchJson } from "@/lib/http/api-client";
 import { slugify } from "@/lib/slugify";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -39,20 +40,32 @@ export function ProjectsManager() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    const response = await fetch("/api/admin/projects");
-    if (!response.ok) {
+  async function load() {
+    try {
+      const rows = await apiFetchJson<AdminProject[]>("/api/admin/projects");
+      setProjects(rows);
+    } catch {
       setError("Failed to load projects");
-      return;
     }
-    setProjects(await response.json());
-  }, []);
+  }
 
   useEffect(() => {
-    // Initial client fetch after admin shell mounts.
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    void apiFetchJson<AdminProject[]>("/api/admin/projects", {
+      signal: controller.signal,
+    })
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setProjects(rows);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError("Failed to load projects");
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   async function saveProject() {
     setError(null);
@@ -113,6 +126,7 @@ export function ProjectsManager() {
 
     const ordered = [...projects];
     const [item] = ordered.splice(index, 1);
+    if (!item) return;
     ordered.splice(target, 0, item);
 
     await fetch("/api/admin/projects/reorder", {

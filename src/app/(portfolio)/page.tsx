@@ -39,7 +39,7 @@ export default async function PortfolioPage() {
   return (
     <>
       <SiteHeader />
-      <main className="relative z-content">
+      <main className="z-content relative">
         <HeroSection hasResume={hasResume} />
         <WorkSection projects={projects} />
         <ExperienceSection experiences={experiences} />

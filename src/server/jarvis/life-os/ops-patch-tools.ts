@@ -40,6 +40,7 @@ import {
   type ActionChip,
 } from "../formatters/outbound-formatter";
 import { getHabitStreak, logHabitEntry } from "../habit-repository";
+import { makeChangedWriteResult, makeNoopWriteResult } from "../write-result";
 import {
   listHabitDefinitions,
   listLifeGoals,
@@ -892,6 +893,56 @@ export async function executeUpdateLifeGoalTool(
   };
 
   const prisma = resolvePrisma(ctx) as LifeOsServicePrismaClient;
+  const existingRow =
+    typeof prisma.lifeGoal?.findUnique === "function"
+      ? await prisma.lifeGoal
+          .findUnique({ where: { id: targetGoal.id } })
+          .catch(() => null)
+      : null;
+
+  if (existingRow) {
+    const rec = existingRow as unknown as Record<string, unknown>;
+    const immediateAllMatch = Object.entries(immediatePatch).every(
+      ([k, v]) => rec[k] === v,
+    );
+    const targetMatches =
+      args.target === undefined || rec.target === args.target;
+    const targetDateStr =
+      rec.targetDate instanceof Date
+        ? rec.targetDate.toISOString().slice(0, 10)
+        : typeof rec.targetDate === "string"
+          ? rec.targetDate.slice(0, 10)
+          : null;
+    const targetDateMatches =
+      args.targetDate === undefined ||
+      targetDateStr ===
+        (args.targetDate ? String(args.targetDate).slice(0, 10) : null);
+
+    if (immediateAllMatch && targetMatches && targetDateMatches) {
+      return {
+        success: true,
+        unchanged: true,
+        status: "noop",
+        reason: "already_matches",
+        goal: {
+          title: String(rec.title ?? targetGoal.title),
+          target: rec.target ?? null,
+          current: rec.current ?? null,
+        },
+        writeResult: makeNoopWriteResult({
+          entity: "life_goal",
+          id: targetGoal.id,
+          data: {
+            title: String(rec.title ?? targetGoal.title),
+            target: rec.target ?? null,
+            current: rec.current ?? null,
+          },
+          message: `Goal "${targetGoal.title}" already matches requested values.`,
+        }),
+      };
+    }
+  }
+
   let immediateUpdated = false;
   if (Object.keys(immediatePatch).length > 0) {
     if (typeof prisma.lifeGoal?.findUnique === "function") {
@@ -950,11 +1001,22 @@ export async function executeUpdateLifeGoalTool(
 
   return {
     success: true,
+    status: "changed",
     goal: {
       title: args.title ?? targetGoal.title,
       ...(args.status !== undefined ? { status: args.status } : {}),
       ...(args.current !== undefined ? { current: args.current } : {}),
     },
+    writeResult: makeChangedWriteResult({
+      entity: "life_goal",
+      id: targetGoal.id,
+      data: {
+        title: args.title ?? targetGoal.title,
+        ...(args.status !== undefined ? { status: args.status } : {}),
+        ...(args.current !== undefined ? { current: args.current } : {}),
+      },
+      message: `Updated goal "${args.title ?? targetGoal.title}".`,
+    }),
   };
 }
 

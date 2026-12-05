@@ -77,6 +77,7 @@ export interface UsageErrorsBreakdownResult {
   totalErrors: number;
   errorRatePct: number;
   byProviderAndKind: UsageErrorBreakdownBucket[];
+  recentErrors?: UsageRecentEvent[];
 }
 
 export interface UsageOverviewTotals {
@@ -338,6 +339,62 @@ export const USAGE_BUCKET_TEMPLATES: Array<UsageBucketKey & { label: string }> =
       backend: "memory",
       label: "Redis · set (memory)",
     },
+    {
+      surface: "google_workspace",
+      provider: "google",
+      model: "calendar-v3",
+      operation: "calendar",
+      backend: "provider",
+      label: "Google · Calendar",
+    },
+    {
+      surface: "google_workspace",
+      provider: "google",
+      model: "gmail-v1",
+      operation: "gmail",
+      backend: "provider",
+      label: "Google · Gmail",
+    },
+    {
+      surface: "b2",
+      provider: "backblaze",
+      model: "s3",
+      operation: "storage",
+      backend: "provider",
+      label: "Backblaze B2 · S3",
+    },
+    {
+      surface: "browser",
+      provider: "kernel",
+      model: "remote_exec",
+      operation: "browser_session",
+      backend: "provider",
+      label: "Kernel · Browser",
+    },
+    {
+      surface: "browser",
+      provider: "anchor",
+      model: "cdp",
+      operation: "browser_session",
+      backend: "provider",
+      label: "Anchor · Browser",
+    },
+    {
+      surface: "browser",
+      provider: "browserless",
+      model: "cdp",
+      operation: "browser_session",
+      backend: "provider",
+      label: "Browserless · Browser",
+    },
+    {
+      surface: "inngest",
+      provider: "inngest",
+      model: "steps",
+      operation: "inngest_run",
+      backend: "provider",
+      label: "Inngest · Steps",
+    },
   ];
 
 function isSuccessStatus(code: number): boolean {
@@ -555,11 +612,26 @@ export function aggregateUsageErrors(
     (a, b) => b.count - a.count || b.latestAt.getTime() - a.latestAt.getTime(),
   );
 
+  const recentErrors: UsageRecentEvent[] = failed.slice(0, 50).map((row) => ({
+    id: row.id,
+    createdAt: row.createdAt,
+    surface: row.surface,
+    provider: row.provider,
+    model: row.model,
+    operation: row.operation,
+    totalTokens: row.totalTokens,
+    latencyMs: row.latencyMs,
+    statusCode: row.statusCode,
+    errorKind: row.errorKind ?? null,
+    errorMessage: row.errorMessage ?? null,
+  }));
+
   return {
     range,
     totalCalls,
     totalErrors,
     errorRatePct,
     byProviderAndKind,
+    recentErrors,
   };
 }

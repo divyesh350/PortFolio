@@ -260,17 +260,17 @@ export function B2StorageCard({
   }
 
   return (
-    <Card className="border-line p-5 space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-3">
+    <Card className="space-y-5 border-line p-5">
+      <div className="flex flex-col gap-3 border-b border-line pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <div className="size-8 rounded-md border border-line bg-line/20 flex items-center justify-center shrink-0">
-            <HardDrive className="size-4 text-gold" aria-hidden="true" />
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-line bg-line/20">
+            <HardDrive className="size-4 text-ink" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="font-display text-base font-bold uppercase text-ink">
+            <h3 className="font-display text-base font-bold text-ink uppercase">
               Backblaze B2 Private Object Storage
             </h3>
-            <p className="text-xs font-mono text-mute">
+            <p className="font-mono text-xs text-mute">
               Offloads Resume PDFs, Brain uploads, Runner proof screenshots
               &amp; Living Training artifacts to a private S3-compatible bucket
               (zero per-object ACLs).
@@ -279,10 +279,10 @@ export function B2StorageCard({
         </div>
 
         <span
-          className={`self-start rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase ${
+          className={`self-start rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase ${
             status.configured
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-              : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+              : "bg-surface-2 border-line-strong text-ink"
           }`}
         >
           {status.configured ? "Configured" : "Incomplete"}
@@ -312,11 +312,11 @@ export function B2StorageCard({
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={inputId}
-                    className="block font-mono text-[11px] uppercase tracking-wider text-mute"
+                    className="block font-mono text-2xs tracking-wider text-mute uppercase"
                   >
                     {field.name}
                   </label>
-                  <span className="font-mono text-[10px] text-gold">
+                  <span className="font-mono text-3xs text-ink">
                     {field.source !== "missing"
                       ? field.sensitive
                         ? `${field.source} (•••• ${field.lastFour})`
@@ -350,10 +350,10 @@ export function B2StorageCard({
                             ? "divyesh-jarvis-vault"
                             : "Paste encrypted key..."
                   }
-                  className="font-mono text-xs h-10 border-line bg-bg text-ink"
+                  className="h-10 border-line bg-bg font-mono text-xs text-ink"
                   disabled={busyAction !== null}
                 />
-                <p className="text-[10px] font-mono text-mute">
+                <p className="font-mono text-3xs text-mute">
                   {field.description}
                 </p>
               </div>
@@ -361,12 +361,12 @@ export function B2StorageCard({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-line">
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-2">
           <Button
             type="submit"
             size="sm"
             disabled={busyAction !== null}
-            className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 h-9 gap-1.5"
+            className="h-9 gap-1.5 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
           >
             {busyAction === "save" ? (
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
@@ -381,7 +381,7 @@ export function B2StorageCard({
             size="sm"
             disabled={busyAction !== null}
             onClick={() => void handleTest()}
-            className="border border-arc/50 bg-arc/10 text-arc hover:bg-arc/20 font-mono text-xs h-9 gap-1.5"
+            className="h-9 gap-1.5 border border-arc/50 bg-arc/10 font-mono text-xs text-arc hover:bg-arc/20"
           >
             {busyAction === "test" ? (
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
@@ -396,7 +396,7 @@ export function B2StorageCard({
             size="sm"
             disabled={busyAction !== null || !status.configured}
             onClick={() => void handleMigrate()}
-            className="border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 font-mono text-xs h-9 gap-1.5"
+            className="h-9 gap-1.5 border border-emerald-500/40 bg-emerald-500/10 font-mono text-xs text-emerald-300 hover:bg-emerald-500/20"
           >
             {busyAction === "migrate" ? (
               <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
@@ -414,7 +414,7 @@ export function B2StorageCard({
                   size="sm"
                   variant="ghost"
                   disabled={busyAction !== null}
-                  className="border border-line text-mute hover:text-red hover:border-red/40 font-mono text-xs h-9 gap-1.5"
+                  className="h-9 gap-1.5 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                 >
                   <Trash2 className="size-3.5" aria-hidden="true" />
                   Clear DB Secrets

@@ -9,8 +9,10 @@
  * - DELETE: clear a database Upstash secret (env fallback restored).
  *
  * @dependencies
- * - src/server/auth/session.ts
- * - src/server/admin/settings-upstash-mutation.ts
+ * - next/server: NextResponse
+ * - zod: z
+ * - @/server/http/api-route: guardAdminSessionResponse, parseJsonBody
+ * - @/server/admin/settings-upstash-mutation: clearUpstashSetting, saveUpstashSetting
  *
  * @usedBy
  * - src/components/admin/settings/settings-dashboard.tsx
@@ -20,43 +22,37 @@
  */
 
 import { NextResponse } from "next/server";
-import { requireAdminSession } from "@/server/auth/session";
+import { z } from "zod";
 import {
   clearUpstashSetting,
   saveUpstashSetting,
 } from "@/server/admin/settings-upstash-mutation";
+import {
+  guardAdminSessionResponse,
+  parseJsonBody,
+} from "@/server/http/api-route";
 
-async function guardSession() {
-  try {
-    await requireAdminSession();
-    return true;
-  } catch {
-    return false;
-  }
-}
+const saveUpstashSchema = z.object({
+  kind: z.string().trim().min(1, "kind is required.").max(64),
+  value: z.string().max(4096),
+});
+
+const deleteUpstashSchema = z.object({
+  kind: z.string().trim().min(1, "kind is required.").max(64),
+});
 
 export async function POST(request: Request) {
-  if (!(await guardSession())) {
-    return NextResponse.json(
-      { success: false, error: "Unauthorized" },
-      { status: 401 },
-    );
-  }
+  const unauthorized = await guardAdminSessionResponse();
+  if (unauthorized) return unauthorized;
 
-  const body = (await request.json().catch(() => null)) as {
-    kind?: string;
-    value?: string;
-  } | null;
-
-  if (!body?.kind || typeof body.value !== "string") {
-    return NextResponse.json(
-      { success: false, error: "Request body must include kind and value." },
-      { status: 400 },
-    );
-  }
+  const parsed = await parseJsonBody(request, saveUpstashSchema, 16 * 1024);
+  if (!parsed.ok) return parsed.response;
 
   try {
-    const result = await saveUpstashSetting(body.kind, body.value);
+    const result = await saveUpstashSetting(
+      parsed.data.kind,
+      parsed.data.value,
+    );
     const status = result.success ? 200 : 400;
     return NextResponse.json(result, { status });
   } catch (err: unknown) {
@@ -64,10 +60,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to save encrypted Upstash credential.",
+        error: "Failed to save encrypted Upstash credential.",
       },
       { status: 500 },
     );
@@ -75,26 +68,14 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  if (!(await guardSession())) {
-    return NextResponse.json(
-      { success: false, error: "Unauthorized" },
-      { status: 401 },
-    );
-  }
+  const unauthorized = await guardAdminSessionResponse();
+  if (unauthorized) return unauthorized;
 
-  const body = (await request.json().catch(() => null)) as {
-    kind?: string;
-  } | null;
-
-  if (!body?.kind) {
-    return NextResponse.json(
-      { success: false, error: "Request body must include kind." },
-      { status: 400 },
-    );
-  }
+  const parsed = await parseJsonBody(request, deleteUpstashSchema, 8 * 1024);
+  if (!parsed.ok) return parsed.response;
 
   try {
-    const result = await clearUpstashSetting(body.kind);
+    const result = await clearUpstashSetting(parsed.data.kind);
     const status = result.success ? 200 : 400;
     return NextResponse.json(result, { status });
   } catch (err: unknown) {
@@ -102,10 +83,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to clear Upstash credential.",
+        error: "Failed to clear Upstash credential.",
       },
       { status: 500 },
     );

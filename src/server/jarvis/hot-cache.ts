@@ -79,6 +79,7 @@ import {
   type IntegrationSecretKind,
 } from "./provider-secret-service";
 import { getAllRoutedCandidateCooldownKeys } from "./router/model-factory";
+import { getAllTrackedQuotaCounterKeys } from "./router/quota-rotator";
 import { getTodayTasksSummary } from "./task-repository";
 import { getIstDateKey } from "./usage-log";
 import { getMurfMonthlyUsageRedisKey } from "./voice/tts-router";
@@ -99,7 +100,7 @@ export const HOT_CACHE_TTL_SECONDS = 600;
 export type HotCachedKeyName = AiProvider | IntegrationSecretKind;
 export type CachedProviderKeys = Record<HotCachedKeyName, string | null>;
 
-const HOT_KEY_NAMES: readonly HotCachedKeyName[] = [
+export const HOT_KEY_NAMES: readonly HotCachedKeyName[] = [
   ...AI_PROVIDERS,
   ...INTEGRATION_SECRET_KINDS,
 ];
@@ -172,6 +173,7 @@ export interface HotJarvisTurnContext {
   murfUsageChars?: number;
   murfCoolingDown?: boolean;
   cooldownMap?: Record<string, boolean>;
+  quotaMap?: Record<string, number>;
   cacheStatus: "disabled" | "hit" | "partial" | "miss";
 }
 
@@ -723,10 +725,12 @@ export async function loadJarvisTurnHotContext(
   let murfUsageChars = 0;
   let murfCoolingDown = false;
   const cooldownMap: Record<string, boolean> = {};
+  const quotaMap: Record<string, number> = {};
 
   const murfUsageKey = getMurfMonthlyUsageRedisKey();
   const murfCooldownKey = getCooldownKey("murf", "tts");
   const candidateCooldownKeys = getAllRoutedCandidateCooldownKeys();
+  const quotaCounterKeys = getAllTrackedQuotaCounterKeys();
 
   try {
     const rawValues = await redis.mget<unknown[]>(
@@ -739,6 +743,7 @@ export async function loadJarvisTurnHotContext(
       murfUsageKey,
       murfCooldownKey,
       ...candidateCooldownKeys,
+      ...quotaCounterKeys,
     );
 
     const [
@@ -750,8 +755,14 @@ export async function loadJarvisTurnHotContext(
       rawRules,
       rawMurfUsage,
       rawMurfCooldown,
-      ...rawCandidateCooldowns
+      ...tailValues
     ] = rawValues ?? [];
+
+    const rawCandidateCooldowns = tailValues.slice(
+      0,
+      candidateCooldownKeys.length,
+    );
+    const rawQuotaValues = tailValues.slice(candidateCooldownKeys.length);
 
     cachedPersona = parseCachedPersona(rawPersona);
     cachedProfile = parseCachedProfile(rawProfile);
@@ -780,6 +791,13 @@ export async function loadJarvisTurnHotContext(
 
     candidateCooldownKeys.forEach((key, idx) => {
       cooldownMap[key] = Boolean(rawCandidateCooldowns[idx]);
+    });
+    quotaCounterKeys.forEach((key, idx) => {
+      const rawVal = rawQuotaValues[idx];
+      const parsed = typeof rawVal === "number" ? rawVal : Number(rawVal ?? 0);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        quotaMap[key] = Math.round(parsed);
+      }
     });
   } catch {
     // Fall back gracefully to direct DB reads if Redis MGET fails.
@@ -857,6 +875,7 @@ export async function loadJarvisTurnHotContext(
     murfUsageChars,
     murfCoolingDown,
     cooldownMap,
+    quotaMap,
     cacheStatus,
   };
 }
@@ -885,6 +904,9 @@ export async function invalidateProfileHotCache(
   redisOverride?: HotCacheRedisClient | null,
 ): Promise<void> {
   await deleteHotKeys([JARVIS_HOT_PROFILE_KEY], redisOverride);
+  await import("./state-snapshot-service")
+    .then((m) => m.invalidateAuthoritativeState())
+    .catch(() => {});
 }
 
 export async function invalidateKeysHotCache(

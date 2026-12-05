@@ -30,7 +30,7 @@ export function IronManCanvas() {
       id="gl"
       role="img"
       aria-label="3D Iron Man bust that reacts to your cursor and to scrolling"
-      className="pointer-events-none fixed inset-0 z-canvas [&_canvas]:block [&_canvas]:h-full [&_canvas]:w-full"
+      className="z-canvas pointer-events-none fixed inset-0 [&_canvas]:block [&_canvas]:size-full"
     />
   );
 }

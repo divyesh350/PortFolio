@@ -130,7 +130,7 @@ export function QuickCaptureModal({
               type="button"
               size="sm"
               variant={mode === key ? "default" : "ghost"}
-              className="text-[10px] font-mono uppercase"
+              className="font-mono text-3xs uppercase"
               onClick={() => setMode(key)}
             >
               {label}
@@ -139,12 +139,12 @@ export function QuickCaptureModal({
         </div>
 
         {mode === "nav" ? (
-          <div className="space-y-2 max-h-64 overflow-y-auto">
+          <div className="max-h-64 space-y-2 overflow-y-auto">
             {(query ? navMatches : flatLinks).map((link) => (
               <button
                 key={link.href}
                 type="button"
-                className="w-full text-left rounded-lg border border-line/60 px-3 py-2 text-sm hover:border-arc/40"
+                className="w-full rounded-lg border border-line/60 px-3 py-2 text-left text-sm hover:border-arc/40"
                 onClick={() => runNav(link.href)}
               >
                 {link.label}
@@ -176,7 +176,7 @@ export function QuickCaptureModal({
         )}
 
         {status ? (
-          <p className="text-xs font-mono text-arc" role="status">
+          <p className="font-mono text-xs text-arc" role="status">
             {status}
           </p>
         ) : null}

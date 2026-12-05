@@ -762,12 +762,30 @@ export async function googleAuthorizedFetch(
     return fetchFn(url, { ...init, headers });
   };
 
+  const startedAt = performance.now();
   let res = await perform(token);
   if (res.status === 401) {
     await clearCachedAccessToken(deps?.redis);
     token = await getGoogleAccessToken({ ...deps, forceRefresh: true });
     res = await perform(token);
   }
+
+  const isGmail = url.includes("/gmail/");
+  import("../usage-log")
+    .then(({ recordApiUsage }) =>
+      recordApiUsage({
+        surface: "google_workspace",
+        operation: isGmail ? "gmail" : "calendar",
+        backend: "provider",
+        provider: "google",
+        model: isGmail ? "gmail-v1" : "calendar-v3",
+        latencyMs: Math.round(performance.now() - startedAt),
+        statusCode: res.status,
+        errorMessage: res.ok ? undefined : `HTTP ${res.status}`,
+      }),
+    )
+    .catch(() => {});
+
   return res;
 }
 

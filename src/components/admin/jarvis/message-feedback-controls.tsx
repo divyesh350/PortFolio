@@ -84,7 +84,7 @@ export function MessageFeedbackControls({
 
   return (
     <div className="mt-1 flex flex-col items-start gap-1.5 pl-1">
-      <div className="flex items-center gap-1.5 text-[10px] font-mono text-mute">
+      <div className="flex items-center gap-1.5 font-mono text-3xs text-mute">
         {submittedRating === null ? (
           <>
             <button
@@ -93,7 +93,7 @@ export function MessageFeedbackControls({
               onClick={() => void sendFeedback(1)}
               title="Helpful response"
               aria-label="Thumbs up response"
-              className="rounded border border-transparent px-1.5 py-0.5 text-mute transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
+              className="rounded-sm border border-transparent px-1.5 py-0.5 text-mute transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300"
             >
               👍
             </button>
@@ -103,9 +103,9 @@ export function MessageFeedbackControls({
               onClick={() => setPopoverOpen((v) => !v)}
               title="Correct JARVIS"
               aria-label="Thumbs down and correct response"
-              className={`rounded border px-1.5 py-0.5 transition ${
+              className={`rounded-sm border px-1.5 py-0.5 transition ${
                 popoverOpen
-                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                  ? "bg-surface-2 border-line-strong text-ink"
                   : "border-transparent text-mute hover:border-red/40 hover:bg-red/10 hover:text-red"
               }`}
             >
@@ -114,10 +114,10 @@ export function MessageFeedbackControls({
           </>
         ) : (
           <span
-            className={`rounded border px-2 py-0.5 text-[10px] ${
+            className={`rounded-sm border px-2 py-0.5 text-3xs ${
               submittedRating === 1
                 ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                : "border-gold/40 bg-gold/10 text-gold"
+                : "border-line-strong bg-ink/10 text-ink"
             }`}
           >
             {submittedRating === 1
@@ -133,9 +133,9 @@ export function MessageFeedbackControls({
             e.preventDefault();
             void sendFeedback(-1, correction);
           }}
-          className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-line bg-bg-elev p-2.5 shadow-lg"
+          className="bg-bg-elev flex w-full max-w-md flex-col gap-2 rounded-lg border border-line p-2.5 shadow-lg"
         >
-          <div className="flex items-center justify-between text-[10px] font-mono text-gold">
+          <div className="flex items-center justify-between font-mono text-3xs text-ink">
             <span>Teach {agentName} what to fix next time</span>
             <button
               type="button"
@@ -151,14 +151,14 @@ export function MessageFeedbackControls({
             onChange={(e) => setCorrection(e.target.value)}
             placeholder="e.g., Always log amounts in INR without rounding"
             maxLength={400}
-            className="w-full rounded border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-none focus:border-gold"
+            className="w-full rounded-sm border border-line bg-bg px-2.5 py-1.5 text-xs text-ink outline-hidden focus:border-ink"
           />
-          {error && <p className="text-[10px] text-red">{error}</p>}
+          {error && <p className="text-3xs text-red">{error}</p>}
           <div className="flex justify-end gap-2">
             <button
               type="submit"
               disabled={saving}
-              className="rounded bg-gold px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-bg hover:opacity-90 disabled:opacity-50"
+              className="rounded-sm bg-cd-btn-bg px-2.5 py-1 font-mono text-3xs font-bold text-bg uppercase hover:opacity-90 disabled:opacity-50"
             >
               {saving ? "Saving..." : "Submit Correction"}
             </button>

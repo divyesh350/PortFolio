@@ -156,10 +156,10 @@ export function PersonaManager({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <h2 className="font-display text-2xl font-black uppercase text-gold">
+              <h2 className="font-display text-2xl font-black text-ink uppercase">
                 JARVIS Persona v{activePersona.version}
               </h2>
-              <Badge className="border-arc/50 bg-arc/10 text-arc font-bold">
+              <Badge className="border-arc/50 bg-arc/10 font-bold text-arc">
                 ACTIVE
               </Badge>
             </div>
@@ -180,7 +180,7 @@ export function PersonaManager({
 
         {showFullPrompt && (
           <div className="rounded-md border border-line bg-bg p-4">
-            <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap text-xs text-ink/90 font-mono leading-relaxed">
+            <pre className="max-h-72 overflow-y-auto font-mono text-xs/relaxed whitespace-pre-wrap text-ink/90">
               {activePersona.systemPrompt}
             </pre>
           </div>
@@ -190,7 +190,7 @@ export function PersonaManager({
         <div className="space-y-3 pt-2">
           <label
             htmlFor="prompt-instruction"
-            className="block text-sm font-semibold uppercase tracking-wider text-ink"
+            className="block text-sm font-semibold tracking-wider text-ink uppercase"
           >
             Revise Persona with Plain-English Instruction
           </label>
@@ -207,7 +207,7 @@ export function PersonaManager({
               type="button"
               onClick={handlePropose}
               disabled={isProposing || !instruction.trim()}
-              className="bg-gold text-bg font-bold hover:bg-gold/90"
+              className="bg-cd-btn-bg font-bold text-bg hover:bg-white"
             >
               {isProposing ? "Synthesizing Diff..." : "Propose Changes"}
             </Button>
@@ -220,10 +220,10 @@ export function PersonaManager({
         <Card className="space-y-4 border-arc/40 bg-arc/5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
             <div>
-              <p className="font-display text-lg font-bold uppercase text-arc">
+              <p className="font-display text-lg font-bold text-arc uppercase">
                 Proposed Revision Draft
               </p>
-              <p className="text-xs text-ink/80 mt-1">
+              <p className="mt-1 text-xs text-ink/80">
                 <strong>Change Summary:</strong> {proposal.changeSummary}
               </p>
             </div>
@@ -241,7 +241,7 @@ export function PersonaManager({
                 type="button"
                 onClick={handleSaveProposal}
                 disabled={isSaving}
-                className="bg-arc text-bg font-bold hover:bg-arc/90"
+                className="bg-arc font-bold text-bg hover:bg-arc/90"
               >
                 {isSaving
                   ? "Saving & Activating..."
@@ -259,7 +259,7 @@ export function PersonaManager({
 
       {/* Version History & Rollback Panel */}
       <Card className="space-y-4 border-line">
-        <h3 className="font-display text-xl font-bold uppercase text-ink">
+        <h3 className="font-display text-xl font-bold text-ink uppercase">
           Persona Version History
         </h3>
         <p className="text-xs text-mute">
@@ -269,37 +269,37 @@ export function PersonaManager({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-ink">
-            <thead className="border-b border-line bg-surface text-mute uppercase font-mono">
+            <thead className="border-b border-line bg-surface font-mono text-mute uppercase">
               <tr>
-                <th className="py-2.5 px-3">Version</th>
-                <th className="py-2.5 px-3">Created</th>
-                <th className="py-2.5 px-3">Summary</th>
-                <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3 text-right">Actions</th>
+                <th className="px-3 py-2.5">Version</th>
+                <th className="px-3 py-2.5">Created</th>
+                <th className="px-3 py-2.5">Summary</th>
+                <th className="px-3 py-2.5">Status</th>
+                <th className="px-3 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60">
               {personaHistory.map((v) => (
                 <tr key={v.id} className="hover:bg-surface/50">
-                  <td className="py-3 px-3 font-mono font-bold text-gold">
+                  <td className="p-3 font-mono font-bold text-ink">
                     v{v.version}
                   </td>
-                  <td className="py-3 px-3 text-mute">
+                  <td className="p-3 text-mute">
                     {formatIstDate(v.createdAt)}
                   </td>
-                  <td className="py-3 px-3 max-w-md truncate text-ink/90">
+                  <td className="max-w-md truncate p-3 text-ink/90">
                     {v.changeSummary}
                   </td>
-                  <td className="py-3 px-3">
+                  <td className="p-3">
                     {v.isActive ? (
-                      <Badge className="border-arc/50 bg-arc/10 text-arc font-bold">
+                      <Badge className="border-arc/50 bg-arc/10 font-bold text-arc">
                         ACTIVE
                       </Badge>
                     ) : (
-                      <span className="text-mute font-mono">Archived</span>
+                      <span className="font-mono text-mute">Archived</span>
                     )}
                   </td>
-                  <td className="py-3 px-3 text-right space-x-2">
+                  <td className="space-x-2 p-3 text-right">
                     <button
                       type="button"
                       onClick={() =>
@@ -307,7 +307,7 @@ export function PersonaManager({
                           viewingVersionPrompt === v.id ? null : v.id,
                         )
                       }
-                      className="text-xs text-mute hover:text-ink underline"
+                      className="text-xs text-mute underline hover:text-ink"
                     >
                       {viewingVersionPrompt === v.id ? "Close" : "Inspect"}
                     </button>
@@ -318,7 +318,7 @@ export function PersonaManager({
                         variant="ghost"
                         onClick={() => handleRollback(v.version)}
                         disabled={isRollingBack}
-                        className="text-xs hover:text-gold"
+                        className="text-xs hover:text-ink"
                       >
                         Rollback
                       </Button>
@@ -331,8 +331,8 @@ export function PersonaManager({
         </div>
 
         {viewingVersionPrompt && (
-          <div className="rounded-md border border-line bg-bg p-4 mt-2">
-            <div className="flex items-center justify-between pb-2 border-b border-line text-xs text-mute font-mono">
+          <div className="mt-2 rounded-md border border-line bg-bg p-4">
+            <div className="flex items-center justify-between border-b border-line pb-2 font-mono text-xs text-mute">
               <span>Inspect Prompt Archive</span>
               <button
                 type="button"
@@ -342,7 +342,7 @@ export function PersonaManager({
                 ✕
               </button>
             </div>
-            <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap text-xs text-ink/80 font-mono mt-2 leading-relaxed">
+            <pre className="mt-2 max-h-56 overflow-y-auto font-mono text-xs/relaxed whitespace-pre-wrap text-ink/80">
               {
                 personaHistory.find((v) => v.id === viewingVersionPrompt)
                   ?.systemPrompt

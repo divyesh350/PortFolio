@@ -31,6 +31,37 @@ export const STATE_MEMORY_TTL_MS = 24 * 60 * 60 * 1000;
 const TRANSIENT_STATE_RE =
   /\b(?:\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|no)\s+(?:open|pending|completed|done|overdue|unlogged|remaining|due|active)\s+(?:tasks?|todos?|habb?its?|reminders?|proposals?|payments?|applications?)\b|\b(?:tasks?|habb?its?|proposals?)\s+(?:remaining|unlogged|pending|due)\s+(?:today|right\s+now|currently)\b|\b(?:0|none)\s+of\s+\d+\s+habb?its?\b|\bcurrently\s+(?:has|have)\s+\d+\s+(?:open|pending)\b/i;
 
+/**
+ * Returns `true` when text states ephemeral ledger balances, live task/habit status,
+ * or recurring payment flags that have an authoritative typed Postgres table (`JarvisTask`,
+ * `HabitLog`, `FinanceEntry`, `LifeGoal`) rather than `KnowledgeEmbedding`.
+ */
+export function hasTypedStateHome(content: string): boolean {
+  const clean = content.trim();
+  if (!clean) return false;
+  if (TRANSIENT_STATE_RE.test(clean)) return true;
+
+  // Live ledger totals / loan balances / monthly spend / paid flags
+  if (
+    /\b(?:loan\s+(?:remaining|paid(?:\s+so\s+far)?|balance)|total\s+(?:paid|expenses?|spent)\s+(?:is|are|this\s+month)|paid\s+this\s+month|unpaid\s+this\s+month|logged\s+(?:today|this\s+month)|habit\s+streak\s+is\s+\d+|streak\s+of\s+\d+\s+days?)\b/i.test(
+      clean,
+    )
+  ) {
+    return true;
+  }
+
+  // Exact current task/schedule status snapshots
+  if (
+    /\b(?:today'?s?\s+(?:tasks?|habb?its?)\s+(?:are|is|count)|overdue\s+tasks?|due\s+today|pending\s+proposals?)\b/i.test(
+      clean,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 const PREFERENCE_RE =
   /\b(?:prefer(?:s|red)?|always\s+keep|call\s+me|address\s+(?:me|user)\s+as|salutation|under\s+\d+\s+bullets?|response\s+style|tone\s+preference|likes?\s+(?:concise|brief|short)|dislikes?|timezone\s+is)\b/i;
 

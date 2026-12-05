@@ -48,16 +48,16 @@ export function SkillsSection({
           />
         ))}
       </div>
-      <div className="groups mt-groups grid grid-cols-1 gap-6 px-gutter sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] md:gap-8">
+      <div className="groups mt-groups px-gutter grid grid-cols-1 gap-6 sm:grid-cols-2 md:gap-8 lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
         {skillGroups.map((group) => (
           <div
             key={group.id}
             className="skill-group-card border-t border-line pt-4.5"
           >
-            <h3 className="m-0 mb-2.5 font-display text-2xl font-bold tracking-group text-gold uppercase">
+            <h3 className="tracking-group m-0 mb-2.5 font-display text-2xl font-bold text-gold uppercase">
               {group.title}
             </h3>
-            <p className="m-0 text-ui-body text-ink-body">
+            <p className="text-ui-body m-0 text-ink-body">
               {group.items.join(", ")}
             </p>
           </div>

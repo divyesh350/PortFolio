@@ -209,12 +209,12 @@ function ProjectDrawerBody({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-line bg-bg/60 p-4 space-y-2.5">
+      <div className="space-y-2.5 rounded-xl border border-line bg-bg/60 p-4">
         <div className="flex items-center justify-between gap-2">
-          <Badge className={cn("text-[10px] font-mono", statusMeta.classes)}>
+          <Badge className={cn("font-mono text-3xs", statusMeta.classes)}>
             {statusMeta.label}
           </Badge>
-          <span className="text-xs font-mono text-ink-soft tabular-nums">
+          <span className="font-mono text-xs text-ink-soft tabular-nums">
             {project.completedTaskCount}/{project.taskCount} tasks done ·{" "}
             {project.progressPct}%
           </span>
@@ -252,7 +252,7 @@ function ProjectDrawerBody({
         <div className="space-y-1">
           <label
             htmlFor="drawer-project-title"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Title
           </label>
@@ -268,7 +268,7 @@ function ProjectDrawerBody({
         <div className="space-y-1">
           <label
             htmlFor="drawer-project-summary"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Summary
           </label>
@@ -278,15 +278,15 @@ function ProjectDrawerBody({
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder="Outcome, scope, or deliverables..."
-            className="text-xs min-h-16"
+            className="min-h-16 text-xs"
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1">
             <label
               htmlFor="drawer-project-status"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Status
             </label>
@@ -294,7 +294,7 @@ function ProjectDrawerBody({
               id="drawer-project-status"
               value={status}
               onChange={(e) => setStatus(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {WORKSPACE_PROJECT_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -307,7 +307,7 @@ function ProjectDrawerBody({
           <div className="space-y-1">
             <label
               htmlFor="drawer-project-priority"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Priority
             </label>
@@ -315,7 +315,7 @@ function ProjectDrawerBody({
               id="drawer-project-priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {WORKSPACE_PROJECT_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
@@ -328,7 +328,7 @@ function ProjectDrawerBody({
           <div className="space-y-1">
             <label
               htmlFor="drawer-project-date"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Due Date
             </label>
@@ -337,16 +337,16 @@ function ProjectDrawerBody({
               type="date"
               value={targetDate}
               onChange={(e) => setTargetDate(e.target.value)}
-              className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+              className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label
               htmlFor="drawer-project-area"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Life Area
             </label>
@@ -354,7 +354,7 @@ function ProjectDrawerBody({
               id="drawer-project-area"
               value={areaId}
               onChange={(e) => setAreaId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">Unassigned</option>
               {areas.map((a) => (
@@ -368,7 +368,7 @@ function ProjectDrawerBody({
           <div className="space-y-1">
             <label
               htmlFor="drawer-project-goal"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Parent Goal
             </label>
@@ -376,7 +376,7 @@ function ProjectDrawerBody({
               id="drawer-project-goal"
               value={goalId}
               onChange={(e) => setGoalId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">No Linked Goal</option>
               {goals.map((g) => (
@@ -389,8 +389,8 @@ function ProjectDrawerBody({
         </div>
       </form>
 
-      <section className="space-y-2.5 pt-2 border-t border-line/70">
-        <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink-soft">
+      <section className="space-y-2.5 border-t border-line/70 pt-2">
+        <h2 className="font-mono text-xs font-bold tracking-wider text-ink-soft uppercase">
           Project Tasks ({projectTasks.length})
         </h2>
 
@@ -409,7 +409,7 @@ function ProjectDrawerBody({
             type="submit"
             size="sm"
             disabled={taskBusy || !quickTaskTitle.trim()}
-            className="h-9 px-3 text-xs font-mono shrink-0"
+            className="h-9 shrink-0 px-3 font-mono text-xs"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             Add
@@ -417,7 +417,7 @@ function ProjectDrawerBody({
         </form>
 
         {projectTasks.length === 0 ? (
-          <p className="text-xs font-mono text-mute rounded-lg border border-dashed border-line px-3 py-2.5">
+          <p className="rounded-lg border border-dashed border-line px-3 py-2.5 font-mono text-xs text-mute">
             No tasks in this project yet.
           </p>
         ) : (
@@ -433,32 +433,32 @@ function ProjectDrawerBody({
                     type="button"
                     disabled={taskBusy}
                     onClick={() => handleToggleTask(t)}
-                    className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold rounded"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-ink"
                     aria-label={
                       done ? `Reopen ${t.title}` : `Complete ${t.title}`
                     }
                   >
                     {done ? (
                       <CheckCircle2
-                        className="size-4 text-emerald shrink-0"
+                        className="size-4 shrink-0 text-emerald"
                         aria-hidden="true"
                       />
                     ) : (
                       <Circle
-                        className="size-4 text-mute shrink-0"
+                        className="size-4 shrink-0 text-mute"
                         aria-hidden="true"
                       />
                     )}
                     <span
                       className={cn(
-                        "text-xs truncate",
-                        done ? "line-through text-mute" : "text-ink",
+                        "truncate text-xs",
+                        done ? "text-mute line-through" : "text-ink",
                       )}
                     >
                       {t.title}
                     </span>
                   </button>
-                  <span className="text-[10px] font-mono text-mute shrink-0">
+                  <span className="shrink-0 font-mono text-3xs text-mute">
                     {t.subtaskCount > 0
                       ? `${t.completedSubtaskCount}/${t.subtaskCount}`
                       : t.priority}
@@ -470,14 +470,14 @@ function ProjectDrawerBody({
         )}
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         {!confirmDelete ? (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setConfirmDelete(true)}
-            className="text-danger hover:text-danger hover:bg-danger/10 font-mono text-xs"
+            className="font-mono text-xs text-danger hover:bg-danger/10 hover:text-danger"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             Delete Project
@@ -521,7 +521,7 @@ function ProjectDrawerBody({
             form="project-inspector-form"
             size="sm"
             disabled={saving}
-            className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+            className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
           >
             {saving ? "Saving..." : "Save Project"}
           </Button>

@@ -15,22 +15,19 @@ interface BadgeProps {
 }
 
 const TONE_CLASS: Record<BadgeTone, string> = {
-  default:
-    "border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)] text-[var(--cd-text,#e9e9e7)]",
-  ok: "border-[var(--cd-ok,#4ade80)]/35 bg-[var(--cd-ok,#4ade80)]/10 text-[var(--cd-ok,#4ade80)]",
-  signal:
-    "border-[var(--cd-signal,#f5a524)]/35 bg-[var(--cd-signal,#f5a524)]/10 text-[var(--cd-signal,#f5a524)]",
-  bad: "border-[var(--cd-bad,#f87171)]/35 bg-[var(--cd-bad,#f87171)]/10 text-[var(--cd-bad,#f87171)]",
-  muted:
-    "border-[var(--cd-line,#222226)] bg-transparent text-[var(--cd-muted,#9b9ba3)]",
+  default: "border-cd-line-strong bg-cd-surface text-cd-text",
+  ok: "border-cd-ok/35 bg-cd-ok/10 text-cd-ok",
+  signal: "border-cd-line-strong bg-cd-surface-2 text-cd-text",
+  bad: "border-cd-bad/35 bg-cd-bad/10 text-cd-bad",
+  muted: "border-cd-line bg-transparent text-cd-muted",
 };
 
 const DOT_CLASS: Record<BadgeTone, string> = {
-  default: "bg-[var(--cd-text,#e9e9e7)]",
-  ok: "bg-[var(--cd-ok,#4ade80)]",
-  signal: "bg-[var(--cd-signal,#f5a524)]",
-  bad: "bg-[var(--cd-bad,#f87171)]",
-  muted: "bg-[var(--cd-faint,#7d7d86)]",
+  default: "bg-cd-text",
+  ok: "bg-cd-ok",
+  signal: "bg-cd-text",
+  bad: "bg-cd-bad",
+  muted: "bg-cd-faint",
 };
 
 export function Badge({
@@ -42,14 +39,14 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-4",
+        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-2xs/4 font-medium",
         TONE_CLASS[tone],
         className,
       )}
     >
       {dot ? (
         <span
-          className={cn("h-1.5 w-1.5 rounded-full shrink-0", DOT_CLASS[tone])}
+          className={cn("size-1.5 shrink-0 rounded-full", DOT_CLASS[tone])}
           aria-hidden="true"
         />
       ) : null}

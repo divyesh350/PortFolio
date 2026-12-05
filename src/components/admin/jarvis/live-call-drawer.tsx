@@ -196,7 +196,7 @@ export function LiveCallStage({
     statusWord === "SPEAKING"
       ? "border-emerald/50 bg-emerald/15 text-emerald"
       : statusWord === "THINKING"
-        ? "border-amber/50 bg-amber/15 text-amber"
+        ? "border-line-strong bg-surface-2 text-ink"
         : statusWord === "MUTED"
           ? "border-danger/40 bg-danger/10 text-danger"
           : "border-arc/50 bg-arc/15 text-arc";
@@ -204,15 +204,15 @@ export function LiveCallStage({
   return (
     <div
       data-testid="live-call-stage"
-      className="flex flex-1 flex-col min-h-0 bg-bg/40"
+      className="flex min-h-0 flex-1 flex-col bg-bg/40"
     >
       {/* Voice Stage Header */}
-      <div className="flex flex-wrap items-center justify-between border-b border-line px-4 py-2.5 shrink-0 gap-2 bg-surface">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <p className="text-[10px] font-mono uppercase tracking-widest text-arc">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <p className="font-mono text-3xs tracking-widest text-arc uppercase">
             Voice Link
           </p>
-          <h2 className="font-display text-lg font-bold uppercase tracking-wider text-ink">
+          <h2 className="font-display text-lg font-bold tracking-wider text-ink uppercase">
             {interviewMode ? "Mock Interview" : "Live Call"}
           </h2>
           <span
@@ -220,7 +220,7 @@ export function LiveCallStage({
             aria-live="polite"
             data-testid="live-call-status"
             className={cn(
-              "inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-mono font-bold tracking-widest uppercase",
+              "inline-block rounded-full border px-2.5 py-0.5 font-mono text-3xs font-bold tracking-widest uppercase",
               statusToneClass,
             )}
           >
@@ -232,7 +232,7 @@ export function LiveCallStage({
           <div
             role="group"
             aria-label="Live Call Voice Mode"
-            className="inline-flex rounded-lg border border-line bg-bg p-0.5 font-mono text-[10px]"
+            className="inline-flex rounded-lg border border-line bg-bg p-0.5 font-mono text-3xs"
           >
             <button
               type="button"
@@ -240,7 +240,7 @@ export function LiveCallStage({
               className={cn(
                 "rounded-md px-2 py-1 transition",
                 !interviewMode
-                  ? "bg-arc/20 text-arc font-bold"
+                  ? "bg-arc/20 font-bold text-arc"
                   : "text-mute hover:text-ink",
               )}
             >
@@ -252,7 +252,7 @@ export function LiveCallStage({
               className={cn(
                 "rounded-md px-2 py-1 transition",
                 interviewMode
-                  ? "bg-gold/20 text-gold font-bold"
+                  ? "bg-ink/10 font-bold text-ink"
                   : "text-mute hover:text-ink",
               )}
             >
@@ -266,7 +266,7 @@ export function LiveCallStage({
             size="sm"
             onClick={handleCloseStage}
             aria-label="Close live call"
-            className="h-7 px-2 text-xs font-mono text-mute hover:text-ink gap-1 shrink-0"
+            className="h-7 shrink-0 gap-1 px-2 font-mono text-xs text-mute hover:text-ink"
           >
             <X className="size-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Close</span>
@@ -275,7 +275,7 @@ export function LiveCallStage({
       </div>
 
       {interviewMode && (
-        <div className="border-b border-gold/30 bg-gold/10 px-4 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono text-gold">
+        <div className="flex items-center justify-between gap-2 border-b border-line-strong bg-ink/10 px-4 py-1.5 font-mono text-2xs text-ink">
           <span>
             Hands-Free Commute Mock Interview Mode active (1 crisp question at a
             time)
@@ -284,7 +284,7 @@ export function LiveCallStage({
             type="button"
             disabled={scoringBusy}
             onClick={() => void handleFinishWithScorecard()}
-            className="rounded border border-gold/50 bg-bg px-2.5 py-0.5 text-[10px] font-bold uppercase text-gold hover:bg-gold/15 disabled:opacity-50"
+            className="rounded-sm border border-line-strong bg-bg px-2.5 py-0.5 text-3xs font-bold text-ink uppercase hover:bg-white/10 disabled:opacity-50"
           >
             {scoringBusy ? "Scoring..." : "End & Scorecard"}
           </button>
@@ -292,20 +292,20 @@ export function LiveCallStage({
       )}
 
       {scorecardSummary && (
-        <div className="border-b border-emerald/35 bg-emerald/10 px-4 py-2 text-xs font-mono text-emerald-200 whitespace-pre-wrap max-h-40 overflow-y-auto">
+        <div className="max-h-40 overflow-y-auto border-b border-emerald/35 bg-emerald/10 px-4 py-2 font-mono text-xs whitespace-pre-wrap text-emerald-200">
           {scorecardSummary}
         </div>
       )}
 
       {/* Proposal resolution announcement inside Live Call */}
-      <div aria-live="polite" className="px-4 shrink-0">
+      <div aria-live="polite" className="shrink-0 px-4">
         {proposalFeedback && (
           <p
             role="status"
             className={
               proposalFeedback.tone === "emerald"
-                ? "mt-2 rounded border border-emerald/40 bg-emerald/10 px-3 py-1.5 text-xs font-mono text-emerald"
-                : "mt-2 rounded border border-danger/40 bg-danger/10 px-3 py-1.5 text-xs font-mono text-danger"
+                ? "mt-2 rounded-sm border border-emerald/40 bg-emerald/10 px-3 py-1.5 font-mono text-xs text-emerald"
+                : "mt-2 rounded-sm border border-danger/40 bg-danger/10 px-3 py-1.5 font-mono text-xs text-danger"
             }
           >
             {proposalFeedback.text}
@@ -317,16 +317,16 @@ export function LiveCallStage({
       <div
         ref={transcriptRef}
         data-testid="voice-stage-transcript"
-        className="flex-1 overflow-y-auto px-4 py-4 space-y-4 min-h-56 max-h-96 font-body"
+        className="max-h-96 min-h-56 flex-1 space-y-4 overflow-y-auto p-4 font-body"
       >
         {messages.length === 0 &&
         phase !== "thinking" &&
         proposals.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 text-center space-y-1.5">
-            <p className="font-display text-lg font-bold uppercase text-ink">
+          <div className="flex flex-col items-center justify-center space-y-1.5 py-10 text-center">
+            <p className="font-display text-lg font-bold text-ink uppercase">
               Voice stage active
             </p>
-            <p className="max-w-sm text-[11px] font-mono text-mute leading-relaxed">
+            <p className="max-w-sm font-mono text-2xs/relaxed text-mute">
               Speak naturally to set targets, create habits or tasks, set
               reminders, or ask questions. Tap the orb to send immediately.
             </p>
@@ -336,22 +336,22 @@ export function LiveCallStage({
             {messages.map((msg) =>
               msg.role === "user" ? (
                 <div key={msg.id} className="flex flex-col items-end">
-                  <span className="text-[10px] font-mono font-bold uppercase text-amber mb-0.5 px-1">
+                  <span className="mb-0.5 px-1 font-mono text-3xs font-bold text-ink uppercase">
                     Divyesh
                   </span>
-                  <div className="rounded-2xl rounded-br-sm border border-line bg-surface px-3.5 py-2 max-w-md text-xs leading-relaxed text-ink">
+                  <div className="max-w-md rounded-2xl rounded-br-sm border border-line bg-surface px-3.5 py-2 text-xs/relaxed text-ink">
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
                 </div>
               ) : (
                 <div
                   key={msg.id}
-                  className="flex flex-col items-center text-center py-1"
+                  className="flex flex-col items-center py-1 text-center"
                 >
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-arc mb-1">
+                  <span className="mb-1 font-mono text-3xs font-bold tracking-widest text-arc uppercase">
                     JARVIS
                   </span>
-                  <p className="max-w-lg text-sm leading-relaxed text-ink whitespace-pre-wrap">
+                  <p className="max-w-lg text-sm/relaxed whitespace-pre-wrap text-ink">
                     {msg.content}
                   </p>
                 </div>
@@ -361,7 +361,7 @@ export function LiveCallStage({
             {phase === "thinking" && (
               <div
                 role="status"
-                className="flex items-center justify-center gap-2 py-2 text-xs font-mono text-amber"
+                className="flex items-center justify-center gap-2 py-2 font-mono text-xs text-ink"
               >
                 <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                 <span>Transcribing and executing...</span>
@@ -369,7 +369,7 @@ export function LiveCallStage({
             )}
 
             {proposals.length > 0 && onApproveProposal && onSkipProposal && (
-              <div className="space-y-2 pt-2 max-w-lg mx-auto">
+              <div className="mx-auto max-w-lg space-y-2 pt-2">
                 {proposals.map((proposal) => {
                   const isBusy =
                     isProposalPending && resolvingProposalId === proposal.id;
@@ -377,13 +377,13 @@ export function LiveCallStage({
                     <div
                       key={proposal.id}
                       data-testid="transcript-proposal-card"
-                      className="rounded-xl border border-amber/60 bg-amber/10 p-3 space-y-2"
+                      className="bg-surface-2 space-y-2 rounded-xl border border-line-strong p-3"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <Badge className="border-amber/50 bg-amber/15 text-amber font-mono text-[10px] uppercase">
+                        <Badge className="bg-surface-2 border-line-strong font-mono text-3xs text-ink uppercase">
                           Pending Approval · {proposal.source}
                         </Badge>
-                        <span className="inline-flex items-center gap-1 text-[10px] font-mono text-mute tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-mono text-3xs text-mute tabular-nums">
                           <Clock className="size-3" aria-hidden="true" />
                           {formatProposalExpiryHint(
                             proposal.expiresAt,
@@ -391,7 +391,7 @@ export function LiveCallStage({
                           )}
                         </span>
                       </div>
-                      <p className="text-xs font-medium text-ink leading-relaxed tabular-nums">
+                      <p className="text-xs/relaxed font-medium text-ink tabular-nums">
                         {proposal.summary}
                       </p>
                       <div className="flex items-center gap-2">
@@ -400,7 +400,7 @@ export function LiveCallStage({
                           size="sm"
                           disabled={isBusy}
                           onClick={() => onApproveProposal(proposal)}
-                          className="bg-emerald text-bg hover:bg-emerald/90 font-mono text-xs h-7 px-2.5 font-bold gap-1"
+                          className="h-7 gap-1 bg-emerald px-2.5 font-mono text-xs font-bold text-bg hover:bg-emerald/90"
                         >
                           <Check className="size-3" aria-hidden="true" />
                           {isBusy ? "Approving..." : "Approve"}
@@ -411,7 +411,7 @@ export function LiveCallStage({
                           size="sm"
                           disabled={isBusy}
                           onClick={() => onSkipProposal(proposal)}
-                          className="border-line text-ink-soft hover:border-danger/60 hover:text-danger font-mono text-xs h-7 px-2.5 gap-1"
+                          className="h-7 gap-1 border-line px-2.5 font-mono text-xs text-ink-soft hover:border-danger/60 hover:text-danger"
                         >
                           <X className="size-3" aria-hidden="true" />
                           Skip
@@ -427,7 +427,7 @@ export function LiveCallStage({
       </div>
 
       {/* Lower-Middle Arc-Reactor Orb & Controls */}
-      <div className="border-t border-line bg-surface/95 px-4 py-4 flex flex-col items-center gap-3 shrink-0">
+      <div className="flex shrink-0 flex-col items-center gap-3 border-t border-line bg-surface/95 p-4">
         <button
           type="button"
           onClick={triggerPrimaryAction}
@@ -438,7 +438,7 @@ export function LiveCallStage({
                 ? "Interrupt JARVIS audio"
                 : "Resume listening"
           }
-          className="group relative cursor-pointer focus-visible:outline-2 focus-visible:outline-arc focus-visible:outline-offset-4 rounded-full"
+          className="group relative cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-arc"
         >
           <div
             ref={reactorRef}
@@ -449,27 +449,27 @@ export function LiveCallStage({
               data-active={
                 phase !== "idle" && phase !== "muted" ? "true" : "false"
               }
-              className="arc-reactor-orbit absolute inset-1.5 pointer-events-none"
+              className="arc-reactor-orbit pointer-events-none absolute inset-1.5"
             />
             <div
               aria-hidden="true"
               className={cn(
-                "arc-reactor-core relative z-10 size-20 rounded-full border-2 flex items-center justify-center bg-bg/95 transition-colors",
+                "arc-reactor-core relative z-10 flex size-20 items-center justify-center rounded-full border-2 bg-bg/95 transition-colors",
                 statusWord === "SPEAKING"
                   ? "border-emerald shadow-[0_0_24px_color-mix(in_oklab,var(--color-emerald)_35%,transparent)]"
                   : statusWord === "THINKING"
-                    ? "border-amber shadow-[0_0_24px_color-mix(in_oklab,var(--color-amber)_35%,transparent)]"
+                    ? "border-line-strong shadow-[0_0_24px_rgba(233,233,231,0.18)]"
                     : statusWord === "MUTED"
                       ? "border-danger/60"
                       : "border-arc shadow-[0_0_24px_color-mix(in_oklab,var(--color-arc)_35%,transparent)]",
               )}
             >
-              <div className="size-10 rounded-full border border-line flex items-center justify-center bg-surface">
+              <div className="flex size-10 items-center justify-center rounded-full border border-line bg-surface">
                 {isMuted || statusWord === "MUTED" ? (
                   <MicOff className="size-4 text-danger" aria-hidden="true" />
                 ) : isBusyTurn ? (
                   <Square
-                    className="size-3.5 fill-current text-amber"
+                    className="size-3.5 fill-current text-ink"
                     aria-hidden="true"
                   />
                 ) : (
@@ -484,7 +484,7 @@ export function LiveCallStage({
           interimTranscript && (
             <p
               aria-live="polite"
-              className="w-full max-w-md rounded-lg border border-arc/30 bg-bg/85 px-3 py-1.5 text-center text-xs font-mono text-ink-soft line-clamp-2"
+              className="line-clamp-2 w-full max-w-md rounded-lg border border-arc/30 bg-bg/85 px-3 py-1.5 text-center font-mono text-xs text-ink-soft"
             >
               {interimTranscript}
             </p>
@@ -493,22 +493,22 @@ export function LiveCallStage({
         {errorMessage && (
           <p
             role="alert"
-            className="w-full max-w-md rounded-lg border border-danger/40 bg-danger/10 px-3 py-1.5 text-center text-xs font-mono text-danger"
+            className="w-full max-w-md rounded-lg border border-danger/40 bg-danger/10 px-3 py-1.5 text-center font-mono text-xs text-danger"
           >
             {errorMessage}
           </p>
         )}
 
-        <div className="w-full max-w-md flex flex-wrap items-center justify-center gap-2">
+        <div className="flex w-full max-w-md flex-wrap items-center justify-center gap-2">
           <Button
             type="button"
             variant="default"
             size="sm"
             onClick={toggleMute}
             className={cn(
-              "h-9 px-3 font-mono text-xs gap-1.5 border",
+              "h-9 gap-1.5 border px-3 font-mono text-xs",
               isMuted
-                ? "border-amber/60 bg-amber/15 text-amber"
+                ? "bg-surface-2 border-line-strong text-ink"
                 : "border-line text-ink-soft hover:border-arc/50",
             )}
           >
@@ -532,7 +532,7 @@ export function LiveCallStage({
                 interrupt();
               }
             }}
-            className="h-9 px-3 font-mono text-xs gap-1.5 border border-line text-ink-soft hover:border-amber/60 hover:text-amber"
+            className="h-9 gap-1.5 border border-line px-3 font-mono text-xs text-ink-soft hover:border-ink/40 hover:text-ink"
           >
             <Square className="size-3" aria-hidden="true" />
             {phase === "listening" ? "Send" : "Interrupt"}
@@ -543,7 +543,7 @@ export function LiveCallStage({
             variant="default"
             size="sm"
             onClick={handleCloseStage}
-            className="h-9 px-3 font-mono text-xs gap-1.5 border border-danger/50 bg-danger/15 text-danger hover:bg-danger hover:text-bg font-bold"
+            className="h-9 gap-1.5 border border-danger/50 bg-danger/15 px-3 font-mono text-xs font-bold text-danger hover:bg-danger hover:text-bg"
           >
             <PhoneOff className="size-3.5" aria-hidden="true" />
             End
@@ -560,7 +560,7 @@ export function LiveCallStage({
                 value={selectedDropdownValue}
                 onChange={(e) => void handleVoiceChange(e.target.value)}
                 disabled={isBusyTurn}
-                className="jarvis-select h-9 rounded-lg border border-line bg-bg px-2.5 text-[11px] font-mono text-ink-body focus-visible:outline-2 focus-visible:outline-arc disabled:opacity-60"
+                className="jarvis-select h-9 rounded-lg border border-line bg-bg px-2.5 font-mono text-2xs text-ink-body focus-visible:outline-2 focus-visible:outline-arc disabled:opacity-60"
               >
                 {voices.map((v) => (
                   <option

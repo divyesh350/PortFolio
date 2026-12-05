@@ -23,20 +23,18 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--cd-line-strong,#2e2e33)] bg-[var(--cd-surface,#111113)]/40 px-6 py-8 text-center",
+        "flex flex-col items-center justify-center rounded-xl border border-dashed border-cd-line-strong bg-cd-surface/40 px-6 py-8 text-center",
         className,
       )}
     >
       {icon ? (
-        <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] text-[var(--cd-muted,#9b9ba3)]">
+        <div className="mb-3 flex size-9 items-center justify-center rounded-lg border border-cd-line bg-cd-surface text-cd-muted">
           {icon}
         </div>
       ) : null}
-      <p className="text-[13px] font-medium text-[var(--cd-text,#e9e9e7)]">
-        {title}
-      </p>
+      <p className="text-compact font-medium text-cd-text">{title}</p>
       {description ? (
-        <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--cd-muted,#9b9ba3)]">
+        <p className="mt-1 max-w-sm text-xs/relaxed text-cd-muted">
           {description}
         </p>
       ) : null}

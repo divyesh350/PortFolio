@@ -471,8 +471,32 @@ export function preRouteTurn(
     };
   }
 
-  // Single-clause targets, habit writes, task writes, and reminder writes route directly to OpsAgent.
+  // Daily plan & schedule questions ("what is the plan for a day", "plan for today")
+  if (
+    !BRAIN_OR_STRATEGY_RE.test(clean) &&
+    !MONEY_OR_PROPOSAL_RE.test(clean) &&
+    /\b(?:plan\s+(?:for\s+)?(?:a|the|to)?\s*day|plan\s+my\s+day|today'?s?\s+plan|daily\s+plan)\b/i.test(
+      clean,
+    )
+  ) {
+    return {
+      entry: "pre_router_ops",
+      tasks: [
+        {
+          id: taskId,
+          agent: "OpsAgent",
+          label: "Daily plan overview",
+          instruction: `${clean}\nSynthesize a grounded plan for today using [AUTHORITATIVE LIVE STATE], listCalendarEvents, and active habits/tasks.`,
+          thinkingLevel: "low",
+          needsRag: false,
+        },
+      ],
+    };
+  }
+
+  // Single-clause targets, assertions, habit writes, task writes, and reminder writes route directly to OpsAgent.
   const lower = clean.toLowerCase();
+  const isAssertionStatement = DECLARATIVE_ASSERTION_RE.test(clean);
   const matchesHabitName = definedHabitNames.some((h) =>
     lower.includes(h.toLowerCase()),
   );
@@ -480,6 +504,7 @@ export function preRouteTurn(
     matchesHabitName && (wordCount <= 5 || HABIT_SUFFIX_RE.test(clean));
 
   if (
+    isAssertionStatement ||
     matchesTargetSlot(clean) ||
     isContextualTargetUpdate(clean, recentSummary) ||
     isOpsWriteCommand(clean, definedHabitNames) ||
@@ -726,7 +751,18 @@ export function tryResearchFollowUpRoute(
 }
 
 export type TurnRouteClass =
-  "state-query" | "single-write" | "approval" | "chit-chat" | "multi-intent";
+  | "state-query"
+  | "single-write"
+  | "approval"
+  | "assertion"
+  | "chit-chat"
+  | "multi-intent";
+
+const DAILY_PLAN_QUERY_RE =
+  /\b(?:plan\s+(?:for\s+)?(?:a|the|to)?\s*day|plan\s+my\s+day|today'?s?\s+plan|daily\s+plan)\b/i;
+
+const DECLARATIVE_ASSERTION_RE =
+  /^(?:actually[,!\s]+)?(?:my\s+)?(?:loan(?:\s+(?:principal|amount|remaining))?|monthly\s+(?:income|loan)(?:\s+target)?|income(?:\s+target)?|salary|emi|rent|pg(?:\s+rent)?)\s+(?:is|equals|=|actually\s+is)\s+(?:₹|rs\.?|inr)?\s*\d|^i\s+(?:already\s+)?(?:paid|earned|completed|logged|finished)\s+(?:₹|rs\.?|inr)?\s*\d/i;
 
 export interface ClassifyTurnIntentOptions {
   channel?: JarvisChannel;
@@ -882,7 +918,7 @@ export function classifyTurnIntent(
   // 1. Approval / disambiguation selection
   if (
     (hasPendingProposals && SHORT_APPROVAL_WORDS_RE.test(clean)) ||
-    /\b(?:approve|reject|confirm)\s+(?:proposal|pending|change|expense|payment)\b/i.test(
+    /\b(?:approve|reject|confirm)\s+(?:(?:the|this|that|my)\s+)?(?:(?:expense|loan|goal|budget|schedule|habit|task|browser)\s+)?(?:proposal|pending|change|expense|payment)\b/i.test(
       clean,
     ) ||
     (hasInteractivePrompt &&
@@ -892,8 +928,18 @@ export function classifyTurnIntent(
     return "approval";
   }
 
-  // 2. External read / web research / calendar / Gmail cannot be answered by SQL-only StateQueryService
-  const hasExternalWebOrOAuth = EXTERNAL_TOOL_OR_WEB_RE.test(clean);
+  // 2. External read / web research / calendar / Gmail / daily-plan cannot be answered by SQL-only StateQueryService
+  const hasExternalWebOrOAuth =
+    EXTERNAL_TOOL_OR_WEB_RE.test(clean) || DAILY_PLAN_QUERY_RE.test(clean);
+
+  // 2b. Declarative assertion ("My loan principal is 66000", "I already paid 10k")
+  if (
+    !hasExternalWebOrOAuth &&
+    !STRATEGY_OR_MEMORY_RE.test(clean) &&
+    DECLARATIVE_ASSERTION_RE.test(clean)
+  ) {
+    return "assertion";
+  }
 
   // 3. Explicit write / mutation intent check
   const hasExplicitWrite = EXPLICIT_WRITE_OR_MUTATION_RE.test(clean);
@@ -1060,6 +1106,7 @@ Rules:
       structuredSchema: plannerOutputSchema,
       resolvedKeys: ctx.resolvedKeys,
       cooldownMap: ctx.hotContext?.cooldownMap,
+      quotaMap: ctx.hotContext?.quotaMap,
       temperature: 0,
     });
 

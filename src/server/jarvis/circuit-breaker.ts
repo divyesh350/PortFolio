@@ -28,12 +28,28 @@ interface LocalCooldownEntry {
 }
 
 const localCooldownMap = new Map<string, LocalCooldownEntry>();
+const SCHEMA_BREAKER_TTL_SECONDS = 24 * 60 * 60;
 let redisClient: Redis | null = null;
 let redisClientCacheKey: string | null = null;
 let loggedMissingUpstash = false;
 
 export async function getUpstashRedisClient(): Promise<Redis | null> {
-  const { url, token } = await resolveUpstashRedisRestConfig();
+  let url: string | null = process.env.UPSTASH_REDIS_REST_URL?.trim() || null;
+  let token: string | null =
+    process.env.UPSTASH_REDIS_REST_TOKEN?.trim() || null;
+
+  if (!url || !token) {
+    try {
+      const resolved = await resolveUpstashRedisRestConfig();
+      url = resolved.url;
+      token = resolved.token;
+    } catch {
+      // Running in unit tests or build step without injected Neon DATABASE_URL;
+      // fall back cleanly to process-local in-memory cooldown/breaker maps.
+      url = null;
+      token = null;
+    }
+  }
 
   if (url && token) {
     const cacheKey = `${url}::${token}`;
@@ -119,6 +135,98 @@ export function isDailyQuotaError(error: unknown): boolean {
 }
 
 /**
+ * Extracts explicit retry-after duration (in whole seconds, clamped 1..3600) from
+ * HTTP response headers or provider error messages such as "Please try again in 30.99s".
+ */
+export function parseRetryAfterSeconds(error: unknown): number | null {
+  if (!error) return null;
+
+  const extractHeader = (headersObj: unknown): string | null => {
+    if (!headersObj || typeof headersObj !== "object") return null;
+    if (
+      "entries" in headersObj &&
+      typeof (headersObj as { entries?: unknown }).entries === "function"
+    ) {
+      for (const [k, v] of (
+        headersObj as { entries: () => Iterable<[unknown, unknown]> }
+      ).entries()) {
+        if (typeof k === "string" && k.toLowerCase() === "retry-after") {
+          if (typeof v === "string") return v;
+          if (typeof v === "number") return String(v);
+        }
+      }
+    }
+    if (
+      "get" in headersObj &&
+      typeof (headersObj as { get?: unknown }).get === "function"
+    ) {
+      const getter = headersObj as { get: (k: string) => unknown };
+      const val = getter.get("retry-after") ?? getter.get("Retry-After");
+      return typeof val === "string" ? val : null;
+    }
+    const rec = headersObj as Record<string, unknown>;
+    for (const [k, v] of Object.entries(rec)) {
+      if (k.toLowerCase() === "retry-after") {
+        if (typeof v === "string") return v;
+        if (typeof v === "number") return String(v);
+      }
+    }
+    return null;
+  };
+
+  if (typeof error === "object") {
+    const obj = error as {
+      headers?: unknown;
+      response?: { headers?: unknown };
+      cause?: unknown;
+    };
+    const headerVal =
+      extractHeader(obj.headers) ?? extractHeader(obj.response?.headers);
+    if (headerVal) {
+      const numeric = Number(headerVal.trim());
+      if (Number.isFinite(numeric) && numeric > 0) {
+        return Math.max(1, Math.min(3600, Math.ceil(numeric)));
+      }
+    }
+    if (obj.cause && obj.cause !== error) {
+      const nested = parseRetryAfterSeconds(obj.cause);
+      if (nested !== null) return nested;
+    }
+  }
+
+  let message = "";
+  if (typeof error === "string") {
+    message = error;
+  } else if (error instanceof Error) {
+    message = error.message;
+  } else {
+    try {
+      message = JSON.stringify(error);
+    } catch {
+      message = String(error);
+    }
+  }
+
+  const match = message.match(
+    /(?:try again|retry(?:\s+after)?)\s*(?:in|:)?\s*(\d+(?:\.\d+)?)\s*(ms|s|sec(?:onds?)?|m|min(?:utes?)?)\b/i,
+  );
+  if (!match) return null;
+
+  const value = Number.parseFloat(match[1]!);
+  const unit = match[2]!.toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return null;
+
+  let seconds = value;
+  if (unit === "ms") {
+    seconds = value / 1000;
+  } else if (unit.startsWith("m")) {
+    seconds = value * 60;
+  }
+
+  return Math.max(1, Math.min(3600, Math.ceil(seconds)));
+}
+
+/**
  * Computes appropriate cooldown TTL in seconds based on HTTP status and error details.
  */
 export function calculateCooldownSeconds(
@@ -127,6 +235,10 @@ export function calculateCooldownSeconds(
   error: unknown,
 ): number {
   if (statusCode === 429) {
+    const parsedRetryAfter = parseRetryAfterSeconds(error);
+    if (parsedRetryAfter !== null) {
+      return parsedRetryAfter;
+    }
     if (isDailyQuotaError(error)) {
       // Daily quota exhaustion:
       // Gemini resets at midnight America/Los_Angeles
@@ -141,8 +253,7 @@ export function calculateCooldownSeconds(
   }
 
   if (statusCode === 503) {
-    // Service Unavailable / temporary outage: 60 seconds
-    return 60;
+    return parseRetryAfterSeconds(error) ?? 60;
   }
 
   return 0;
@@ -150,6 +261,143 @@ export function calculateCooldownSeconds(
 
 export function getCooldownKey(provider: string, model: string): string {
   return `cooldown:${provider}:${model}`;
+}
+
+export function getCurrentDeployId(): string {
+  const raw =
+    process.env.VERCEL_DEPLOYMENT_ID ||
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    "local";
+  return raw.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "local";
+}
+
+export function getSchemaBreakerKey(
+  provider: string,
+  model: string,
+  toolSetHash: string,
+  deployId: string = getCurrentDeployId(),
+): string {
+  return `cooldown:schema:${deployId}:${provider}:${model}:${toolSetHash || "none"}`;
+}
+
+export function isLocallySchemaBreakerActive(
+  provider: string,
+  model: string,
+  toolSetHash: string,
+  deployId?: string,
+): boolean {
+  const key = getSchemaBreakerKey(provider, model, toolSetHash, deployId);
+  const local = localCooldownMap.get(key);
+  if (!local) return false;
+  if (Date.now() >= local.expiresAt) {
+    localCooldownMap.delete(key);
+    return false;
+  }
+  return true;
+}
+
+export async function isSchemaBreakerActive(
+  provider: string,
+  model: string,
+  toolSetHash: string,
+  deployId?: string,
+): Promise<boolean> {
+  const key = getSchemaBreakerKey(provider, model, toolSetHash, deployId);
+  if (isLocallySchemaBreakerActive(provider, model, toolSetHash, deployId)) {
+    return true;
+  }
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      const active = await redis.get(key);
+      return Boolean(active);
+    } catch {
+      // fall through
+    }
+  }
+  return false;
+}
+
+export async function setSchemaBreaker(
+  provider: string,
+  model: string,
+  toolSetHash: string,
+  durationSeconds: number = SCHEMA_BREAKER_TTL_SECONDS,
+  deployId?: string,
+): Promise<void> {
+  if (durationSeconds <= 0) return;
+  const key = getSchemaBreakerKey(provider, model, toolSetHash, deployId);
+  localCooldownMap.set(key, {
+    expiresAt: Date.now() + durationSeconds * 1000,
+  });
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      await redis.set(key, "1", { ex: durationSeconds });
+    } catch {
+      // Non-fatal if Redis write fails
+    }
+  }
+}
+
+export async function clearSchemaBreaker(
+  provider: string,
+  model: string,
+  toolSetHash: string,
+  deployId?: string,
+): Promise<void> {
+  const key = getSchemaBreakerKey(provider, model, toolSetHash, deployId);
+  localCooldownMap.delete(key);
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      await redis.del(key);
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+/**
+ * Returns remaining cooldown seconds (from local map or Redis TTL) for diagnostics & /admin/usage.
+ */
+export async function getCooldownRemainingSeconds(
+  provider: string,
+  model: string,
+): Promise<number> {
+  const key = getCooldownKey(provider, model);
+  const local = localCooldownMap.get(key);
+  let localRemaining = 0;
+  if (local) {
+    const diff = Math.ceil((local.expiresAt - Date.now()) / 1000);
+    if (diff > 0) {
+      localRemaining = diff;
+    } else {
+      localCooldownMap.delete(key);
+    }
+  }
+
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      const val = await redis.get(key);
+      if (val) {
+        const ttl = await redis.ttl(key).catch(() => 60);
+        return Math.max(
+          localRemaining,
+          typeof ttl === "number" && ttl > 0 ? ttl : 60,
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return localRemaining;
+}
+
+/** @internal test hook to clear local cooldown and schema breaker map */
+export function clearLocalCooldownsForTests(): void {
+  localCooldownMap.clear();
 }
 
 /**

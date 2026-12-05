@@ -1,0 +1,276 @@
+/**
+ * @file jarvis-v10-quota-rotation.test.ts
+ * @description P0 unit tests verifying proactive TPM/RPM/RPD/TPD model rotation at 85%,
+ *              exact Retry-After parsing, deployment-scoped schema breakers, WRITE_SAFE
+ *              enforcement, UserFacingError redaction, and Telegram 3,800-char chunking.
+ *
+ * @author Divyesh
+ * @created 2026-12-04
+ */
+
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import { AIMessage } from "@langchain/core/messages";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { RunnableLambda } from "@langchain/core/runnables";
+import {
+  calculateCooldownSeconds,
+  clearLocalCooldownsForTests,
+  isLocallySchemaBreakerActive,
+  parseRetryAfterSeconds,
+} from "../src/server/jarvis/circuit-breaker";
+import {
+  createRoutedChatModel,
+  NoWriteSafeModelError,
+  type RoutedInvocationMeta,
+} from "../src/server/jarvis/router/model-factory";
+import {
+  clearLocalQuotaCountersForTests,
+  evaluateCandidateQuota,
+  getRpdQuotaKey,
+  getTpdQuotaKey,
+  getTpmQuotaKey,
+} from "../src/server/jarvis/router/quota-rotator";
+import {
+  chunkTelegramMessage,
+  MAX_TELEGRAM_CHARS,
+} from "../src/server/jarvis/telegram-service";
+import { toUserFacingError } from "../src/server/jarvis/user-facing-error";
+
+describe("JARVIS v10 P0 — Token-Aware Model Rotation & Safe Errors", () => {
+  afterEach(() => {
+    clearLocalCooldownsForTests();
+    clearLocalQuotaCountersForTests();
+  });
+
+  it("parses exact Retry-After durations from Groq messages and HTTP headers", () => {
+    const groqMsg = new Error(
+      "429 Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 5730, Requested 3100. Please try again in 30.99s.",
+    );
+    assert.equal(parseRetryAfterSeconds(groqMsg), 31);
+    assert.equal(calculateCooldownSeconds("groq", 429, groqMsg), 31);
+
+    const headerErr = {
+      status: 429,
+      headers: new Map([["Retry-After", "18"]]),
+      message: "Too many requests",
+    };
+    assert.equal(parseRetryAfterSeconds(headerErr), 18);
+    assert.equal(calculateCooldownSeconds("gemini", 429, headerErr), 18);
+
+    const msErr = new Error("Rate limit exceeded. Try again in 500ms.");
+    assert.equal(parseRetryAfterSeconds(msErr), 1);
+  });
+
+  it("proactively rotates past candidates reaching >= 85% TPM, RPD, or TPD headroom before calling them", async () => {
+    const now = new Date();
+    const geminiTpmKey = getTpmQuotaKey("gemini", "gemini-4-hydrogen", now);
+    const groq120TpmKey = getTpmQuotaKey("groq", "openai/gpt-oss-120b", now);
+
+    // Put Gemini at 220k/250k TPM (88%) -> should rotate directly to Groq 120B before calling Gemini
+    const quotaMap: Record<string, number> = {
+      [geminiTpmKey]: 220_000,
+      [groq120TpmKey]: 100,
+    };
+
+    const calledModels: string[] = [];
+    const metas: RoutedInvocationMeta[] = [];
+
+    const routed = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      estimatedInputTokens: 2000,
+      quotaMap,
+      resolvedKeys: {
+        gemini: "AIzaFakeGemini",
+        groq: "gsk_FakeGroq",
+        mistral: "mistral_fake",
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      isSchemaBreakerActiveFn: async () => false,
+      onMeta: (m) => metas.push(m),
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async () => {
+          calledModels.push(`${spec.provider}:${spec.model}`);
+          return new AIMessage("Handled safely via Groq 120B.");
+        }) as unknown as BaseChatModel,
+    });
+
+    assert.equal(routed.primaryCandidate.provider, "groq");
+    assert.equal(routed.primaryCandidate.model, "openai/gpt-oss-120b");
+    await routed.model.invoke("Set loan principal as 66000");
+    assert.deepEqual(calledModels, ["groq:openai/gpt-oss-120b"]);
+    assert.equal(metas[0]?.rotationReason, "tpm_headroom");
+  });
+
+  it("evaluates RPD and TPD caps at 85% cleanly", () => {
+    const now = new Date();
+    const rpdKey = getRpdQuotaKey("groq", "openai/gpt-oss-20b", now);
+    const evalRpd = evaluateCandidateQuota(
+      "groq",
+      "openai/gpt-oss-20b",
+      500,
+      { [rpdKey]: 850 },
+      now,
+    );
+    assert.equal(evalRpd.allowed, false);
+    assert.equal(evalRpd.blockReason, "rpd_cap");
+
+    const tpdKey = getTpdQuotaKey("groq", "openai/gpt-oss-120b", now);
+    const evalTpd = evaluateCandidateQuota(
+      "groq",
+      "openai/gpt-oss-120b",
+      2000,
+      { [tpdKey]: 169_000 },
+      now,
+    );
+    assert.equal(evalTpd.allowed, false);
+    assert.equal(evalTpd.blockReason, "tpd_cap");
+  });
+
+  it("trips deployment-scoped schema_invalid breaker on 400 and skips broken candidate on next turn", async () => {
+    const calls: string[] = [];
+    const breakerArgs: Array<{
+      provider: string;
+      model: string;
+      hash: string;
+    }> = [];
+
+    const routed1 = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFakeGemini",
+        groq: "gsk_FakeGroq",
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      setSchemaBreakerFn: async (provider, model, hash) => {
+        breakerArgs.push({ provider, model, hash });
+      },
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async () => {
+          calls.push(spec.model);
+          if (spec.provider === "gemini") {
+            const err = new Error(
+              "400 Bad Request: function_declarations[0].parameters: Proto field is not repeating, cannot start list",
+            ) as Error & { status: number };
+            err.status = 400;
+            throw err;
+          }
+          return new AIMessage("Groq succeeded after Gemini schema 400");
+        }) as unknown as BaseChatModel,
+    });
+
+    const res = await routed1.model.invoke("test");
+    assert.equal(
+      String((res as AIMessage).content),
+      "Groq succeeded after Gemini schema 400",
+    );
+    assert.equal(breakerArgs.length, 1);
+    assert.equal(breakerArgs[0]?.provider, "gemini");
+    assert.equal(
+      isLocallySchemaBreakerActive(
+        "gemini",
+        "gemini-4-hydrogen",
+        breakerArgs[0]!.hash,
+      ),
+      false,
+    );
+
+    // Now test real setSchemaBreaker tripping local isolation when default breaker is used
+    const routed2 = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFakeGemini",
+        groq: "gsk_FakeGroq",
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async () => {
+          if (spec.provider === "gemini") {
+            throw new Error(
+              "400 Bad Request: Proto field is not repeating, cannot start list",
+            );
+          }
+          return new AIMessage("Fallback ok");
+        }) as unknown as BaseChatModel,
+    });
+    await routed2.model.invoke("test2");
+
+    // Third turn should skip Gemini proactively via active schema breaker
+    const routed3 = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFakeGemini",
+        groq: "gsk_FakeGroq",
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(
+          async () => new AIMessage(spec.model),
+        ) as unknown as BaseChatModel,
+    });
+    assert.equal(routed3.primaryCandidate.provider, "groq");
+  });
+
+  it("never drops WRITE_SAFE enforcement when primary models rotate", async () => {
+    await assert.rejects(
+      () =>
+        createRoutedChatModel("brain", {
+          requireWriteSafe: true,
+          resolvedKeys: {
+            gemini: null,
+            groq: null,
+            mistral: null,
+            openrouter: "sk-or-v1-fake",
+          },
+        }),
+      NoWriteSafeModelError,
+    );
+  });
+
+  it("maps raw provider errors via toUserFacingError without leaking URLs, HTML, or stack traces", () => {
+    const raw = new Error(
+      "OpsAgent error: [GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen: [400 Bad Request] Proto field is not repeating &quot;foo&quot;",
+    );
+    const mapped = toUserFacingError({
+      err: raw,
+      mutated: false,
+      refId: "ABC12345",
+      retryPrompt: "Set loan principal as 66000",
+      channel: "web",
+    });
+
+    assert.equal(mapped.errorKind, "schema_invalid");
+    assert.ok(mapped.text.includes("Nothing was changed."));
+    assert.ok(mapped.text.includes("Ref: ABC12345."));
+    assert.equal(mapped.text.includes("https://"), false);
+    assert.equal(mapped.text.includes("generativelanguage"), false);
+    assert.equal(mapped.text.includes("&quot;"), false);
+    assert.equal(mapped.retryChip?.kind, "retry_turn");
+    assert.equal(mapped.retryChip?.retryPrompt, "Set loan principal as 66000");
+  });
+
+  it("chunks long Telegram messages cleanly at <= 3,800 chars with balanced HTML tags", () => {
+    const longHtml = `<b>Daily Plan</b>\n${Array.from({ length: 180 }, (_, i) => `• <i>Task ${i + 1}</i>: Verify portfolio build and review PR comments in detail`).join("\n")}`;
+    assert.ok(longHtml.length > 4096);
+
+    const chunks = chunkTelegramMessage(longHtml, MAX_TELEGRAM_CHARS, true);
+    assert.ok(chunks.length >= 2);
+    for (const chunk of chunks) {
+      assert.ok(chunk.length <= MAX_TELEGRAM_CHARS);
+      const opens = (chunk.match(/<i>/g) ?? []).length;
+      const closes = (chunk.match(/<\/i>/g) ?? []).length;
+      assert.equal(opens, closes, "Each HTML chunk must balance <i> tags");
+    }
+  });
+});

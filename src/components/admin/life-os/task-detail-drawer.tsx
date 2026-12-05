@@ -268,7 +268,7 @@ function TaskDrawerBody({
     <div className="space-y-4">
       {/* 1-Click Status Bar */}
       <div className="space-y-1.5">
-        <p className="text-[10px] font-mono uppercase tracking-wider text-mute">
+        <p className="font-mono text-3xs tracking-wider text-mute uppercase">
           Status (1-click move)
         </p>
         <div className="grid grid-cols-4 gap-1.5">
@@ -281,9 +281,9 @@ function TaskDrawerBody({
                 onClick={() => handleQuickStatusChange(col.status)}
                 aria-pressed={active}
                 className={cn(
-                  "rounded-lg border px-2 py-2 text-[11px] font-mono transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
+                  "cursor-pointer rounded-lg border p-2 font-mono text-2xs transition-colors focus-visible:outline-2 focus-visible:outline-ink",
                   active
-                    ? "border-gold bg-gold/15 text-gold font-bold"
+                    ? "border-line-strong bg-ink/10 font-bold text-ink"
                     : "border-line bg-bg/50 text-mute hover:text-ink",
                 )}
               >
@@ -319,7 +319,7 @@ function TaskDrawerBody({
         <div className="space-y-1">
           <label
             htmlFor="task-drawer-title"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Title
           </label>
@@ -335,7 +335,7 @@ function TaskDrawerBody({
         <div className="space-y-1">
           <label
             htmlFor="task-drawer-description"
-            className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+            className="block font-mono text-3xs tracking-wider text-mute uppercase"
           >
             Description
           </label>
@@ -345,15 +345,15 @@ function TaskDrawerBody({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Implementation notes, links, or checklist details..."
-            className="text-xs min-h-20"
+            className="min-h-20 text-xs"
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1">
             <label
               htmlFor="task-drawer-priority"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Priority
             </label>
@@ -361,7 +361,7 @@ function TaskDrawerBody({
               id="task-drawer-priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               {WORKSPACE_PROJECT_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
@@ -374,7 +374,7 @@ function TaskDrawerBody({
           <div className="space-y-1">
             <label
               htmlFor="task-drawer-due-date"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Due Date
             </label>
@@ -383,14 +383,14 @@ function TaskDrawerBody({
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink focus-visible:outline-2 focus-visible:outline-gold"
+              className="h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink focus-visible:outline-2 focus-visible:outline-ink"
             />
           </div>
 
           <div className="space-y-1">
             <label
               htmlFor="task-drawer-estimate"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Estimate (min)
             </label>
@@ -402,16 +402,16 @@ function TaskDrawerBody({
               value={estimatedMinutes}
               onChange={(e) => setEstimatedMinutes(e.target.value)}
               placeholder="30"
-              className="text-xs font-mono"
+              className="font-mono text-xs"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <label
               htmlFor="task-drawer-project"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Workspace Project
             </label>
@@ -419,7 +419,7 @@ function TaskDrawerBody({
               id="task-drawer-project"
               value={workspaceProjectId}
               onChange={(e) => setWorkspaceProjectId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">No Project</option>
               {projects.map((p) => (
@@ -433,7 +433,7 @@ function TaskDrawerBody({
           <div className="space-y-1">
             <label
               htmlFor="task-drawer-goal"
-              className="block text-[10px] font-mono uppercase tracking-wider text-mute"
+              className="block font-mono text-3xs tracking-wider text-mute uppercase"
             >
               Linked Goal
             </label>
@@ -441,7 +441,7 @@ function TaskDrawerBody({
               id="task-drawer-goal"
               value={goalId}
               onChange={(e) => setGoalId(e.target.value)}
-              className="jarvis-select w-full h-10 rounded-md border border-line bg-surface px-2.5 text-xs font-mono text-ink"
+              className="jarvis-select h-10 w-full rounded-md border border-line bg-surface px-2.5 font-mono text-xs text-ink"
             >
               <option value="">No Linked Goal</option>
               {goals.map((g) => (
@@ -455,12 +455,12 @@ function TaskDrawerBody({
       </form>
 
       {/* Checkable Subtasks */}
-      <section className="space-y-2.5 pt-2 border-t border-line/70">
+      <section className="space-y-2.5 border-t border-line/70 pt-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-mono font-bold uppercase tracking-wider text-ink-soft">
+          <h2 className="font-mono text-xs font-bold tracking-wider text-ink-soft uppercase">
             Subtasks
           </h2>
-          <span className="text-[11px] font-mono text-mute tabular-nums">
+          <span className="font-mono text-2xs text-mute tabular-nums">
             {task.completedSubtaskCount}/{task.subtaskCount} done
           </span>
         </div>
@@ -485,7 +485,7 @@ function TaskDrawerBody({
             type="submit"
             size="sm"
             disabled={subtaskBusy || !newSubtaskTitle.trim()}
-            className="h-9 px-3 text-xs font-mono shrink-0"
+            className="h-9 shrink-0 px-3 font-mono text-xs"
           >
             <Plus className="size-3.5" aria-hidden="true" />
             Add
@@ -493,7 +493,7 @@ function TaskDrawerBody({
         </form>
 
         {task.subtasks.length === 0 ? (
-          <p className="text-xs font-mono text-mute rounded-lg border border-dashed border-line px-3 py-2.5">
+          <p className="rounded-lg border border-dashed border-line px-3 py-2.5 font-mono text-xs text-mute">
             No subtasks yet. Subtasks contribute weighted completion to parent
             projects.
           </p>
@@ -504,7 +504,7 @@ function TaskDrawerBody({
                 key={sub.id}
                 className="flex items-center justify-between gap-2 rounded-lg border border-line bg-bg/45 px-3 py-2"
               >
-                <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
                   <input
                     type="checkbox"
                     checked={sub.isCompleted}
@@ -512,12 +512,12 @@ function TaskDrawerBody({
                     onChange={(e) =>
                       handleToggleSubtask(sub.id, e.target.checked)
                     }
-                    className="size-4 rounded border-line accent-gold cursor-pointer shrink-0"
+                    className="size-4 shrink-0 cursor-pointer rounded-sm border-line accent-ink"
                   />
                   <span
                     className={cn(
-                      "text-xs truncate",
-                      sub.isCompleted ? "line-through text-mute" : "text-ink",
+                      "truncate text-xs",
+                      sub.isCompleted ? "text-mute line-through" : "text-ink",
                     )}
                   >
                     {sub.title}
@@ -529,7 +529,7 @@ function TaskDrawerBody({
                   disabled={subtaskBusy}
                   onClick={() => handleDeleteSubtask(sub.id)}
                   aria-label={`Delete subtask ${sub.title}`}
-                  className="inline-flex size-7 items-center justify-center rounded text-mute hover:text-danger hover:bg-danger/10 transition-colors cursor-pointer shrink-0"
+                  className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-sm text-mute transition-colors hover:bg-danger/10 hover:text-danger"
                 >
                   <Trash2 className="size-3.5" aria-hidden="true" />
                 </button>
@@ -539,14 +539,14 @@ function TaskDrawerBody({
         )}
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-line">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
         {!confirmDelete ? (
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setConfirmDelete(true)}
-            className="text-danger hover:text-danger hover:bg-danger/10 font-mono text-xs"
+            className="font-mono text-xs text-danger hover:bg-danger/10 hover:text-danger"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             Delete Task
@@ -590,7 +590,7 @@ function TaskDrawerBody({
             form="task-inspector-form"
             size="sm"
             disabled={saving}
-            className="bg-gold text-bg font-mono font-bold hover:bg-gold/90"
+            className="bg-cd-btn-bg font-mono font-bold text-bg hover:bg-white"
           >
             {saving ? "Saving..." : "Save Changes"}
           </Button>

@@ -4,37 +4,42 @@
  *              (`POST /api/jarvis/actions/quick`).
  *
  * @responsibilities
- * - Enforce admin session authentication via `requireAdminSession()`.
- * - Delegate payload validation, Redis idempotency, DB mutation, and cache invalidation
- *   to `executeQuickAction`.
- * - Return `{ ok, statusLabel, mutatedDomains, nextChip }` with clean HTTP status codes.
+ * - Enforce admin session authentication cleanly inside the handler.
+ * - Validate JSON payload size and shape before delegating to `executeQuickAction`.
+ * - Return sanitized JSON error codes without exposing internal details.
  *
  * @dependencies
  * - next/server: NextRequest, NextResponse
- * - src/server/auth/session: requireAdminSession
- * - src/server/jarvis/life-os/quick-action-service: executeQuickAction
+ * - zod: z
+ * - @/server/http/api-route: guardAdminSessionResponse, parseJsonBody
+ * - @/server/jarvis/life-os/quick-action-service: executeQuickAction
  *
  * @usedBy
- * - src/components/admin/jarvis/command-chat.tsx
+ * - src/components/admin/chat/CommandChatV9.tsx
  *
  * @author Divyesh
  * @created 2026-12-01
  */
 
 import { type NextRequest, NextResponse } from "next/server";
-import { requireAdminSession } from "@/server/auth/session";
+import { z } from "zod";
+import {
+  guardAdminSessionResponse,
+  parseJsonBody,
+} from "@/server/http/api-route";
 import { executeQuickAction } from "@/server/jarvis/life-os/quick-action-service";
 
-export async function POST(req: NextRequest) {
-  try {
-    await requireAdminSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+const quickActionEnvelopeSchema = z.record(z.string(), z.unknown());
 
-  const body = await req.json().catch(() => null);
+export async function POST(req: NextRequest) {
+  const unauthorized = await guardAdminSessionResponse();
+  if (unauthorized) return unauthorized;
+
+  const parsed = await parseJsonBody(req, quickActionEnvelopeSchema, 32 * 1024);
+  if (!parsed.ok) return parsed.response;
+
   try {
-    const result = await executeQuickAction(body);
+    const result = await executeQuickAction(parsed.data);
     if (!result.ok) {
       return NextResponse.json(result, {
         status: result.error === "Task not found." ? 404 : 400,
@@ -48,7 +53,7 @@ export async function POST(req: NextRequest) {
         ok: false,
         statusLabel: "Failed to run quick action.",
         mutatedDomains: [],
-        error: err instanceof Error ? err.message : "Quick action failed.",
+        error: "Failed to run quick action.",
       },
       { status: 500 },
     );

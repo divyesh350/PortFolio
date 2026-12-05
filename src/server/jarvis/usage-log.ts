@@ -43,6 +43,10 @@ export const USAGE_SURFACES = [
   "telegram",
   "qstash",
   "redis",
+  "google_workspace",
+  "b2",
+  "browser",
+  "inngest",
 ] as const;
 export type UsageSurface = (typeof USAGE_SURFACES)[number];
 
@@ -58,6 +62,11 @@ export const USAGE_OPERATIONS = [
   "tick",
   "cooldown_check",
   "cooldown_set",
+  "calendar",
+  "gmail",
+  "storage",
+  "browser_session",
+  "inngest_run",
 ] as const;
 export type UsageOperation = (typeof USAGE_OPERATIONS)[number];
 
@@ -122,18 +131,14 @@ export function classifyErrorKind(
   }
 
   if (
-    /schema|structured.?output|zod|json.?parse|invalid_json|validation/i.test(
+    /proto\s*field|cannot\s+start\s+list|function_declarations|tool_use_failed|tool\s+call\s+validation\s+failed|schema|structured.?output|zod|json.?parse|invalid_json|validation/i.test(
       msg,
     )
   ) {
     return "schema_invalid";
   }
 
-  if (
-    /tool.?error|tool_use_failed|function.?call|tool.?failed|write.?safe/i.test(
-      msg,
-    )
-  ) {
+  if (/tool.?error|function.?call|tool.?failed|write.?safe/i.test(msg)) {
     return "tool_error";
   }
 
@@ -320,6 +325,9 @@ async function persistApiUsage(data: RecordApiUsageInput): Promise<void> {
 
   tasks.push(
     (async () => {
+      if (!process.env.DATABASE_URL && !process.env.DATABASE_URL_UNPOOLED) {
+        return;
+      }
       try {
         const prisma = getPrisma();
         const promptTokens = data.promptTokens ?? data.inputTokens ?? 0;

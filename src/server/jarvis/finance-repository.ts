@@ -29,6 +29,7 @@
 import { getPrisma } from "@/server/db/prisma";
 import { paiseToRupees, rupeesToPaise } from "./money";
 import { listLifeGoals, type ProfilePrismaClient } from "./profile-repository";
+import { computeLoanState } from "./state-selectors";
 
 export interface FinanceEntryRecord {
   id: string;
@@ -233,25 +234,21 @@ export async function computeLoanTotalsInTx(
     0,
   );
 
-  const hasLoanPrincipal =
-    loanGoal !== undefined &&
-    loanGoal.target !== null &&
-    Number.isFinite(loanGoal.target) &&
-    loanGoal.target >= 0;
+  const loanState = computeLoanState({
+    initialPrincipalRupees: loanGoal?.target ?? null,
+    storedRemainingRupees: loanGoal?.current ?? null,
+    totalPaidRupees: paiseToRupees(paidPaise),
+  });
 
+  const hasLoanPrincipal = loanState.configured;
   const totalPrincipalPaise = hasLoanPrincipal
-    ? Math.round(loanGoal!.target! * 100)
+    ? Math.round((loanState.initialPrincipalRupees ?? 0) * 100)
     : null;
   const remainingPaise =
     totalPrincipalPaise !== null
       ? Math.max(0, totalPrincipalPaise - paidPaise)
       : null;
-  const percentPaid =
-    totalPrincipalPaise !== null
-      ? totalPrincipalPaise === 0
-        ? 100
-        : Math.min(100, Math.round((paidPaise / totalPrincipalPaise) * 100))
-      : null;
+  const percentPaid = hasLoanPrincipal ? loanState.paidPct : null;
 
   return {
     isConfigured: hasLoanPrincipal,
@@ -419,28 +416,22 @@ export async function getFinanceSummary(
     0,
   );
 
-  const hasLoanPrincipal =
-    loanGoal !== undefined &&
-    loanGoal.target !== null &&
-    Number.isFinite(loanGoal.target) &&
-    loanGoal.target >= 0;
+  const loanState = computeLoanState({
+    initialPrincipalRupees: loanGoal?.target ?? null,
+    storedRemainingRupees: loanGoal?.current ?? null,
+    totalPaidRupees: paiseToRupees(totalPaidPaise),
+    monthlyTargetRupees: monthlyLoanGoal?.target ?? null,
+  });
 
+  const hasLoanPrincipal = loanState.configured;
   const totalPrincipalPaise = hasLoanPrincipal
-    ? Math.round(loanGoal!.target! * 100)
+    ? Math.round((loanState.initialPrincipalRupees ?? 0) * 100)
     : null;
   const remainingBalancePaise =
     totalPrincipalPaise !== null
       ? Math.max(0, totalPrincipalPaise - totalPaidPaise)
       : null;
-  const percentPaid =
-    totalPrincipalPaise !== null
-      ? totalPrincipalPaise === 0
-        ? 100
-        : Math.min(
-            100,
-            Math.round((totalPaidPaise / totalPrincipalPaise) * 100),
-          )
-      : null;
+  const percentPaid = hasLoanPrincipal ? loanState.paidPct : null;
 
   // Current Asia/Kolkata calendar month boundaries
   const now = new Date();

@@ -9,7 +9,7 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { executeSpecialistNode, type SpecialistAgentConfig } from "./shared";
 import type { JarvisGraphStateType } from "../state";
 
-const RESEARCH_AGENT_CONFIG: SpecialistAgentConfig = {
+export const RESEARCH_AGENT_CONFIG: SpecialistAgentConfig = {
   agentName: "ResearchAgent",
   profile: "research",
   allowedTools: ["webSearch", "placesSearch", "scrapeUrl"],

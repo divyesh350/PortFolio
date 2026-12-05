@@ -125,14 +125,46 @@ const GROUP_COLOR_MAP: Record<
   GraphLegendGroup,
   { fill: string; stroke: string; text: string }
 > = {
-  persona: { fill: "#d4af37", stroke: "#fef08a", text: "#090a0d" },
-  goal: { fill: "#10b98133", stroke: "#34d399", text: "#ecfdf5" },
-  habit: { fill: "#06b6d433", stroke: "#22d3ee", text: "#ecfeff" },
-  memory: { fill: "#d4af3733", stroke: "#facc15", text: "#fef9c3" },
-  career_finance: { fill: "#e11d4833", stroke: "#fb7185", text: "#fff1f2" },
-  routine: { fill: "#64748b33", stroke: "#cbd5e1", text: "#f8fafc" },
-  rule: { fill: "#f59e0b33", stroke: "#fbbf24", text: "#fffbeb" },
-  channel: { fill: "#14b8a633", stroke: "#5eead4", text: "#f0fdfa" },
+  persona: {
+    fill: "var(--kg-persona-fill)",
+    stroke: "var(--kg-persona-stroke)",
+    text: "var(--kg-persona-text)",
+  },
+  goal: {
+    fill: "var(--kg-goal-fill)",
+    stroke: "var(--kg-goal-stroke)",
+    text: "var(--kg-goal-text)",
+  },
+  habit: {
+    fill: "var(--kg-habit-fill)",
+    stroke: "var(--kg-habit-stroke)",
+    text: "var(--kg-habit-text)",
+  },
+  memory: {
+    fill: "var(--kg-memory-fill)",
+    stroke: "var(--kg-memory-stroke)",
+    text: "var(--kg-memory-text)",
+  },
+  career_finance: {
+    fill: "var(--kg-career-fill)",
+    stroke: "var(--kg-career-stroke)",
+    text: "var(--kg-career-text)",
+  },
+  routine: {
+    fill: "var(--kg-routine-fill)",
+    stroke: "var(--kg-routine-stroke)",
+    text: "var(--kg-routine-text)",
+  },
+  rule: {
+    fill: "var(--kg-rule-fill)",
+    stroke: "var(--kg-rule-stroke)",
+    text: "var(--kg-rule-text)",
+  },
+  channel: {
+    fill: "var(--kg-channel-fill)",
+    stroke: "var(--kg-channel-stroke)",
+    text: "var(--kg-channel-text)",
+  },
 };
 
 function truncateLabel(text: string, max = 18): string {
@@ -606,19 +638,12 @@ export function KnowledgeGraph({
   const activeHoverNeighbors = hoveredId ? adjacency.get(hoveredId) : null;
 
   return (
-    <div className="relative h-135 sm:h-155 w-full overflow-hidden rounded-xl border border-line bg-[#07080b]">
+    <div className="kg-canvas-shell relative h-135 w-full overflow-hidden rounded-xl border border-line sm:h-155">
       {/* Subtle Blueprint Grid */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-20"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 1px 1px, rgba(212,175,55,0.22) 1px, transparent 0)",
-          backgroundSize: "28px 28px",
-        }}
-      />
+      <div className="kg-blueprint-grid pointer-events-none absolute inset-0 opacity-20" />
 
       {/* Top-Left Translucent Hint Pill */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 rounded-full border border-line/80 bg-bg/80 px-3 py-1 font-mono text-[10px] text-mute backdrop-blur-sm">
+      <div className="pointer-events-none absolute top-3 left-3 z-10 rounded-full border border-line/80 bg-bg/80 px-3 py-1 font-mono text-3xs text-mute backdrop-blur-sm">
         Drag node · Scroll zoom · Hover links · Double-click unpin · Click
         inspect
       </div>
@@ -627,7 +652,7 @@ export function KnowledgeGraph({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
-        className="h-full w-full cursor-grab active:cursor-grabbing select-none"
+        className="size-full cursor-grab select-none active:cursor-grabbing"
         role="img"
         aria-label="JARVIS interactive force-directed knowledge graph"
       >
@@ -661,7 +686,11 @@ export function KnowledgeGraph({
                   y1={src.y}
                   x2={dst.x}
                   y2={dst.y}
-                  stroke={isConnectedHover ? "#d4af37" : "#3f4654"}
+                  stroke={
+                    isConnectedHover
+                      ? "var(--kg-edge-active)"
+                      : "var(--kg-edge-idle)"
+                  }
                   strokeWidth={isConnectedHover ? 2 : 1.1}
                   strokeOpacity={opacity}
                 />
@@ -708,7 +737,7 @@ export function KnowledgeGraph({
                       onSelectRef.current(node.id, node.target);
                     }
                   }}
-                  className="cursor-pointer outline-none"
+                  className="cursor-pointer outline-hidden"
                 >
                   <title>{node.fullLabel}</title>
 
@@ -716,7 +745,7 @@ export function KnowledgeGraph({
                     <circle
                       r={node.radius + 7}
                       fill="none"
-                      stroke="#d4af37"
+                      stroke="var(--kg-edge-active)"
                       strokeWidth={2}
                       strokeDasharray="4 3"
                     />
@@ -725,7 +754,9 @@ export function KnowledgeGraph({
                   <circle
                     r={node.radius}
                     fill={style.fill}
-                    stroke={node.pinned ? "#ffffff" : style.stroke}
+                    stroke={
+                      node.pinned ? "var(--kg-persona-stroke)" : style.stroke
+                    }
                     strokeWidth={
                       node.tier === "core" ? 2.5 : node.pinned ? 2 : 1.5
                     }
@@ -736,8 +767,8 @@ export function KnowledgeGraph({
                       cx={node.radius - 2}
                       cy={-(node.radius - 2)}
                       r={3.5}
-                      fill="#10b981"
-                      stroke="#07080b"
+                      fill="var(--kg-public-dot)"
+                      stroke="var(--kg-canvas)"
                       strokeWidth={1}
                     />
                   )}
@@ -745,7 +776,11 @@ export function KnowledgeGraph({
                   <text
                     y={node.tier === "core" ? 4 : node.radius + 13}
                     textAnchor="middle"
-                    fill={node.tier === "core" ? "#090a0d" : style.text}
+                    fill={
+                      node.tier === "core"
+                        ? "var(--kg-node-core-ink)"
+                        : style.text
+                    }
                     fontSize={
                       node.tier === "core"
                         ? 11
@@ -766,12 +801,12 @@ export function KnowledgeGraph({
       </svg>
 
       {/* Bottom-Right Zoom & Layout Controls */}
-      <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1.5 rounded-lg border border-line/90 bg-bg/85 px-2.5 py-1.5 font-mono text-[11px] text-ink backdrop-blur-sm">
+      <div className="absolute right-3 bottom-3 z-10 flex items-center gap-1.5 rounded-lg border border-line/90 bg-bg/85 px-2.5 py-1.5 font-mono text-2xs text-ink backdrop-blur-sm">
         <button
           type="button"
           onClick={() => handleZoomBy(0.8)}
           aria-label="Zoom out"
-          className="rounded border border-line px-2 py-0.5 hover:border-gold/60 hover:text-gold"
+          className="rounded-sm border border-line px-2 py-0.5 hover:border-ink/40 hover:text-ink"
         >
           −
         </button>
@@ -783,30 +818,30 @@ export function KnowledgeGraph({
           value={zoomScale}
           aria-label="Graph zoom slider"
           onChange={(e) => handleZoomSlider(Number(e.target.value))}
-          className="w-16 sm:w-24 accent-gold cursor-pointer"
+          className="w-16 cursor-pointer accent-ink sm:w-24"
         />
         <button
           type="button"
           onClick={() => handleZoomBy(1.25)}
           aria-label="Zoom in"
-          className="rounded border border-line px-2 py-0.5 hover:border-gold/60 hover:text-gold"
+          className="rounded-sm border border-line px-2 py-0.5 hover:border-ink/40 hover:text-ink"
         >
           +
         </button>
-        <span className="hidden sm:inline text-[10px] text-mute px-1 tabular-nums">
+        <span className="hidden px-1 text-3xs text-mute tabular-nums sm:inline">
           {Math.round(zoomScale * 100)}%
         </span>
         <button
           type="button"
           onClick={handleUnpinAll}
-          className="rounded border border-line px-2 py-0.5 text-[10px] text-mute hover:text-ink"
+          className="rounded-sm border border-line px-2 py-0.5 text-3xs text-mute hover:text-ink"
         >
           Unpin all
         </button>
         <button
           type="button"
           onClick={handleResetView}
-          className="rounded border border-gold/40 bg-gold/10 px-2 py-0.5 text-[10px] text-gold hover:bg-gold/20"
+          className="rounded-sm border border-line-strong bg-ink/10 px-2 py-0.5 text-3xs text-ink hover:bg-white/10"
         >
           Reset view
         </button>

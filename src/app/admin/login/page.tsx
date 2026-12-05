@@ -43,19 +43,19 @@ export default function AdminLoginPage() {
         <LoginSessionRedirect />
       </Suspense>
       <div className="w-full max-w-md space-y-6">
-        <div className="rounded-lg border border-line bg-surface/75 p-6 sm:p-8 space-y-6">
+        <div className="space-y-6 rounded-lg border border-line bg-surface/75 p-6 sm:p-8">
           <div className="flex items-center justify-between border-b border-line pb-4">
-            <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-gold">
+            <p className="font-mono text-3xs font-bold tracking-widest text-cd-muted uppercase">
               Security Gateway
             </p>
             <ArcRing size="md" />
           </div>
 
           <div>
-            <h1 className="font-display text-3xl font-black uppercase text-gold tracking-wider">
+            <h1 className="font-display text-3xl font-black tracking-wider text-ink uppercase">
               Admin Sign In
             </h1>
-            <p className="mt-2 text-xs sm:text-sm text-mute leading-relaxed">
+            <p className="mt-2 text-xs/relaxed text-mute sm:text-sm">
               Authenticate to manage portfolio CMS content and JARVIS autonomous
               operations.
             </p>

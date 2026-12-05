@@ -384,7 +384,7 @@ export function PreferencesDashboard({
       {statusMessage && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-lg border border-gold/40 bg-gold/10 p-3 text-xs font-mono text-gold"
+          className="flex items-center gap-2 rounded-lg border border-line-strong bg-ink/10 p-3 font-mono text-xs text-ink"
         >
           <Check className="size-4 shrink-0" aria-hidden="true" />
           <span>{statusMessage}</span>
@@ -394,7 +394,7 @@ export function PreferencesDashboard({
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-lg border border-red/40 bg-red/10 p-3 text-xs font-mono text-red"
+          className="rounded-lg border border-red/40 bg-red/10 p-3 font-mono text-xs text-red"
         >
           {errorMessage}
         </div>
@@ -408,17 +408,17 @@ export function PreferencesDashboard({
           <div>
             <h2
               id="salutation-prefs-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              className="font-display text-lg font-bold tracking-wider text-ink uppercase"
             >
               User Salutation
             </h2>
-            <p className="text-xs font-mono text-mute">
+            <p className="font-mono text-xs text-mute">
               How JARVIS addresses you in Web Chat, Telegram briefings, and Live
               Voice Calls. Also updates automatically if you say &ldquo;Call me
               Boss&rdquo; in chat.
             </p>
           </div>
-          <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+          <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
             <UserCheck className="size-3" aria-hidden="true" />
             {voiceSettings.preferredAddress || "Default · Divyesh"}
           </Badge>
@@ -436,13 +436,13 @@ export function PreferencesDashboard({
             <div className="space-y-1.5">
               <label
                 htmlFor="prefs-preferred-address"
-                className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-2xs tracking-wider text-mute uppercase"
               >
                 Preferred name or title
               </label>
               <p
                 id="prefs-preferred-address-hint"
-                className="text-[11px] font-mono text-mute"
+                className="font-mono text-2xs text-mute"
               >
                 Leave blank to default to Divyesh. Maximum 40 characters (e.g.,
                 Boss, Sir, Divyesh).
@@ -458,18 +458,18 @@ export function PreferencesDashboard({
                 placeholder="Boss, Sir, or leave empty for Divyesh"
                 value={preferredAddressInput}
                 onChange={(e) => setPreferredAddressInput(e.target.value)}
-                className="min-h-11 w-full rounded-lg border border-line bg-surface/60 px-3 text-sm font-mono text-ink focus:border-gold focus:outline-none"
+                className="min-h-11 w-full rounded-lg border border-line bg-surface/60 px-3 font-mono text-sm text-ink focus:border-ink focus:outline-hidden"
               />
             </div>
 
-            <div className="flex flex-wrap justify-end gap-2 pt-1 border-t border-line">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-1">
               {voiceSettings.preferredAddress && (
                 <Button
                   type="button"
                   size="sm"
                   disabled={activeLoading === "salutation" && isPending}
                   onClick={() => handlePreferredAddressSave(null)}
-                  className="bg-surface border border-line text-ink font-mono text-xs min-h-11 hover:bg-line/30"
+                  className="min-h-11 border border-line bg-surface font-mono text-xs text-ink hover:bg-line/30"
                 >
                   Reset to default
                 </Button>
@@ -479,7 +479,7 @@ export function PreferencesDashboard({
                 size="sm"
                 data-testid="save-salutation-btn"
                 disabled={activeLoading === "salutation" && isPending}
-                className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 min-h-11 px-4"
+                className="min-h-11 bg-cd-btn-bg px-4 font-mono text-xs font-bold text-bg hover:bg-white"
               >
                 {activeLoading === "salutation" && isPending ? (
                   <RefreshCw
@@ -500,11 +500,11 @@ export function PreferencesDashboard({
           <div>
             <h2
               id="voice-prefs-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              className="font-display text-lg font-bold tracking-wider text-ink uppercase"
             >
               Voice &amp; Murf Quota
             </h2>
-            <p className="text-xs font-mono text-mute">
+            <p className="font-mono text-xs text-mute">
               Live call and Telegram TTS. Auto-switches to your paired Edge
               neural twin at 95% monthly Murf quota or cooldown.
             </p>
@@ -515,8 +515,8 @@ export function PreferencesDashboard({
                 data-testid="murf-quota-warning"
                 className={
                   displayedQuota.warningLevel === "critical"
-                    ? "border-red/40 bg-red/10 text-red font-mono text-xs"
-                    : "border-amber/40 bg-amber/10 text-amber font-mono text-xs"
+                    ? "border-red/40 bg-red/10 font-mono text-xs text-red"
+                    : "bg-surface-2 border-line-strong font-mono text-xs text-ink"
                 }
               >
                 {displayedQuota.warningLevel === "critical"
@@ -524,7 +524,7 @@ export function PreferencesDashboard({
                   : "80%+ Murf quota used"}
               </Badge>
             )}
-            <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-xs gap-1">
+            <Badge className="gap-1 border-arc/40 bg-arc/10 font-mono text-xs text-arc">
               <Mic className="size-3" aria-hidden="true" />
               {voiceSettings.activeVoiceProvider === "murf"
                 ? "Murf Falcon 2.1"
@@ -533,17 +533,17 @@ export function PreferencesDashboard({
           </div>
         </div>
 
-        <Card className="border-line p-5 space-y-5">
+        <Card className="space-y-5 border-line p-5">
           {/* Murf monthly usage progress meter */}
-          <div className="rounded-lg border border-line/70 bg-surface/40 p-3.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+          <div className="space-y-2 rounded-lg border border-line/70 bg-surface/40 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
               <span className="text-ink-soft">Monthly Murf usage (IST)</span>
               <span
-                className={`tabular-nums font-bold ${
+                className={`font-bold tabular-nums ${
                   displayedQuota.warningLevel === "critical"
                     ? "text-red"
                     : displayedQuota.warningLevel === "amber"
-                      ? "text-amber"
+                      ? "text-ink"
                       : "text-arc"
                 }`}
               >
@@ -559,11 +559,11 @@ export function PreferencesDashboard({
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-2">
               <p
                 id="prefs-voice-label"
-                className="text-[11px] font-mono uppercase tracking-wider text-mute"
+                className="font-mono text-2xs tracking-wider text-mute uppercase"
               >
                 Active voice
               </p>
@@ -591,7 +591,7 @@ export function PreferencesDashboard({
             <div className="space-y-2">
               <p
                 id="prefs-edge-twin-label"
-                className="text-[11px] font-mono uppercase tracking-wider text-mute"
+                className="font-mono text-2xs tracking-wider text-mute uppercase"
               >
                 Paired Edge-TTS fallback twin
               </p>
@@ -610,11 +610,11 @@ export function PreferencesDashboard({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
               <label
                 htmlFor="prefs-murf-cap"
-                className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                className="block font-mono text-2xs tracking-wider text-mute uppercase"
               >
                 Monthly Murf char cap
               </label>
@@ -634,14 +634,14 @@ export function PreferencesDashboard({
                       : prev.murfMonthlyCharCap,
                   }));
                 }}
-                className="h-10 w-full rounded-lg border border-line bg-surface/60 px-3 text-xs font-mono text-ink focus:border-gold focus:outline-none"
+                className="h-10 w-full rounded-lg border border-line bg-surface/60 px-3 font-mono text-xs text-ink focus:border-ink focus:outline-hidden"
               />
             </div>
 
             <div className="flex flex-col justify-end gap-2">
               <label
                 htmlFor="prefs-voice-reserve-live"
-                className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 text-xs font-mono text-ink transition-colors hover:border-gold/30 hover:bg-surface/50"
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 font-mono text-xs text-ink transition-colors hover:border-ink/40 hover:bg-surface/50"
               >
                 <input
                   id="prefs-voice-reserve-live"
@@ -653,7 +653,7 @@ export function PreferencesDashboard({
                       reserveMurfForLiveCall: e.target.checked,
                     }))
                   }
-                  className="size-4 shrink-0 rounded border-line accent-gold cursor-pointer"
+                  className="size-4 shrink-0 cursor-pointer rounded-sm border-line accent-ink"
                 />
                 Reserve Murf for Live Call only (Telegram &amp; briefings use
                 Edge twin)
@@ -663,7 +663,7 @@ export function PreferencesDashboard({
 
           <label
             htmlFor="prefs-voice-autosend"
-            className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 text-xs font-mono text-ink transition-colors hover:border-gold/30 hover:bg-surface/50"
+            className="flex cursor-pointer items-center gap-3 rounded-lg border border-line/80 bg-surface/30 px-3 py-2.5 font-mono text-xs text-ink transition-colors hover:border-ink/40 hover:bg-surface/50"
           >
             <input
               id="prefs-voice-autosend"
@@ -675,18 +675,18 @@ export function PreferencesDashboard({
                   voiceCallAutoSend: e.target.checked,
                 }))
               }
-              className="size-4 shrink-0 rounded border-line accent-gold cursor-pointer"
+              className="size-4 shrink-0 cursor-pointer rounded-sm border-line accent-ink"
             />
             Auto-send on silence (live call)
           </label>
 
-          <div className="flex flex-wrap gap-2 pt-1 border-t border-line">
+          <div className="flex flex-wrap gap-2 border-t border-line pt-1">
             <Button
               type="button"
               size="sm"
               disabled={activeLoading === "voice_preview" && isPending}
               onClick={handlePreview}
-              className="bg-surface border border-line text-ink font-mono text-xs h-10 gap-1 hover:bg-line/30"
+              className="h-10 gap-1 border border-line bg-surface font-mono text-xs text-ink hover:bg-line/30"
             >
               {activeLoading === "voice_preview" && isPending ? (
                 <RefreshCw
@@ -703,7 +703,7 @@ export function PreferencesDashboard({
               size="sm"
               disabled={activeLoading === "voice" && isPending}
               onClick={handleVoiceSave}
-              className="bg-gold text-bg font-mono text-xs font-bold hover:bg-gold/90 h-10 px-4"
+              className="h-10 bg-cd-btn-bg px-4 font-mono text-xs font-bold text-bg hover:bg-white"
             >
               Save voice
             </Button>
@@ -720,17 +720,17 @@ export function PreferencesDashboard({
           <div>
             <h2
               id="orchestration-prefs-heading"
-              className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+              className="font-display text-lg font-bold tracking-wider text-ink uppercase"
             >
               Orchestration Mode
             </h2>
-            <p className="text-xs font-mono text-mute">
+            <p className="font-mono text-xs text-mute">
               Auto routes turns via LangGraph.js (Groq 20B planner + 6
               specialists + adaptive Hybrid RAG). Manual restores the legacy
               single-loop dropdown routing.
             </p>
           </div>
-          <Badge className="border-emerald/40 bg-emerald/10 text-emerald font-mono text-xs gap-1">
+          <Badge className="gap-1 border-emerald/40 bg-emerald/10 font-mono text-xs text-emerald">
             <GitBranch className="size-3" aria-hidden="true" />
             {voiceSettings.orchestrationMode === "auto"
               ? "Auto · LangGraph"
@@ -738,11 +738,11 @@ export function PreferencesDashboard({
           </Badge>
         </div>
 
-        <Card className="border-line p-5 space-y-5">
+        <Card className="space-y-5 border-line p-5">
           <div
             role="radiogroup"
             aria-label="JARVIS orchestration mode"
-            className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
             {(
               [
@@ -776,22 +776,22 @@ export function PreferencesDashboard({
                   }
                   className={`rounded-lg border p-3.5 text-left transition-colors ${
                     selected
-                      ? "border-gold/70 bg-gold/10 text-ink"
+                      ? "border-line-strong bg-ink/10 text-ink"
                       : "border-line bg-surface/40 text-ink-soft hover:border-line hover:bg-surface/60"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-bold uppercase tracking-wider">
+                    <span className="font-mono text-xs font-bold tracking-wider uppercase">
                       {opt.title}
                     </span>
                     {selected && (
                       <Check
-                        className="size-3.5 text-gold shrink-0"
+                        className="size-3.5 shrink-0 text-ink"
                         aria-hidden="true"
                       />
                     )}
                   </div>
-                  <p className="mt-1 text-[11px] font-mono text-mute">
+                  <p className="mt-1 font-mono text-2xs text-mute">
                     {opt.detail}
                   </p>
                 </button>
@@ -802,10 +802,10 @@ export function PreferencesDashboard({
           {voiceSettings.orchestrationMode === "auto" && (
             <div
               data-testid="auto-orchestration-controls"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-line/70"
+              className="grid grid-cols-1 gap-4 border-t border-line/70 pt-2 sm:grid-cols-2"
             >
               <div className="space-y-1.5">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                <p className="font-mono text-2xs tracking-wider text-mute uppercase">
                   Max parallel agents
                 </p>
                 <AdminListboxSelect
@@ -827,7 +827,7 @@ export function PreferencesDashboard({
               </div>
 
               <div className="space-y-1.5">
-                <p className="text-[11px] font-mono uppercase tracking-wider text-mute">
+                <p className="font-mono text-2xs tracking-wider text-mute uppercase">
                   Hybrid RAG top-K chunks
                 </p>
                 <AdminListboxSelect
@@ -847,14 +847,14 @@ export function PreferencesDashboard({
             </div>
           )}
 
-          <div className="flex justify-end pt-1 border-t border-line">
+          <div className="flex justify-end border-t border-line pt-1">
             <Button
               type="button"
               size="sm"
               data-testid="save-orchestration-btn"
               disabled={activeLoading === "orchestration" && isPending}
               onClick={() => handleOrchestrationSave()}
-              className="bg-emerald text-bg font-mono text-xs font-bold hover:bg-emerald/90 h-10 px-4 gap-1"
+              className="h-10 gap-1 bg-emerald px-4 font-mono text-xs font-bold text-bg hover:bg-emerald/90"
             >
               {activeLoading === "orchestration" && isPending ? (
                 <RefreshCw
@@ -879,25 +879,25 @@ export function PreferencesDashboard({
             <div>
               <h2
                 id="model-prefs-heading"
-                className="font-display text-lg font-bold uppercase tracking-wider text-ink"
+                className="font-display text-lg font-bold tracking-wider text-ink uppercase"
               >
                 Manual LLM Models
               </h2>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 Per-provider fast and reasoning model ids when Orchestration is
                 set to Manual.
               </p>
             </div>
-            <Badge className="border-gold/40 bg-gold/10 text-gold font-mono text-xs gap-1">
+            <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
               <Cpu className="size-3" aria-hidden="true" />
               {connectedProviders.length} connected
             </Badge>
           </div>
 
           {connectedProviders.length === 0 ? (
-            <Card className="border-line p-5 text-xs font-mono text-mute">
+            <Card className="border-line p-5 font-mono text-xs text-mute">
               No AI providers are configured yet. Add API keys on{" "}
-              <Link href="/admin/settings" className="text-gold underline">
+              <Link href="/admin/settings" className="text-ink underline">
                 Keys → AI Keys
               </Link>{" "}
               to unlock model selection.
@@ -914,22 +914,22 @@ export function PreferencesDashboard({
                 if (!picks || !allowed) return null;
 
                 return (
-                  <Card key={provider} className="border-line p-5 space-y-4">
+                  <Card key={provider} className="space-y-4 border-line p-5">
                     <div className="border-b border-line pb-3">
-                      <h3 className="font-display text-base font-bold uppercase text-ink">
+                      <h3 className="font-display text-base font-bold text-ink uppercase">
                         {item.name}
                       </h3>
-                      <p className="text-xs text-mute font-mono">
+                      <p className="font-mono text-xs text-mute">
                         {item.description}
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       {(["fast", "reasoning"] as const).map((tier) => (
                         <div key={tier} className="space-y-1.5">
                           <label
                             htmlFor={`model-${provider}-${tier}`}
-                            className="block text-[11px] font-mono uppercase tracking-wider text-mute"
+                            className="block font-mono text-2xs tracking-wider text-mute uppercase"
                           >
                             {tier === "fast" ? "Fast tier" : "Reasoning tier"}
                           </label>
@@ -963,7 +963,7 @@ export function PreferencesDashboard({
                   size="sm"
                   disabled={activeLoading === "models" && isPending}
                   onClick={handleModelSave}
-                  className="bg-arc text-bg font-mono text-xs font-bold hover:bg-arc/90 h-10 px-4 gap-1"
+                  className="h-10 gap-1 bg-arc px-4 font-mono text-xs font-bold text-bg hover:bg-arc/90"
                 >
                   {activeLoading === "models" && isPending ? (
                     <RefreshCw
@@ -980,20 +980,20 @@ export function PreferencesDashboard({
       ) : (
         <Card
           data-testid="auto-routing-profile-summary"
-          className="border-line p-4 flex flex-wrap items-center justify-between gap-3 bg-surface/40"
+          className="flex flex-wrap items-center justify-between gap-3 border-line bg-surface/40 p-4"
         >
           <div className="space-y-0.5">
-            <p className="text-xs font-mono font-bold text-ink">
+            <p className="font-mono text-xs font-bold text-ink">
               Auto model routing active
             </p>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Gemini 4 (Hydrogen/Argon) handles Finance/Brain (high), Research
               (medium), Strategy (xhigh), and Voice (low) with Groq 20B/120B,
               Mistral, and OpenRouter fallbacks. Manual dropdowns unlock when
               Manual mode is selected above.
             </p>
           </div>
-          <Badge className="border-arc/40 bg-arc/10 text-arc font-mono text-[10px]">
+          <Badge className="border-arc/40 bg-arc/10 font-mono text-3xs text-arc">
             {connectedProviders.length} keys connected
           </Badge>
         </Card>
@@ -1002,26 +1002,26 @@ export function PreferencesDashboard({
       <section
         aria-labelledby="danger-zone-heading"
         data-testid="preferences-danger-zone"
-        className="space-y-3 pt-4 border-t border-danger/20"
+        className="space-y-3 border-t border-danger/20 pt-4"
       >
         <div>
           <h2
             id="danger-zone-heading"
-            className="font-display text-lg font-bold uppercase tracking-wider text-danger"
+            className="font-display text-lg font-bold tracking-wider text-danger uppercase"
           >
             Danger zone
           </h2>
-          <p className="text-xs font-mono text-mute mt-1">
+          <p className="mt-1 font-mono text-xs text-mute">
             Selectively wipe JARVIS and Life OS data. API keys, settings, and
             public portfolio content are always preserved.
           </p>
         </div>
-        <Card className="border border-danger/30 bg-danger/5 p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1 max-w-xl">
-            <p className="text-sm font-mono font-bold text-ink">
+        <Card className="flex flex-wrap items-center justify-between gap-4 border border-danger/30 bg-danger/5 p-5">
+          <div className="max-w-xl space-y-1">
+            <p className="font-mono text-sm font-bold text-ink">
               Reset JARVIS data
             </p>
-            <p className="text-[11px] font-mono text-mute">
+            <p className="font-mono text-2xs text-mute">
               Start training from scratch with checkboxes for chat, brain, Life
               OS, schedules, and more.
             </p>
@@ -1031,7 +1031,7 @@ export function PreferencesDashboard({
             size="sm"
             data-testid="open-system-reset-modal"
             onClick={() => setResetModalOpen(true)}
-            className="bg-danger/15 text-danger border border-danger/40 font-mono text-xs hover:bg-danger/25"
+            className="border border-danger/40 bg-danger/15 font-mono text-xs text-danger hover:bg-danger/25"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             Reset JARVIS data

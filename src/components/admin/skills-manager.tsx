@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { MarqueePreview } from "@/components/admin/marquee-preview";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { apiFetchJson } from "@/lib/http/api-client";
 import type { SkillMarqueeToken } from "@/types/portfolio";
 
 interface SkillGroupRow {
@@ -34,25 +35,33 @@ export function SkillsManager() {
   const [rowShift, setRowShift] = useState(16);
   const [rowTokens, setRowTokens] = useState("Next.js|0, NestJS|1");
 
-  const load = useCallback(async () => {
-    const [groupResponse, rowResponse] = await Promise.all([
-      fetch("/api/admin/skills/groups"),
-      fetch("/api/admin/skills/marquee"),
+  async function load() {
+    const [groupRows, marqueeRows] = await Promise.all([
+      apiFetchJson<SkillGroupRow[]>("/api/admin/skills/groups").catch(
+        () => null,
+      ),
+      apiFetchJson<MarqueeRow[]>("/api/admin/skills/marquee").catch(() => null),
     ]);
-
-    if (groupResponse.ok) {
-      setGroups(await groupResponse.json());
-    }
-
-    if (rowResponse.ok) {
-      setRows(await rowResponse.json());
-    }
-  }, []);
+    if (groupRows) setGroups(groupRows);
+    if (marqueeRows) setRows(marqueeRows);
+  }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    void Promise.all([
+      apiFetchJson<SkillGroupRow[]>("/api/admin/skills/groups", {
+        signal: controller.signal,
+      }).catch(() => null),
+      apiFetchJson<MarqueeRow[]>("/api/admin/skills/marquee", {
+        signal: controller.signal,
+      }).catch(() => null),
+    ]).then(([groupRows, marqueeRows]) => {
+      if (controller.signal.aborted) return;
+      if (groupRows) setGroups(groupRows);
+      if (marqueeRows) setRows(marqueeRows);
+    });
+    return () => controller.abort();
+  }, []);
 
   function parseTokens(value: string): SkillMarqueeToken[] {
     return value
@@ -153,7 +162,7 @@ export function SkillsManager() {
                 key={group.id}
                 className="rounded-lg border border-line p-4"
               >
-                <h3 className="font-display text-lg font-bold text-gold">
+                <h3 className="font-display text-lg font-bold text-ink">
                   {group.title}
                 </h3>
                 <p className="mt-1 text-sm text-ink-body">

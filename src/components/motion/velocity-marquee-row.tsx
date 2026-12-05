@@ -18,7 +18,7 @@ export function VelocityMarqueeRow({
     <div
       data-shift={shiftPercent}
       data-direction={direction}
-      className="row whitespace-nowrap font-display text-(length:--text-marquee) leading-marquee font-black uppercase will-change-transform"
+      className="row leading-marquee font-display text-(length:--text-marquee) font-black whitespace-nowrap uppercase will-change-transform"
     >
       {items.map((item, index) => (
         <span key={`${item.label}-${index}`}>
@@ -26,7 +26,7 @@ export function VelocityMarqueeRow({
             {item.label}
           </span>
           {index < items.length - 1 ? (
-            <em className="marquee-sep not-italic text-red">/</em>
+            <em className="marquee-sep text-red not-italic">/</em>
           ) : null}
         </span>
       ))}

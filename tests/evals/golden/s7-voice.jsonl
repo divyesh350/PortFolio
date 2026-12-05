@@ -1,0 +1,3 @@
+{"id":"s7-01-voice-chitchat-fast","suite":"S7","module":"T14","kind":"pre_route","input":{"text":"Hey Jarvis, how's it going today?","channel":"voice"},"expected":{"entry":"pre_router_voice","agent":"VoiceAgent"}}
+{"id":"s7-02-voice-create-task","suite":"S7","module":"T14","kind":"pre_route","input":{"text":"Remind me to call client at 7pm","channel":"voice"},"expected":{"entry":"pre_router_ops","agent":"OpsAgent"}}
+{"id":"s7-03-voice-format-strips-md","suite":"S7","module":"T14","kind":"outbound_format","input":{"text":"- **Loan Remaining**: ₹56,000\n- Tasks: 2 open","channel":"voice"},"expected":{"noMarkdown":true}}

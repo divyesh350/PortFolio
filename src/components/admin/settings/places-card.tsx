@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { apiFetchJson } from "@/lib/http/api-client";
 
 interface PlacesStatus {
   key: { source: string; lastFour: string | null };
@@ -20,18 +21,21 @@ export function PlacesCard() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function reload() {
-    const res = await fetch("/api/admin/settings/places");
-    if (!res.ok) return;
-    const json = (await res.json()) as PlacesStatus;
-    setStatus(json);
-    setMode(json.placesAuthMode);
-    setProjectId(json.googleCloudProjectId || "");
-  }
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
-    void reload();
+    const controller = new AbortController();
+    void apiFetchJson<PlacesStatus>("/api/admin/settings/places", {
+      signal: controller.signal,
+    })
+      .then((json) => {
+        if (controller.signal.aborted) return;
+        setStatus(json);
+        setMode(json.placesAuthMode);
+        setProjectId(json.googleCloudProjectId || "");
+      })
+      .catch(() => {
+        /* ignore aborted or unavailable settings fetch */
+      });
+    return () => controller.abort();
   }, []);
 
   async function saveKey() {
@@ -111,12 +115,12 @@ export function PlacesCard() {
     : "Not configured";
 
   return (
-    <Card className="border-line p-4 space-y-3">
+    <Card className="space-y-3 border-line p-4">
       <div>
-        <h3 className="font-display text-sm font-bold uppercase tracking-wider text-ink">
+        <h3 className="font-display text-sm font-bold tracking-wider text-ink uppercase">
           Google Places
         </h3>
-        <p className="text-[11px] font-mono text-mute">
+        <p className="font-mono text-2xs text-mute">
           API key {hint}. Default mode is the key. OAuth needs a Cloud project
           id.
         </p>
@@ -130,21 +134,21 @@ export function PlacesCard() {
         className="font-mono text-xs"
       />
       <div className="grid gap-2 sm:grid-cols-2">
-        <label className="text-[11px] font-mono text-mute">
+        <label className="font-mono text-2xs text-mute">
           Auth mode
           <select
             value={mode}
             onChange={(event) =>
               setMode(event.target.value as "api_key" | "oauth" | "auto")
             }
-            className="mt-1 w-full rounded-md border border-line bg-bg px-2 py-2 text-xs text-ink"
+            className="mt-1 w-full rounded-md border border-line bg-bg p-2 text-xs text-ink"
           >
             <option value="api_key">API key</option>
             <option value="oauth">Google sign-in</option>
             <option value="auto">Key, then sign-in</option>
           </select>
         </label>
-        <label className="text-[11px] font-mono text-mute">
+        <label className="font-mono text-2xs text-mute">
           Cloud project id
           <Input
             value={projectId}
@@ -154,10 +158,8 @@ export function PlacesCard() {
           />
         </label>
       </div>
-      {message ? (
-        <p className="text-xs font-mono text-gold">{message}</p>
-      ) : null}
-      {error ? <p className="text-xs font-mono text-red">{error}</p> : null}
+      {message ? <p className="font-mono text-xs text-ink">{message}</p> : null}
+      {error ? <p className="font-mono text-xs text-red">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
@@ -187,7 +189,7 @@ export function PlacesCard() {
         </Button>
         <a
           href="/api/admin/settings/google/connect?includePlaces=1"
-          className="inline-flex items-center rounded-md border border-line px-3 py-1 text-xs font-mono text-ink"
+          className="inline-flex items-center rounded-md border border-line px-3 py-1 font-mono text-xs text-ink"
         >
           Reconnect Google for Places
         </a>

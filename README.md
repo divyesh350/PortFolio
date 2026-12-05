@@ -237,3 +237,18 @@ Full spec: [docs/jarvis-v9.1-addendum-a.md](./docs/jarvis-v9.1-addendum-a.md). M
 1. **Approved apply, not discovery.** Scout still blocks job boards. After `browser_apply_plan` is approved, the worker may open a company career page, Naukri, or a LinkedIn assist tab. `browser_apply_submit` is required before any Submit click. LinkedIn never clicks Apply or Submit.
 2. **Browserless + VM worker.** Keys → Browser stores the token (regions `sfo` / `lon` / `ams`, default `lon`). The token test is a REST `/content` call against `about:blank`, so Vercel never imports Playwright. Live URLs stay in Redis (`jarvis:browser:live-url:{sessionId}`) and are omitted from Postgres, logs, and Telegram. Two blocked outcomes pause that site. The Career kill switch cancels open sessions.
 3. **Places API (New).** Default auth is an API key. OAuth is opt-in via Google connect `?includePlaces=1` plus a Cloud project id. `auto` uses the key, then OAuth, and otherwise reports setup required. Chat labels a missing `websiteUri` as **No website on Google**.
+
+## JARVIS v10 (Integrity, Token Rotation, Observability, Evals, Multi-Provider Browser & Monochrome UI)
+
+Migration: `20261204000000_jarvis_v10_architecture`. See [docs/jarvis-system-design.md](./docs/jarvis-system-design.md).
+
+1. **Tool-Schema Normalization & Proactive Quota Rotation (`src/server/jarvis/router/`)**
+   - Normalizes Zod JSON schemas per provider (`toGeminiSchema`, `toGroqSchema` with numeric bound relaxation, `toMistralSchema`, `toOpenRouterSchema`), slices `OpsAgent` tools to `<= 2.2k` tokens per turn, rotates proactively at 85% TPM/RPM/RPD/TPD, honors `Retry-After` + deployment-scoped `schema_invalid` circuit breakers, maps internal errors through `UserFacingError`, and chunks Telegram replies at `3,800` chars.
+2. **StateSnapshot Parity, Idempotency & `/admin/usage` (`src/server/jarvis/state-snapshot-service.ts`, `/admin/usage`)**
+   - Single-source selectors (`state-selectors.ts`) + Redis `jarvis:state:v1` keep loan progress, Money UI `"Paid"` disabled state, and chat replies aligned (`WriteResult<T>` idempotency, assertion/daily-plan routing, `hasTypedStateHome` memory hygiene). `/admin/usage` (`g u`) tracks AI token budgets, live rotation breakers, errors, and third-party APIs.
+3. **Training Constitution, Golden Evals & Failures Inbox (`/admin/brain`, `pnpm test:evals`)**
+   - 8-rule Operating Constitution + versioned playbooks + top-3 exemplar retriever, `>= 95%` golden JSONL eval suite (`tests/evals/jarvis-v10-eval-runner.test.ts`), and `TurnFailure` capture across web, Telegram, voice, and negative feedback.
+4. **Hybrid Browser Agent (Kernel `remote_exec` + CDP Fallback) & 24h Session Vault (`/admin/settings/browser-logins`)**
+   - Kernel `remote_exec` via Inngest (`jarvis/browser.apply`) + Anchor/Browserless/local CDP fallback orchestrated by the Smart Provider Router (`browserProviderStrategy`: `smart` default). Supports `ats`, `naukri`, `instahyre`, `hirist`, and assist-only `linkedin` with an AES-256-GCM 24h Session Vault (re-auth gated) and daily `06:30 IST` login-health sweeps (`jarvis/browser.login_health`).
+5. **Monochrome Command Deck & E2E Suite (`pnpm test:e2e`)**
+   - Platform-wide black-and-white `/admin/**` Command Deck consistency matching Today & Chat (public `/` Iron Man aesthetic preserved), guarded by unit, eval, monochrome CI checks, and headless Chromium Playwright E2E tests.

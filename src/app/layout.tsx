@@ -42,7 +42,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${bigShoulders.variable} ${manrope.variable}`}>
-      <body className="font-body min-h-screen bg-bg text-ink">{children}</body>
+      <body className="min-h-screen bg-bg font-body text-ink">{children}</body>
     </html>
   );
 }

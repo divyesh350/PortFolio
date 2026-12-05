@@ -131,22 +131,22 @@ export function NativeOverlayDialog({
     >
       <div
         className={cn(
-          "flex h-full flex-col bg-surface text-ink shadow-2xl overflow-hidden",
+          "flex h-full flex-col overflow-hidden bg-surface text-ink shadow-2xl",
           isDrawer
             ? "border-l border-line"
-            : "rounded-xl border border-line max-h-[calc(100dvh-2rem)]",
+            : "max-h-[calc(100dvh-2rem)] rounded-xl border border-line",
         )}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-line bg-bg/60 px-5 py-4 shrink-0">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line bg-bg/60 px-5 py-4">
           <div className="min-w-0">
             {eyebrow && (
-              <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-gold">
+              <p className="font-mono text-3xs font-bold tracking-widest text-ink uppercase">
                 {eyebrow}
               </p>
             )}
             <h1
               id={titleId}
-              className="font-display text-xl sm:text-2xl font-black uppercase tracking-tight text-ink truncate"
+              className="truncate font-display text-xl font-black tracking-tight text-ink uppercase sm:text-2xl"
             >
               {title}
             </h1>
@@ -155,18 +155,18 @@ export function NativeOverlayDialog({
             type="button"
             onClick={() => dialogRef.current?.close()}
             aria-label={`Close ${title}`}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute hover:text-ink hover:border-gold/40 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-gold"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {children}
         </div>
 
         {footer && (
-          <div className="border-t border-line bg-bg/50 px-5 py-3.5 shrink-0">
+          <div className="shrink-0 border-t border-line bg-bg/50 px-5 py-3.5">
             {footer}
           </div>
         )}

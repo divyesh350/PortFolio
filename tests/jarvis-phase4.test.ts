@@ -279,11 +279,14 @@ describe("JARVIS Router: Mistral Fallback 2 Placement", () => {
     for (const tier of ["fast", "reasoning"] as const) {
       const routes = TIER_ROUTES[tier];
       assert.strictEqual(routes.length, 4);
-      assert.strictEqual(routes[2].provider, "mistral");
-      assert.strictEqual(routes[2].model, "mistral-small-2603");
-      assert.strictEqual(routes[2].baseURL, "https://api.mistral.ai/openai/v1");
-      assert.strictEqual(routes[routes.length - 1].provider, "openrouter");
-      assert.strictEqual(routes[routes.length - 1].model, "openrouter/free");
+      assert.strictEqual(routes[2]?.provider, "mistral");
+      assert.strictEqual(routes[2]?.model, "mistral-small-2603");
+      assert.strictEqual(
+        routes[2]?.baseURL,
+        "https://api.mistral.ai/openai/v1",
+      );
+      assert.strictEqual(routes[routes.length - 1]?.provider, "openrouter");
+      assert.strictEqual(routes[routes.length - 1]?.model, "openrouter/free");
     }
   });
 });

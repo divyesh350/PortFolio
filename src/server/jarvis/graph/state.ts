@@ -63,7 +63,12 @@ export type SpecialistAgentName =
   | "StrategyAgent";
 
 export type TurnRouteClass =
-  "state-query" | "single-write" | "approval" | "chit-chat" | "multi-intent";
+  | "state-query"
+  | "single-write"
+  | "approval"
+  | "assertion"
+  | "chit-chat"
+  | "multi-intent";
 
 export type RouteEntryMode =
   "pre_router_voice" | "pre_router_ops" | "planner" | "state_query";
@@ -84,6 +89,7 @@ export interface AgentResult {
   provider: string;
   model: string;
   thinkingLevel?: ThinkingLevel;
+  rotationReason?: string;
   latencyMs: number;
   inputTokens: number;
   outputTokens: number;
@@ -129,6 +135,7 @@ export interface RouteTrace {
     provider: string;
     model: string;
     thinkingLevel?: ThinkingLevel;
+    rotationReason?: string;
     latencyMs: number;
     ok: boolean;
     inputTokens: number;

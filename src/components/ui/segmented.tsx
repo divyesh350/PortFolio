@@ -32,7 +32,7 @@ export function Segmented<T extends string = string>({
       role="radiogroup"
       aria-label={ariaLabel}
       className={cn(
-        "inline-flex items-center rounded-lg border border-[var(--cd-line,#222226)] bg-[var(--cd-surface,#111113)] p-0.5",
+        "inline-flex items-center rounded-lg border border-cd-line bg-cd-surface p-0.5",
         className,
       )}
     >
@@ -46,10 +46,10 @@ export function Segmented<T extends string = string>({
             aria-checked={active}
             onClick={() => onValueChange(opt.value)}
             className={cn(
-              "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+              "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
               active
-                ? "bg-[var(--cd-surface-2,#17171b)] text-[var(--cd-text,#e9e9e7)] shadow-xs"
-                : "text-[var(--cd-muted,#9b9ba3)] hover:text-[var(--cd-text,#e9e9e7)]",
+                ? "bg-cd-surface-2 text-cd-text shadow-xs"
+                : "text-cd-muted hover:text-cd-text",
             )}
           >
             {opt.label}

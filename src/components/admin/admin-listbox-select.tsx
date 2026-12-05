@@ -164,8 +164,8 @@ export function AdminListboxSelect({
         }}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-colors",
-          "focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-0",
-          isActive && "bg-gold/10",
+          "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ink",
+          isActive && "bg-ink/10",
           isSelected && !isActive && "bg-surface/80",
           !isSelected && !isActive && "hover:bg-surface/60",
         )}
@@ -174,19 +174,19 @@ export function AdminListboxSelect({
           <span
             className={cn(
               "block truncate font-mono text-xs",
-              isSelected ? "text-gold font-semibold" : "text-ink",
+              isSelected ? "font-semibold text-ink" : "text-ink",
             )}
           >
             {opt.label}
           </span>
           {opt.hint && variant === "default" && (
-            <span className="block truncate text-[10px] font-mono text-mute mt-0.5">
+            <span className="mt-0.5 block truncate font-mono text-3xs text-mute">
               {opt.hint}
             </span>
           )}
         </span>
         {isSelected && (
-          <Check className="size-3.5 shrink-0 text-gold" aria-hidden="true" />
+          <Check className="size-3.5 shrink-0 text-ink" aria-hidden="true" />
         )}
       </button>
     );
@@ -204,29 +204,29 @@ export function AdminListboxSelect({
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
           "group flex w-full items-center justify-between gap-3 rounded-lg border text-left transition-colors",
-          "border-line bg-surface/40 hover:border-gold/35 hover:bg-surface/70",
-          "focus-visible:outline-2 focus-visible:outline-gold focus-visible:outline-offset-2",
-          disabled && "opacity-60 cursor-not-allowed",
+          "border-line bg-surface/40 hover:border-ink/40 hover:bg-surface/70",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+          disabled && "cursor-not-allowed opacity-60",
           variant === "compact" ? "h-10 px-3" : "h-12 px-3 py-2",
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
           {leadingIcon && (
-            <span className="shrink-0 text-gold">{leadingIcon}</span>
+            <span className="shrink-0 text-ink">{leadingIcon}</span>
           )}
           <span className="min-w-0">
             <span
               className={cn(
                 "block truncate",
                 variant === "compact"
-                  ? "text-xs font-mono text-ink"
-                  : "text-sm font-display font-semibold tracking-tight text-ink",
+                  ? "font-mono text-xs text-ink"
+                  : "font-display text-sm font-semibold tracking-tight text-ink",
               )}
             >
               {selected?.label ?? "Select…"}
             </span>
             {selected?.hint && variant === "default" && (
-              <span className="block truncate text-[10px] font-mono uppercase tracking-wider text-mute mt-0.5">
+              <span className="mt-0.5 block truncate font-mono text-3xs tracking-wider text-mute uppercase">
                 {selected.hint}
               </span>
             )}
@@ -234,7 +234,7 @@ export function AdminListboxSelect({
         </span>
         <ChevronDown
           className={cn(
-            "size-4 shrink-0 text-gold transition-transform duration-200",
+            "size-4 shrink-0 text-ink transition-transform duration-200",
             open && "rotate-180",
           )}
           aria-hidden="true"
@@ -247,7 +247,7 @@ export function AdminListboxSelect({
           role="listbox"
           aria-label={label}
           className={cn(
-            "absolute left-0 right-0 z-50 mt-1.5 max-h-64 overflow-y-auto",
+            "absolute inset-x-0 z-50 mt-1.5 max-h-64 overflow-y-auto",
             "rounded-lg border border-line bg-surface shadow-[0_16px_48px_rgba(0,0,0,0.45)]",
             "p-1.5 backdrop-blur-md",
           )}
@@ -256,7 +256,7 @@ export function AdminListboxSelect({
             <>
               {groupedBlocks.map((block) => (
                 <div key={block.groupName} className="mb-1 last:mb-0">
-                  <p className="px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-widest text-mute">
+                  <p className="px-2 py-1.5 font-mono text-3xs font-bold tracking-widest text-mute uppercase">
                     {block.groupName}
                   </p>
                   <div className="space-y-0.5">
@@ -267,7 +267,7 @@ export function AdminListboxSelect({
                 </div>
               ))}
               {ungroupedItems.length > 0 && (
-                <div className="space-y-0.5 border-t border-line pt-1 mt-1">
+                <div className="mt-1 space-y-0.5 border-t border-line pt-1">
                   {ungroupedItems.map(({ opt, index }) =>
                     renderOption(opt, index),
                   )}

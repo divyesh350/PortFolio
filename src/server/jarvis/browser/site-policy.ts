@@ -97,6 +97,12 @@ export function classifyApplySite(rawUrl: string): {
   if (hostname === "naukri.com" || hostname.endsWith(".naukri.com")) {
     return { site: "naukri", hostname, canonicalUrl: parsed.toString() };
   }
+  if (hostname === "instahyre.com" || hostname.endsWith(".instahyre.com")) {
+    return { site: "instahyre", hostname, canonicalUrl: parsed.toString() };
+  }
+  if (hostname === "hirist.tech" || hostname.endsWith(".hirist.tech")) {
+    return { site: "hirist", hostname, canonicalUrl: parsed.toString() };
+  }
   const career = validateCareerPageUrl(parsed.toString());
   if (!career.allowed) {
     return {
@@ -172,7 +178,10 @@ export function validateSiteConfigSave(input: {
     };
   }
   if (
-    (site === "naukri" || site === "linkedin") &&
+    (site === "naukri" ||
+      site === "instahyre" ||
+      site === "hirist" ||
+      site === "linkedin") &&
     mode !== "off" &&
     !input.riskAcknowledged
   ) {
@@ -182,7 +191,10 @@ export function validateSiteConfigSave(input: {
     };
   }
   if (!BROWSER_PROVIDERS.includes(input.provider as BrowserProviderName)) {
-    return { ok: false, error: "Provider must be browserless or local." };
+    return {
+      ok: false,
+      error: "Provider must be smart, kernel, anchor, browserless, or local.",
+    };
   }
   const riskAckAt =
     mode === "off"

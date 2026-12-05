@@ -36,7 +36,7 @@ export function ArcRing({ className, size = "sm" }: ArcRingProps) {
   return (
     <span
       className={cn(
-        "relative inline-flex items-center justify-center shrink-0 rounded-full border-arc bg-arc/20 arc-pulse shadow-[var(--shadow-arc-sm)]",
+        "arc-pulse relative inline-flex shrink-0 items-center justify-center rounded-full border-arc bg-arc/20 shadow-(--shadow-arc-sm)",
         sizeClasses[size],
         className,
       )}

@@ -157,7 +157,7 @@ export function VoiceOrb({
   return (
     <div
       className={cn(
-        "rounded-2xl border border-line bg-surface/95 backdrop-blur-md p-3 flex flex-col gap-2.5 shadow-xl",
+        "flex flex-col gap-2.5 rounded-2xl border border-line bg-surface/95 p-3 shadow-xl backdrop-blur-md",
         compact ? "w-57" : "w-full max-w-67.5",
         className,
       )}
@@ -184,11 +184,11 @@ export function VoiceOrb({
                 : "Interrupt voice response"
           }
           className={cn(
-            "relative shrink-0 rounded-full flex items-center justify-center transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-gold",
-            "border-2 border-gold/60 bg-bg/90",
+            "relative flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-all focus-visible:outline-2 focus-visible:outline-ink",
+            "border-2 border-line-strong bg-bg/90",
             phase !== "idle" &&
               phase !== "muted" &&
-              "border-gold ring-2 ring-gold/40",
+              "border-line-strong ring-2 ring-ink/40",
           )}
           style={{
             width: compact ? 92 : 120,
@@ -198,9 +198,9 @@ export function VoiceOrb({
           <div
             ref={canvasMountRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 rounded-full overflow-hidden flex items-center justify-center"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden rounded-full"
           />
-          <span className="relative z-10 flex size-7 items-center justify-center rounded-full border border-gold/70 bg-bg/85 text-gold">
+          <span className="relative z-10 flex size-7 items-center justify-center rounded-full border border-line-strong bg-bg/85 text-ink">
             {phase === "idle" || phase === "muted" ? (
               <Mic className="size-3.5" aria-hidden="true" />
             ) : phase === "speaking" ? (
@@ -217,15 +217,15 @@ export function VoiceOrb({
               role="status"
               aria-live="polite"
               className={cn(
-                "text-[11px] font-mono leading-tight",
+                "font-mono text-2xs/tight",
                 phase === "idle" || phase === "muted"
                   ? "text-ink-soft"
-                  : "text-arc font-semibold",
+                  : "font-semibold text-arc",
               )}
             >
               {getPhaseLabel(phase)}
             </p>
-            <p className="text-[10px] font-mono text-mute">
+            <p className="font-mono text-3xs text-mute">
               {phase === "idle" || phase === "muted"
                 ? "Voice orb ready"
                 : phase === "listening"
@@ -239,7 +239,7 @@ export function VoiceOrb({
               type="button"
               onClick={() => void replayPast()}
               disabled={!canReplayPast && phase === "idle"}
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg/70 px-2.5 py-0.5 text-[10px] font-mono text-ink-soft hover:border-gold/60 hover:text-gold disabled:opacity-40 cursor-pointer focus-visible:outline-2 focus-visible:outline-gold"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-bg/70 px-2.5 py-0.5 font-mono text-3xs text-ink-soft hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-40"
             >
               <RotateCcw className="size-2.5" aria-hidden="true" />
               Past
@@ -262,7 +262,7 @@ export function VoiceOrb({
             value={selectedDropdownValue}
             onChange={(e) => void handleVoiceChange(e.target.value)}
             disabled={phase === "thinking" || phase === "speaking"}
-            className="jarvis-select w-full h-7 rounded-md border border-line bg-bg px-2 text-[10px] font-mono text-ink-body focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-60"
+            className="jarvis-select h-7 w-full rounded-md border border-line bg-bg px-2 font-mono text-3xs text-ink-body focus-visible:outline-2 focus-visible:outline-ink disabled:opacity-60"
           >
             {voices.map((voice) => (
               <option
@@ -277,7 +277,7 @@ export function VoiceOrb({
       )}
 
       {errorMessage && (
-        <p role="alert" className="text-[10px] font-mono text-red leading-snug">
+        <p role="alert" className="font-mono text-3xs/snug text-red">
           {errorMessage}
         </p>
       )}

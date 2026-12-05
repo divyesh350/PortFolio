@@ -27,30 +27,30 @@ export default function AdminDashboardLoading() {
       <progress aria-label="Loading dashboard view" className="sr-only" />
 
       {/* Header skeleton */}
-      <div className="border-b border-line pb-4 mb-6 space-y-2.5 animate-pulse motion-reduce:animate-none">
-        <div className="h-3 w-24 rounded bg-surface border border-line/50" />
-        <div className="h-8 w-44 rounded bg-surface border border-line/60" />
-        <div className="h-4 w-80 max-w-full rounded bg-surface/70 border border-line/40" />
+      <div className="mb-6 animate-pulse space-y-2.5 border-b border-line pb-4 motion-reduce:animate-none">
+        <div className="h-3 w-24 rounded-sm border border-line/50 bg-surface" />
+        <div className="h-8 w-44 rounded-sm border border-line/60 bg-surface" />
+        <div className="h-4 w-80 max-w-full rounded-sm border border-line/40 bg-surface/70" />
       </div>
 
       {/* Primary panel skeleton */}
-      <div className="rounded-lg border border-line/60 bg-surface/40 p-5 sm:p-6 space-y-4 animate-pulse motion-reduce:animate-none">
+      <div className="animate-pulse space-y-4 rounded-lg border border-line/60 bg-surface/40 p-5 motion-reduce:animate-none sm:p-6">
         <div className="flex items-center justify-between border-b border-line/40 pb-3">
-          <div className="h-4 w-48 rounded bg-surface/80" />
-          <div className="h-3 w-28 rounded bg-surface/60" />
+          <div className="h-4 w-48 rounded-sm bg-surface/80" />
+          <div className="h-3 w-28 rounded-sm bg-surface/60" />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="h-20 rounded border border-line/40 bg-surface/50" />
-          <div className="h-20 rounded border border-line/40 bg-surface/50" />
-          <div className="h-20 rounded border border-line/40 bg-surface/50" />
-          <div className="h-20 rounded border border-line/40 bg-surface/50" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="h-20 rounded-sm border border-line/40 bg-surface/50" />
+          <div className="h-20 rounded-sm border border-line/40 bg-surface/50" />
+          <div className="h-20 rounded-sm border border-line/40 bg-surface/50" />
+          <div className="h-20 rounded-sm border border-line/40 bg-surface/50" />
         </div>
       </div>
 
       {/* Secondary panel skeleton */}
-      <div className="rounded-lg border border-line/40 bg-surface/25 p-5 space-y-3 animate-pulse motion-reduce:animate-none">
-        <div className="h-4 w-40 rounded bg-surface/60" />
-        <div className="h-28 rounded border border-line/30 bg-surface/40" />
+      <div className="animate-pulse space-y-3 rounded-lg border border-line/40 bg-surface/25 p-5 motion-reduce:animate-none">
+        <div className="h-4 w-40 rounded-sm bg-surface/60" />
+        <div className="h-28 rounded-sm border border-line/30 bg-surface/40" />
       </div>
     </div>
   );

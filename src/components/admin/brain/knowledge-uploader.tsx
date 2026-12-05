@@ -272,15 +272,15 @@ export function KnowledgeUploader({
   return (
     <div className="space-y-6">
       {/* 4-Tab Unified Ingestion Card */}
-      <section className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-4">
+      <section className="bg-bg-elev/60 space-y-4 rounded-xl border border-line p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="font-display text-lg font-bold uppercase tracking-wide text-ink">
+            <h2 className="font-display text-lg font-bold tracking-wide text-ink uppercase">
               Unified Knowledge Ingestion Studio
             </h2>
             <p className="text-xs text-mute">
               Auto-chunked (~800 chars), embedded via locked{" "}
-              <code className="font-mono text-gold">gemini-embedding-2</code>{" "}
+              <code className="font-mono text-ink">gemini-embedding-2</code>{" "}
               (768d), and isolated by the Recruiter AI public firewall.
             </p>
           </div>
@@ -288,7 +288,7 @@ export function KnowledgeUploader({
           <div
             role="tablist"
             aria-label="Knowledge source type"
-            className="inline-flex rounded-lg border border-line bg-bg p-1 gap-1"
+            className="inline-flex gap-1 rounded-lg border border-line bg-bg p-1"
           >
             {(
               [
@@ -306,7 +306,7 @@ export function KnowledgeUploader({
                 onClick={() => setActiveTab(tab.id)}
                 className={`rounded-md px-3 py-1.5 font-mono text-xs transition ${
                   activeTab === tab.id
-                    ? "bg-gold text-bg font-bold"
+                    ? "bg-cd-btn-bg font-bold text-bg"
                     : "text-mute hover:text-ink"
                 }`}
               >
@@ -332,13 +332,13 @@ export function KnowledgeUploader({
         <form onSubmit={handleIngestSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div>
-              <label className="block font-mono text-[10px] uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Category
               </label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-hidden focus:border-ink"
               >
                 {CATEGORIES.map((c) => (
                   <option key={c} value={c}>
@@ -349,7 +349,7 @@ export function KnowledgeUploader({
             </div>
 
             <div>
-              <label className="block font-mono text-[10px] uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Title (Optional for URL/File/Repo)
               </label>
               <input
@@ -357,7 +357,7 @@ export function KnowledgeUploader({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g., Architecture Deep-Dive"
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-hidden focus:border-ink"
               />
             </div>
 
@@ -370,14 +370,14 @@ export function KnowledgeUploader({
                   type="checkbox"
                   checked={isPublic}
                   onChange={(e) => setIsPublic(e.target.checked)}
-                  className="h-4 w-4 accent-gold"
+                  className="size-4 accent-ink"
                 />
               </label>
             </div>
           </div>
 
           {activeTab === "file" && (
-            <label className="block cursor-pointer rounded-lg border border-dashed border-line bg-bg/70 p-4 text-center transition hover:border-gold/50">
+            <label className="block cursor-pointer rounded-lg border border-dashed border-line bg-bg/70 p-4 text-center transition hover:border-ink/40">
               <span className="block font-mono text-xs text-ink">
                 {file
                   ? `Selected: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`
@@ -394,7 +394,7 @@ export function KnowledgeUploader({
 
           {activeTab === "url" && (
             <div>
-              <label className="block font-mono text-[10px] uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Web URL (Scraped via Firecrawl Remote MCP)
               </label>
               <input
@@ -403,14 +403,14 @@ export function KnowledgeUploader({
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://docs.example.com/engineering-post"
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-hidden focus:border-ink"
               />
             </div>
           )}
 
           {activeTab === "github" && (
             <div>
-              <label className="block font-mono text-[10px] uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 GitHub Repository (owner/repo or full URL)
               </label>
               <input
@@ -419,14 +419,14 @@ export function KnowledgeUploader({
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
                 placeholder="divyesh/mezudion-core"
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 font-mono text-xs text-ink outline-hidden focus:border-ink"
               />
             </div>
           )}
 
           {activeTab === "text" && (
             <div>
-              <label className="block font-mono text-[10px] uppercase text-mute mb-1">
+              <label className="mb-1 block font-mono text-3xs text-mute uppercase">
                 Knowledge Content
               </label>
               <textarea
@@ -435,7 +435,7 @@ export function KnowledgeUploader({
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
                 placeholder="Write dense technical specs, architectural tradeoffs, or private operational notes..."
-                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-none focus:border-gold"
+                className="w-full rounded-lg border border-line bg-bg px-3 py-2 text-xs text-ink outline-hidden focus:border-ink"
               />
             </div>
           )}
@@ -444,7 +444,7 @@ export function KnowledgeUploader({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-gold px-4 py-2 font-mono text-xs font-bold uppercase text-bg transition hover:opacity-90 disabled:opacity-50"
+              className="rounded-lg bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold text-bg uppercase transition hover:opacity-90 disabled:opacity-50"
             >
               {submitting ? "Chunking & Embedding..." : "Ingest to Brain"}
             </button>
@@ -453,10 +453,10 @@ export function KnowledgeUploader({
       </section>
 
       {/* Learned Persona Rules Panel */}
-      <section className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-3">
+      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+            <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
               Learned Operating Rules ({rules.filter((r) => r.isActive).length}{" "}
               Active)
             </h3>
@@ -469,7 +469,7 @@ export function KnowledgeUploader({
           <button
             type="button"
             onClick={() => setShowRulesSection((v) => !v)}
-            className="rounded border border-line px-2.5 py-1 font-mono text-[11px] text-mute hover:text-ink"
+            className="rounded-sm border border-line px-2.5 py-1 font-mono text-2xs text-mute hover:text-ink"
           >
             {showRulesSection ? "Collapse" : "Expand"}
           </button>
@@ -478,7 +478,7 @@ export function KnowledgeUploader({
         {showRulesSection && (
           <div className="space-y-2">
             {rules.length === 0 ? (
-              <p className="text-xs text-mute py-2">
+              <p className="py-2 text-xs text-mute">
                 No learned behavioral rules recorded yet. Tell JARVIS e.g.
                 &ldquo;Always keep Telegram summaries under 4 bullets&rdquo;.
               </p>
@@ -490,11 +490,11 @@ export function KnowledgeUploader({
                 >
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] uppercase text-amber-300">
+                      <span className="bg-surface-2 rounded-sm border border-line-strong px-2 py-0.5 font-mono text-3xs text-ink uppercase">
                         {r.scope}
                       </span>
                       <span
-                        className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${
+                        className={`rounded-sm border px-2 py-0.5 font-mono text-3xs uppercase ${
                           r.isActive
                             ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
                             : "border-line bg-bg text-mute"
@@ -510,7 +510,7 @@ export function KnowledgeUploader({
                       type="button"
                       disabled={busyId === r.id}
                       onClick={() => void handleToggleRule(r)}
-                      className="rounded border border-line px-2.5 py-1 font-mono text-[11px] text-ink hover:border-gold/50"
+                      className="rounded-sm border border-line px-2.5 py-1 font-mono text-2xs text-ink hover:border-ink/40"
                     >
                       {r.isActive ? "Revoke" : "Re-Enable"}
                     </button>
@@ -518,7 +518,7 @@ export function KnowledgeUploader({
                       type="button"
                       disabled={busyId === r.id}
                       onClick={() => void handleDeleteEntry("rule", r.id)}
-                      className="rounded border border-red/30 px-2 py-1 font-mono text-[11px] text-red hover:bg-red/10"
+                      className="rounded-sm border border-red/30 px-2 py-1 font-mono text-2xs text-red hover:bg-red/10"
                     >
                       Delete
                     </button>
@@ -531,9 +531,9 @@ export function KnowledgeUploader({
       </section>
 
       {/* Searchable Knowledge Table with Public Firewall Toggle */}
-      <section className="rounded-xl border border-line bg-bg-elev/60 p-5 space-y-3">
+      <section className="bg-bg-elev/60 space-y-3 rounded-xl border border-line p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="font-display text-base font-bold uppercase tracking-wide text-ink">
+          <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">
             Knowledge Firewall & Chunk Registry ({filteredMemories.length})
           </h3>
           <div className="flex flex-wrap items-center gap-2">
@@ -542,7 +542,7 @@ export function KnowledgeUploader({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search chunks, titles, refs..."
-              className="rounded-lg border border-line bg-bg px-3 py-1.5 text-xs text-ink outline-none focus:border-gold"
+              className="rounded-lg border border-line bg-bg px-3 py-1.5 text-xs text-ink outline-hidden focus:border-ink"
             />
             <select
               value={visibilityFilter}
@@ -551,7 +551,7 @@ export function KnowledgeUploader({
                   e.target.value as "all" | "public" | "private",
                 )
               }
-              className="rounded-lg border border-line bg-bg px-2.5 py-1.5 font-mono text-xs text-ink outline-none focus:border-gold"
+              className="rounded-lg border border-line bg-bg px-2.5 py-1.5 font-mono text-xs text-ink outline-hidden focus:border-ink"
             >
               <option value="all">All Visibility</option>
               <option value="public">Public (Recruiter AI)</option>
@@ -562,7 +562,7 @@ export function KnowledgeUploader({
 
         <div className="overflow-x-auto rounded-lg border border-line">
           <table className="w-full border-collapse text-left text-xs">
-            <thead className="border-b border-line bg-bg/90 font-mono text-[10px] uppercase tracking-wider text-mute">
+            <thead className="border-b border-line bg-bg/90 font-mono text-3xs tracking-wider text-mute uppercase">
               <tr>
                 <th scope="col" className="px-3 py-2">
                   Source & Title
@@ -592,7 +592,7 @@ export function KnowledgeUploader({
                 filteredMemories.slice(0, 60).map((m) => (
                   <tr key={m.id} className="hover:bg-bg/40">
                     <td className="px-3 py-2 align-top">
-                      <span className="inline-block rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-[10px] uppercase text-gold mr-1.5">
+                      <span className="mr-1.5 inline-block rounded-sm border border-line bg-bg px-1.5 py-0.5 font-mono text-3xs text-ink uppercase">
                         {m.sourceType}
                       </span>
                       <span className="font-medium text-ink">
@@ -600,7 +600,7 @@ export function KnowledgeUploader({
                       </span>
                       {m.ingestStatus && m.ingestStatus !== "ready" && (
                         <span
-                          className={`ml-1.5 inline-block rounded border px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                          className={`ml-1.5 inline-block rounded-sm border px-1.5 py-0.5 font-mono text-4xs uppercase ${
                             m.ingestStatus === "error"
                               ? "border-red/40 bg-red/10 text-red"
                               : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
@@ -610,15 +610,15 @@ export function KnowledgeUploader({
                         </span>
                       )}
                       {m.sourceRef && (
-                        <p className="mt-0.5 font-mono text-[10px] text-mute truncate max-w-xs">
+                        <p className="mt-0.5 max-w-xs truncate font-mono text-3xs text-mute">
                           {m.sourceRef}
                         </p>
                       )}
                     </td>
-                    <td className="px-3 py-2 align-top font-mono text-[11px] uppercase text-mute">
+                    <td className="px-3 py-2 align-top font-mono text-2xs text-mute uppercase">
                       {m.category}
                     </td>
-                    <td className="px-3 py-2 align-top text-ink-soft max-w-md">
+                    <td className="max-w-md px-3 py-2 align-top text-ink-soft">
                       <p className="line-clamp-2">{m.content}</p>
                     </td>
                     <td className="px-3 py-2 align-top">
@@ -626,10 +626,10 @@ export function KnowledgeUploader({
                         type="button"
                         disabled={busyId === m.id}
                         onClick={() => void handleToggleVisibility(m)}
-                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase transition ${
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-3xs uppercase transition ${
                           m.isPublic
                             ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-                            : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                            : "bg-surface-2 border-line-strong text-ink hover:bg-white/10"
                         }`}
                       >
                         {m.isPublic ? "Public AI" : "Private Only"}
@@ -641,7 +641,7 @@ export function KnowledgeUploader({
                           <button
                             type="button"
                             onClick={() => onSelectMemory(m)}
-                            className="rounded border border-line px-2 py-0.5 font-mono text-[10px] text-ink hover:border-gold/50"
+                            className="rounded-sm border border-line px-2 py-0.5 font-mono text-3xs text-ink hover:border-ink/40"
                           >
                             Inspect
                           </button>
@@ -650,7 +650,7 @@ export function KnowledgeUploader({
                           type="button"
                           disabled={busyId === m.id}
                           onClick={() => void handleDeleteEntry("memory", m.id)}
-                          className="rounded border border-red/30 px-2 py-0.5 font-mono text-[10px] text-red hover:bg-red/10"
+                          className="rounded-sm border border-red/30 px-2 py-0.5 font-mono text-3xs text-red hover:bg-red/10"
                         >
                           Del
                         </button>

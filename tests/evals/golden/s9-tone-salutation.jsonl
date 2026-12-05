@@ -1,0 +1,3 @@
+{"id":"s9-01-zero-internal-ids","suite":"S9","module":"T15","kind":"strip_ids","input":{"text":"Task [id: cly9abc123def456] is open (clz9xyz1234567890abcdefgh)"},"expected":{"containsCuid":false}}
+{"id":"s9-02-salutation-override","suite":"S9","module":"T15","kind":"salutation","input":{"preferredAddress":"Boss"},"expected":{"contains":"Boss"}}
+{"id":"s9-03-constitution-version","suite":"S9","module":"T15","kind":"constitution","input":{"agent":"OpsAgent"},"expected":{"hasRulesCount":8,"hasPlaybook":true}}

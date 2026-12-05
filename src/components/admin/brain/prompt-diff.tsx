@@ -43,15 +43,17 @@ function computeDiff(oldText: string, newText: string): DiffLine[] {
   let j = 0;
 
   while (i < oldLines.length || j < newLines.length) {
-    if (i < oldLines.length && j < newLines.length) {
-      if (oldLines[i] === newLines[j]) {
-        diff.push({ type: "unchanged", text: oldLines[i] });
+    const oldLine = oldLines[i];
+    const newLine = newLines[j];
+    if (oldLine !== undefined && newLine !== undefined) {
+      if (oldLine === newLine) {
+        diff.push({ type: "unchanged", text: oldLine });
         i++;
         j++;
       } else {
         // Lookahead check to distinguish replacement vs addition/removal
-        const nextMatchInNew = newLines.indexOf(oldLines[i], j);
-        const nextMatchInOld = oldLines.indexOf(newLines[j], i);
+        const nextMatchInNew = newLines.indexOf(oldLine, j);
+        const nextMatchInOld = oldLines.indexOf(newLine, i);
 
         if (
           nextMatchInNew !== -1 &&
@@ -59,28 +61,28 @@ function computeDiff(oldText: string, newText: string): DiffLine[] {
         ) {
           // Lines were added in new
           while (j < nextMatchInNew) {
-            diff.push({ type: "added", text: newLines[j] });
+            diff.push({ type: "added", text: newLines[j] ?? "" });
             j++;
           }
         } else if (nextMatchInOld !== -1) {
           // Lines were removed in old
           while (i < nextMatchInOld) {
-            diff.push({ type: "removed", text: oldLines[i] });
+            diff.push({ type: "removed", text: oldLines[i] ?? "" });
             i++;
           }
         } else {
           // Replaced line
-          diff.push({ type: "removed", text: oldLines[i] });
-          diff.push({ type: "added", text: newLines[j] });
+          diff.push({ type: "removed", text: oldLine });
+          diff.push({ type: "added", text: newLine });
           i++;
           j++;
         }
       }
-    } else if (i < oldLines.length) {
-      diff.push({ type: "removed", text: oldLines[i] });
+    } else if (oldLine !== undefined) {
+      diff.push({ type: "removed", text: oldLine });
       i++;
     } else {
-      diff.push({ type: "added", text: newLines[j] });
+      diff.push({ type: "added", text: newLine ?? "" });
       j++;
     }
   }
@@ -105,36 +107,36 @@ export function PromptDiff({ currentPrompt, proposedPrompt }: PromptDiffProps) {
   }, [diffLines]);
 
   return (
-    <div className="rounded-lg border border-line bg-surface/90 overflow-hidden text-xs font-mono">
+    <div className="overflow-hidden rounded-lg border border-line bg-surface/90 font-mono text-xs">
       <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-2 text-mute">
         <span className="font-semibold text-ink">Prompt Change Diff</span>
         <div className="flex items-center gap-3">
-          <span className="text-arc font-medium">+{stats.added} additions</span>
-          <span className="text-red font-medium">
+          <span className="font-medium text-arc">+{stats.added} additions</span>
+          <span className="font-medium text-red">
             -{stats.removed} deletions
           </span>
         </div>
       </div>
-      <div className="max-h-[420px] overflow-y-auto p-2 space-y-0.5">
+      <div className="max-h-[420px] space-y-0.5 overflow-y-auto p-2">
         {diffLines.map((line, idx) => (
           <div
             key={idx}
             className={cn(
-              "flex items-start gap-2 px-2 py-0.5 rounded leading-relaxed",
+              "flex items-start gap-2 rounded-sm px-2 py-0.5 leading-relaxed",
               line.type === "added" && "bg-arc/10 text-arc",
               line.type === "removed" &&
                 "bg-red/10 text-red line-through opacity-80",
               line.type === "unchanged" && "text-mute/80",
             )}
           >
-            <span className="select-none font-bold w-4 shrink-0 text-center">
+            <span className="w-4 shrink-0 text-center font-bold select-none">
               {line.type === "added"
                 ? "+"
                 : line.type === "removed"
                   ? "-"
                   : " "}
             </span>
-            <span className="whitespace-pre-wrap break-all flex-1">
+            <span className="flex-1 break-all whitespace-pre-wrap">
               {line.text || " "}
             </span>
           </div>

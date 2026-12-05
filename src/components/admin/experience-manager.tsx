@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { apiFetchJson } from "@/lib/http/api-client";
 
 interface AdminExperience {
   id: string;
@@ -45,19 +46,34 @@ export function ExperienceManager() {
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement | null>(null);
 
-  const load = useCallback(async () => {
-    const response = await fetch("/api/admin/experience");
-    if (!response.ok) {
+  async function load() {
+    try {
+      const rows = await apiFetchJson<AdminExperience[]>(
+        "/api/admin/experience",
+      );
+      setExperiences(rows);
+    } catch {
       setError("Failed to load experience");
-      return;
     }
-    setExperiences(await response.json());
-  }, []);
+  }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- admin data hydration
-    void load();
-  }, [load]);
+    const controller = new AbortController();
+    void apiFetchJson<AdminExperience[]>("/api/admin/experience", {
+      signal: controller.signal,
+    })
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setExperiences(rows);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setError("Failed to load experience");
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   async function saveExperience() {
     setError(null);
@@ -124,6 +140,7 @@ export function ExperienceManager() {
 
     const ordered = [...experiences];
     const [item] = ordered.splice(index, 1);
+    if (!item) return;
     ordered.splice(target, 0, item);
 
     await fetch("/api/admin/experience/reorder", {
@@ -293,7 +310,7 @@ export function ExperienceManager() {
             >
               <div className="min-w-0 flex-1">
                 <h3 className="font-display text-xl font-bold">{entry.role}</h3>
-                <p className="mt-1 text-sm text-gold">{entry.company}</p>
+                <p className="mt-1 text-sm text-ink">{entry.company}</p>
                 <p className="mt-1 text-xs text-mute">
                   {entry.period} · {entry.location}
                 </p>

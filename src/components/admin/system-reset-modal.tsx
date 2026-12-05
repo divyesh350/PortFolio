@@ -251,18 +251,18 @@ export function SystemResetModal({
       className="life-os-modal w-[min(100%,42rem)]"
     >
       <div className="flex h-full max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-line bg-bg/60 px-5 py-4 shrink-0">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line bg-bg/60 px-5 py-4">
           <div className="min-w-0">
-            <p className="text-[10px] font-mono font-bold uppercase tracking-widest text-danger">
+            <p className="font-mono text-3xs font-bold tracking-widest text-danger uppercase">
               Danger zone
             </p>
             <h1
               id={titleId}
-              className="font-display text-xl font-black uppercase tracking-tight text-ink"
+              className="font-display text-xl font-black tracking-tight text-ink uppercase"
             >
               Selective reset
             </h1>
-            <p className="mt-1 text-xs font-mono text-mute">
+            <p className="mt-1 font-mono text-xs text-mute">
               Wipe chosen JARVIS data. API keys and public portfolio stay
               intact.
             </p>
@@ -271,21 +271,21 @@ export function SystemResetModal({
             type="button"
             onClick={() => dialogRef.current?.close()}
             aria-label="Close reset dialog"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-mute hover:text-ink hover:border-gold/40 transition-colors cursor-pointer"
+            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-line bg-surface text-mute transition-colors hover:border-ink/40 hover:text-ink"
           >
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <Card className="border border-emerald/30 bg-emerald/5 p-4 space-y-2">
+        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <Card className="space-y-2 border border-emerald/30 bg-emerald/5 p-4">
             <div className="flex items-center gap-2 text-emerald">
               <Shield className="size-4 shrink-0" aria-hidden="true" />
-              <span className="text-xs font-mono font-bold uppercase tracking-wider">
+              <span className="font-mono text-xs font-bold tracking-wider uppercase">
                 Protected — never deleted
               </span>
             </div>
-            <ul className="list-disc pl-5 text-[11px] font-mono text-mute space-y-0.5">
+            <ul className="list-disc space-y-0.5 pl-5 font-mono text-2xs text-mute">
               {(
                 preview?.protectedSummary ?? [
                   "All API keys & integration secrets",
@@ -301,14 +301,14 @@ export function SystemResetModal({
           </Card>
 
           {receipt ? (
-            <Card className="border border-line p-4 space-y-3">
+            <Card className="space-y-3 border border-line p-4">
               <div className="flex items-center gap-2 text-emerald">
                 <CheckCircle2 className="size-5" aria-hidden="true" />
-                <span className="font-display text-sm font-bold uppercase text-ink">
+                <span className="font-display text-sm font-bold text-ink uppercase">
                   Reset complete
                 </span>
               </div>
-              <p className="text-xs font-mono text-mute">
+              <p className="font-mono text-xs text-mute">
                 {totalRowsDeleted.toLocaleString()} database rows removed across{" "}
                 {receipt.categories.length} categories.
                 {receipt.personaReseeded ? " Persona v1 re-seeded." : ""}
@@ -319,7 +319,7 @@ export function SystemResetModal({
                   ? ` ${receipt.b2Failed} B2 delete(s) failed (best-effort).`
                   : ""}
               </p>
-              <ul className="text-[11px] font-mono text-mute space-y-1">
+              <ul className="space-y-1 font-mono text-2xs text-mute">
                 {Object.entries(receipt.deleted).map(([key, count]) =>
                   count > 0 ? (
                     <li key={key}>
@@ -338,13 +338,13 @@ export function SystemResetModal({
           ) : (
             <>
               {previewLoading ? (
-                <div className="flex items-center justify-center gap-2 py-8 text-mute font-mono text-xs">
+                <div className="flex items-center justify-center gap-2 py-8 font-mono text-xs text-mute">
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                   Loading live counts…
                 </div>
               ) : previewError ? (
-                <Card className="border border-danger/40 bg-danger/5 p-4 flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs font-mono text-danger">
+                <Card className="flex flex-wrap items-center justify-between gap-3 border border-danger/40 bg-danger/5 p-4">
+                  <p className="font-mono text-xs text-danger">
                     {previewError}
                   </p>
                   <Button
@@ -371,7 +371,7 @@ export function SystemResetModal({
                             .map((c) => c.key),
                         )
                       }
-                      className="font-mono text-[10px] uppercase border-line bg-bg hover:border-gold/50"
+                      className="border-line bg-bg font-mono text-3xs uppercase hover:border-ink/40"
                     >
                       Start training fresh
                     </Button>
@@ -379,7 +379,7 @@ export function SystemResetModal({
                       type="button"
                       size="sm"
                       onClick={() => applyPreset(AI_BRAIN_ONLY)}
-                      className="font-mono text-[10px] uppercase border-line bg-bg hover:border-arc/50"
+                      className="border-line bg-bg font-mono text-3xs uppercase hover:border-arc/50"
                     >
                       AI brain only
                     </Button>
@@ -387,7 +387,7 @@ export function SystemResetModal({
                       type="button"
                       size="sm"
                       onClick={() => applyPreset(ALL_CATEGORIES)}
-                      className="font-mono text-[10px] uppercase border-line bg-bg"
+                      className="border-line bg-bg font-mono text-3xs uppercase"
                     >
                       Select all
                     </Button>
@@ -395,16 +395,16 @@ export function SystemResetModal({
                       type="button"
                       size="sm"
                       onClick={() => applyPreset([])}
-                      className="font-mono text-[10px] uppercase border-line bg-bg"
+                      className="border-line bg-bg font-mono text-3xs uppercase"
                     >
                       Clear
                     </Button>
                   </div>
 
                   {(showTasksUnlinkHint || showHabitsUnlinkHint) && (
-                    <p className="text-[11px] font-mono text-amber flex items-start gap-2">
+                    <p className="flex items-start gap-2 font-mono text-2xs text-ink">
                       <AlertTriangle
-                        className="size-3.5 shrink-0 mt-0.5"
+                        className="mt-0.5 size-3.5 shrink-0"
                         aria-hidden="true"
                       />
                       <span>
@@ -419,7 +419,7 @@ export function SystemResetModal({
 
                   {[...grouped.entries()].map(([groupName, items]) => (
                     <div key={groupName} className="space-y-2">
-                      <h2 className="text-[10px] font-mono font-bold uppercase tracking-widest text-mute">
+                      <h2 className="font-mono text-3xs font-bold tracking-widest text-mute uppercase">
                         {groupName}
                       </h2>
                       <ul className="space-y-1.5">
@@ -439,13 +439,13 @@ export function SystemResetModal({
                                   type="checkbox"
                                   checked={checked}
                                   onChange={() => toggleCategory(item.key)}
-                                  className="mt-0.5 size-4 accent-danger shrink-0"
+                                  className="mt-0.5 size-4 shrink-0 accent-danger"
                                 />
                                 <span className="min-w-0 flex-1">
-                                  <span className="block text-xs font-mono text-ink">
+                                  <span className="block font-mono text-xs text-ink">
                                     {item.label}
                                   </span>
-                                  <span className="block text-[10px] font-mono text-mute">
+                                  <span className="block font-mono text-3xs text-mute">
                                     {item.count.toLocaleString()} records ·{" "}
                                     {item.tables.join(", ")}
                                   </span>
@@ -458,10 +458,10 @@ export function SystemResetModal({
                     </div>
                   ))}
 
-                  <div className="space-y-2 pt-2 border-t border-line">
+                  <div className="space-y-2 border-t border-line pt-2">
                     <label
                       htmlFor="reset-confirm-input"
-                      className="text-[11px] font-mono uppercase tracking-wider text-mute"
+                      className="font-mono text-2xs tracking-wider text-mute uppercase"
                     >
                       Type RESET to confirm
                     </label>
@@ -471,12 +471,12 @@ export function SystemResetModal({
                       onChange={(e) => setConfirmText(e.target.value)}
                       placeholder="RESET"
                       autoComplete="off"
-                      className="font-mono border-line bg-bg"
+                      className="border-line bg-bg font-mono"
                     />
                   </div>
 
                   {submitError ? (
-                    <p className="text-xs font-mono text-danger">
+                    <p className="font-mono text-xs text-danger">
                       {submitError}
                     </p>
                   ) : null}
@@ -486,12 +486,12 @@ export function SystemResetModal({
           )}
         </div>
 
-        <div className="border-t border-line bg-bg/50 px-5 py-3.5 shrink-0 flex flex-wrap justify-end gap-2">
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line bg-bg/50 px-5 py-3.5">
           {receipt ? (
             <Button
               type="button"
               onClick={() => dialogRef.current?.close()}
-              className="bg-gold text-bg font-mono text-xs font-bold"
+              className="bg-cd-btn-bg font-mono text-xs font-bold text-bg"
             >
               Done
             </Button>
@@ -501,7 +501,7 @@ export function SystemResetModal({
                 type="button"
                 variant="ghost"
                 onClick={() => dialogRef.current?.close()}
-                className="font-mono text-xs border border-line bg-surface text-ink hover:border-gold/50"
+                className="border border-line bg-surface font-mono text-xs text-ink hover:border-ink/40"
               >
                 Cancel
               </Button>
@@ -510,16 +510,16 @@ export function SystemResetModal({
                 disabled={!canSubmit}
                 onClick={() => void handleReset()}
                 className={cn(
-                  "font-mono text-xs font-bold border",
+                  "border font-mono text-xs font-bold",
                   canSubmit
-                    ? "border-danger bg-danger text-on-difference hover:bg-danger/90 shadow-[0_0_12px_var(--color-red-glow)]"
-                    : "border-line bg-surface text-mute cursor-not-allowed opacity-100",
+                    ? "border-danger bg-danger text-on-difference shadow-[0_0_12px_var(--color-red-glow)] hover:bg-danger/90"
+                    : "cursor-not-allowed border-line bg-surface text-mute opacity-100",
                 )}
               >
                 {submitting ? (
                   <>
                     <Loader2
-                      className="size-3.5 animate-spin mr-1"
+                      className="mr-1 size-3.5 animate-spin"
                       aria-hidden="true"
                     />
                     Resetting…

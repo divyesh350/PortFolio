@@ -56,6 +56,7 @@ import {
 } from "../rag/brain-ingest-service";
 import { runNightlyMemoryCompaction } from "../rag/memory-compactor";
 import { runSelfTrainingCompilation } from "../rag/training-compiler";
+import { runBrowserLoginHealthSweep } from "../browser/login-health-service";
 import { getB2ObjectBytes } from "../storage/b2-client";
 import { getIstDateKey } from "../usage-log";
 import { runCareerPageJobScout } from "./job-scout";
@@ -72,7 +73,9 @@ export type JarvisBackgroundJobType =
   | "job_scout"
   | "memory_compactor"
   | "brain_ingest"
-  | "self_trainer";
+  | "self_trainer"
+  | "browser_apply"
+  | "browser_login_health";
 
 export const INNGEST_EVENT_MAP: Record<
   Exclude<JarvisBackgroundJobType, "qstash_tick">,
@@ -82,6 +85,8 @@ export const INNGEST_EVENT_MAP: Record<
   memory_compactor: "jarvis/brain.compact",
   brain_ingest: "jarvis/brain.ingest",
   self_trainer: "jarvis/training.compile",
+  browser_apply: "jarvis/browser.apply",
+  browser_login_health: "jarvis/browser.login_health",
 };
 
 export interface InngestUsageSnapshot {
@@ -282,6 +287,12 @@ async function runDefaultInlineFallback(
         forceRun: Boolean(payload.forceRun),
       });
 
+    case "browser_apply":
+      return { queuedForWorker: true };
+
+    case "browser_login_health":
+      return runBrowserLoginHealthSweep();
+
     case "brain_ingest": {
       const sourceType = payload.sourceType ?? "text";
       const category = payload.category ?? "career";
@@ -430,6 +441,21 @@ export async function dispatchJarvisJob(
         `[ExecutionRouter] Inngest send failed for ${eventName}, failing over inline:`,
         err,
       );
+      import("../usage-log")
+        .then(({ recordApiUsage }) =>
+          recordApiUsage({
+            surface: "inngest",
+            operation: "inngest_run",
+            backend: "provider",
+            provider: "inngest",
+            model: eventName,
+            latencyMs: 0,
+            statusCode: 500,
+            errorMessage:
+              err instanceof Error ? err.message : "Inngest send failed",
+          }),
+        )
+        .catch(() => {});
       failoverReason = "inngest_send_error";
     }
   }

@@ -147,7 +147,7 @@ export function TestChat({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-arc/40 bg-arc/5 px-4 py-2.5 text-xs">
           <div className="flex items-center gap-2 font-mono">
             <span className="text-mute">Last Call:</span>
-            <Badge className="border-arc/50 bg-arc/10 text-arc font-bold">
+            <Badge className="border-arc/50 bg-arc/10 font-bold text-arc">
               {lastTelemetry.provider.toUpperCase()}
             </Badge>
             <span className="text-ink">{lastTelemetry.model}</span>
@@ -155,7 +155,7 @@ export function TestChat({
           </div>
 
           {lastTelemetry.extractedFacts.length > 0 && (
-            <div className="flex items-center gap-2 text-arc font-medium">
+            <div className="flex items-center gap-2 font-medium text-arc">
               <span>
                 ⚡ Extracted {lastTelemetry.extractedFacts.length} durable
                 fact(s) to memory
@@ -166,14 +166,14 @@ export function TestChat({
       )}
 
       {/* Chat Container */}
-      <Card className="border-line p-0 overflow-hidden">
+      <Card className="overflow-hidden border-line p-0">
         {/* Chat Header */}
         <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-3">
           <div className="flex items-center gap-2">
-            <h3 className="font-display text-lg font-bold uppercase text-ink">
+            <h3 className="font-display text-lg font-bold text-ink uppercase">
               JARVIS Live Brain Test
             </h3>
-            <span className="text-xs text-mute font-mono">
+            <span className="font-mono text-xs text-mute">
               (Reasoning Tier • 10-turn window)
             </span>
           </div>
@@ -192,13 +192,13 @@ export function TestChat({
         {/* Message Log */}
         <div
           ref={chatContainerRef}
-          className="min-h-[360px] max-h-[500px] overflow-y-auto p-4 space-y-4 bg-bg/50"
+          className="max-h-[500px] min-h-[360px] space-y-4 overflow-y-auto bg-bg/50 p-4"
         >
           {messages.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-mute text-sm space-y-2">
+            <div className="flex flex-col items-center justify-center space-y-2 py-16 text-center text-sm text-mute">
               <span className="text-2xl">🤖</span>
               <p className="font-semibold text-ink">Brain Test Chat Ready</p>
-              <p className="text-xs max-w-sm">
+              <p className="max-w-sm text-xs">
                 Send a message to test reasoning tier responses, semantic memory
                 retrieval, and automatic inline fact extraction.
               </p>
@@ -211,24 +211,24 @@ export function TestChat({
                   msg.role === "user" ? "items-end" : "items-start"
                 }`}
               >
-                <div className="flex items-center gap-2 mb-1 px-1">
+                <div className="mb-1 flex items-center gap-2 px-1">
                   <span
-                    className={`text-[11px] font-mono font-bold uppercase ${
-                      msg.role === "user" ? "text-gold" : "text-arc"
+                    className={`font-mono text-2xs font-bold uppercase ${
+                      msg.role === "user" ? "text-ink" : "text-arc"
                     }`}
                   >
                     {msg.role === "user" ? "You (Divyesh)" : "JARVIS"}
                   </span>
-                  <span className="text-[10px] text-mute font-mono">
+                  <span className="font-mono text-3xs text-mute">
                     {formatIstTime(msg.createdAt)}
                   </span>
                 </div>
 
                 <div
-                  className={`rounded-lg px-4 py-2.5 max-w-2xl text-sm leading-relaxed ${
+                  className={`max-w-2xl rounded-lg px-4 py-2.5 text-sm/relaxed ${
                     msg.role === "user"
-                      ? "bg-surface border border-line text-ink"
-                      : "bg-surface/80 border border-arc/20 text-ink shadow-sm"
+                      ? "border border-line bg-surface text-ink"
+                      : "border border-arc/20 bg-surface/80 text-ink shadow-sm"
                   }`}
                 >
                   <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -238,7 +238,7 @@ export function TestChat({
           )}
 
           {isSending && (
-            <div className="flex items-center gap-2 text-xs text-mute font-mono py-2">
+            <div className="flex items-center gap-2 py-2 font-mono text-xs text-mute">
               <span className="inline-block animate-spin">⟳</span>
               <span>Thinking on reasoning tier & extracting facts...</span>
             </div>
@@ -248,7 +248,7 @@ export function TestChat({
         {/* Input Bar */}
         <form
           onSubmit={handleSend}
-          className="border-t border-line bg-surface p-3 flex gap-2 items-end"
+          className="flex items-end gap-2 border-t border-line bg-surface p-3"
         >
           <Textarea
             value={inputText}
@@ -256,13 +256,13 @@ export function TestChat({
             onKeyDown={handleKeyDown}
             placeholder="Type a test query or state a personal fact (e.g. 'I paid 50,000 INR toward loan principal today'). Press Enter to send..."
             rows={2}
-            className="text-xs resize-none"
+            className="resize-none text-xs"
             disabled={isSending}
           />
           <Button
             type="submit"
             disabled={isSending || !inputText.trim()}
-            className="bg-gold text-bg font-bold hover:bg-gold/90 shrink-0 h-10 px-5"
+            className="h-10 shrink-0 bg-cd-btn-bg px-5 font-bold text-bg hover:bg-white"
           >
             {isSending ? "Dispatching..." : "Send"}
           </Button>

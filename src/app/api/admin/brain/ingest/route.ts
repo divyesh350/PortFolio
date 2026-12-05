@@ -31,6 +31,10 @@
 import { randomUUID } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  guardAdminSessionResponse,
+  parseJsonBody,
+} from "@/server/http/api-route";
 import { requireAdminSession } from "@/server/auth/session";
 import { getPrisma } from "@/server/db/prisma";
 import { invalidatePersonaHotCache } from "@/server/jarvis/hot-cache";
@@ -482,19 +486,17 @@ export async function PATCH(req: NextRequest) {
   }
 }
 
-export async function DELETE(req: NextRequest) {
-  try {
-    await requireAdminSession();
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+const deleteKnowledgeSchema = z.object({
+  id: z.string().trim().min(1, "ID is required.").max(128),
+});
 
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : "";
-  const target = body?.target === "rule" ? "rule" : "memory";
-  if (!id) {
-    return NextResponse.json({ error: "ID is required." }, { status: 400 });
-  }
+export async function DELETE(req: NextRequest) {
+  const unauthorized = await guardAdminSessionResponse();
+  if (unauthorized) return unauthorized;
+
+  const parsed = await parseJsonBody(req, deleteKnowledgeSchema, 8 * 1024);
+  if (!parsed.ok) return parsed.response;
+  const { id } = parsed.data;
 
   try {
     const prisma = getPrisma();
