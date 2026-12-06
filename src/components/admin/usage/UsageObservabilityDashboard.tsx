@@ -152,6 +152,14 @@ export function UsageObservabilityDashboard() {
   };
 
   const totals = payload?.overview.totals;
+  const aiCallsCount = totals?.aiCallCount ?? totals?.callCount ?? 0;
+  const infraCallsCount = totals?.infraCallCount ?? 0;
+  const autoTurnsToday = payload?.overview.efficiency?.autoTurnsToday ?? 0;
+  const displayErrorRate = payload
+    ? (payload.errors.aiTotalCalls ?? 0) > 0
+      ? (payload.errors.aiErrorRatePct ?? payload.errors.errorRatePct)
+      : payload.errors.errorRatePct
+    : null;
   const activeBreakersCount =
     payload?.modelQuotas.filter(
       (m) =>
@@ -231,7 +239,7 @@ export function UsageObservabilityDashboard() {
           </p>
           <p className="mt-1 font-mono text-2xs text-mute tabular-nums">
             {totals
-              ? `${formatCompactNumber(totals.callCount)} total calls · Auto saves ${payload?.overview.efficiency?.savingsPercent ?? 0}%`
+              ? `${formatCompactNumber(aiCallsCount)} AI calls${infraCallsCount > 0 ? ` · ${formatCompactNumber(infraCallsCount)} infra` : ""} · Auto saves ${autoTurnsToday > 0 ? `${payload?.overview.efficiency?.savingsPercent ?? 0}%` : "—"}`
               : error && !loading
                 ? "Telemetry unavailable"
                 : "Loading metrics"}
@@ -244,11 +252,13 @@ export function UsageObservabilityDashboard() {
             <AlertTriangle className="size-3.5 text-mute" aria-hidden="true" />
           </div>
           <p className="mt-2 font-display text-2xl font-bold text-ink tabular-nums">
-            {payload ? `${payload.errors.errorRatePct}%` : "—"}
+            {displayErrorRate !== null ? `${displayErrorRate}%` : "—"}
           </p>
           <p className="mt-1 font-mono text-2xs text-mute tabular-nums">
             {payload
-              ? `${payload.errors.totalErrors} failed / ${payload.errors.totalCalls} calls`
+              ? (payload.errors.aiTotalCalls ?? 0) > 0
+                ? `${payload.errors.aiTotalErrors ?? 0} failed / ${payload.errors.aiTotalCalls} AI calls${(payload.errors.infraTotalErrors ?? 0) > 0 ? ` · ${payload.errors.infraTotalErrors} infra` : ""}`
+                : `${payload.errors.totalErrors} failed / ${payload.errors.totalCalls} infra calls (0 AI)`
               : error && !loading
                 ? "Telemetry unavailable"
                 : "Loading metrics"}
@@ -339,6 +349,66 @@ export function UsageObservabilityDashboard() {
         hidden={activeTab !== "overview"}
         className="space-y-4"
       >
+        {(payload?.overview.modelBreakdown?.length ?? 0) > 0 && (
+          <Card className="border-line bg-surface p-4">
+            <h2
+              id="usage-models-caption"
+              className="mb-3 font-mono text-xs font-semibold tracking-wider text-ink uppercase"
+            >
+              AI Models Used in Window
+            </h2>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="usage-models-caption"
+              className="max-h-72 overflow-auto"
+            >
+              <table className="w-full border-collapse text-left font-mono text-xs">
+                <thead className="sticky top-0 bg-cd-surface-2 text-3xs tracking-wider text-mute uppercase">
+                  <tr>
+                    <th className="px-3 py-2">Provider · Model</th>
+                    <th className="px-3 py-2 text-right">Calls</th>
+                    <th className="px-3 py-2 text-right">Errors</th>
+                    <th className="px-3 py-2 text-right">Tokens</th>
+                    <th className="px-3 py-2 text-right">Avg Latency</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {(payload?.overview.modelBreakdown ?? []).map((m) => (
+                    <tr
+                      key={`${m.provider}:${m.model}`}
+                      className="hover:bg-cd-surface-2/60"
+                    >
+                      <td className="px-3 py-2 text-ink">
+                        {m.provider} · {m.model}
+                      </td>
+                      <td className="px-3 py-2 text-right text-ink tabular-nums">
+                        {formatCompactNumber(m.callCount)}
+                      </td>
+                      <td
+                        className={cn(
+                          "px-3 py-2 text-right tabular-nums",
+                          m.errorCount > 0 ? "text-crimson" : "text-mute",
+                        )}
+                      >
+                        {m.errorCount}
+                      </td>
+                      <td className="px-3 py-2 text-right text-ink tabular-nums">
+                        {m.totalTokens > 0
+                          ? formatCompactNumber(m.totalTokens)
+                          : "—"}
+                      </td>
+                      <td className="px-3 py-2 text-right text-mute tabular-nums">
+                        {m.avgLatencyMs > 0 ? `${m.avgLatencyMs}ms` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        )}
+
         <Card className="border-line bg-surface p-4">
           <h2
             id="usage-buckets-caption"

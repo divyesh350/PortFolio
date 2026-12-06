@@ -63,8 +63,10 @@ import {
 import {
   type AgentModelProfile,
   createRoutedChatModel,
+  EmptyCandidateOutputError,
   isReadOnlyFreeModel,
   isWriteSafeModel,
+  NoWriteSafeModelError,
   type RoutedInvocationMeta,
 } from "../../router/model-factory";
 import { estimateRequestTokens } from "../../router/quota-rotator";
@@ -73,7 +75,11 @@ import { formatOperatingConstitutionBlock } from "../../training/constitution";
 import { formatExemplarsPromptBlock } from "../../training/exemplar-retriever";
 import { recordTurnFailure } from "../../training/failures-service";
 import { formatSpecialistPlaybookBlock } from "../../training/playbooks";
-import { scheduleBackgroundTask } from "../../usage-log";
+import {
+  classifyErrorKind,
+  recordApiUsage,
+  scheduleBackgroundTask,
+} from "../../usage-log";
 import type { MutatedDomain } from "../../proposal-repository";
 import type {
   ExecutedToolRecord,
@@ -335,6 +341,7 @@ export async function executeSpecialistNode(
   let usedProvider = "unknown";
   let usedModel = "unknown";
   let rotationReason: string | undefined;
+  let candidateAttempted = false;
   let ok = true;
   let reply = "";
 
@@ -412,9 +419,19 @@ export async function executeSpecialistNode(
     );
 
     const createModel = runtime.createModelFn ?? createRoutedChatModel;
-    const { model, primaryCandidate } = await createModel<AIMessage>(
-      spec.profile,
-      {
+    const attemptedEmptyCandidates = new Set<string>();
+    const makeOnMeta = () => (meta: RoutedInvocationMeta) => {
+      usedProvider = meta.provider;
+      usedModel = meta.model;
+      if (meta.rotationReason) {
+        rotationReason = meta.rotationReason;
+      }
+      inputTokens += meta.inputTokens;
+      outputTokens += meta.outputTokens;
+    };
+
+    const { model: initialModel, primaryCandidate } =
+      await createModel<AIMessage>(spec.profile, {
         agentName: spec.agentName,
         resolvedKeys: runtime.resolvedKeys,
         cooldownMap: runtime.hotContext?.cooldownMap,
@@ -424,18 +441,12 @@ export async function executeSpecialistNode(
         thinkingLevelOverride: task.thinkingLevel,
         streaming: shouldStreamTokens,
         requireWriteSafe: requiresWriteSafe,
-        onMeta: (meta: RoutedInvocationMeta) => {
-          usedProvider = meta.provider;
-          usedModel = meta.model;
-          if (meta.rotationReason) {
-            rotationReason = meta.rotationReason;
-          }
-          inputTokens += meta.inputTokens;
-          outputTokens += meta.outputTokens;
-        },
-      },
-    );
+        excludeCandidates: attemptedEmptyCandidates,
+        onMeta: makeOnMeta(),
+      });
 
+    let activeModel = initialModel;
+    candidateAttempted = true;
     usedProvider = primaryCandidate.provider;
     usedModel = primaryCandidate.model;
 
@@ -448,34 +459,75 @@ export async function executeSpecialistNode(
     });
 
     for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
-      let aiMsg: AIMessage;
+      // On multi-hop turns using the production router, re-evaluate quota & load balance
+      // per hop so JARVIS rotates across idle/lighter providers as tokens accumulate.
+      if (hop > 0 && !runtime.createModelFn) {
+        const hopEstimate = estimateRequestTokens(
+          messages,
+          tools.length > 0 ? tools : undefined,
+        );
+        const hopRouted = await createModel<AIMessage>(spec.profile, {
+          agentName: spec.agentName,
+          resolvedKeys: runtime.resolvedKeys,
+          cooldownMap: runtime.hotContext?.cooldownMap,
+          quotaMap: runtime.hotContext?.quotaMap,
+          estimatedInputTokens: hopEstimate,
+          tools: tools.length > 0 ? tools : undefined,
+          thinkingLevelOverride: task.thinkingLevel,
+          streaming: shouldStreamTokens,
+          requireWriteSafe: requiresWriteSafe,
+          excludeCandidates: attemptedEmptyCandidates,
+          onMeta: makeOnMeta(),
+        });
+        activeModel = hopRouted.model;
+      }
 
-      if (shouldStreamTokens) {
-        const stream = await model.stream(messages, { signal: runtime.signal });
-        let mergedChunk: AIMessageChunk | undefined;
-        for await (const chunk of stream) {
-          const asChunk = chunk as unknown as AIMessageChunk;
-          mergedChunk = mergedChunk ? concat(mergedChunk, asChunk) : asChunk;
-          const delta = extractMessageText(asChunk);
-          const hasToolChunks =
-            Array.isArray(asChunk.tool_call_chunks) &&
-            asChunk.tool_call_chunks.length > 0;
-          if (delta && !hasToolChunks) {
-            runtime.streamHooks?.onToken?.(delta);
-          }
-        }
-        aiMsg =
-          mergedChunk ??
-          new AIMessage({
-            content: "",
+      let aiMsg: AIMessage;
+      try {
+        if (shouldStreamTokens) {
+          const stream = await activeModel.stream(messages, {
+            signal: runtime.signal,
           });
-      } else {
-        aiMsg = await model.invoke(messages, { signal: runtime.signal });
+          let mergedChunk: AIMessageChunk | undefined;
+          for await (const chunk of stream) {
+            const asChunk = chunk as unknown as AIMessageChunk;
+            mergedChunk = mergedChunk ? concat(mergedChunk, asChunk) : asChunk;
+            const delta = extractMessageText(asChunk);
+            const hasToolChunks =
+              Array.isArray(asChunk.tool_call_chunks) &&
+              asChunk.tool_call_chunks.length > 0;
+            if (delta && !hasToolChunks) {
+              runtime.streamHooks?.onToken?.(delta);
+            }
+          }
+          aiMsg =
+            mergedChunk ??
+            new AIMessage({
+              content: "",
+            });
+        } else {
+          aiMsg = await activeModel.invoke(messages, {
+            signal: runtime.signal,
+          });
+        }
+      } catch (hopErr) {
+        if (
+          hopErr instanceof EmptyCandidateOutputError &&
+          executedTools.length === 0
+        ) {
+          attemptedEmptyCandidates.add(`${usedProvider}:${usedModel}`);
+          reply = "";
+          break;
+        }
+        throw hopErr;
       }
 
       const toolCalls = extractNormalizedToolCalls(aiMsg);
       if (toolCalls.length === 0 || tools.length === 0) {
         reply = extractMessageText(aiMsg).trim();
+        if (!reply && executedTools.length === 0) {
+          attemptedEmptyCandidates.add(`${usedProvider}:${usedModel}`);
+        }
         break;
       }
 
@@ -541,10 +593,31 @@ export async function executeSpecialistNode(
 
       // Final hop fallback if tool calls hit the 4-hop cap without a prose wrap-up
       if (hop === MAX_TOOL_HOPS - 1) {
-        const wrapUp = await model.invoke(messages, { signal: runtime.signal });
-        reply = extractMessageText(wrapUp).trim();
-        if (shouldStreamTokens && reply) {
-          runtime.streamHooks?.onToken?.(reply);
+        try {
+          const wrapUpModel = !runtime.createModelFn
+            ? (
+                await createModel<AIMessage>(spec.profile, {
+                  agentName: spec.agentName,
+                  resolvedKeys: runtime.resolvedKeys,
+                  cooldownMap: runtime.hotContext?.cooldownMap,
+                  quotaMap: runtime.hotContext?.quotaMap,
+                  estimatedInputTokens: estimateRequestTokens(messages),
+                  requireWriteSafe: false,
+                  streaming: false,
+                  excludeCandidates: attemptedEmptyCandidates,
+                  onMeta: makeOnMeta(),
+                })
+              ).model
+            : activeModel;
+          const wrapUp = await wrapUpModel.invoke(messages, {
+            signal: runtime.signal,
+          });
+          reply = extractMessageText(wrapUp).trim();
+          if (shouldStreamTokens && reply) {
+            runtime.streamHooks?.onToken?.(reply);
+          }
+        } catch {
+          // Non-fatal; proseModel & buildReadToolDigest below will synthesize final prose.
         }
       }
     }
@@ -558,8 +631,12 @@ export async function executeSpecialistNode(
             resolvedKeys: runtime.resolvedKeys,
             cooldownMap: runtime.hotContext?.cooldownMap,
             quotaMap: runtime.hotContext?.quotaMap,
-            thinkingLevelOverride: task.thinkingLevel,
+            estimatedInputTokens: estimateRequestTokens(messages),
+            thinkingLevelOverride: requiresWriteSafe ? undefined : "low",
+            requireWriteSafe: false,
             streaming: false,
+            excludeCandidates: attemptedEmptyCandidates,
+            onMeta: makeOnMeta(),
           },
         );
         const synthesis = await proseModel.invoke(
@@ -596,7 +673,7 @@ export async function executeSpecialistNode(
     }
 
     // Empty-output recovery: if a streaming/thinking model exited with 0 text and 0 tool calls,
-    // retry once non-streaming on a read-safe fallback before raising a user-facing error.
+    // rotate away from the failed candidate and retry once non-streaming before raising an error.
     if (!reply.trim() && executedTools.length === 0) {
       const { model: retryModel, primaryCandidate: retryCandidate } =
         await createModel<AIMessage>(spec.profile, {
@@ -604,18 +681,12 @@ export async function executeSpecialistNode(
           resolvedKeys: runtime.resolvedKeys,
           cooldownMap: runtime.hotContext?.cooldownMap,
           quotaMap: runtime.hotContext?.quotaMap,
+          estimatedInputTokens: estimateRequestTokens(messages),
           thinkingLevelOverride: requiresWriteSafe ? undefined : "low",
           requireWriteSafe: requiresWriteSafe,
           streaming: false,
-          onMeta: (meta: RoutedInvocationMeta) => {
-            usedProvider = meta.provider;
-            usedModel = meta.model;
-            if (meta.rotationReason) {
-              rotationReason = meta.rotationReason;
-            }
-            inputTokens += meta.inputTokens;
-            outputTokens += meta.outputTokens;
-          },
+          excludeCandidates: attemptedEmptyCandidates,
+          onMeta: makeOnMeta(),
         });
       usedProvider = retryCandidate.provider;
       usedModel = retryCandidate.model;
@@ -650,6 +721,34 @@ export async function executeSpecialistNode(
       retryPrompt: state.userInput,
       channel: state.channel,
     });
+    const isPreCandidateRouterFailure =
+      !candidateAttempted ||
+      err instanceof NoWriteSafeModelError ||
+      (err instanceof Error && err.name === "LlmRouterError");
+    if (isPreCandidateRouterFailure && !runtime.createModelFn) {
+      const errStatus =
+        typeof (err as { statusCode?: unknown; status?: unknown })
+          ?.statusCode === "number"
+          ? (err as { statusCode: number }).statusCode
+          : typeof (err as { status?: unknown })?.status === "number"
+            ? (err as { status: number }).status
+            : 503;
+      recordApiUsage({
+        surface: "chat",
+        operation: "completion",
+        provider: usedProvider === "unknown" ? "jarvis-router" : usedProvider,
+        model: usedModel === "unknown" ? spec.profile : usedModel,
+        tier: spec.profile,
+        agentName: spec.agentName,
+        latencyMs: Math.round(performance.now() - startTime),
+        statusCode: errStatus,
+        errorKind: classifyErrorKind(err, errStatus),
+        errorMessage: (err instanceof Error ? err.message : String(err)).slice(
+          0,
+          180,
+        ),
+      });
+    }
     scheduleBackgroundTask(
       recordTurnFailure({
         channel: state.channel,

@@ -76,6 +76,11 @@ export interface UsageErrorsBreakdownResult {
   totalCalls: number;
   totalErrors: number;
   errorRatePct: number;
+  aiTotalCalls?: number;
+  aiTotalErrors?: number;
+  aiErrorRatePct?: number;
+  infraTotalCalls?: number;
+  infraTotalErrors?: number;
   byProviderAndKind: UsageErrorBreakdownBucket[];
   recentErrors?: UsageRecentEvent[];
 }
@@ -84,6 +89,19 @@ export interface UsageOverviewTotals {
   aiTokens: number;
   callCount: number;
   errorCount: number;
+  aiCallCount?: number;
+  aiErrorCount?: number;
+  infraCallCount?: number;
+  infraErrorCount?: number;
+}
+
+export interface ModelUsageBreakdownItem {
+  provider: string;
+  model: string;
+  callCount: number;
+  errorCount: number;
+  totalTokens: number;
+  avgLatencyMs: number;
 }
 
 export interface DailyProviderCountItem {
@@ -114,10 +132,24 @@ export interface UsageOverviewResult {
   rangeStart: Date | null;
   totals: UsageOverviewTotals;
   buckets: UsageBucketStats[];
+  modelBreakdown?: ModelUsageBreakdownItem[];
   recent: UsageRecentEvent[];
   dailyProviderCounts?: DailyProviderCountItem[];
   efficiency?: DailyEfficiencyStats;
   murfQuota?: MurfQuotaOverview;
+}
+
+export const AI_USAGE_SURFACES = new Set<string>([
+  "chat",
+  "embedding",
+  "transcription",
+]);
+
+function effectiveRowTokens(row: UsageLogRow): number {
+  if (row.totalTokens > 0) return row.totalTokens;
+  const fallbackSum = (row.inputTokens ?? 0) + (row.outputTokens ?? 0);
+  if (fallbackSum > 0) return fallbackSum;
+  return (row.promptTokens ?? 0) + (row.completionTokens ?? 0);
 }
 
 export const LEGACY_TURN_BASELINE_TOKENS = 2500;
@@ -525,14 +557,69 @@ export function aggregateUsageRows(
     };
   });
 
-  const aiSurfaces = new Set(["chat", "embedding", "transcription"]);
-  const aiTokens = filtered
-    .filter((r) => aiSurfaces.has(r.surface))
-    .reduce((s, r) => s + r.totalTokens, 0);
+  const aiMatched = filtered.filter((r) => AI_USAGE_SURFACES.has(r.surface));
+  const infraMatched = filtered.filter(
+    (r) => !AI_USAGE_SURFACES.has(r.surface),
+  );
+  const aiTokens = aiMatched.reduce((s, r) => s + effectiveRowTokens(r), 0);
   const callCount = filtered.length;
   const errorCount = filtered.filter(
     (r) => !isSuccessStatus(r.statusCode),
   ).length;
+  const aiCallCount = aiMatched.length;
+  const aiErrorCount = aiMatched.filter(
+    (r) => !isSuccessStatus(r.statusCode),
+  ).length;
+  const infraCallCount = infraMatched.length;
+  const infraErrorCount = infraMatched.filter(
+    (r) => !isSuccessStatus(r.statusCode),
+  ).length;
+
+  const modelAcc = new Map<
+    string,
+    {
+      provider: string;
+      model: string;
+      callCount: number;
+      errorCount: number;
+      totalTokens: number;
+      latencySum: number;
+    }
+  >();
+  for (const r of aiMatched) {
+    const key = `${r.provider}::${r.model}`;
+    const existing = modelAcc.get(key) ?? {
+      provider: r.provider,
+      model: r.model,
+      callCount: 0,
+      errorCount: 0,
+      totalTokens: 0,
+      latencySum: 0,
+    };
+    existing.callCount += 1;
+    if (!isSuccessStatus(r.statusCode)) existing.errorCount += 1;
+    existing.totalTokens += effectiveRowTokens(r);
+    existing.latencySum += Math.max(0, r.latencyMs);
+    modelAcc.set(key, existing);
+  }
+  const modelBreakdown: ModelUsageBreakdownItem[] = Array.from(
+    modelAcc.values(),
+  )
+    .map((m) => ({
+      provider: m.provider,
+      model: m.model,
+      callCount: m.callCount,
+      errorCount: m.errorCount,
+      totalTokens: m.totalTokens,
+      avgLatencyMs:
+        m.callCount > 0 ? Math.round(m.latencySum / m.callCount) : 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.totalTokens - a.totalTokens ||
+        b.callCount - a.callCount ||
+        a.model.localeCompare(b.model),
+    );
 
   const recent = [...filtered]
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
@@ -544,7 +631,7 @@ export function aggregateUsageRows(
       provider: r.provider,
       model: r.model,
       operation: r.operation,
-      totalTokens: r.totalTokens,
+      totalTokens: effectiveRowTokens(r),
       latencyMs: r.latencyMs,
       statusCode: r.statusCode,
       errorKind: r.errorKind ?? null,
@@ -554,8 +641,17 @@ export function aggregateUsageRows(
   return {
     range,
     rangeStart: resolveUsageRangeStart(range, now),
-    totals: { aiTokens, callCount, errorCount },
+    totals: {
+      aiTokens,
+      callCount,
+      errorCount,
+      aiCallCount,
+      aiErrorCount,
+      infraCallCount,
+      infraErrorCount,
+    },
     buckets,
+    modelBreakdown,
     recent,
   };
 }
@@ -574,6 +670,23 @@ export function aggregateUsageErrors(
   const totalErrors = failed.length;
   const errorRatePct =
     totalCalls > 0 ? Math.round((totalErrors / totalCalls) * 1000) / 10 : 0;
+
+  const aiFiltered = filtered.filter((r) => AI_USAGE_SURFACES.has(r.surface));
+  const infraFiltered = filtered.filter(
+    (r) => !AI_USAGE_SURFACES.has(r.surface),
+  );
+  const aiTotalCalls = aiFiltered.length;
+  const aiTotalErrors = aiFiltered.filter(
+    (r) => !isSuccessStatus(r.statusCode),
+  ).length;
+  const aiErrorRatePct =
+    aiTotalCalls > 0
+      ? Math.round((aiTotalErrors / aiTotalCalls) * 1000) / 10
+      : 0;
+  const infraTotalCalls = infraFiltered.length;
+  const infraTotalErrors = infraFiltered.filter(
+    (r) => !isSuccessStatus(r.statusCode),
+  ).length;
 
   const grouped = new Map<string, UsageErrorBreakdownBucket>();
   for (const row of failed) {
@@ -619,7 +732,7 @@ export function aggregateUsageErrors(
     provider: row.provider,
     model: row.model,
     operation: row.operation,
-    totalTokens: row.totalTokens,
+    totalTokens: effectiveRowTokens(row),
     latencyMs: row.latencyMs,
     statusCode: row.statusCode,
     errorKind: row.errorKind ?? null,
@@ -631,6 +744,11 @@ export function aggregateUsageErrors(
     totalCalls,
     totalErrors,
     errorRatePct,
+    aiTotalCalls,
+    aiTotalErrors,
+    aiErrorRatePct,
+    infraTotalCalls,
+    infraTotalErrors,
     byProviderAndKind,
     recentErrors,
   };

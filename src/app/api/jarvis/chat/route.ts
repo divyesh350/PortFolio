@@ -37,10 +37,15 @@ import { refreshRollingSummaryInAfter } from "@/server/jarvis/graph/rolling-summ
 import { detectAndPersistPersonaRule } from "@/server/jarvis/rag/rule-detector";
 import { redactSecrets } from "@/server/jarvis/redaction";
 import { toUserFacingError } from "@/server/jarvis/user-facing-error";
-import { runWithUsageCollector } from "@/server/jarvis/usage-log";
+import {
+  classifyErrorKind,
+  recordApiUsage,
+  runWithUsageCollector,
+} from "@/server/jarvis/usage-log";
 import { sendChatMessageSchema } from "@/server/validators/jarvis.schema";
 
 export const maxDuration = 60;
+const ROUTE_DEADLINE_MS = 52_000;
 
 const chatStreamRequestSchema = sendChatMessageSchema.extend({
   voiceMode: z.boolean().optional(),
@@ -80,6 +85,7 @@ export async function POST(request: NextRequest): Promise<Response> {
   const encoder = new TextEncoder();
   const usagePromises: Promise<void>[] = [];
   let deferredWork: (() => Promise<void>) | null = null;
+  let abortDeadlineStream: (() => void) | null = null;
   let markStreamSettled!: () => void;
   const streamSettled = new Promise<void>((resolve) => {
     markStreamSettled = resolve;
@@ -98,6 +104,29 @@ export async function POST(request: NextRequest): Promise<Response> {
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const deadlineController = new AbortController();
+      abortDeadlineStream = () => deadlineController.abort();
+      const onClientAbort = () =>
+        deadlineController.abort(request.signal.reason);
+      if (request.signal.aborted) {
+        deadlineController.abort(request.signal.reason);
+      } else {
+        request.signal.addEventListener("abort", onClientAbort, { once: true });
+      }
+      const deadlineTimer = setTimeout(() => {
+        deadlineController.abort(
+          Object.assign(
+            new Error(`Request deadline exceeded after ${ROUTE_DEADLINE_MS}ms`),
+            { statusCode: 504, name: "TimeoutError" },
+          ),
+        );
+      }, ROUTE_DEADLINE_MS);
+      if (
+        typeof (deadlineTimer as { unref?: () => void }).unref === "function"
+      ) {
+        deadlineTimer.unref();
+      }
+
       const send = (event: string, payload: unknown) => {
         try {
           controller.enqueue(encoder.encode(formatSseEvent(event, payload)));
@@ -105,6 +134,8 @@ export async function POST(request: NextRequest): Promise<Response> {
           // Ignore enqueue failures if client disconnected early.
         }
       };
+
+      const streamStart = performance.now();
 
       try {
         await runWithUsageCollector(usagePromises, async () => {
@@ -124,7 +155,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             {
               voiceMode,
               channel: voiceMode ? "voice" : "web",
-              signal: request.signal,
+              signal: deadlineController.signal,
               streamHooks: {
                 onToken: (delta) => {
                   send("token", { delta });
@@ -215,12 +246,42 @@ export async function POST(request: NextRequest): Promise<Response> {
         });
       } catch (err: unknown) {
         if (!request.signal.aborted) {
+          const rootErr =
+            deadlineController.signal.aborted &&
+            deadlineController.signal.reason
+              ? deadlineController.signal.reason
+              : err;
           const safeErr = toUserFacingError({
-            err,
+            err: rootErr,
             mutated: false,
             retryPrompt: cleanInput,
             channel: voiceMode ? "voice" : "web",
           });
+          if (usagePromises.length === 0) {
+            await runWithUsageCollector(usagePromises, async () => {
+              const statusCode =
+                typeof (rootErr as { statusCode?: unknown })?.statusCode ===
+                "number"
+                  ? (rootErr as { statusCode: number }).statusCode
+                  : safeErr.errorKind === "timeout"
+                    ? 504
+                    : 500;
+              recordApiUsage({
+                surface: "chat",
+                operation: "completion",
+                provider: "jarvis-router",
+                model: "sse-route",
+                tier: voiceMode ? "voice" : "ops",
+                latencyMs: Math.round(performance.now() - streamStart),
+                statusCode,
+                errorKind: classifyErrorKind(rootErr, statusCode),
+                errorMessage: (rootErr instanceof Error
+                  ? rootErr.message
+                  : safeErr.text
+                ).slice(0, 180),
+              });
+            });
+          }
           send("error", {
             message: safeErr.text,
             refId: safeErr.refId,
@@ -228,6 +289,21 @@ export async function POST(request: NextRequest): Promise<Response> {
           });
         }
       } finally {
+        clearTimeout(deadlineTimer);
+        request.signal.removeEventListener("abort", onClientAbort);
+        if (usagePromises.length > 0) {
+          const pending = [...usagePromises];
+          let flushTimer: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            Promise.allSettled(pending),
+            new Promise<void>((resolve) => {
+              flushTimer = setTimeout(resolve, 2000);
+              flushTimer.unref?.();
+            }),
+          ]).finally(() => {
+            if (flushTimer) clearTimeout(flushTimer);
+          });
+        }
         markStreamSettled();
         try {
           controller.close();
@@ -237,6 +313,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
     },
     cancel() {
+      abortDeadlineStream?.();
       markStreamSettled();
     },
   });

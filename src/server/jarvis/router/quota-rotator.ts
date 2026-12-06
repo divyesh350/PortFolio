@@ -42,12 +42,15 @@ export const QUOTA_ROTATION_THRESHOLD = 0.85;
 
 export type RotationReason =
   | "primary"
+  | "load_balance"
+  | "token_save"
   | "tpm_headroom"
   | "rpd_cap"
   | "tpd_cap"
   | "rpm_cap"
   | "rate_limit_cooldown"
   | "schema_breaker"
+  | "empty_output"
   | "fallback_after_error";
 
 export interface ModelQuotaLimits {
@@ -88,6 +91,18 @@ export const MODEL_QUOTA_LIMITS: Record<string, ModelQuotaLimits> = {
     rpdLimit: null,
     tpdLimit: null,
   },
+  "gemini:gemini-2.5-flash": {
+    tpmLimit: 250000,
+    rpmLimit: 15,
+    rpdLimit: 250,
+    tpdLimit: null,
+  },
+  "gemini:gemini-2.5-flash-lite": {
+    tpmLimit: 250000,
+    rpmLimit: 30,
+    rpdLimit: 1000,
+    tpdLimit: null,
+  },
   "mistral:mistral-small-2603": {
     tpmLimit: 100000,
     rpmLimit: 30,
@@ -113,6 +128,18 @@ export const TRACKED_QUOTA_MODELS: Array<{
     model: "gemini-4-hydrogen",
     label: "Gemini 4 Hydrogen",
     writeSafe: true,
+  },
+  {
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    label: "Gemini 2.5 Flash",
+    writeSafe: false,
+  },
+  {
+    provider: "gemini",
+    model: "gemini-2.5-flash-lite",
+    label: "Gemini 2.5 Flash Lite",
+    writeSafe: false,
   },
   {
     provider: "groq",
@@ -332,6 +359,135 @@ export interface QuotaEvaluation {
     rpdPct: number | null;
     tpdPct: number | null;
   };
+}
+
+/**
+ * Reads the current live usage tuple (`tpm`, `rpm`, `rpd`, `tpd`) for a candidate.
+ */
+export function readCandidateUsage(
+  provider: string,
+  model: string,
+  quotaMap?: Record<string, number> | null,
+  now: Date = new Date(),
+): { tpm: number; rpm: number; rpd: number; tpd: number } {
+  return {
+    tpm: readQuotaValue(getTpmQuotaKey(provider, model, now), quotaMap),
+    rpm: readQuotaValue(getRpmQuotaKey(provider, model, now), quotaMap),
+    rpd: readQuotaValue(getRpdQuotaKey(provider, model, now), quotaMap),
+    tpd: readQuotaValue(getTpdQuotaKey(provider, model, now), quotaMap),
+  };
+}
+
+const LIGHTWEIGHT_TOKEN_SAVING_MODELS = new Set([
+  "mistral-small-2603",
+  "openai/gpt-oss-20b",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-flash",
+  "qwen/qwen3.8-27b",
+  "llama-3.1-8b-instant",
+]);
+
+const HEAVY_REASONING_MODELS = new Set([
+  "gemini-4-hydrogen",
+  "openai/gpt-oss-120b",
+]);
+
+/**
+ * Ranks healthy candidates to rotate across providers/models and conserve tokens:
+ * - Prefers lightweight models before heavy thinking models on read-only turns (`preferLightweight`).
+ * - Distributes load across providers/models when a candidate already has `rpm > 0` or higher `rpd`,
+ *   while preserving original candidate order when all candidates are unused (`rpm === 0 && rpd === 0`).
+ * - Keeps OpenRouter `:free` after tool-reliable providers when tools are bound (`hasTools`).
+ */
+export function rankBalancedCandidates<
+  T extends { provider: string; model: string },
+>(
+  items: readonly T[],
+  options?: {
+    quotaMap?: Record<string, number> | null;
+    preferLightweight?: boolean;
+    hasTools?: boolean;
+    now?: Date;
+  },
+): Array<{ item: T; balanced: boolean; tokenSaved: boolean }> {
+  if (items.length <= 1) {
+    return items.map((item) => ({
+      item,
+      balanced: false,
+      tokenSaved: false,
+    }));
+  }
+
+  const now = options?.now ?? new Date();
+  const preferLightweight = Boolean(options?.preferLightweight);
+  const hasTools = Boolean(options?.hasTools);
+
+  const enriched = items.map((item, idx) => {
+    const usage = readCandidateUsage(
+      item.provider,
+      item.model,
+      options?.quotaMap,
+      now,
+    );
+    const limits = getModelQuotaLimits(item.provider, item.model);
+    const tpmRatio =
+      limits.tpmLimit && limits.tpmLimit > 0 ? usage.tpm / limits.tpmLimit : 0;
+    const isOpenRouter = item.provider === "openrouter";
+
+    // Tier cost: 0 = lightweight token-saver, 1 = standard/heavy, 2 = openrouter on tool turns
+    let tierCost = 0;
+    if (hasTools && isOpenRouter) {
+      tierCost = 2;
+    } else if (preferLightweight) {
+      if (LIGHTWEIGHT_TOKEN_SAVING_MODELS.has(item.model)) {
+        tierCost = 0;
+      } else if (HEAVY_REASONING_MODELS.has(item.model)) {
+        tierCost = 1;
+      } else {
+        tierCost = isOpenRouter ? 1 : 0;
+      }
+    }
+
+    return {
+      item,
+      idx,
+      usage,
+      tpmRatio,
+      tierCost,
+    };
+  });
+
+  const minRpd = Math.min(...enriched.map((e) => e.usage.rpd));
+  const minRpm = Math.min(...enriched.map((e) => e.usage.rpm));
+
+  const sorted = [...enriched].sort((a, b) => {
+    if (a.tierCost !== b.tierCost) return a.tierCost - b.tierCost;
+
+    // Rotate away from candidates already called in the current minute
+    const aBusyMin = a.usage.rpm > minRpm ? 1 : 0;
+    const bBusyMin = b.usage.rpm > minRpm ? 1 : 0;
+    if (aBusyMin !== bBusyMin) return aBusyMin - bBusyMin;
+
+    // Balance daily request counts across providers once traffic starts accumulating
+    const aRpdBucket = a.usage.rpd > minRpd ? a.usage.rpd - minRpd : 0;
+    const bRpdBucket = b.usage.rpd > minRpd ? b.usage.rpd - minRpd : 0;
+    if (aRpdBucket !== bRpdBucket) return aRpdBucket - bRpdBucket;
+
+    // Break ties by lower current-minute TPM utilization ratio when active
+    if (Math.abs(a.tpmRatio - b.tpmRatio) >= 0.05) {
+      return a.tpmRatio - b.tpmRatio;
+    }
+
+    return a.idx - b.idx;
+  });
+
+  const first = sorted[0]!;
+  return sorted.map((entry, pos) => ({
+    item: entry.item,
+    balanced: pos === 0 && entry.idx !== 0 && !preferLightweight,
+    tokenSaved:
+      pos === 0 && entry.idx !== 0 && preferLightweight && first.tierCost === 0,
+  }));
 }
 
 /**

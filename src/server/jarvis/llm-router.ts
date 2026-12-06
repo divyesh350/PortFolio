@@ -31,8 +31,14 @@
 import OpenAI from "openai";
 import type { BindToolsInput } from "@langchain/core/language_models/chat_models";
 
+import {
+  estimateRequestTokens,
+  evaluateCandidateQuota,
+  rankBalancedCandidates,
+  recordModelQuotaUsage,
+} from "./router/quota-rotator";
 import { normalizeOpenAiCompatToolsForProvider } from "./router/tool-schema-normalizer";
-import { recordApiUsage } from "./usage-log";
+import { classifyErrorKind, recordApiUsage } from "./usage-log";
 import {
   calculateCooldownSeconds,
   isCoolingDown,
@@ -59,6 +65,8 @@ export interface LlmStreamCallbacks {
     signal?: AbortSignal,
   ) => Promise<AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>>;
 }
+
+const STREAM_CANDIDATE_TIMEOUT_MS = 20000;
 
 const clientCache = new Map<string, OpenAI>();
 
@@ -204,14 +212,28 @@ function throwExhaustedRouterError(
   );
 }
 
+interface PreparedCandidate {
+  provider: LlmProviderName;
+  model: string;
+  baseURL: string;
+  apiKey: string;
+}
+
 /**
- * Executes an LLM completion across the prioritized provider cascade for the specified tier.
- * Silently fails over to subsequent candidates upon 429/503 rate limits or errors.
+ * Resolves configured keys, skips active cooldowns, and load-balances / rotates
+ * candidates across providers using minute/day quota counters.
  */
-export async function executeLlmCompletion(
+async function prepareRoutedCandidates(
   options: LlmCompletionOptions,
-): Promise<LlmCompletionResult> {
-  const jarvisSettings = await getJarvisSettings();
+  sanitizedMessages: LlmCompletionOptions["messages"],
+): Promise<{
+  activeCandidates: PreparedCandidate[];
+  configuredCount: number;
+  coolingDownCount: number;
+}> {
+  const jarvisSettings = await getJarvisSettings().catch(() => ({
+    modelPreferences: null,
+  }));
   const candidates = resolveTierCandidates(
     options.tier,
     jarvisSettings.modelPreferences,
@@ -223,27 +245,28 @@ export async function executeLlmCompletion(
     );
   }
 
-  // Redact secrets and keys from all outbound messages
-  const sanitizedMessages = redactMessages(options.messages);
+  const estimatedTokens = Math.max(
+    256,
+    Math.ceil(
+      sanitizedMessages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0) /
+        4,
+    ) +
+      (options.tools?.length ?? 0) * 140,
+  );
 
   let configuredCount = 0;
   let coolingDownCount = 0;
-  let attemptedCount = 0;
-  const failureReasons: string[] = [];
+  const healthy: PreparedCandidate[] = [];
+  const quotaDemoted: PreparedCandidate[] = [];
 
   for (const candidate of candidates) {
     const apiKey = await resolveCandidateKey(
       candidate.provider as AiProvider,
       options.resolvedKeys,
     );
-
-    // Skip if API key is not configured in database or environment
-    if (!apiKey) {
-      continue;
-    }
+    if (!apiKey) continue;
     configuredCount++;
 
-    // Skip if candidate is currently cooling down
     const coolingDown = await isCoolingDown(
       candidate.provider,
       candidate.model,
@@ -253,11 +276,164 @@ export async function executeLlmCompletion(
       continue;
     }
 
+    const prepared: PreparedCandidate = { ...candidate, apiKey };
+    const quota = evaluateCandidateQuota(
+      candidate.provider,
+      candidate.model,
+      estimatedTokens,
+    );
+    if (!quota.allowed) {
+      quotaDemoted.push(prepared);
+    } else {
+      healthy.push(prepared);
+    }
+  }
+
+  const preferLightweight =
+    options.tier === "fast" ||
+    (!options.tools?.length && !options.responseFormat);
+  const balancedHealthy =
+    healthy.length > 1
+      ? rankBalancedCandidates(healthy, {
+          preferLightweight,
+          hasTools: Boolean(options.tools && options.tools.length > 0),
+        }).map((r) => r.item)
+      : healthy;
+
+  return {
+    activeCandidates:
+      balancedHealthy.length > 0 ? balancedHealthy : quotaDemoted,
+    configuredCount,
+    coolingDownCount,
+  };
+}
+
+async function recordManualCandidateFailure(
+  candidate: PreparedCandidate,
+  tier: LlmCompletionOptions["tier"],
+  err: unknown,
+  startTime: number,
+  failureReasons: string[],
+): Promise<void> {
+  const latencyMs = Math.round(performance.now() - startTime);
+  const errObj = err as {
+    status?: number;
+    statusCode?: number;
+    message?: string;
+  };
+  const statusCode = errObj?.statusCode || errObj?.status || 500;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+
+  failureReasons.push(
+    `${candidate.provider}/${candidate.model} [HTTP ${statusCode}]: ${rawMessage}`,
+  );
+
+  const cooldownSecs = calculateCooldownSeconds(
+    candidate.provider,
+    statusCode,
+    err,
+  );
+  const effectiveCooldown =
+    statusCode === 502 && /empty/i.test(rawMessage)
+      ? Math.max(cooldownSecs, 30)
+      : cooldownSecs;
+  if (effectiveCooldown > 0) {
+    await setCooldown(candidate.provider, candidate.model, effectiveCooldown);
+  }
+
+  recordApiUsage({
+    surface: "chat",
+    operation: "completion",
+    provider: candidate.provider,
+    model: candidate.model,
+    tier,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    latencyMs,
+    statusCode,
+    errorKind: classifyErrorKind(err, statusCode),
+    errorMessage: getSafeErrorCode(statusCode, err),
+  });
+}
+
+function createStreamTimeoutScope(
+  timeoutMs: number,
+  parentSignal?: AbortSignal,
+): {
+  signal: AbortSignal;
+  wasTimedOut: () => boolean;
+  resetIdle: () => void;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const arm = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(
+        Object.assign(new Error(`Stream timed out after ${timeoutMs}ms`), {
+          statusCode: 504,
+          name: "TimeoutError",
+        }),
+      );
+    }, timeoutMs);
+    if (typeof (timer as { unref?: () => void }).unref === "function") {
+      (timer as { unref?: () => void }).unref!();
+    }
+  };
+
+  const onParentAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+  arm();
+
+  return {
+    signal: controller.signal,
+    wasTimedOut: () => timedOut,
+    resetIdle: () => {
+      if (!controller.signal.aborted) arm();
+    },
+    cleanup: () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+    },
+  };
+}
+
+/**
+ * Executes an LLM completion across the prioritized provider cascade for the specified tier.
+ * Rotates across healthy providers, skips 85%-exhausted quotas, and fails over on errors or empty outputs.
+ */
+export async function executeLlmCompletion(
+  options: LlmCompletionOptions,
+): Promise<LlmCompletionResult> {
+  const sanitizedMessages = redactMessages(options.messages);
+  const { activeCandidates, configuredCount, coolingDownCount } =
+    await prepareRoutedCandidates(options, sanitizedMessages);
+
+  let attemptedCount = 0;
+  const failureReasons: string[] = [];
+
+  for (const candidate of activeCandidates) {
     attemptedCount++;
     const startTime = performance.now();
 
     try {
-      const client = getOpenAIClient(apiKey, candidate.baseURL);
+      const client = getOpenAIClient(candidate.apiKey, candidate.baseURL);
 
       const completion = await client.chat.completions.create(
         buildChatCompletionParams(
@@ -292,10 +468,22 @@ export async function executeLlmCompletion(
             }))
         : undefined;
 
+      if (
+        content.trim().length === 0 &&
+        (!toolCalls || toolCalls.length === 0)
+      ) {
+        throw Object.assign(
+          new Error(`Empty model completion output from ${candidate.model}`),
+          { statusCode: 502 },
+        );
+      }
+
       const promptTokens = completion.usage?.prompt_tokens ?? 0;
       const completionTokens = completion.usage?.completion_tokens ?? 0;
       const totalTokens =
         completion.usage?.total_tokens ?? promptTokens + completionTokens;
+
+      recordModelQuotaUsage(candidate.provider, candidate.model, totalTokens);
 
       recordApiUsage({
         surface: "chat",
@@ -322,45 +510,13 @@ export async function executeLlmCompletion(
         latencyMs,
       };
     } catch (err: unknown) {
-      const latencyMs = Math.round(performance.now() - startTime);
-      const errObj = err as {
-        status?: number;
-        statusCode?: number;
-        message?: string;
-      };
-      const statusCode = errObj?.status || errObj?.statusCode || 500;
-      const rawMessage = err instanceof Error ? err.message : String(err);
-
-      failureReasons.push(
-        `${candidate.provider}/${candidate.model} [HTTP ${statusCode}]: ${rawMessage}`,
-      );
-
-      // Compute cooldown duration if error indicates rate limit or temporary outage
-      const cooldownSecs = calculateCooldownSeconds(
-        candidate.provider,
-        statusCode,
+      await recordManualCandidateFailure(
+        candidate,
+        options.tier,
         err,
+        startTime,
+        failureReasons,
       );
-      if (cooldownSecs > 0) {
-        await setCooldown(candidate.provider, candidate.model, cooldownSecs);
-      }
-
-      // Record error telemetry with safe status/code only (never write prompt or provider echo to log)
-      recordApiUsage({
-        surface: "chat",
-        operation: "completion",
-        provider: candidate.provider,
-        model: candidate.model,
-        tier: options.tier,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        latencyMs,
-        statusCode,
-        errorMessage: getSafeErrorCode(statusCode, err),
-      });
-
-      // Failover stays silent, continue to next candidate
     }
   }
 
@@ -373,33 +529,21 @@ export async function executeLlmCompletion(
 }
 
 /**
- * Streams an LLM completion (`stream: true`), forwarding text deltas as they arrive
- * and assembling streamed tool_calls deltas cleanly before returning the final turn result.
+ * Streams an LLM completion (`stream: true`), forwarding text deltas as they arrive,
+ * rotating across healthy providers, and failing over cleanly on pre-token errors or empty outputs.
  */
 export async function executeLlmStream(
   options: LlmCompletionOptions,
   streamCallbacks?: LlmStreamCallbacks,
 ): Promise<LlmCompletionResult> {
-  const jarvisSettings = await getJarvisSettings();
-  const candidates = resolveTierCandidates(
-    options.tier,
-    jarvisSettings.modelPreferences,
-  );
-  if (!candidates || candidates.length === 0) {
-    throw new LlmRouterError(
-      `No route configuration defined for tier "${options.tier}".`,
-      "NO_PROVIDERS_AVAILABLE",
-    );
-  }
-
   const sanitizedMessages = redactMessages(options.messages);
+  const { activeCandidates, configuredCount, coolingDownCount } =
+    await prepareRoutedCandidates(options, sanitizedMessages);
 
-  let configuredCount = 0;
-  let coolingDownCount = 0;
   let attemptedCount = 0;
   const failureReasons: string[] = [];
 
-  for (const candidate of candidates) {
+  for (const candidate of activeCandidates) {
     if (streamCallbacks?.signal?.aborted) {
       throw new LlmRouterError(
         "Streaming completion aborted by client.",
@@ -407,28 +551,13 @@ export async function executeLlmStream(
       );
     }
 
-    const apiKey = await resolveCandidateKey(
-      candidate.provider as AiProvider,
-      options.resolvedKeys,
-    );
-
-    if (!apiKey) {
-      continue;
-    }
-    configuredCount++;
-
-    const coolingDown = await isCoolingDown(
-      candidate.provider,
-      candidate.model,
-    );
-    if (coolingDown) {
-      coolingDownCount++;
-      continue;
-    }
-
     attemptedCount++;
     const startTime = performance.now();
     let emittedAnyToken = false;
+    const timeoutScope = createStreamTimeoutScope(
+      STREAM_CANDIDATE_TIMEOUT_MS,
+      streamCallbacks?.signal,
+    );
 
     try {
       const baseParams = buildChatCompletionParams(
@@ -451,16 +580,18 @@ export async function executeLlmStream(
         ? await streamCallbacks.createStream(
             candidate,
             streamParams,
-            streamCallbacks.signal,
+            timeoutScope.signal,
           )
         : await getOpenAIClient(
-            apiKey,
+            candidate.apiKey,
             candidate.baseURL,
           ).chat.completions.create(streamParams, {
-            signal: streamCallbacks?.signal,
+            signal: timeoutScope.signal,
           });
 
       let content = "";
+      let flushedTokens = false;
+      const bufferedWhitespace: string[] = [];
       let promptTokens = 0;
       let completionTokens = 0;
       let totalTokens = 0;
@@ -470,6 +601,7 @@ export async function executeLlmStream(
       >();
 
       for await (const chunk of stream) {
+        timeoutScope.resetIdle();
         if (chunk.usage) {
           promptTokens = chunk.usage.prompt_tokens ?? promptTokens;
           completionTokens = chunk.usage.completion_tokens ?? completionTokens;
@@ -481,9 +613,21 @@ export async function executeLlmStream(
         if (!delta) continue;
 
         if (typeof delta.content === "string" && delta.content.length > 0) {
-          emittedAnyToken = true;
           content += delta.content;
-          streamCallbacks?.onToken?.(delta.content);
+          if (!flushedTokens && content.trim().length === 0) {
+            bufferedWhitespace.push(delta.content);
+          } else {
+            if (!flushedTokens) {
+              flushedTokens = true;
+              emittedAnyToken = true;
+              for (const pending of bufferedWhitespace) {
+                streamCallbacks?.onToken?.(pending);
+              }
+              bufferedWhitespace.length = 0;
+            }
+            emittedAnyToken = true;
+            streamCallbacks?.onToken?.(delta.content);
+          }
         }
 
         if (Array.isArray(delta.tool_calls)) {
@@ -522,6 +666,33 @@ export async function executeLlmStream(
               }))
           : undefined;
 
+      if (
+        content.trim().length === 0 &&
+        (!assembledToolCalls || assembledToolCalls.length === 0)
+      ) {
+        throw Object.assign(
+          new Error(`Empty model stream output from ${candidate.model}`),
+          { statusCode: 502 },
+        );
+      }
+
+      if (totalTokens === 0 && !streamCallbacks?.createStream) {
+        promptTokens = estimateRequestTokens(
+          sanitizedMessages.map((m) => m.content ?? "").join("\n"),
+          options.tools as unknown as BindToolsInput[] | undefined,
+        );
+        const toolChars = assembledToolCalls
+          ? JSON.stringify(assembledToolCalls).length
+          : 0;
+        completionTokens = Math.max(
+          1,
+          Math.ceil((content.length + toolChars) / 4),
+        );
+        totalTokens = promptTokens + completionTokens;
+      }
+
+      recordModelQuotaUsage(candidate.provider, candidate.model, totalTokens);
+
       recordApiUsage({
         surface: "chat",
         operation: "completion",
@@ -554,50 +725,37 @@ export async function executeLlmStream(
         throw err;
       }
 
-      const latencyMs = Math.round(performance.now() - startTime);
-      const errObj = err as {
-        status?: number;
-        statusCode?: number;
-        message?: string;
-      };
-      const statusCode = errObj?.status || errObj?.statusCode || 500;
-      const rawMessage = err instanceof Error ? err.message : String(err);
+      const effectiveErr = timeoutScope.wasTimedOut()
+        ? Object.assign(
+            new Error(
+              `Candidate ${candidate.provider}/${candidate.model} timed out after ${STREAM_CANDIDATE_TIMEOUT_MS}ms`,
+            ),
+            { statusCode: 504 },
+          )
+        : err;
 
-      failureReasons.push(
-        `${candidate.provider}/${candidate.model} [HTTP ${statusCode}]: ${rawMessage}`,
+      await recordManualCandidateFailure(
+        candidate,
+        options.tier,
+        effectiveErr,
+        startTime,
+        failureReasons,
       );
 
-      const cooldownSecs = calculateCooldownSeconds(
-        candidate.provider,
-        statusCode,
-        err,
-      );
-      if (cooldownSecs > 0) {
-        await setCooldown(candidate.provider, candidate.model, cooldownSecs);
-      }
-
-      recordApiUsage({
-        surface: "chat",
-        operation: "completion",
-        provider: candidate.provider,
-        model: candidate.model,
-        tier: options.tier,
-        promptTokens: 0,
-        completionTokens: 0,
-        totalTokens: 0,
-        latencyMs,
-        statusCode,
-        errorMessage: getSafeErrorCode(statusCode, err),
-      });
-
-      // Once tokens were streamed to the UI, switching providers would duplicate or splice replies.
+      // Once visible tokens were streamed to the UI, switching providers would duplicate or splice replies.
       if (emittedAnyToken) {
+        const rawMessage =
+          effectiveErr instanceof Error
+            ? effectiveErr.message
+            : String(effectiveErr);
         throw new LlmRouterError(
           `Stream interrupted on ${candidate.provider}/${candidate.model}: ${rawMessage}`,
           "ALL_CANDIDATES_FAILED",
           { failureReasons },
         );
       }
+    } finally {
+      timeoutScope.cleanup();
     }
   }
 

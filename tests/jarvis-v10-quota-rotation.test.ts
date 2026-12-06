@@ -10,15 +10,17 @@
 
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { AIMessage } from "@langchain/core/messages";
+import { AIMessage, AIMessageChunk } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { RunnableLambda } from "@langchain/core/runnables";
+import { z } from "zod";
 import {
   calculateCooldownSeconds,
   clearLocalCooldownsForTests,
   isLocallySchemaBreakerActive,
   parseRetryAfterSeconds,
 } from "../src/server/jarvis/circuit-breaker";
+import { executeLlmStream } from "../src/server/jarvis/llm-router";
 import {
   createRoutedChatModel,
   NoWriteSafeModelError,
@@ -29,9 +31,12 @@ import {
   clearLocalQuotaCountersForTests,
   evaluateCandidateQuota,
   getRpdQuotaKey,
+  getRpmQuotaKey,
   getTpdQuotaKey,
   getTpmQuotaKey,
+  readCandidateUsage,
 } from "../src/server/jarvis/router/quota-rotator";
+import { normalizeStructuredSchemaForProvider } from "../src/server/jarvis/router/tool-schema-normalizer";
 import {
   chunkTelegramMessage,
   MAX_TELEGRAM_CHARS,
@@ -310,5 +315,269 @@ describe("JARVIS v10 P0 — Token-Aware Model Rotation & Safe Errors", () => {
       "gemini-4-hydrogen",
       "gemini-2.5-flash",
     ]);
+  });
+
+  it("load-balances across idle providers when primary has recent rpm/rpd and saves tokens on read-only ops", async () => {
+    const now = new Date();
+    const metas: RoutedInvocationMeta[] = [];
+
+    // 1) Write-safe ops turn where Gemini 4 already handled a recent request -> load-balances to Groq/Mistral
+    const balanced = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: "gsk_fake",
+        mistral: "mistral_fake",
+        openrouter: null,
+      },
+      quotaMap: {
+        [getRpmQuotaKey("gemini", "gemini-4-hydrogen", now)]: 2,
+        [getRpdQuotaKey("gemini", "gemini-4-hydrogen", now)]: 10,
+      },
+      isCoolingDownFn: async () => false,
+      onMeta: (m) => metas.push(m),
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(
+          async () =>
+            new AIMessage({
+              content: `Handled by ${spec.provider}:${spec.model}`,
+            }),
+        ) as unknown as BaseChatModel,
+    });
+
+    assert.notEqual(balanced.primaryCandidate.provider, "gemini");
+    assert.ok(
+      balanced.primaryCandidate.provider === "groq" ||
+        balanced.primaryCandidate.provider === "mistral",
+    );
+    await balanced.model.invoke("Create task Review Q4 goals");
+    assert.equal(metas[0]?.rotationReason, "load_balance");
+
+    // 2) Read-only ops turn with empty quotaMap -> promotes lightweight token-saving model
+    const readMetas: RoutedInvocationMeta[] = [];
+    const readSaved = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: false,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: "gsk_fake",
+        mistral: "mistral_fake",
+        openrouter: "or_fake",
+      },
+      quotaMap: {},
+      isCoolingDownFn: async () => false,
+      onMeta: (m) => readMetas.push(m),
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(
+          async () =>
+            new AIMessage({
+              content: `Read via ${spec.model}`,
+            }),
+        ) as unknown as BaseChatModel,
+    });
+
+    assert.notEqual(readSaved.primaryCandidate.model, "gemini-4-hydrogen");
+    await readSaved.model.invoke("What is my plan for today?");
+    assert.equal(readMetas[0]?.rotationReason, "token_save");
+  });
+
+  it("recovers mid-stream after empty keepalive chunks or empty stream completion by falling back to Mistral", async () => {
+    const cooldownCalls: Array<{ provider: string; model: string }> = [];
+    const streamedTexts: string[] = [];
+
+    const routed = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: "gsk_fake",
+        mistral: "mistral_fake",
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      setCooldownFn: async (provider, model) => {
+        cooldownCalls.push({ provider, model });
+      },
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async function* () {
+          if (spec.provider === "gemini") {
+            // Candidate 1 yields empty role/thinking chunks and then throws mid-stream
+            yield new AIMessageChunk({ content: "" });
+            yield new AIMessageChunk({ content: "   " });
+            throw Object.assign(new Error("Upstream stream reset"), {
+              status: 503,
+            });
+          }
+          if (spec.provider === "groq") {
+            // Candidate 2 completes silently with empty content and zero tool calls
+            yield new AIMessageChunk({ content: "" });
+            return;
+          }
+          // Candidate 3 (Mistral) delivers actual response
+          yield new AIMessageChunk({ content: "Morning agenda: " });
+          yield new AIMessageChunk({ content: "Standup at 10am." });
+        }) as unknown as BaseChatModel,
+    });
+
+    for await (const chunk of await routed.model.stream("Plan for today?")) {
+      streamedTexts.push(String(chunk.content ?? ""));
+    }
+
+    assert.equal(
+      streamedTexts.join("").trim(),
+      "Morning agenda: Standup at 10am.",
+    );
+    assert.ok(
+      cooldownCalls.some(
+        (c) => c.provider === "gemini" && c.model === "gemini-4-hydrogen",
+      ),
+    );
+    assert.ok(
+      cooldownCalls.some(
+        (c) => c.provider === "groq" && c.model === "openai/gpt-oss-120b",
+      ),
+    );
+  });
+
+  it("manual executeLlmStream fails over on empty stream output and tracks usage/rotation", async () => {
+    const seenProviders: string[] = [];
+    const tokens: string[] = [];
+
+    const result = await executeLlmStream(
+      {
+        tier: "fast",
+        messages: [{ role: "user", content: "Quick status check" }],
+        resolvedKeys: {
+          groq: "gsk_fake",
+          gemini: "AIzaFake",
+          mistral: "mistral_fake",
+          openrouter: null,
+        },
+      },
+      {
+        onToken: (delta) => tokens.push(delta),
+        createStream: async (candidate) => {
+          seenProviders.push(candidate.provider);
+          if (seenProviders.length === 1) {
+            async function* emptyStream() {
+              yield { choices: [{ delta: { content: "" } }] };
+            }
+            return emptyStream() as never;
+          }
+          async function* validStream() {
+            yield { choices: [{ delta: { content: "All systems green." } }] };
+            yield {
+              choices: [],
+              usage: {
+                prompt_tokens: 20,
+                completion_tokens: 5,
+                total_tokens: 25,
+              },
+            };
+          }
+          return validStream() as never;
+        },
+      },
+    );
+
+    assert.equal(seenProviders.length, 2);
+    assert.equal(result.content, "All systems green.");
+    assert.equal(tokens.join(""), "All systems green.");
+    const recorded = readCandidateUsage(result.provider, result.model);
+    assert.ok(recorded.rpd >= 1);
+    assert.ok(recorded.tpm >= 25);
+  });
+
+  it("builds OpenAI-compatible structured output runnables with normalized non-strict schemas", async () => {
+    const schemaWithOptionals = z.object({
+      intent: z.enum(["single", "chit_chat"]),
+      directReply: z.string().optional(),
+      notes: z.array(z.string()).optional(),
+    });
+
+    for (const provider of ["groq", "mistral", "openrouter"] as const) {
+      const normalized = normalizeStructuredSchemaForProvider(
+        schemaWithOptionals,
+        provider,
+      );
+      assert.equal(normalized.type, "object");
+      const req = Array.isArray(normalized.required) ? normalized.required : [];
+      assert.ok(req.includes("intent"));
+      assert.equal(req.includes("directReply"), false);
+    }
+
+    const routed = await createRoutedChatModel("planner", {
+      resolvedKeys: {
+        groq: "gsk_fake_test_key",
+        gemini: null,
+        mistral: null,
+        openrouter: null,
+      },
+      structuredSchema: schemaWithOptionals,
+    });
+    assert.equal(routed.primaryCandidate.provider, "groq");
+  });
+
+  it("times out stalled streams to fallback candidate and avoids splicing once real prose started", async () => {
+    const tokens: string[] = [];
+    const routedTimeout = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      timeoutMs: 40,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: "gsk_fake",
+        mistral: "mistral_fake",
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      setCooldownFn: async () => {},
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async function* () {
+          if (spec.provider === "gemini") {
+            yield new AIMessageChunk({ content: "" });
+            await new Promise((r) => setTimeout(r, 150));
+            yield new AIMessageChunk({ content: "too late" });
+            return;
+          }
+          yield new AIMessageChunk({ content: "Groq fast recovery." });
+        }) as unknown as BaseChatModel,
+    });
+
+    for await (const chunk of await routedTimeout.model.stream("Hello")) {
+      tokens.push(String(chunk.content ?? ""));
+    }
+    assert.equal(tokens.join("").trim(), "Groq fast recovery.");
+
+    const splicedAttempts: string[] = [];
+    const routedNoSplice = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: "gsk_fake",
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      setCooldownFn: async () => {},
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async function* () {
+          splicedAttempts.push(spec.provider);
+          if (spec.provider === "gemini") {
+            yield new AIMessageChunk({ content: "Started prose " });
+            throw new Error("Connection reset mid-sentence");
+          }
+          yield new AIMessageChunk({ content: "Should not splice" });
+        }) as unknown as BaseChatModel,
+    });
+
+    await assert.rejects(async () => {
+      for await (const _chunk of await routedNoSplice.model.stream("Hello")) {
+        // consume
+      }
+    }, /Connection reset mid-sentence/);
+    assert.deepEqual(splicedAttempts, ["gemini"]);
   });
 });

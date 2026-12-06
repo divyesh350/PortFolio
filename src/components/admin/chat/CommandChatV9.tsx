@@ -188,6 +188,36 @@ export function CommandChatV9({
       const controller = new AbortController();
       abortRef.current = controller;
       const seenTools: string[] = [];
+      let doneReceived = false;
+      let errorReceived = false;
+      let streamedText = "";
+
+      const buildRetryChip = (): ActionChip => ({
+        id: `retry_turn:${Date.now()}`,
+        kind: "retry_turn",
+        label: "Retry",
+        retryPrompt: clean.slice(0, 500),
+      });
+
+      const appendFallbackAssistantMessage = (
+        content: string,
+        rawChips?: unknown,
+        idPrefix = "assistant_fallback",
+      ) => {
+        const validChips = sanitizeActionChips(rawChips);
+        const actionChips: ActionChip[] =
+          validChips.length > 0 ? validChips : [buildRetryChip()];
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${idPrefix}_${Date.now()}`,
+            role: "assistant",
+            content,
+            metadata: { actionChips },
+            createdAt: new Date(),
+          },
+        ]);
+      };
 
       try {
         const res = await fetch("/api/jarvis/chat", {
@@ -208,7 +238,6 @@ export function CommandChatV9({
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
-        let doneReceived = false;
 
         const handleSseEvent = (block: string) => {
           const lines = block.split("\n");
@@ -256,7 +285,8 @@ export function CommandChatV9({
           }
 
           if (eventType === "token" && typeof data.delta === "string") {
-            setStreamingReply((prev) => prev + data.delta);
+            streamedText += data.delta;
+            setStreamingReply(streamedText);
             return;
           }
 
@@ -270,7 +300,7 @@ export function CommandChatV9({
 
           if (eventType === "done") {
             doneReceived = true;
-            const reply = typeof data.reply === "string" ? data.reply : "";
+            const rawReply = typeof data.reply === "string" ? data.reply : "";
             const assistantId =
               typeof data.assistantMessageId === "string"
                 ? data.assistantMessageId
@@ -299,6 +329,19 @@ export function CommandChatV9({
               pendingQ &&
               typeof pendingQ.question === "string" &&
               Array.isArray(pendingQ.options);
+
+            const emptyFallbackTriggered =
+              !rawReply.trim() && !streamedText.trim() && !hasQuestion;
+            const reply = rawReply.trim()
+              ? rawReply
+              : streamedText.trim() ||
+                (hasQuestion
+                  ? pendingQ.question!
+                  : "No response text was returned for that turn. Click Retry to run it again.");
+
+            if (emptyFallbackTriggered && actionChips.length === 0) {
+              actionChips.push(buildRetryChip());
+            }
 
             const finalized: ChatMessageRecord = {
               id: assistantId,
@@ -372,10 +415,20 @@ export function CommandChatV9({
           }
 
           if (eventType === "error") {
-            setErrorMessage(
-              typeof data.message === "string"
-                ? data.message
-                : "JARVIS encountered an error.",
+            errorReceived = true;
+            const errMsg =
+              typeof data.message === "string" && data.message.trim()
+                ? data.message.trim()
+                : "JARVIS encountered an error.";
+            const combined = streamedText.trim()
+              ? `${streamedText.trim()}\n\n---\n\n${errMsg}`
+              : errMsg;
+            setStreamingReply("");
+            setErrorMessage(null);
+            appendFallbackAssistantMessage(
+              combined,
+              data.actionChips,
+              "assistant_error",
             );
           }
         };
@@ -398,27 +451,38 @@ export function CommandChatV9({
           handleSseEvent(buffer.trim());
         }
 
-        if (!doneReceived) {
-          setStreamingReply((partial) => {
-            if (partial.trim()) {
-              setMessages((prev) => [
-                ...prev,
-                {
-                  id: `assistant_partial_${Date.now()}`,
-                  role: "assistant",
-                  content: partial,
-                  createdAt: new Date(),
-                },
-              ]);
-            }
-            return "";
-          });
+        if (!doneReceived && !errorReceived) {
+          setStreamingReply("");
+          if (streamedText.trim()) {
+            appendFallbackAssistantMessage(
+              streamedText.trim(),
+              undefined,
+              "assistant_partial",
+            );
+          } else {
+            appendFallbackAssistantMessage(
+              "The response stream ended before finishing. Click Retry to run it again.",
+              undefined,
+              "assistant_dropped",
+            );
+          }
         }
       } catch (err) {
+        setStreamingReply("");
         if ((err as { name?: string })?.name !== "AbortError") {
-          setErrorMessage(
-            err instanceof Error ? err.message : "Failed sending message.",
-          );
+          const errMsg =
+            err instanceof Error ? err.message : "Failed sending message.";
+          if (!doneReceived && !errorReceived) {
+            appendFallbackAssistantMessage(
+              streamedText.trim()
+                ? `${streamedText.trim()}\n\n---\n\n${errMsg}`
+                : errMsg,
+              undefined,
+              "assistant_net_error",
+            );
+          } else {
+            setErrorMessage(errMsg);
+          }
         }
       } finally {
         abortRef.current = null;

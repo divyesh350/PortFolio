@@ -17,7 +17,7 @@ Apply the schema with `pnpm db:migrate` (Neon `DIRECT_DATABASE_URL`) before usin
 | Rule          | Behavior                                                                                                              |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Modes         | `off`, `assist`, `auto_with_review`. LinkedIn allows only `off` and `assist`.                                         |
-| Risk ack      | Naukri and LinkedIn need the Preferences checkbox before any mode other than `off`.                                   |
+| Risk ack      | Naukri, Instahyre, Hirist, and LinkedIn need the Preferences checkbox before any mode other than `off`.               |
 | Daily cap     | Counts non-cancelled sessions for that site since IST midnight.                                                       |
 | Monthly units | `ceil(sessionMinutes * 2)`. One unit is about 30 seconds. Default session is 10 minutes. Default cap is 15,000 units. |
 | Human gates   | CAPTCHA, OTP, and login walls pause the session. There is no solver and no stealth. A blocked step is not retried.    |
@@ -48,15 +48,15 @@ Usage is logged as surface `search`, operation `web_search`, provider `google_pl
 
 ## Where it lives
 
-| Piece                             | Path                                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Policy, sessions, live URL, usage | `src/server/jarvis/browser/`                                                                                                                                             |
-| Places client and key             | `src/server/jarvis/places/`                                                                                                                                              |
-| Plan and submit proposals         | `proposal-repository.ts` kinds `browser_apply_plan`, `browser_apply_submit`                                                                                              |
-| Chat tool                         | `placesSearch` (read-only, ResearchAgent), `proposeBrowserApplication` (write, OpsAgent)                                                                                 |
-| Admin UI                          | Keys → **Browser** (`BrowserlessCard`, `PlacesCard`); Preferences → `BrowserPolicyCard`; Career and Center → `BrowserSessionPanel`; Center also renders the Places table |
-| Worker                            | `scripts/job-runner/src/worker.ts`, `src/providers/`, `src/playbooks/` (`ats`, `naukri`, `linkedin` assist)                                                              |
-| Tests                             | `tests/jarvis-v9-addendum-a.test.ts`                                                                                                                                     |
+| Piece                             | Path                                                                                                                                                                                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Policy, sessions, live URL, usage | `src/server/jarvis/browser/`                                                                                                                                                                                                                |
+| Places client and key             | `src/server/jarvis/places/`                                                                                                                                                                                                                 |
+| Plan and submit proposals         | `proposal-repository.ts` kinds `browser_apply_plan`, `browser_apply_submit`                                                                                                                                                                 |
+| Chat tool                         | `placesSearch` (read-only, ResearchAgent), `proposeBrowserApplication` (write, OpsAgent)                                                                                                                                                    |
+| Admin UI                          | Keys → **Browser** (`KernelCard`, `AnchorCard`, `BrowserlessCard`, `PlacesCard`) + `/admin/settings/browser-logins` (24h Session Vault); Preferences → `BrowserPolicyCard`; Career and `/admin/chat` → `BrowserSessionPanel` + Places table |
+| Worker & Playbooks                | `scripts/job-runner/src/worker.ts`, `src/providers/` (`anchor`, `browserless`, `local`), `src/playbooks/` (`ats`, `naukri`, `instahyre`, `hirist`, `linkedin` assist), plus Inngest `src/inngest/functions/browser-*.ts` (`Kernel`)         |
+| Tests                             | `tests/jarvis-v9-addendum-a.test.ts`, `tests/jarvis-v10-browser-router.test.ts`, `tests/jarvis-v10-session-vault.test.ts`                                                                                                                   |
 
 `browserless_token`, `browserless_proxy`, `kernel_api_key`, `anchor_api_key`, and `google_places_api_key` are AES-256-GCM `ProviderSecret` rows (database, then env). Admin status shows `lastFour` only. They stay out of `AI_PROVIDERS`, `HOT_KEY_NAMES`, and `CachedProviderKeys`.
 
@@ -66,7 +66,12 @@ Usage is logged as surface `search`, operation `web_search`, provider `google_pl
 
 | Route                                              | Who                                                                                  |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `GET/POST/DELETE /api/admin/settings/kernel`       | Admin. Save, test, or clear Kernel API key.                                          |
+| `GET/POST/DELETE /api/admin/settings/anchor`       | Admin. Save, test, or clear Anchor API key.                                          |
 | `GET/POST/DELETE /api/admin/settings/browserless`  | Admin. Save, test, or clear the token or proxy.                                      |
+| `GET/POST /api/admin/browser/providers`            | Admin. Smart Provider Router budgets & priority settings (`BrowserProviderConfig`).  |
+| `GET/POST /api/admin/browser/logins`               | Admin. 24h Session Vault status & encrypted login capture (password re-auth gated).  |
+| `POST/DELETE /api/admin/browser/logins/[site]`     | Admin. Verify/capture or clear saved vault cookies for a site.                       |
 | `GET/POST/DELETE /api/admin/settings/places`       | Admin. Save key, set mode, test, or clear.                                           |
 | `GET/POST /api/admin/settings/browser-sites`       | Admin. Save a site mode or clear an auto-pause.                                      |
 | `GET /api/jarvis/browser/sessions`                 | Admin. Active sessions, with the live URL attached from Redis.                       |

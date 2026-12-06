@@ -3,7 +3,7 @@
 Two isolated programs live in this package. Neither is imported by `src/app` or `src/server`, and the folder is excluded from the root `tsconfig.json`.
 
 - **`pnpm jarvis:apply`** — MacBook Stagehand (`@browserbasehq/stagehand` `^4.4.0`) for direct company career pages. It still refuses LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala.
-- **`pnpm jarvis:worker`** — always-on Browserless or VM Chromium worker (`playwright-core` `1.49.1`) for an approved v9.1 browser session. See [docs/jarvis-v9.1-addendum-a.md](../../docs/jarvis-v9.1-addendum-a.md).
+- **`pnpm jarvis:worker`** — always-on Browserless, Anchor, or VM Chromium worker (`playwright-core` `1.49.1`) for an approved v9.1/v10 browser session (`Kernel` runs remotely via `remote_exec` on Inngest `jarvis/browser.apply`). See [docs/jarvis-v9.1-addendum-a.md](../../docs/jarvis-v9.1-addendum-a.md).
 
 > [!IMPORTANT]
 > **Bundle Size Isolation:** This package is intentionally **not** imported anywhere in `src/app/` or `src/server/` and is excluded from the root `tsconfig.json`. Do not add `@browserbasehq/stagehand` or `playwright` to the root `package.json` — Vercel Hobby enforces a strict 250 MB uncompressed serverless function limit.
@@ -32,8 +32,8 @@ scripts/job-runner/
     ├── ats-applicator.ts   # Stagehand fill, CAPTCHA/OTP pause, JPEG proof
     ├── domain-guard.ts     # Scout/MacBook blocklist plus approved-session host check
     ├── human-gate.ts       # CAPTCHA / OTP / login detection (no solver)
-    ├── providers/          # Browserless CDP and local Chromium
-    └── playbooks/          # ATS, Naukri, LinkedIn assist
+    ├── providers/          # Anchor CDP, Browserless CDP, and local Chromium
+    └── playbooks/          # ATS, Naukri, Instahyre, Hirist, and LinkedIn assist
 ```
 
 ## Setup & Usage
@@ -76,7 +76,7 @@ pnpm jarvis:apply
 
 The always-on worker runs in Docker on a machine with the public IP you want sites to see. It uses `playwright-core` only. The Next.js app never imports Playwright or Stagehand.
 
-Save the Browserless token on **Keys → Browser** first. Set per-site mode, daily cap, and provider on **Preferences**. Company career pages may use `auto_with_review`. Naukri and LinkedIn need the risk acknowledgement. LinkedIn is assist-only and never clicks Apply or Submit.
+Save **Browserless** and/or **Anchor** credentials on `/admin/settings` → **Browser** first (and manage 24h site logins on `/admin/settings/browser-logins`; **Kernel** executes remotely via Inngest without needing this worker). Set per-site mode, daily cap, and provider on `/admin/preferences`. Direct company career pages may use `auto_with_review`. Naukri, Instahyre, Hirist, and LinkedIn require explicit risk acknowledgement. LinkedIn stays assist-only and never clicks Apply or Submit.
 
 ```bash
 cd scripts/job-runner

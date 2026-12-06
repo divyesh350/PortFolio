@@ -73,7 +73,12 @@ async function loadUsageLogRows(
 import { getInngestMonthlyUsage } from "./jobs/execution-router";
 import { PROVIDER_SOFT_DAILY_CAPS } from "./router/model-factory";
 import {
+  evaluateCandidateQuota,
   getLiveModelQuotaSnapshots,
+  getRpdQuotaKey,
+  getRpmQuotaKey,
+  getTpdQuotaKey,
+  getTpmQuotaKey,
   TRACKED_QUOTA_MODELS,
   type LiveModelQuotaSnapshot,
 } from "./router/quota-rotator";
@@ -81,6 +86,7 @@ import { getServiceHealth } from "./service-health";
 import {
   aggregateUsageErrors,
   aggregateUsageRows,
+  AI_USAGE_SURFACES,
   computeDailyEfficiencyStats,
   getIstDayBounds,
   type DailyProviderCountItem,
@@ -601,6 +607,158 @@ export function buildThirdPartyApiTelemetry(params: {
   return items;
 }
 
+function mergeUsageRows(...batches: UsageLogRow[][]): UsageLogRow[] {
+  const byId = new Map<string, UsageLogRow>();
+  for (const batch of batches) {
+    for (const row of batch) {
+      if (!byId.has(row.id)) {
+        byId.set(row.id, row);
+      }
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+/**
+ * Merges Postgres `effectiveTodayRows` into Redis `LiveModelQuotaSnapshot` counters so
+ * `/admin/usage` displays accurate RPD/TPD/RPM/TPM even when Upstash Redis is absent or expired.
+ */
+export function mergeModelQuotaSnapshotsFromDb(
+  snapshots: LiveModelQuotaSnapshot[],
+  effectiveTodayRows: UsageLogRow[],
+  now: Date = new Date(),
+): LiveModelQuotaSnapshot[] {
+  const oneMinuteAgoMs = now.getTime() - 60_000;
+
+  return snapshots.map((snap) => {
+    const dbRows = effectiveTodayRows.filter(
+      (r) =>
+        AI_USAGE_SURFACES.has(r.surface) &&
+        r.provider === snap.provider &&
+        r.model === snap.model,
+    );
+    if (dbRows.length === 0) return snap;
+
+    const rowTokens = (r: UsageLogRow) =>
+      Math.max(
+        0,
+        r.totalTokens > 0
+          ? r.totalTokens
+          : (r.inputTokens ?? 0) + (r.outputTokens ?? 0),
+      );
+
+    const dbRpd = dbRows.length;
+    const dbTpd = dbRows.reduce((s, r) => s + rowTokens(r), 0);
+    const dbLastMin = dbRows.filter(
+      (r) => new Date(r.createdAt).getTime() >= oneMinuteAgoMs,
+    );
+    const dbRpm = dbLastMin.length;
+    const dbTpm = dbLastMin.reduce((s, r) => s + rowTokens(r), 0);
+
+    const mergedMap: Record<string, number> = {
+      [getTpmQuotaKey(snap.provider, snap.model, now)]: Math.max(
+        snap.used.tpm,
+        dbTpm,
+      ),
+      [getRpmQuotaKey(snap.provider, snap.model, now)]: Math.max(
+        snap.used.rpm,
+        dbRpm,
+      ),
+      [getRpdQuotaKey(snap.provider, snap.model, now)]: Math.max(
+        snap.used.rpd,
+        dbRpd,
+      ),
+      [getTpdQuotaKey(snap.provider, snap.model, now)]: Math.max(
+        snap.used.tpd,
+        dbTpd,
+      ),
+    };
+
+    const evaluated = evaluateCandidateQuota(
+      snap.provider,
+      snap.model,
+      0,
+      mergedMap,
+      now,
+    );
+
+    return {
+      ...snap,
+      used: evaluated.used,
+      limits: evaluated.limits,
+      utilization: evaluated.utilization,
+      wouldRotate: !evaluated.allowed,
+      blockReason: evaluated.blockReason,
+    };
+  });
+}
+
+interface RawTurnFailureRow {
+  id: string;
+  agentName: string | null;
+  provider: string | null;
+  model: string | null;
+  errorKind: string;
+  errorMessage: string | null;
+  assistantReply: string | null;
+  createdAt: Date;
+}
+
+function synthesizeUnmatchedTurnFailures(
+  turnFailures: RawTurnFailureRow[],
+  usageRows: UsageLogRow[],
+): UsageLogRow[] {
+  if (turnFailures.length === 0) return [];
+  const loggedFailures = usageRows.filter(
+    (r) => r.statusCode < 200 || r.statusCode >= 300,
+  );
+  const synthetic: UsageLogRow[] = [];
+
+  for (const tf of turnFailures) {
+    const tfTime = new Date(tf.createdAt).getTime();
+    const alreadyLogged = loggedFailures.some((r) => {
+      const diff = Math.abs(new Date(r.createdAt).getTime() - tfTime);
+      return (
+        diff <= 15_000 &&
+        (!tf.provider ||
+          r.provider === tf.provider ||
+          r.provider === "jarvis-router")
+      );
+    });
+    if (alreadyLogged) continue;
+
+    synthetic.push({
+      id: `tf:${tf.id}`,
+      surface: "chat",
+      operation: "completion",
+      backend: "provider",
+      provider:
+        tf.provider && tf.provider !== "unknown"
+          ? tf.provider
+          : "jarvis-router",
+      model:
+        tf.model && tf.model !== "unknown" ? tf.model : tf.agentName || "ops",
+      tier: "auto",
+      agentName: tf.agentName,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs: 0,
+      statusCode: tf.errorKind === "timeout" ? 504 : 500,
+      errorKind: tf.errorKind,
+      errorMessage:
+        tf.errorMessage?.slice(0, 180) ??
+        tf.assistantReply?.slice(0, 180) ??
+        "Chat turn failed",
+      createdAt: new Date(tf.createdAt),
+    });
+  }
+
+  return synthetic;
+}
+
 /**
  * Unified `/admin/usage` payload aggregating AI tokens, live TPM/RPD/TPD rotation state,
  * active 429 cooldowns & schema breakers, drillable AI errors, and all 3rd-party APIs.
@@ -627,10 +785,13 @@ export async function getUsageObservabilityHubData(options?: {
 
   const [
     rows,
+    aiRows,
+    errRows,
+    turnFailures,
     todayMessages,
     settings,
     usedMurfChars,
-    quotaSnapshots,
+    rawQuotaSnapshots,
     inngestUsage,
     health,
     browserProviders,
@@ -641,6 +802,42 @@ export async function getUsageObservabilityHubData(options?: {
       rangeStart ? { createdAt: { gte: rangeStart } } : {},
       rangeTake,
     ),
+    loadUsageLogRows(
+      prisma,
+      {
+        ...(rangeStart ? { createdAt: { gte: rangeStart } } : {}),
+        surface: { in: Array.from(AI_USAGE_SURFACES) },
+      },
+      1000,
+    ).catch(() => [] as UsageLogRow[]),
+    loadUsageLogRows(
+      prisma,
+      {
+        ...(rangeStart ? { createdAt: { gte: rangeStart } } : {}),
+        OR: [{ statusCode: { lt: 200 } }, { statusCode: { gte: 300 } }],
+      },
+      500,
+    ).catch(() => [] as UsageLogRow[]),
+    prisma.turnFailure
+      .findMany({
+        where: {
+          ...(rangeStart ? { createdAt: { gte: rangeStart } } : {}),
+          rating: null,
+        },
+        select: {
+          id: true,
+          agentName: true,
+          provider: true,
+          model: true,
+          errorKind: true,
+          errorMessage: true,
+          assistantReply: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      })
+      .catch(() => [] as RawTurnFailureRow[]),
     prisma.jarvisMessage
       .findMany({
         where: {
@@ -662,18 +859,39 @@ export async function getUsageObservabilityHubData(options?: {
     getUpstashRedisClient().catch(() => null),
   ]);
 
+  const mergedRows = mergeUsageRows(rows, aiRows, errRows);
   const needSeparateToday = range !== "today" && rows.length >= rangeTake;
-  const effectiveTodayRows = needSeparateToday
+  const separateTodayRows = needSeparateToday
     ? await loadUsageLogRows(
         prisma,
         { createdAt: { gte: istTodayStart } },
         1000,
+      ).catch(() => [] as UsageLogRow[])
+    : [];
+  const effectiveTodayRows = needSeparateToday
+    ? mergeUsageRows(
+        separateTodayRows,
+        mergedRows.filter((r) => new Date(r.createdAt) >= istTodayStart),
       )
-    : range === "today"
-      ? rows
-      : rows.filter((r) => new Date(r.createdAt) >= istTodayStart);
+    : mergedRows.filter((r) => new Date(r.createdAt) >= istTodayStart);
 
-  const errors = aggregateUsageErrors(rows, range, now);
+  const syntheticTurnFailures = synthesizeUnmatchedTurnFailures(
+    turnFailures,
+    mergedRows,
+  );
+  const errors = aggregateUsageErrors(
+    syntheticTurnFailures.length > 0
+      ? mergeUsageRows(mergedRows, syntheticTurnFailures)
+      : mergedRows,
+    range,
+    now,
+  );
+
+  const quotaSnapshots = mergeModelQuotaSnapshotsFromDb(
+    rawQuotaSnapshots,
+    effectiveTodayRows,
+    now,
+  );
 
   const allCooldownRequests = [
     ...TRACKED_DAILY_PROVIDERS.map((p) => ({
@@ -705,7 +923,7 @@ export async function getUsageObservabilityHubData(options?: {
     ]);
 
   const overview = assembleOverviewFromRows({
-    rows,
+    rows: mergedRows,
     effectiveTodayRows,
     range,
     now,

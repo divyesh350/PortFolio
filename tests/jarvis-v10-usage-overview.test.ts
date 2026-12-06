@@ -23,12 +23,23 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { AIMessage } from "@langchain/core/messages";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { RunnableLambda } from "@langchain/core/runnables";
 import {
+  aggregateUsageErrors,
   aggregateUsageRows,
   type UsageLogRow,
 } from "../src/server/jarvis/usage-aggregate";
 import { USAGE_SURFACES } from "../src/server/jarvis/usage-log";
-import { buildThirdPartyApiTelemetry } from "../src/server/jarvis/usage-repository";
+import {
+  buildThirdPartyApiTelemetry,
+  mergeModelQuotaSnapshotsFromDb,
+} from "../src/server/jarvis/usage-repository";
+import {
+  createRoutedChatModel,
+  type RoutedInvocationMeta,
+} from "../src/server/jarvis/router/model-factory";
 
 describe("JARVIS v10 P1 — Complete API Telemetry & Usage Hub", () => {
   it("tracks all third-party surfaces in USAGE_SURFACES and aggregateUsageRows", () => {
@@ -153,5 +164,138 @@ describe("JARVIS v10 P1 — Complete API Telemetry & Usage Hub", () => {
           a.status === "degraded",
       ),
     );
+  });
+
+  it("separates AI calls/errors from infra ticks, computes modelBreakdown, and hydrates quota snapshots from DB rows", async () => {
+    const now = new Date("2026-12-05T10:00:00Z");
+    const qstashTicks: UsageLogRow[] = Array.from({ length: 72 }, (_, i) => ({
+      id: `q_${i}`,
+      surface: "qstash",
+      operation: "tick",
+      backend: "provider",
+      provider: "qstash",
+      model: "jarvis-cron",
+      tier: "—",
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs: 30,
+      statusCode: 200,
+      errorMessage: "dispatched=0",
+      createdAt: new Date(now.getTime() - i * 60_000),
+    }));
+
+    const aiRows: UsageLogRow[] = [
+      {
+        id: "c1",
+        surface: "chat",
+        operation: "completion",
+        backend: "provider",
+        provider: "groq",
+        model: "openai/gpt-oss-120b",
+        tier: "ops",
+        promptTokens: 800,
+        completionTokens: 200,
+        totalTokens: 1000,
+        latencyMs: 650,
+        statusCode: 200,
+        errorMessage: null,
+        createdAt: new Date(now.getTime() - 10_000),
+      },
+      {
+        id: "c2",
+        surface: "chat",
+        operation: "completion",
+        backend: "provider",
+        provider: "groq",
+        model: "openai/gpt-oss-120b",
+        tier: "ops",
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        latencyMs: 420,
+        statusCode: 400,
+        errorKind: "schema_invalid",
+        errorMessage: "SCHEMA_INVALID:listCalendarEvents",
+        createdAt: new Date(now.getTime() - 5_000),
+      },
+    ];
+
+    const combined = [...qstashTicks, ...aiRows];
+    const overview = aggregateUsageRows(combined, "today", now);
+    const errors = aggregateUsageErrors(combined, "today", now);
+
+    assert.equal(overview.totals.callCount, 74);
+    assert.equal(overview.totals.aiCallCount, 2);
+    assert.equal(overview.totals.aiErrorCount, 1);
+    assert.equal(overview.totals.infraCallCount, 72);
+    assert.equal(overview.totals.aiTokens, 1000);
+    assert.equal(overview.modelBreakdown?.[0]?.model, "openai/gpt-oss-120b");
+    assert.equal(overview.modelBreakdown?.[0]?.callCount, 2);
+    assert.equal(overview.modelBreakdown?.[0]?.errorCount, 1);
+
+    assert.equal(errors.aiTotalCalls, 2);
+    assert.equal(errors.aiTotalErrors, 1);
+    assert.equal(errors.aiErrorRatePct, 50);
+
+    const hydrated = mergeModelQuotaSnapshotsFromDb(
+      [
+        {
+          provider: "groq",
+          model: "openai/gpt-oss-120b",
+          label: "Groq GPT-OSS 120B",
+          writeSafe: true,
+          used: { tpm: 0, rpm: 0, rpd: 0, tpd: 0 },
+          limits: {
+            tpmLimit: 8000,
+            rpmLimit: 30,
+            rpdLimit: 1000,
+            tpdLimit: 200000,
+          },
+          utilization: { tpmPct: 0, rpmPct: 0, rpdPct: 0, tpdPct: 0 },
+          wouldRotate: false,
+          blockReason: null,
+        },
+      ],
+      aiRows,
+      now,
+    );
+
+    assert.equal(hydrated[0]?.used.rpd, 2);
+    assert.equal(hydrated[0]?.used.tpd, 1000);
+    assert.equal(hydrated[0]?.used.rpm, 2);
+    assert.equal(hydrated[0]?.used.tpm, 1000);
+    assert.equal(hydrated[0]?.utilization.tpmPct, 12.5);
+
+    const metas: RoutedInvocationMeta[] = [];
+    const routed = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: "AIzaFake",
+        groq: null,
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      onMeta: (m) => metas.push(m),
+      buildCandidateModelFn: () =>
+        RunnableLambda.from(
+          async () =>
+            new AIMessage({
+              content: "Recovered plan",
+              response_metadata: {
+                tokenUsage: {
+                  promptTokens: 300,
+                  completionTokens: 45,
+                  totalTokens: 345,
+                },
+              },
+            }),
+        ) as unknown as BaseChatModel,
+    });
+
+    await routed.model.invoke("Plan");
+    assert.equal(metas[0]?.totalTokens, 345);
   });
 });

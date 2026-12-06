@@ -92,6 +92,7 @@ import {
 import {
   estimateRequestTokens,
   evaluateCandidateQuota,
+  rankBalancedCandidates,
   recordModelQuotaUsage,
   type RotationReason,
 } from "./quota-rotator";
@@ -166,6 +167,11 @@ const READ_ONLY_STABLE_FALLBACKS: readonly RoutedCandidateSpec[] = [
     baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
   },
   {
+    provider: "mistral",
+    model: MISTRAL_SMALL_4,
+    baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+  },
+  {
     provider: "groq",
     model: GROQ_20B,
     baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
@@ -227,6 +233,11 @@ export const PROFILE_DEFAULT_TIMEOUT_MS: Partial<
 > = {
   voice: 3500,
   planner: 3500,
+  ops: 12000,
+  finance: 15000,
+  brain: 15000,
+  research: 15000,
+  strategy: 18000,
 };
 
 export const PROFILE_DEFAULT_TEMPERATURE: Partial<
@@ -351,6 +362,11 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
         baseURL: PROVIDER_ENDPOINTS.groq.baseURL,
       },
       {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
         provider: "openrouter",
         model: OPENROUTER_GEMMA4_FREE,
         baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
@@ -400,6 +416,21 @@ export const PROFILE_ROUTES: Record<AgentModelProfile, RoutedCandidateSpec[]> =
         model: GEMINI_4_PINNED_MODEL,
         baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
         thinkingLevel: "low",
+      },
+      {
+        provider: "mistral",
+        model: MISTRAL_SMALL_4,
+        baseURL: PROVIDER_ENDPOINTS.mistral.baseURL,
+      },
+      {
+        provider: "gemini",
+        model: GEMINI_2_5_FLASH_LITE,
+        baseURL: PROVIDER_ENDPOINTS.gemini.baseURL,
+      },
+      {
+        provider: "openrouter",
+        model: OPENROUTER_AUTO_FREE,
+        baseURL: PROVIDER_ENDPOINTS.openrouter.baseURL,
       },
     ],
   };
@@ -537,6 +568,39 @@ function redactRunnableInput(
   return input;
 }
 
+interface ProviderTokenUsageLike {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
+function readTokenTuple(meta: ProviderTokenUsageLike | undefined): {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+} | null {
+  if (!meta || typeof meta !== "object") return null;
+  const inputTokens =
+    meta.input_tokens ?? meta.prompt_tokens ?? meta.promptTokens ?? 0;
+  const outputTokens =
+    meta.output_tokens ?? meta.completion_tokens ?? meta.completionTokens ?? 0;
+  const totalTokens =
+    meta.total_tokens ?? meta.totalTokens ?? inputTokens + outputTokens;
+  if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
+    return {
+      inputTokens,
+      outputTokens,
+      totalTokens: totalTokens || inputTokens + outputTokens,
+    };
+  }
+  return null;
+}
+
 function extractUsageTokens(output: unknown): {
   inputTokens: number;
   outputTokens: number;
@@ -547,25 +611,38 @@ function extractUsageTokens(output: unknown): {
   }
 
   const record = output as {
-    usage_metadata?: {
-      input_tokens?: number;
-      output_tokens?: number;
-      total_tokens?: number;
+    usage_metadata?: ProviderTokenUsageLike;
+    response_metadata?: {
+      usage?: ProviderTokenUsageLike;
+      tokenUsage?: ProviderTokenUsageLike;
+      usage_metadata?: ProviderTokenUsageLike;
+      x_groq?: { usage?: ProviderTokenUsageLike };
     };
     raw?: {
-      usage_metadata?: {
-        input_tokens?: number;
-        output_tokens?: number;
-        total_tokens?: number;
+      usage_metadata?: ProviderTokenUsageLike;
+      response_metadata?: {
+        usage?: ProviderTokenUsageLike;
+        tokenUsage?: ProviderTokenUsageLike;
+        x_groq?: { usage?: ProviderTokenUsageLike };
       };
     };
   };
 
-  const meta = record.usage_metadata ?? record.raw?.usage_metadata;
-  const inputTokens = meta?.input_tokens ?? 0;
-  const outputTokens = meta?.output_tokens ?? 0;
-  const totalTokens = meta?.total_tokens ?? inputTokens + outputTokens;
-  return { inputTokens, outputTokens, totalTokens };
+  return (
+    readTokenTuple(record.usage_metadata) ??
+    readTokenTuple(record.raw?.usage_metadata) ??
+    readTokenTuple(record.response_metadata?.usage_metadata) ??
+    readTokenTuple(record.response_metadata?.usage) ??
+    readTokenTuple(record.response_metadata?.tokenUsage) ??
+    readTokenTuple(record.response_metadata?.x_groq?.usage) ??
+    readTokenTuple(record.raw?.response_metadata?.usage) ??
+    readTokenTuple(record.raw?.response_metadata?.tokenUsage) ??
+    readTokenTuple(record.raw?.response_metadata?.x_groq?.usage) ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    }
+  );
 }
 
 function unwrapStructuredOutput<TOutput>(
@@ -600,6 +677,8 @@ export interface RoutedChatModelOptions<TStructured = unknown> {
   estimatedInputTokens?: number;
   /** Disables proactive 85% quota rotation (for diagnostics/overrides). */
   skipQuotaRotation?: boolean;
+  /** Optional `"<provider>:<model>"` keys to exclude (e.g. after returning empty output). */
+  excludeCandidates?: ReadonlySet<string>;
   tools?: BindToolsInput[];
   structuredSchema?: z.ZodType<TStructured>;
   thinkingLevelOverride?: ThinkingLevel;
@@ -703,6 +782,102 @@ function createTimeoutScope(
   };
 }
 
+export class EmptyCandidateOutputError extends Error {
+  readonly statusCode = 502;
+
+  constructor(provider: string, model: string) {
+    super(`Candidate ${provider}/${model} returned empty output.`);
+    this.name = "EmptyCandidateOutputError";
+  }
+}
+
+function extractChunkVisibleText(chunk: unknown): string {
+  if (!chunk || typeof chunk !== "object") {
+    return typeof chunk === "string" ? chunk : "";
+  }
+  const c = chunk as { content?: unknown; raw?: { content?: unknown } };
+  const content = c.content ?? c.raw?.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  let text = "";
+  for (const part of content) {
+    if (typeof part === "string") {
+      text += part;
+    } else if (
+      part &&
+      typeof part === "object" &&
+      (part as { type?: unknown }).type === "text" &&
+      typeof (part as { text?: unknown }).text === "string"
+    ) {
+      text += (part as { text: string }).text;
+    }
+  }
+  return text;
+}
+
+function chunkHasToolCalls(chunk: unknown): boolean {
+  if (!chunk || typeof chunk !== "object") return false;
+  const c = chunk as {
+    tool_calls?: unknown[];
+    tool_call_chunks?: unknown[];
+    additional_kwargs?: { tool_calls?: unknown[] };
+    raw?: {
+      tool_calls?: unknown[];
+      tool_call_chunks?: unknown[];
+      additional_kwargs?: { tool_calls?: unknown[] };
+    };
+  };
+  return Boolean(
+    (Array.isArray(c.tool_call_chunks) && c.tool_call_chunks.length > 0) ||
+    (Array.isArray(c.tool_calls) && c.tool_calls.length > 0) ||
+    (Array.isArray(c.additional_kwargs?.tool_calls) &&
+      c.additional_kwargs.tool_calls.length > 0) ||
+    (Array.isArray(c.raw?.tool_call_chunks) &&
+      c.raw.tool_call_chunks.length > 0) ||
+    (Array.isArray(c.raw?.tool_calls) && c.raw.tool_calls.length > 0) ||
+    (Array.isArray(c.raw?.additional_kwargs?.tool_calls) &&
+      c.raw.additional_kwargs.tool_calls.length > 0),
+  );
+}
+
+function isMeaningfulOutput(
+  output: unknown,
+  hasStructuredSchema: boolean,
+): boolean {
+  if (hasStructuredSchema) {
+    const parsed =
+      output &&
+      typeof output === "object" &&
+      "parsed" in output &&
+      "raw" in output
+        ? (output as { parsed: unknown }).parsed
+        : output;
+    return parsed !== null && parsed !== undefined;
+  }
+  if (typeof output === "string") return output.trim().length > 0;
+  return (
+    extractChunkVisibleText(output).trim().length > 0 ||
+    chunkHasToolCalls(output)
+  );
+}
+
+async function nextChunkWithIdleTimeout<T>(
+  iterator: AsyncIterator<T>,
+  idleTimeoutMs: number | undefined,
+  signal?: AbortSignal,
+): Promise<IteratorResult<T>> {
+  const scope = createTimeoutScope(idleTimeoutMs, signal);
+  try {
+    const nextPromise = iterator.next();
+    nextPromise.catch(() => {});
+    return scope.timeoutPromise
+      ? await Promise.race([nextPromise, scope.timeoutPromise])
+      : await nextPromise;
+  } finally {
+    scope.cleanup();
+  }
+}
+
 class CandidateTelemetryRunnable<TOutput> extends Runnable<
   BaseLanguageModelInput,
   TOutput
@@ -723,6 +898,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     private readonly structuredSchema?: z.ZodType<TOutput>,
     private readonly timeoutMs?: number,
     private readonly onMeta?: (meta: RoutedInvocationMeta) => void,
+    private readonly estimateMissingUsage: boolean = false,
   ) {
     super();
     this.name = `${candidate.provider}:${candidate.model}`;
@@ -730,8 +906,11 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
 
   private async handleFailure(err: unknown, startTime: number): Promise<never> {
     const latencyMs = Math.round(performance.now() - startTime);
-    const statusCode = extractHttpStatusCode(err);
-    const schemaAttr = parseSchemaErrorAttribution(err, this.boundToolNames);
+    const isEmptyOutput = err instanceof EmptyCandidateOutputError;
+    const statusCode = isEmptyOutput ? 502 : extractHttpStatusCode(err);
+    const schemaAttr = isEmptyOutput
+      ? { isSchemaError: false, toolName: null }
+      : parseSchemaErrorAttribution(err, this.boundToolNames);
     const errorKind = schemaAttr.isSchemaError
       ? "schema_invalid"
       : classifyErrorKind(err, statusCode);
@@ -746,11 +925,14 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
         this.toolSetHash,
       );
     } else {
-      const cooldownSecs = calculateCooldownSeconds(
+      const computedCooldown = calculateCooldownSeconds(
         this.candidate.provider,
         statusCode,
         err,
       );
+      const cooldownSecs = isEmptyOutput
+        ? Math.max(computedCooldown, 30)
+        : computedCooldown;
       if (cooldownSecs > 0) {
         this.trippedCandidates.add(
           getCooldownKey(this.candidate.provider, this.candidate.model),
@@ -763,8 +945,9 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       }
     }
 
-    const safeErrorMessage =
-      errorKind === "schema_invalid"
+    const safeErrorMessage = isEmptyOutput
+      ? "EMPTY_MODEL_OUTPUT"
+      : errorKind === "schema_invalid"
         ? `SCHEMA_INVALID:${schemaAttr.toolName ?? "unknown"}`
         : getSafeErrorSummary(statusCode, err);
 
@@ -790,9 +973,33 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     throw err;
   }
 
-  private recordSuccess(output: unknown, startTime: number): void {
+  private recordSuccess(
+    output: unknown,
+    startTime: number,
+    fallbackContext?: {
+      sanitizedInput?: BaseLanguageModelInput;
+      outputText?: string;
+    },
+  ): void {
     const latencyMs = Math.round(performance.now() - startTime);
-    const usage = extractUsageTokens(output);
+    let usage = extractUsageTokens(output);
+
+    if (
+      usage.totalTokens === 0 &&
+      this.estimateMissingUsage &&
+      fallbackContext?.sanitizedInput
+    ) {
+      const estInput = estimateRequestTokens(fallbackContext.sanitizedInput);
+      const outputChars =
+        fallbackContext.outputText?.length ??
+        (output ? JSON.stringify(output).length : 0);
+      const estOutput = Math.max(1, Math.ceil(outputChars / 4));
+      usage = {
+        inputTokens: estInput,
+        outputTokens: estOutput,
+        totalTokens: estInput + estOutput,
+      };
+    }
 
     recordModelQuotaUsage(
       this.candidate.provider,
@@ -858,8 +1065,21 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       const output = timeoutScope.timeoutPromise
         ? await Promise.race([invokePromise, timeoutScope.timeoutPromise])
         : await invokePromise;
-      this.recordSuccess(output, startTime);
-      return unwrapStructuredOutput<TOutput>(output, this.structuredSchema);
+      const unwrapped = unwrapStructuredOutput<TOutput>(
+        output,
+        this.structuredSchema,
+      );
+      if (!isMeaningfulOutput(unwrapped, Boolean(this.structuredSchema))) {
+        throw new EmptyCandidateOutputError(
+          this.candidate.provider,
+          this.candidate.model,
+        );
+      }
+      this.recordSuccess(output, startTime, {
+        sanitizedInput: sanitized,
+        outputText: extractChunkVisibleText(unwrapped),
+      });
+      return unwrapped;
     } catch (err) {
       return this.handleFailure(err, startTime);
     } finally {
@@ -883,57 +1103,105 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
 
     const sanitized = redactRunnableInput(input);
     const startTime = performance.now();
-    const timeoutScope = createTimeoutScope(this.timeoutMs, options?.signal);
-    const callOptions = timeoutScope.signal
-      ? { ...options, signal: timeoutScope.signal }
+    const firstPayloadScope = createTimeoutScope(
+      this.timeoutMs,
+      options?.signal,
+    );
+    const callOptions = firstPayloadScope.signal
+      ? { ...options, signal: firstPayloadScope.signal }
       : options;
 
-    let iterator!: AsyncIterator<TOutput>;
-    let firstResult: IteratorResult<TOutput>;
-    try {
-      const firstStepPromise = (async () => {
-        const stream = await this.inner.stream(sanitized, callOptions);
-        const iter = stream[Symbol.asyncIterator]();
-        const first = await iter.next();
-        return { iter, first };
-      })();
-      firstStepPromise.catch(() => {});
-      const step = timeoutScope.timeoutPromise
-        ? await Promise.race([firstStepPromise, timeoutScope.timeoutPromise])
-        : await firstStepPromise;
-      iterator = step.iter;
-      firstResult = step.first;
-    } catch (err) {
-      timeoutScope.cleanup();
-      await this.handleFailure(err, startTime);
-      return;
-    }
-    timeoutScope.cleanup();
-
+    let iterator: AsyncIterator<TOutput> | null = null;
+    let streamDone = false;
+    let flushedMeaningful = false;
+    let accumulatedVisibleText = "";
+    const bufferedEmptyChunks: TOutput[] = [];
     let lastChunk: unknown = null;
     let totalInput = 0;
     let totalOutput = 0;
     let totalAll = 0;
+    let toolCallChunksCount = 0;
+
+    const idleChunkMs = this.timeoutMs
+      ? Math.max(this.timeoutMs, 10000)
+      : 20000;
+
+    const accumulateUsage = (chunk: TOutput) => {
+      lastChunk = chunk;
+      const u = extractUsageTokens(chunk);
+      if (u.inputTokens > 0) totalInput = u.inputTokens;
+      if (u.outputTokens > 0) totalOutput = u.outputTokens;
+      if (u.totalTokens > 0) totalAll = u.totalTokens;
+      if (chunkHasToolCalls(chunk)) toolCallChunksCount++;
+    };
 
     try {
-      if (!firstResult.done) {
-        lastChunk = firstResult.value;
-        const u = extractUsageTokens(firstResult.value);
-        if (u.inputTokens > 0) totalInput = u.inputTokens;
-        if (u.outputTokens > 0) totalOutput = u.outputTokens;
-        if (u.totalTokens > 0) totalAll = u.totalTokens;
-        yield firstResult.value;
-      }
+      const openStreamPromise = (async () => {
+        const stream = await this.inner.stream(sanitized, callOptions);
+        return stream[Symbol.asyncIterator]();
+      })();
+      openStreamPromise.catch(() => {});
+      iterator = firstPayloadScope.timeoutPromise
+        ? await Promise.race([
+            openStreamPromise,
+            firstPayloadScope.timeoutPromise,
+          ])
+        : await openStreamPromise;
 
       while (true) {
-        const next = await iterator.next();
-        if (next.done) break;
-        lastChunk = next.value;
-        const u = extractUsageTokens(next.value);
-        if (u.inputTokens > 0) totalInput = u.inputTokens;
-        if (u.outputTokens > 0) totalOutput = u.outputTokens;
-        if (u.totalTokens > 0) totalAll = u.totalTokens;
-        yield next.value;
+        let next: IteratorResult<TOutput>;
+        if (!flushedMeaningful) {
+          const nextPromise = iterator.next();
+          nextPromise.catch(() => {});
+          next = firstPayloadScope.timeoutPromise
+            ? await Promise.race([
+                nextPromise,
+                firstPayloadScope.timeoutPromise,
+              ])
+            : await nextPromise;
+        } else {
+          next = await nextChunkWithIdleTimeout(
+            iterator,
+            idleChunkMs,
+            options?.signal,
+          );
+        }
+
+        if (next.done) {
+          streamDone = true;
+          break;
+        }
+
+        const chunk = next.value;
+        accumulateUsage(chunk);
+
+        if (flushedMeaningful) {
+          yield chunk;
+          continue;
+        }
+
+        accumulatedVisibleText += extractChunkVisibleText(chunk);
+        const hasTools = chunkHasToolCalls(chunk);
+        if (accumulatedVisibleText.trim().length === 0 && !hasTools) {
+          // Buffer empty role/thinking keepalive chunks so fallback still recovers if stream dies empty.
+          bufferedEmptyChunks.push(chunk);
+          continue;
+        }
+
+        flushedMeaningful = true;
+        firstPayloadScope.cleanup();
+        for (const buffered of bufferedEmptyChunks) {
+          yield buffered;
+        }
+        bufferedEmptyChunks.length = 0;
+        yield chunk;
+      }
+
+      if (!flushedMeaningful) {
+        throw new EmptyCandidateOutputError(
+          this.candidate.provider,
+          this.candidate.model,
+        );
       }
 
       this.recordSuccess(
@@ -947,10 +1215,99 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
             }
           : lastChunk,
         startTime,
+        {
+          sanitizedInput: sanitized,
+          outputText:
+            accumulatedVisibleText ||
+            (toolCallChunksCount > 0
+              ? "tool_call".repeat(toolCallChunksCount)
+              : ""),
+        },
       );
     } catch (err) {
       await this.handleFailure(err, startTime);
+    } finally {
+      firstPayloadScope.cleanup();
+      if (iterator && !streamDone && typeof iterator.return === "function") {
+        await iterator.return().catch(() => {});
+      }
     }
+  }
+}
+
+/**
+ * Fallback runnable that preserves `.stream()` recovery even if an upstream
+ * emitted empty keepalive/thinking chunks or completed empty before failing.
+ */
+class RoutedFallbackRunnable<TOutput> extends Runnable<
+  BaseLanguageModelInput,
+  TOutput
+> {
+  lc_namespace = ["jarvis", "router", "fallbacks"];
+  readonly runnable: RoutedChatRunnable<TOutput>;
+  readonly fallbacks: RoutedChatRunnable<TOutput>[];
+  private readonly allCandidates: RoutedChatRunnable<TOutput>[];
+
+  constructor(candidates: RoutedChatRunnable<TOutput>[]) {
+    super();
+    if (candidates.length === 0) {
+      throw new Error(
+        "RoutedFallbackRunnable requires at least one candidate.",
+      );
+    }
+    this.runnable = candidates[0]!;
+    this.fallbacks = candidates.slice(1);
+    this.allCandidates = candidates;
+    this.name = candidates.map((c) => c.name ?? "candidate").join("|");
+  }
+
+  async invoke(
+    input: BaseLanguageModelInput,
+    options?: Partial<RunnableConfig>,
+  ): Promise<TOutput> {
+    let lastErr: unknown;
+    for (const candidate of this.allCandidates) {
+      if (options?.signal?.aborted) {
+        throw options.signal.reason instanceof Error
+          ? options.signal.reason
+          : new Error("Invocation aborted.");
+      }
+      try {
+        return await candidate.invoke(input, options);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr;
+  }
+
+  override async *_streamIterator(
+    input: BaseLanguageModelInput,
+    options?: Partial<RunnableConfig>,
+  ): AsyncGenerator<TOutput> {
+    let lastErr: unknown;
+    for (const candidate of this.allCandidates) {
+      if (options?.signal?.aborted) {
+        throw options.signal.reason instanceof Error
+          ? options.signal.reason
+          : new Error("Stream invocation aborted.");
+      }
+      let yieldedToCaller = false;
+      try {
+        const stream = await candidate.stream(input, options);
+        for await (const chunk of stream) {
+          yieldedToCaller = true;
+          yield chunk;
+        }
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (yieldedToCaller) {
+          throw err;
+        }
+      }
+    }
+    throw lastErr;
   }
 }
 
@@ -992,7 +1349,9 @@ export function buildDefaultLangChainModel(
               opts.maxTokens,
               candidate.thinkingLevel === "low" ? 1024 : 2048,
             )
-          : opts.maxTokens
+          : candidate.model.startsWith("gemini-2.5-flash")
+            ? Math.max(opts.maxTokens, 1024)
+            : opts.maxTokens
         : undefined;
 
     return new ChatGoogleGenerativeAI({
@@ -1016,6 +1375,14 @@ export function buildDefaultLangChainModel(
   }
 
   const modelKwargs = resolveCandidateModelKwargs(candidate);
+  const effectiveOpenAiMaxTokens =
+    opts.maxTokens !== undefined
+      ? candidate.model.startsWith("openai/gpt-oss-") && opts.maxTokens >= 260
+        ? Math.max(opts.maxTokens, 1024)
+        : candidate.provider === "mistral" && opts.maxTokens >= 260
+          ? Math.max(opts.maxTokens, 768)
+          : opts.maxTokens
+      : undefined;
 
   return new ChatOpenAI({
     model: candidate.model,
@@ -1024,7 +1391,9 @@ export function buildDefaultLangChainModel(
     useResponsesApi: false,
     streaming: opts.streaming ?? false,
     temperature: opts.temperature ?? 0.3,
-    ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
+    ...(effectiveOpenAiMaxTokens !== undefined
+      ? { maxTokens: effectiveOpenAiMaxTokens }
+      : {}),
     ...(opts.timeoutMs !== undefined ? { timeout: opts.timeoutMs } : {}),
     ...(modelKwargs ? { modelKwargs } : {}),
     // Mistral rejects stream_options.include_usage with HTTP 422.
@@ -1117,6 +1486,12 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     if (!apiKey) continue;
     configuredCount++;
 
+    if (options?.excludeCandidates?.has(`${spec.provider}:${spec.model}`)) {
+      coolingCount++;
+      firstSkippedReason ??= "empty_output";
+      continue;
+    }
+
     const cooldownKey = getCooldownKey(spec.provider, spec.model);
     const cooling =
       options?.cooldownMap && !options?.isCoolingDownFn
@@ -1166,10 +1541,49 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
     });
   }
 
+  let orderedHealthySpecs = healthySpecs;
+  const shouldRankBalanced =
+    !options?.skipQuotaRotation &&
+    healthySpecs.length > 1 &&
+    (options?.quotaMap !== undefined || !options?.buildCandidateModelFn);
+  if (shouldRankBalanced) {
+    const ranked = rankBalancedCandidates(
+      healthySpecs.map((entry) => ({
+        provider: entry.spec.provider,
+        model: entry.spec.model,
+        entry,
+      })),
+      {
+        quotaMap: options?.quotaMap,
+        preferLightweight:
+          Boolean(options?.quotaMap) && options?.requireWriteSafe === false,
+        hasTools: Boolean(options?.tools && options.tools.length > 0),
+      },
+    );
+    const topOriginalKey = `${healthySpecs[0]!.spec.provider}:${healthySpecs[0]!.spec.model}`;
+    const topRankedKey = `${ranked[0]!.item.provider}:${ranked[0]!.item.model}`;
+    orderedHealthySpecs = ranked.map((r, idx) => {
+      if (idx === 0 && topRankedKey !== topOriginalKey) {
+        const promotedReason: RotationReason =
+          firstSkippedReason ??
+          (r.tokenSaved
+            ? "token_save"
+            : r.balanced
+              ? "load_balance"
+              : "primary");
+        return { ...r.item.entry, reason: promotedReason };
+      }
+      if (idx > 0 && r.item.entry.reason === "primary") {
+        return { ...r.item.entry, reason: "fallback_after_error" };
+      }
+      return r.item.entry;
+    });
+  }
+
   // If every non-cooling candidate is past 85% soft quota headroom, allow demoted specs
   // in original order as last resort (still respecting WRITE_SAFE + active 429 cooldowns).
   const activeSpecs =
-    healthySpecs.length > 0 ? healthySpecs : quotaDemotedSpecs;
+    orderedHealthySpecs.length > 0 ? orderedHealthySpecs : quotaDemotedSpecs;
 
   if (activeSpecs.length === 0) {
     if (options?.requireWriteSafe) {
@@ -1209,14 +1623,16 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
 
       if (options?.structuredSchema) {
         if (typeof baseModel.withStructuredOutput === "function") {
-          if (spec.provider === "gemini" && !options?.buildCandidateModelFn) {
+          if (!options?.buildCandidateModelFn) {
             const normalizedSchema = normalizeStructuredSchemaForProvider(
               options.structuredSchema,
-              "gemini",
+              spec.provider,
             );
             configured = baseModel.withStructuredOutput(
               normalizedSchema as unknown as z.ZodType<TOutput>,
-              { includeRaw: true },
+              spec.provider === "gemini"
+                ? { includeRaw: true }
+                : { includeRaw: true, strict: false },
             );
             zodValidator = options.structuredSchema;
           } else {
@@ -1257,13 +1673,15 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
         zodValidator,
         resolvedTimeoutMs,
         options?.onMeta,
+        !options?.buildCandidateModelFn,
       );
     },
   );
 
-  const [primary, ...fallbacks] = wrappedRunnables;
-  const chained =
-    fallbacks.length > 0 ? primary!.withFallbacks({ fallbacks }) : primary!;
+  const chained: RoutedChatRunnable<TOutput> =
+    wrappedRunnables.length > 1
+      ? new RoutedFallbackRunnable<TOutput>(wrappedRunnables)
+      : wrappedRunnables[0]!;
 
   return {
     model: chained,
