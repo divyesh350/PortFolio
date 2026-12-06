@@ -270,6 +270,12 @@ export function calculateCooldownSeconds(
     return parseRetryAfterSeconds(error) ?? 60;
   }
 
+  // Auth / billing errors (401 invalid key, 402 subscription/billing gate, 403 forbidden)
+  // should rotate the provider/model out cleanly instead of failing repeatedly on every turn.
+  if (statusCode === 401 || statusCode === 402 || statusCode === 403) {
+    return 3600;
+  }
+
   return 0;
 }
 
@@ -570,6 +576,30 @@ export async function clearCooldown(
   if (redis) {
     try {
       await redis.del(key);
+    } catch {
+      // Non-fatal if Redis cleanup fails
+    }
+  }
+}
+
+/**
+ * Clears all active cooldown entries for a provider (used after updating/clearing API keys).
+ */
+export async function clearProviderCooldowns(provider: string): Promise<void> {
+  const prefix = `cooldown:${provider}:`;
+  for (const key of Array.from(localCooldownMap.keys())) {
+    if (key.startsWith(prefix)) {
+      localCooldownMap.delete(key);
+    }
+  }
+
+  const redis = await getRedisClient();
+  if (redis) {
+    try {
+      const keys = await redis.keys(`${prefix}*`);
+      if (Array.isArray(keys) && keys.length > 0) {
+        await Promise.all(keys.map((k) => redis.del(k).catch(() => {})));
+      }
     } catch {
       // Non-fatal if Redis cleanup fails
     }

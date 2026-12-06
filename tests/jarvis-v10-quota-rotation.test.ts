@@ -17,9 +17,12 @@ import { z } from "zod";
 import {
   calculateCooldownSeconds,
   clearLocalCooldownsForTests,
+  clearProviderCooldowns,
+  isLocallyCoolingDown,
   isLocallySchemaBreakerActive,
   parseRetryAfterSeconds,
 } from "../src/server/jarvis/circuit-breaker";
+import { classifyErrorKind } from "../src/server/jarvis/usage-log";
 import { executeLlmStream } from "../src/server/jarvis/llm-router";
 import {
   createRoutedChatModel,
@@ -579,5 +582,128 @@ describe("JARVIS v10 P0 — Token-Aware Model Rotation & Safe Errors", () => {
       }
     }, /Connection reset mid-sentence/);
     assert.deepEqual(splicedAttempts, ["gemini"]);
+  });
+
+  it("classifies Mistral 402 subscription errors as auth, cools down for 1h, and clears on key reset", async () => {
+    const err402 = Object.assign(
+      new Error("402 You need a subscription to access this API."),
+      { status: 402 },
+    );
+    assert.equal(classifyErrorKind(err402, 402), "auth");
+    assert.equal(calculateCooldownSeconds("mistral", 402, err402), 3600);
+
+    const calls: string[] = [];
+    const routed1 = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: null,
+        groq: null,
+        mistral: "mistral_unsubscribed_key",
+        openrouter: null,
+      },
+      isCoolingDownFn: async (p, m) => isLocallyCoolingDown(p, m),
+      buildCandidateModelFn: (spec) =>
+        RunnableLambda.from(async () => {
+          calls.push(spec.provider);
+          throw err402;
+        }) as unknown as BaseChatModel,
+    });
+
+    await assert.rejects(() => routed1.model.invoke("Create task Test"));
+    assert.deepEqual(calls, ["mistral"]);
+    assert.equal(isLocallyCoolingDown("mistral", "mistral-small-2603"), true);
+
+    await clearProviderCooldowns("mistral");
+    assert.equal(isLocallyCoolingDown("mistral", "mistral-small-2603"), false);
+  });
+
+  it("applies 30s cooldown (not 24h schema blackout) on Groq runtime Tool call validation failed", async () => {
+    const cooldownCalls: Array<{
+      provider: string;
+      model: string;
+      secs: number;
+    }> = [];
+    const breakerCalls: string[] = [];
+
+    const groqOnly = await createRoutedChatModel("ops", {
+      agentName: "OpsAgent",
+      requireWriteSafe: true,
+      resolvedKeys: {
+        gemini: null,
+        groq: "gsk_fake",
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      setCooldownFn: async (provider, model, secs) => {
+        cooldownCalls.push({ provider, model, secs });
+      },
+      setSchemaBreakerFn: async (provider, model) => {
+        breakerCalls.push(`${provider}:${model}`);
+      },
+      buildCandidateModelFn: () =>
+        RunnableLambda.from(async () => {
+          throw Object.assign(
+            new Error(
+              "Tool call validation failed: parameters for tool listCalendarEvents did not match schema",
+            ),
+            { status: 500 },
+          );
+        }) as unknown as BaseChatModel,
+    });
+
+    await assert.rejects(() => groqOnly.model.invoke("Plan my day"));
+    assert.equal(breakerCalls.length, 0);
+    assert.deepEqual(cooldownCalls, [
+      { provider: "groq", model: "openai/gpt-oss-120b", secs: 30 },
+    ]);
+  });
+
+  it("recovers structured output via jsonMode fallback when response_format 400 occurs and strips optional nulls", async () => {
+    const planLikeSchema = z.object({
+      intent: z.enum(["single", "chit_chat"]),
+      label: z.string().optional(),
+    });
+    const calls: string[] = [];
+
+    const routed = await createRoutedChatModel("planner", {
+      agentName: "planner",
+      structuredSchema: planLikeSchema,
+      resolvedKeys: {
+        groq: "gsk_fake",
+        gemini: null,
+        mistral: null,
+        openrouter: null,
+      },
+      isCoolingDownFn: async () => false,
+      buildCandidateModelFn: () =>
+        ({
+          withStructuredOutput: (_schema: unknown, cfg?: { method?: string }) =>
+            RunnableLambda.from(async () => {
+              const mode = cfg?.method ?? "jsonSchema";
+              calls.push(mode);
+              if (mode !== "jsonMode") {
+                throw Object.assign(
+                  new Error(
+                    "400 invalid JSON schema for response_format: 'extract'",
+                  ),
+                  { status: 400 },
+                );
+              }
+              return {
+                raw: new AIMessage({
+                  content: '{"intent":"single","label":null}',
+                }),
+                parsed: { intent: "single", label: null },
+              };
+            }),
+        }) as unknown as BaseChatModel,
+    });
+
+    const out = await routed.model.invoke("Plan today");
+    assert.deepEqual(calls, ["jsonSchema", "jsonMode"]);
+    assert.equal(out.intent, "single");
+    assert.equal(out.label, undefined);
   });
 });

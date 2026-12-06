@@ -53,7 +53,10 @@ import {
   clearUpstashSetting,
   saveUpstashSetting,
 } from "@/server/admin/settings-upstash-mutation";
-import { clearCooldown } from "@/server/jarvis/circuit-breaker";
+import {
+  clearCooldown,
+  clearProviderCooldowns,
+} from "@/server/jarvis/circuit-breaker";
 import { clearServiceHealthCache } from "@/server/jarvis/service-health";
 import {
   registerTelegramWebhook,
@@ -194,6 +197,7 @@ export async function saveProviderSecretAction(
     }
 
     await saveProviderSecret(parsed.data.provider, parsed.data.apiKey);
+    await clearProviderCooldowns(parsed.data.provider).catch(() => {});
     const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {
@@ -231,6 +235,7 @@ export async function clearProviderSecretAction(
     }
 
     await clearProviderSecret(parsed.data.provider as AiProvider);
+    await clearProviderCooldowns(parsed.data.provider).catch(() => {});
     const { providers, telegram, upstash } = await loadSanitizedSettings();
 
     return {

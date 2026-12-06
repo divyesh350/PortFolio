@@ -97,8 +97,11 @@ import {
   type RotationReason,
 } from "./quota-rotator";
 import {
+  buildCompactSchemaInstruction,
   computeToolSetHash,
   extractToolNames,
+  isResponseFormatSchemaError,
+  isRuntimeToolCallMismatch,
   normalizeStructuredSchemaForProvider,
   normalizeToolsForProvider,
   parseSchemaErrorAttribution,
@@ -494,6 +497,9 @@ export function extractHttpStatusCode(err: unknown): number {
     return 503;
   }
   if (/\b401\b|unauthorized/i.test(msg)) return 401;
+  if (/\b402\b|payment.?required|need a subscription|subscription/i.test(msg)) {
+    return 402;
+  }
   if (/\b403\b|forbidden/i.test(msg)) return 403;
   if (
     /\b400\b|bad request|invalid_argument|tool_use_failed|proto\s*field|cannot\s+start\s+list|tool\s+call\s+validation/i.test(
@@ -519,6 +525,7 @@ function getSafeErrorSummary(statusCode: number, err: unknown): string {
   if (statusCode === 429) return "HTTP 429: RATE_LIMIT_EXCEEDED";
   if (statusCode === 503) return "HTTP 503: SERVICE_UNAVAILABLE";
   if (statusCode === 401) return "HTTP 401: UNAUTHORIZED";
+  if (statusCode === 402) return "HTTP 402: SUBSCRIPTION_REQUIRED";
   if (statusCode === 403) return "HTTP 403: FORBIDDEN";
   if (statusCode === 400) return `HTTP 400: ${msg.slice(0, 80)}`;
   return `HTTP ${statusCode}: ${msg.slice(0, 64)}`;
@@ -645,6 +652,45 @@ function extractUsageTokens(output: unknown): {
   );
 }
 
+function stripNullKeysRecursively(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripNullKeysRecursively);
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v !== null && v !== undefined) {
+      out[k] = stripNullKeysRecursively(v);
+    }
+  }
+  return out;
+}
+
+function appendJsonSchemaReminder(
+  input: BaseLanguageModelInput,
+  hint: string,
+): BaseLanguageModelInput {
+  if (typeof input === "string") {
+    return `${input}\n\n${hint}`;
+  }
+  if (Array.isArray(input)) {
+    const msgs = [...input];
+    const sysIdx = msgs.findIndex(
+      (m) => m instanceof BaseMessage && m._getType() === "system",
+    );
+    if (sysIdx >= 0) {
+      const existing = msgs[sysIdx] as SystemMessage;
+      const text = typeof existing.content === "string" ? existing.content : "";
+      msgs[sysIdx] = new SystemMessage(text ? `${text}\n\n${hint}` : hint);
+      return msgs as BaseLanguageModelInput;
+    }
+    return [new SystemMessage(hint), ...msgs] as BaseLanguageModelInput;
+  }
+  return input;
+}
+
 function unwrapStructuredOutput<TOutput>(
   output: unknown,
   schema?: z.ZodType<TOutput>,
@@ -657,7 +703,9 @@ function unwrapStructuredOutput<TOutput>(
       ? (output as { parsed: TOutput }).parsed
       : (output as TOutput);
   if (schema && parsed && typeof parsed === "object") {
-    return schema.parse(parsed);
+    const firstPass = schema.safeParse(parsed);
+    if (firstPass.success) return firstPass.data;
+    return schema.parse(stripNullKeysRecursively(parsed));
   }
   return parsed;
 }
@@ -899,6 +947,11 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
     private readonly timeoutMs?: number,
     private readonly onMeta?: (meta: RoutedInvocationMeta) => void,
     private readonly estimateMissingUsage: boolean = false,
+    private readonly jsonFallbackRunnable?: Runnable<
+      BaseLanguageModelInput,
+      TOutput
+    >,
+    private readonly schemaInstructionHint?: string,
   ) {
     super();
     this.name = `${candidate.provider}:${candidate.model}`;
@@ -919,11 +972,19 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       this.trippedCandidates.add(
         getCooldownKey(this.candidate.provider, this.candidate.model),
       );
-      await this.setSchemaBreakerFn(
-        this.candidate.provider,
-        this.candidate.model,
-        this.toolSetHash,
-      );
+      if (isRuntimeToolCallMismatch(err)) {
+        await this.setCooldownFn(
+          this.candidate.provider,
+          this.candidate.model,
+          30,
+        );
+      } else {
+        await this.setSchemaBreakerFn(
+          this.candidate.provider,
+          this.candidate.model,
+          this.toolSetHash,
+        );
+      }
     } else {
       const computedCooldown = calculateCooldownSeconds(
         this.candidate.provider,
@@ -1060,11 +1121,37 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
       : options;
 
     try {
-      const invokePromise = this.inner.invoke(sanitized, callOptions);
-      invokePromise.catch(() => {});
-      const output = timeoutScope.timeoutPromise
-        ? await Promise.race([invokePromise, timeoutScope.timeoutPromise])
-        : await invokePromise;
+      let output: unknown;
+      let effectiveInput = sanitized;
+      try {
+        const invokePromise = this.inner.invoke(sanitized, callOptions);
+        invokePromise.catch(() => {});
+        output = timeoutScope.timeoutPromise
+          ? await Promise.race([invokePromise, timeoutScope.timeoutPromise])
+          : await invokePromise;
+      } catch (primaryErr) {
+        if (
+          this.jsonFallbackRunnable &&
+          this.schemaInstructionHint &&
+          isResponseFormatSchemaError(primaryErr)
+        ) {
+          effectiveInput = appendJsonSchemaReminder(
+            sanitized,
+            this.schemaInstructionHint,
+          );
+          const fallbackPromise = this.jsonFallbackRunnable.invoke(
+            effectiveInput,
+            callOptions,
+          );
+          fallbackPromise.catch(() => {});
+          output = timeoutScope.timeoutPromise
+            ? await Promise.race([fallbackPromise, timeoutScope.timeoutPromise])
+            : await fallbackPromise;
+        } else {
+          throw primaryErr;
+        }
+      }
+
       const unwrapped = unwrapStructuredOutput<TOutput>(
         output,
         this.structuredSchema,
@@ -1076,7 +1163,7 @@ class CandidateTelemetryRunnable<TOutput> extends Runnable<
         );
       }
       this.recordSuccess(output, startTime, {
-        sanitizedInput: sanitized,
+        sanitizedInput: effectiveInput,
         outputText: extractChunkVisibleText(unwrapped),
       });
       return unwrapped;
@@ -1620,29 +1707,35 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
 
       let configured: Runnable<BaseLanguageModelInput, unknown> = baseModel;
       let zodValidator: z.ZodType<TOutput> | undefined;
+      let jsonFallbackRunnable:
+        Runnable<BaseLanguageModelInput, TOutput> | undefined;
+      let schemaInstructionHint: string | undefined;
 
       if (options?.structuredSchema) {
         if (typeof baseModel.withStructuredOutput === "function") {
-          if (!options?.buildCandidateModelFn) {
-            const normalizedSchema = normalizeStructuredSchemaForProvider(
-              options.structuredSchema,
-              spec.provider,
-            );
-            configured = baseModel.withStructuredOutput(
+          const normalizedSchema = normalizeStructuredSchemaForProvider(
+            options.structuredSchema,
+            spec.provider,
+          );
+          const safeSchemaName =
+            (agentName || "jarvis_output")
+              .replace(/[^a-zA-Z0-9_-]/g, "_")
+              .slice(0, 48) || "jarvis_output";
+          configured = baseModel.withStructuredOutput(
+            normalizedSchema as unknown as z.ZodType<TOutput>,
+            spec.provider === "gemini"
+              ? { includeRaw: true }
+              : { includeRaw: true, strict: false, name: safeSchemaName },
+          );
+          if (spec.provider !== "gemini") {
+            jsonFallbackRunnable = baseModel.withStructuredOutput(
               normalizedSchema as unknown as z.ZodType<TOutput>,
-              spec.provider === "gemini"
-                ? { includeRaw: true }
-                : { includeRaw: true, strict: false },
-            );
-            zodValidator = options.structuredSchema;
-          } else {
-            configured = baseModel.withStructuredOutput(
-              options.structuredSchema,
-              {
-                includeRaw: true,
-              },
-            );
+              { includeRaw: true, method: "jsonMode" },
+            ) as unknown as Runnable<BaseLanguageModelInput, TOutput>;
+            schemaInstructionHint =
+              buildCompactSchemaInstruction(normalizedSchema);
           }
+          zodValidator = options.structuredSchema;
         }
       } else if (options?.tools && options.tools.length > 0) {
         if (typeof baseModel.bindTools === "function") {
@@ -1674,6 +1767,8 @@ export async function createRoutedChatModel<TOutput = AIMessage>(
         resolvedTimeoutMs,
         options?.onMeta,
         !options?.buildCandidateModelFn,
+        jsonFallbackRunnable,
+        schemaInstructionHint,
       );
     },
   );

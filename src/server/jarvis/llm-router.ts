@@ -37,6 +37,7 @@ import {
   rankBalancedCandidates,
   recordModelQuotaUsage,
 } from "./router/quota-rotator";
+import { extractHttpStatusCode } from "./router/model-factory";
 import { normalizeOpenAiCompatToolsForProvider } from "./router/tool-schema-normalizer";
 import { classifyErrorKind, recordApiUsage } from "./usage-log";
 import {
@@ -321,7 +322,11 @@ async function recordManualCandidateFailure(
     statusCode?: number;
     message?: string;
   };
-  const statusCode = errObj?.statusCode || errObj?.status || 500;
+  const extractedStatus = extractHttpStatusCode(err);
+  const statusCode =
+    extractedStatus !== 500
+      ? extractedStatus
+      : errObj?.statusCode || errObj?.status || 500;
   const rawMessage = err instanceof Error ? err.message : String(err);
 
   failureReasons.push(

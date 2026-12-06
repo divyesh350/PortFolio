@@ -128,7 +128,11 @@ function extractRawStatus(err: unknown): number | undefined {
 
 function explainFailureSentence(
   kind: ErrorKind | "no_write_safe" | "unknown",
+  statusCode?: number,
 ): string {
+  if (statusCode === 402) {
+    return "An AI provider requires an active API plan or subscription on its dashboard, so JARVIS rotated away.";
+  }
   switch (kind) {
     case "no_write_safe":
       return "All write-capable AI models are temporarily busy or cooling down.";
@@ -139,7 +143,7 @@ function explainFailureSentence(
     case "timeout":
       return "The AI service timed out before finishing.";
     case "auth":
-      return "The AI service rejected credentials for this provider.";
+      return "The AI service rejected credentials or billing permissions for this provider.";
     case "server_5xx":
       return "The AI provider is temporarily unavailable.";
     case "tool_error":
@@ -173,7 +177,7 @@ export function toUserFacingError(
     if (classified) errorKind = classified;
   }
 
-  const headline = explainFailureSentence(errorKind);
+  const headline = explainFailureSentence(errorKind, statusCode);
   const parts: string[] = [headline];
   if (!mutated) {
     parts.push("Nothing was changed.");

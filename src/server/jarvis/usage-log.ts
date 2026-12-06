@@ -109,8 +109,9 @@ export function classifyErrorKind(
 
   if (
     statusCode === 401 ||
+    statusCode === 402 ||
     statusCode === 403 ||
-    /\b(401|403)\b|unauthorized|forbidden|invalid.?api.?key|authentication|permission.?denied/i.test(
+    /\b(401|402|403)\b|unauthorized|forbidden|invalid.?api.?key|authentication|permission.?denied|payment.?required|need a subscription|subscription|insufficient.?credits?|billing/i.test(
       msg,
     )
   ) {

@@ -96,19 +96,6 @@ const OPENAI_COMPAT_STRIP_KEYS = new Set([
   "patternProperties",
 ]);
 
-const PAGINATION_AND_COUNT_PARAMS = new Set([
-  "maxResults",
-  "limit",
-  "daysAhead",
-  "pageSize",
-  "maxPages",
-  "take",
-  "skip",
-  "offset",
-  "topK",
-  "page",
-]);
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
@@ -462,8 +449,8 @@ function normalizeOpenAiCompatNode(
       };
       delete working.anyOf;
       delete working.oneOf;
-    } else if (options.mode === "mistral") {
-      // Mistral strictly rejects complex multi-branch anyOf/oneOf on nested tool fields.
+    } else {
+      // Groq, Mistral, and OpenRouter validators frequently reject nested multi-branch anyOf/oneOf.
       const primary = nonNull[0] ?? { type: "string" };
       working = {
         ...working,
@@ -499,51 +486,112 @@ function normalizeOpenAiCompatNode(
     delete working.default;
   }
 
-  // Groq validates numeric bounds server-side and returns HTTP 400 tool_use_failed
-  // when a model emits e.g. maxResults: 50 for maximum: 30. Relax optional count/bound
-  // fields into description hints while keeping strict Zod clamping in executeByName().
-  const shouldRelaxNumericBounds =
-    options.mode === "groq" &&
-    (Boolean(
-      options.propName && PAGINATION_AND_COUNT_PARAMS.has(options.propName),
-    ) ||
-      options.isRequired === false);
+  // Groq validates JSON Schema constraints server-side (`tool_use_failed` / `response_format`),
+  // rejecting harmless overflows or `.default()` omissions. Relax numeric, string, array,
+  // pattern/format, and default constraints into description hints while local Zod enforces bounds.
+  if (options.mode === "groq") {
+    if ("default" in working) {
+      if (working.default !== undefined && working.default !== null) {
+        working.description = appendDescriptionNote(
+          working.description,
+          `Default: ${String(working.default)}`,
+        );
+      }
+      delete working.default;
+    }
 
-  if (
-    shouldRelaxNumericBounds &&
-    (working.type === "integer" || working.type === "number")
-  ) {
-    const min =
-      typeof working.minimum === "number"
-        ? working.minimum
-        : typeof working.exclusiveMinimum === "number"
+    if (working.type === "integer" || working.type === "number") {
+      const min =
+        typeof working.minimum === "number" ? working.minimum : undefined;
+      const max =
+        typeof working.maximum === "number" ? working.maximum : undefined;
+      const exMin =
+        typeof working.exclusiveMinimum === "number"
           ? working.exclusiveMinimum
           : undefined;
-    const max =
-      typeof working.maximum === "number"
-        ? working.maximum
-        : typeof working.exclusiveMaximum === "number"
+      const exMax =
+        typeof working.exclusiveMaximum === "number"
           ? working.exclusiveMaximum
           : undefined;
-    if (min !== undefined || max !== undefined) {
-      const rangeStr =
-        min !== undefined && max !== undefined
-          ? `Clamped to ${min}..${max}`
-          : min !== undefined
-            ? `Minimum ${min}`
-            : `Clamped max ${max}`;
-      working.description = appendDescriptionNote(
-        working.description,
-        rangeStr,
-      );
-      delete working.minimum;
-      delete working.maximum;
-      delete working.exclusiveMinimum;
-      delete working.exclusiveMaximum;
+
+      const notes: string[] = [];
+      if (min !== undefined && max !== undefined) {
+        notes.push(`Clamped to ${min}..${max}`);
+      } else {
+        if (min !== undefined) notes.push(`Minimum ${min}`);
+        if (max !== undefined) notes.push(`Clamped max ${max}`);
+      }
+      if (exMin !== undefined) notes.push(`Must be > ${exMin}`);
+      if (exMax !== undefined) notes.push(`Must be < ${exMax}`);
+
+      if (notes.length > 0) {
+        working.description = appendDescriptionNote(
+          working.description,
+          notes.join("; "),
+        );
+        delete working.minimum;
+        delete working.maximum;
+        delete working.exclusiveMinimum;
+        delete working.exclusiveMaximum;
+      }
+    }
+
+    if (working.type === "string") {
+      const notes: string[] = [];
+      if (typeof working.minLength === "number") {
+        notes.push(`Min length ${working.minLength}`);
+        delete working.minLength;
+      }
+      if (typeof working.maxLength === "number") {
+        notes.push(`Max length ${working.maxLength}`);
+        delete working.maxLength;
+      }
+      if (typeof working.format === "string") {
+        notes.push(`Format: ${working.format}`);
+        delete working.format;
+      }
+      if (typeof working.pattern === "string") {
+        notes.push(`Pattern: ${working.pattern}`);
+        delete working.pattern;
+      }
+      if (notes.length > 0) {
+        working.description = appendDescriptionNote(
+          working.description,
+          notes.join("; "),
+        );
+      }
+    }
+
+    if (working.type === "array") {
+      const minItems =
+        typeof working.minItems === "number" ? working.minItems : undefined;
+      const maxItems =
+        typeof working.maxItems === "number" ? working.maxItems : undefined;
+      const note =
+        minItems !== undefined && maxItems !== undefined
+          ? `${minItems}..${maxItems} items`
+          : minItems !== undefined
+            ? `At least ${minItems} items`
+            : maxItems !== undefined
+              ? `At most ${maxItems} items`
+              : "";
+      if (note) {
+        working.description = appendDescriptionNote(working.description, note);
+      }
+      delete working.minItems;
+      delete working.maxItems;
     }
   }
 
   const out: Record<string, unknown> = {};
+  const defaultedPropNames = new Set<string>();
+  if (isPlainObject(working.properties)) {
+    for (const [propName, propVal] of Object.entries(working.properties)) {
+      if (isPlainObject(propVal) && "default" in propVal) {
+        defaultedPropNames.add(propName);
+      }
+    }
+  }
   const requiredSet = new Set(
     Array.isArray(working.required)
       ? working.required.filter((r): r is string => typeof r === "string")
@@ -577,7 +625,10 @@ function normalizeOpenAiCompatNode(
     if (Array.isArray(out.required)) {
       const propKeys = new Set(Object.keys(out.properties as object));
       const validReq = out.required.filter(
-        (r): r is string => typeof r === "string" && propKeys.has(r),
+        (r): r is string =>
+          typeof r === "string" &&
+          propKeys.has(r) &&
+          !defaultedPropNames.has(r),
       );
       if (validReq.length > 0) {
         out.required = validReq;
@@ -859,4 +910,82 @@ export function parseSchemaErrorAttribution(
   }
 
   return { isSchemaError: false, toolName: null };
+}
+
+/**
+ * Distinguishes runtime LLM tool-argument validation failures (e.g. Groq rejecting a single
+ * generated argument value) from static tool-definition schema rejections.
+ */
+export function isRuntimeToolCallMismatch(err: unknown): boolean {
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : String(err ?? "");
+
+  if (
+    /proto\s+field\s+is\s+not\s+repeating|cannot\s+start\s+list|function_declarations\[\d+\]|invalid\s+json\s+schema\s+for\s+response_format|invalid_argument.*schema/i.test(
+      rawMsg,
+    )
+  ) {
+    return false;
+  }
+
+  return /tool\s+call\s+validation\s+failed|parameters\s+for\s+tool\s+['"`]?[a-zA-Z0-9_-]+['"`]?\s+did\s+not\s+match\s+schema|tool_use_failed/i.test(
+    rawMsg,
+  );
+}
+
+/**
+ * Detects HTTP 400 rejections specifically targeting OpenAI-compatible `response_format`
+ * (`json_schema`), enabling immediate `json_object` (`jsonMode`) recovery on the same model.
+ */
+export function isResponseFormatSchemaError(err: unknown): boolean {
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : String(err ?? "");
+  return /invalid\s+(?:json\s+)?schema\s+for\s+response_format|response_format.*(?:invalid|not\s+supported|unsupported)|json_schema.*(?:invalid|not\s+supported)/i.test(
+    rawMsg,
+  );
+}
+
+/**
+ * Produces a compact one-line JSON contract summary from a normalized JSON Schema
+ * for fallback `jsonMode` (`{ type: "json_object" }`) prompts.
+ */
+export function buildCompactSchemaInstruction(
+  schema: Record<string, unknown>,
+): string {
+  const describeNode = (node: unknown, depth = 0): string => {
+    if (!isPlainObject(node) || depth > 3) return "unknown";
+    if (Array.isArray(node.enum)) {
+      return node.enum.map((v) => JSON.stringify(v)).join("|");
+    }
+    if (node.type === "array") {
+      return `[${describeNode(node.items, depth + 1)}]`;
+    }
+    if (node.type === "object" || isPlainObject(node.properties)) {
+      const props = isPlainObject(node.properties) ? node.properties : {};
+      const req = new Set(
+        Array.isArray(node.required)
+          ? node.required.filter((r): r is string => typeof r === "string")
+          : [],
+      );
+      const entries = Object.entries(props).map(
+        ([k, v]) =>
+          `${k}${req.has(k) ? "" : "?"}: ${describeNode(v, depth + 1)}`,
+      );
+      return `{ ${entries.join(", ")} }`;
+    }
+    return typeof node.type === "string" ? node.type : "string";
+  };
+
+  return `Return valid JSON matching this schema: ${describeNode(schema)}`.slice(
+    0,
+    900,
+  );
 }

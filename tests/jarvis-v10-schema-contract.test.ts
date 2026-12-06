@@ -25,6 +25,9 @@ import {
 } from "../src/server/jarvis/graph/tool-slice";
 import { estimateRequestTokens } from "../src/server/jarvis/router/quota-rotator";
 import {
+  buildCompactSchemaInstruction,
+  isResponseFormatSchemaError,
+  isRuntimeToolCallMismatch,
   normalizeOpenAiCompatToolsForProvider,
   normalizeToolsForProvider,
   parseSchemaErrorAttribution,
@@ -34,6 +37,7 @@ import {
   type NormalizedGeminiToolBundle,
   type NormalizedOpenAITool,
 } from "../src/server/jarvis/router/tool-schema-normalizer";
+import { plannerOutputSchema } from "../src/server/jarvis/graph/planner";
 import { getJarvisTools } from "../src/server/jarvis/tool-definitions";
 import { dispatchTool } from "../src/server/jarvis/tool-orchestrator";
 import type { ToolExecutionContext } from "../src/server/jarvis/tool-orchestrator";
@@ -343,5 +347,106 @@ describe("JARVIS v10 P0 — Provider Tool-Schema Normalization Contracts", () =>
     assert.equal(chitChat.entry, "pre_router_voice");
     assert.equal(chitChat.tasks[0]?.agent, "VoiceAgent");
     assert.equal(chitChat.tasks[0]?.readOnly, true);
+  });
+
+  it("relaxes all Groq validation constraints (minLength, maxLength, items, pattern, format, exclusiveMin, defaults) and distinguishes runtime mismatches", () => {
+    const { tools } = buildScopedAgentTools(
+      OPS_AGENT_CONFIG.allowedTools,
+      ["Gym"],
+      makeDummyToolCtx(),
+      [],
+    );
+    const groqTools = normalizeToolsForProvider(
+      tools,
+      "groq",
+    ) as NormalizedOpenAITool[];
+
+    for (const tool of groqTools) {
+      walkSchema(tool.function.parameters, (obj, path) => {
+        for (const forbidden of [
+          "default",
+          "minimum",
+          "maximum",
+          "exclusiveMinimum",
+          "exclusiveMaximum",
+          "minLength",
+          "maxLength",
+          "minItems",
+          "maxItems",
+          "pattern",
+          "format",
+          "anyOf",
+          "oneOf",
+        ]) {
+          assert.equal(
+            forbidden in obj,
+            false,
+            `Groq tool ${tool.function.name} at ${path} still contains "${forbidden}"`,
+          );
+        }
+      });
+    }
+
+    const schedTool = groqTools.find(
+      (t) => t.function.name === "setScheduleWindow",
+    );
+    assert.ok(schedTool);
+    const schedReq = Array.isArray(schedTool.function.parameters.required)
+      ? schedTool.function.parameters.required
+      : [];
+    assert.equal(
+      schedReq.includes("kind"),
+      false,
+      "Defaulted kind field must not be marked required in Groq tool schemas",
+    );
+
+    const plannerGroq = toGroqSchema(
+      JSON.parse(
+        JSON.stringify({
+          type: "object",
+          properties: {
+            tasks: {
+              type: "array",
+              minItems: 1,
+              maxItems: 4,
+              items: {
+                type: "object",
+                properties: {
+                  label: { type: "string", minLength: 2, maxLength: 60 },
+                  thinkingLevel: {
+                    type: "string",
+                    enum: ["low", "medium"],
+                    default: "low",
+                  },
+                },
+                required: ["label", "thinkingLevel"],
+              },
+            },
+          },
+          required: ["tasks"],
+        }),
+      ),
+    );
+    assert.match(buildCompactSchemaInstruction(plannerGroq), /tasks/);
+    void plannerOutputSchema;
+
+    const runtimeErr = new Error(
+      'HTTP 500: Tool call validation failed: parameters for tool "listCalendarEvents" did not match schema',
+    );
+    assert.equal(isRuntimeToolCallMismatch(runtimeErr), true);
+    assert.equal(
+      isRuntimeToolCallMismatch(
+        new Error("400 invalid JSON schema for response_format: 'extract'"),
+      ),
+      false,
+    );
+    assert.equal(
+      isResponseFormatSchemaError(
+        new Error(
+          "HTTP 400: 400 invalid JSON schema for response_format: 'extract'",
+        ),
+      ),
+      true,
+    );
   });
 });
