@@ -22,6 +22,7 @@
  */
 
 import { requireAdminSession } from "@/server/auth/session";
+import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { getPrisma } from "@/server/db/prisma";
 import {
   computeResumePortfolioDiff,
@@ -38,6 +39,21 @@ export const metadata = {
 
 export default async function AdminResumePage() {
   await requireAdminSession();
+
+  if (getFastApiBaseUrl()) {
+    const remote = await fetchFastApiJson<{
+      versions: ResumeVersionSummary[];
+      selectedResume: { id: string } | null;
+      diff: Awaited<ReturnType<typeof computeResumePortfolioDiff>> | null;
+    }>("/api/admin/resume");
+    return (
+      <ResumeManager
+        initialVersions={remote.versions}
+        initialSelectedId={remote.selectedResume?.id ?? null}
+        initialDiff={remote.diff}
+      />
+    );
+  }
 
   const prisma = getPrisma();
   const rows = await prisma.resumeDocument.findMany({

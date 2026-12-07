@@ -1,0 +1,141 @@
+"""Shared test doubles (`FakeRedis`, `FakeResult`, `PubSubDouble`, secret builders) for JARVIS backend tests."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+from redis.exceptions import RedisError
+
+from app.core.security import encrypt_secret
+from app.db.models.jarvis import ProviderSecret
+
+TEST_SECRET = "0123456789abcdef0123456789abcdef"
+
+
+class PubSubDouble:
+    """Minimal in-memory Redis pub/sub test double backed by an asyncio Queue."""
+
+    def __init__(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        self._queue = queue
+
+    async def subscribe(self, channel: str) -> None:
+        return None
+
+    async def unsubscribe(self, channel: str) -> None:
+        return None
+
+    async def listen(self) -> AsyncIterator[dict[str, Any]]:
+        while True:
+            yield await self._queue.get()
+
+
+class FakeRedis:
+    """Unified async Redis double supporting KV, TTLs, counters, sets, ping, and pub/sub."""
+
+    def __init__(self, *, alive: bool = True) -> None:
+        self._alive = alive
+        self.kv: dict[str, str] = {}
+        self.ttls: dict[str, int | None] = {}
+        self.sets: dict[str, set[str]] = {}
+        self.channels: dict[str, list[asyncio.Queue[dict[str, Any]]]] = {}
+        self.published: list[tuple[str, str]] = []
+
+    async def ping(self) -> bool:
+        if not self._alive:
+            raise RedisError("redis down")
+        return True
+
+    async def get(self, key: str) -> str | None:
+        return self.kv.get(key)
+
+    async def set(self, key: str, value: str, ex: int | None = None, nx: bool = False) -> bool:
+        if nx and key in self.kv:
+            return False
+        self.kv[key] = str(value)
+        self.ttls[key] = ex
+        return True
+
+    async def delete(self, *keys: str) -> int:
+        removed = 0
+        for key in keys:
+            if key in self.kv:
+                del self.kv[key]
+                removed += 1
+        return removed
+
+    async def incr(self, key: str) -> int:
+        return await self.incrby(key, 1)
+
+    async def incrby(self, key: str, amount: int) -> int:
+        nxt = int(self.kv.get(key, "0")) + amount
+        self.kv[key] = str(nxt)
+        return nxt
+
+    async def expire(self, key: str, seconds: int) -> bool:
+        self.ttls[key] = seconds
+        return True
+
+    async def sadd(self, key: str, *members: str) -> int:
+        bucket = self.sets.setdefault(key, set())
+        before = len(bucket)
+        bucket.update(members)
+        return len(bucket) - before
+
+    async def sismember(self, key: str, member: str) -> bool:
+        return member in self.sets.get(key, set())
+
+    async def publish(self, channel: str, message: str) -> int:
+        self.published.append((channel, message))
+        subs = self.channels.get(channel, [])
+        for q in subs:
+            await q.put({"type": "message", "data": message})
+        return len(subs)
+
+    def pubsub(self) -> PubSubDouble:
+        return PubSubDouble(asyncio.Queue())
+
+
+class FakeResult:
+    """Minimal SQLAlchemy AsyncResult test double."""
+
+    def __init__(
+        self,
+        *,
+        scalar: object = None,
+        scalars_list: list[Any] | None = None,
+        rows: list[Any] | None = None,
+        rowcount: int = 0,
+    ) -> None:
+        self._scalar = scalar
+        self._scalars = scalars_list if scalars_list is not None else []
+        self._rows = rows if rows is not None else []
+        self.rowcount = rowcount
+
+    def scalar_one_or_none(self) -> Any:
+        return self._scalar
+
+    def scalar_one(self) -> Any:
+        return self._scalar if self._scalar is not None else 0
+
+    def scalars(self) -> FakeResult:
+        return self
+
+    def all(self) -> list[Any]:
+        return self._rows if self._rows else self._scalars
+
+    def fetchall(self) -> list[Any]:
+        return self._rows if self._rows else self._scalars
+
+
+def make_enc_secret(provider: str, plaintext: str, secret: str = TEST_SECRET) -> ProviderSecret:
+    """Construct an encrypted `ProviderSecret` row for unit tests."""
+    enc = encrypt_secret(plaintext, secret)
+    return ProviderSecret(
+        provider=provider,
+        ciphertext=enc.ciphertext,
+        iv=enc.iv,
+        authTag=enc.auth_tag,
+        lastFour=enc.last_four,
+    )

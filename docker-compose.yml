@@ -1,24 +1,225 @@
-# Optional local Postgres for development.
-# Production / Vercel uses Neon — set DATABASE_URL in .env and Vercel project settings.
+# Project JARVIS v11 — Self-Hosted Ubuntu Docker Compose Stack
+# Zero host-bound ports: all ingress routes through outbound Cloudflare Tunnel -> Caddy.
+# Local dev standalone DB (optional): `docker compose -f docker-compose.dev.yml up -d`
 
 services:
-  postgres:
-    image: pgvector/pgvector:pg17
-    container_name: portfolio-postgres
+  caddy:
+    image: caddy:2-alpine
+    container_name: jarvis-caddy
     restart: unless-stopped
-    ports:
-      - "5432:5432"
-    environment:
-      POSTGRES_USER: portfolio
-      POSTGRES_PASSWORD: portfolio
-      POSTGRES_DB: portfolio
+    mem_limit: 64m
     volumes:
-      - portfolio_pg_data:/var/lib/postgresql/data
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - jarvis_internal
+    depends_on:
+      - web
+      - api
+      - obsidian
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: jarvis-cloudflared
+    restart: unless-stopped
+    mem_limit: 64m
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - jarvis_internal
+    depends_on:
+      - caddy
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/web/Dockerfile
+    container_name: jarvis-web
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
+      FASTAPI_INTERNAL_URL: http://api:8000
+      AUTH_SECRET: ${AUTH_SECRET}
+    networks:
+      - jarvis_internal
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jarvis-api
+    restart: unless-stopped
+    mem_limit: 768m
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      NEON_BACKUP_URL: ${NEON_BACKUP_URL:-}
+      REDIS_URL: redis://redis:6379/0
+      OBSIDIAN_VAULT_PATH: /vault
+      DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
+      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-http://local-llm:8080/v1}
+    volumes:
+      - ./data/obsidian-vault:/vault
+    networks:
+      - jarvis_internal
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U portfolio -d portfolio"]
+      test:
+        [
+          "CMD-SHELL",
+          'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8000/api/health'', timeout=3)"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        INSTALL_PLAYWRIGHT: "true"
+    container_name: jarvis-worker
+    restart: unless-stopped
+    mem_limit: 1024m
+    command: ["arq", "app.jobs.worker.WorkerSettings"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      NEON_BACKUP_URL: ${NEON_BACKUP_URL:-}
+      REDIS_URL: redis://redis:6379/0
+      OBSIDIAN_VAULT_PATH: /vault
+      DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
+      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-http://local-llm:8080/v1}
+    volumes:
+      - ./data/obsidian-vault:/vault
+      - jarvis_browser_profiles:/app/browser-profiles
+    networks:
+      - jarvis_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: jarvis-postgres
+    restart: unless-stopped
+    mem_limit: 512m
+    shm_size: 256mb
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_wal_size=128MB
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jarvis}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+    volumes:
+      - jarvis_pg_data:/var/lib/postgresql/data
+    networks:
+      - jarvis_internal
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-jarvis} -d ${POSTGRES_DB:-jarvis}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    container_name: jarvis-redis
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      - redis-server
+      - --maxmemory
+      - 96mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --appendonly
+      - "yes"
+    volumes:
+      - jarvis_redis_data:/data
+    networks:
+      - jarvis_internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  obsidian:
+    image: lscr.io/linuxserver/obsidian:latest
+    container_name: jarvis-obsidian
+    restart: unless-stopped
+    mem_limit: 512m
+    shm_size: 512mb
+    # Security Rule (PRD §2.3): never bind host ports, never mount Docker socket, never run privileged.
+    # Reachable exclusively behind Cloudflare Access Zero Trust at /obsidian/**.
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: Asia/Kolkata
+      SUBFOLDER: /obsidian/
+    volumes:
+      - jarvis_obsidian_config:/config
+      - ./data/obsidian-vault:/config/vault
+    networks:
+      - jarvis_internal
+
+  local-llm:
+    profiles: ["local-llm"]
+    image: ${LOCAL_LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    container_name: jarvis-local-llm
+    restart: unless-stopped
+    mem_limit: 2560m
+    command:
+      - -m
+      - /models/${LOCAL_LLM_MODEL_FILE:-qwen3.5-2b-q4_k_m.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -c
+      - "4096"
+      - -t
+      - ${LOCAL_LLM_THREADS:-4}
+    volumes:
+      - ./data/models:/models:ro
+    networks:
+      - jarvis_internal
+
 volumes:
-  portfolio_pg_data:
+  jarvis_pg_data:
+  jarvis_redis_data:
+  jarvis_obsidian_config:
+  jarvis_browser_profiles:
+
+networks:
+  jarvis_internal:
+    driver: bridge

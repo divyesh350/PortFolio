@@ -277,6 +277,11 @@ model JarvisTask {
   workspaceProject   WorkspaceProject? @relation(fields: [workspaceProjectId], references: [id], onDelete: SetNull)
   goalId             String?
   goal               LifeGoal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  googleTaskId       String?           @unique @map("google_task_id")
+  googleTaskListId   String?           @map("google_task_list_id")
+  googleEtag         String?           @map("google_etag")
+  googleUpdatedAt    DateTime?         @map("google_updated_at")
+  syncStatus         String            @default("synced") @map("sync_status")
   subtasks           TaskSubtask[]
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
@@ -517,9 +522,11 @@ model JarvisSettings {
 model BrowserSession {
   id                String    @id @default(cuid())
   provider          String
+  providerUsed      String?   @map("provider_used")
   site              String
   sourceUrl         String?
   mode              String?
+  obsidianNotePath  String?   @map("obsidian_note_path")
   executionMode     String?   @default("cdp")
   externalSessionId String?
   costMicros        Int?
@@ -699,4 +706,70 @@ model TurnFailure {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([channel, errorKind, createdAt(sort: Desc)])
+}
+
+model ObsidianNoteIndex {
+  id              String   @id @default(cuid())
+  relativePath    String   @unique @map("relative_path")
+  folder          String
+  title           String
+  contentHash     String   @map("content_hash")
+  frontmatterJson Json?    @map("frontmatter_json")
+  tags            String[] @default([])
+  wikilinks       String[] @default([])
+  isPublic        Boolean  @default(false) @map("is_public")
+  chunkCount      Int      @default(0) @map("chunk_count")
+  lastIndexedAt   DateTime @default(now()) @map("last_indexed_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  @@index([folder])
+}
+
+model LlmUsageDailySummary {
+  id           String   @id @default(cuid())
+  dateIst      String   @map("date_ist")
+  provider     String
+  model        String
+  surface      String
+  requestCount Int      @default(0) @map("request_count")
+  inputTokens  Int      @default(0) @map("input_tokens")
+  outputTokens Int      @default(0) @map("output_tokens")
+  errorCount   Int      @default(0) @map("error_count")
+  avgLatencyMs Int      @default(0) @map("avg_latency_ms")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([dateIst, provider, model, surface])
+}
+
+model CandidateApplyProfile {
+  id                    String   @id @default("default")
+  fullName              String?  @map("full_name")
+  email                 String?
+  totalExperienceYears  Float?   @map("total_experience_years")
+  currentRole           String?  @map("current_role")
+  currentCompany        String?  @map("current_company")
+  primarySkills         String[] @default([]) @map("primary_skills")
+  highestEducation      String?  @map("highest_education")
+  topProjectsSummary    String?  @map("top_projects_summary")
+  currentCtcInr         Int?     @map("current_ctc_inr")
+  expectedCtcMinInr     Int?     @map("expected_ctc_min_inr")
+  expectedCtcTargetInr  Int?     @map("expected_ctc_target_inr")
+  variableBonusNotes    String?  @map("variable_bonus_notes")
+  isCtcNegotiable       Boolean? @map("is_ctc_negotiable")
+  noticePeriodDays      Int?     @map("notice_period_days")
+  isServingNotice       Boolean? @map("is_serving_notice")
+  earliestJoiningDate   String?  @map("earliest_joining_date")
+  currentCity           String?  @map("current_city")
+  preferredLocations    String[] @default([]) @map("preferred_locations")
+  willingToRelocate     Boolean? @map("willing_to_relocate")
+  workMode              String?  @map("work_mode")
+  workAuth              String?  @map("work_auth")
+  requiresVisaSponsorship Boolean? @map("requires_visa_sponsorship")
+  phone                 String?
+  linksJson             Json?    @map("links_json")
+  narrativeBankJson     Json?    @map("narrative_bank_json")
+  customQaOverridesJson Json?    @map("custom_qa_overrides_json")
+  completenessScore     Int      @default(0) @map("completeness_score")
+  updatedAt             DateTime @updatedAt @map("updated_at")
 }

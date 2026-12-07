@@ -18,7 +18,11 @@
 
 import { connection } from "next/server";
 import { TodayClient } from "@/components/admin/today/TodayClient";
-import { getStateSummary } from "@/server/jarvis/state-query-service";
+import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
+import {
+  getStateSummary,
+  type StateSummaryPayload,
+} from "@/server/jarvis/state-query-service";
 
 export const metadata = {
   title: "Today | JARVIS Command Deck",
@@ -30,10 +34,14 @@ export default async function AdminTodayPage() {
   let summary = null;
   let initialError: string | null = null;
   try {
-    summary = await getStateSummary({
-      includeServiceHealth: false,
-      includeSetup: true,
-    });
+    summary = getFastApiBaseUrl()
+      ? await fetchFastApiJson<StateSummaryPayload>(
+          "/api/admin/state/summary?includeHealth=false&includeSetup=true",
+        )
+      : await getStateSummary({
+          includeServiceHealth: false,
+          includeSetup: true,
+        });
   } catch (err) {
     initialError =
       err instanceof Error ? err.message : "Unable to query Today state.";

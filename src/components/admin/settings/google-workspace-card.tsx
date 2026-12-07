@@ -226,7 +226,7 @@ export function GoogleWorkspaceCard({
           <div className="flex flex-wrap items-center gap-2">
             <Calendar className="size-4 text-arc" aria-hidden="true" />
             <h3 className="font-display text-base font-bold text-ink uppercase">
-              Google Workspace (Calendar &amp; Gmail Read/Draft)
+              Google Workspace MCP &amp; Two-Way Tasks
             </h3>
             {status.connected ? (
               <Badge className="border-emerald/45 bg-emerald/15 font-mono text-3xs text-emerald">
@@ -244,10 +244,10 @@ export function GoogleWorkspaceCard({
             )}
           </div>
           <p className="font-mono text-xs/relaxed text-mute">
-            Syncs secondary &ldquo;JARVIS OS&rdquo; calendar schedule blocks,
-            enriches Morning Briefings, and lets JARVIS read unread threads or
-            save Gmail drafts. Zero autonomous send scope (`gmail.send`
-            blocked).
+            Powers headless Google MCP (/mcp/v1self) across Calendar, Gmail
+            (draft-only), Drive, Docs, Sheets, Slides, and Contacts, plus 5m
+            bidirectional Google Tasks sync. Zero autonomous send scope
+            (`gmail.send` blocked).
           </p>
         </div>
 

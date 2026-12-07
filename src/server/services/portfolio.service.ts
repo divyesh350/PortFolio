@@ -1,6 +1,7 @@
 import { unstable_cache } from "next/cache";
 
 import type { PortfolioContent, SkillMarqueeToken } from "@/types/portfolio";
+import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { getPrisma } from "@/server/db/prisma";
 import {
   formatDatabaseUnavailableReason,
@@ -44,6 +45,10 @@ async function fetchPortfolioContent(): Promise<PortfolioContent> {
   };
 
   try {
+    if (getFastApiBaseUrl()) {
+      return await fetchFastApiJson<PortfolioContent>("/api/portfolio");
+    }
+
     const reachable = await isDatabaseReachable();
     if (!reachable) {
       console.warn(
@@ -120,6 +125,13 @@ export const getPortfolioContent = unstable_cache(
 
 async function fetchHasActiveResume(): Promise<boolean> {
   try {
+    if (getFastApiBaseUrl()) {
+      const payload = await fetchFastApiJson<{ hasActiveResume?: boolean }>(
+        "/api/portfolio",
+      );
+      return Boolean(payload.hasActiveResume);
+    }
+
     const reachable = await isDatabaseReachable();
     if (!reachable) return false;
     const active = await getPrisma().resumeDocument.findFirst({

@@ -1,0 +1,59 @@
+[project]
+name = "jarvis-backend"
+version = "11.0.0"
+description = "Project JARVIS v11 unified FastAPI backend, LangGraph orchestrator, Obsidian Second Brain, and ARQ worker"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30.0",
+    "psycopg[binary]>=3.2.0",
+    "alembic>=1.14.0",
+    "redis>=5.2.0",
+    "arq>=0.26.0",
+    "apscheduler>=3.10.4",
+    "httpx>=0.28.0",
+    "boto3>=1.35.0",
+    "zstandard>=0.23.0",
+    "pyjwt>=2.10.0",
+    "cryptography>=44.0.0",
+    "watchdog>=6.0.0",
+    "mcp>=1.2.0",
+    "langgraph>=1.2.0",
+    "edge-tts>=7.0.0",
+]
+
+[project.optional-dependencies]
+browser = [
+    "playwright>=1.49.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PIE", "RUF", "ASYNC"]
+ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
   Brain,
@@ -39,7 +39,6 @@ import {
 import { NotificationBellButton } from "@/components/admin/notifications/notification-center";
 import { StatusChip } from "@/components/shell/StatusChip";
 import { cn } from "@/lib/cn";
-import { logoutAction } from "@/server/actions/auth.actions";
 
 interface SidebarProps {
   userNameSlot: React.ReactNode;
@@ -89,8 +88,15 @@ export function Sidebar({
   onOpenShortcuts,
 }: SidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const activeHref = resolveActiveAdminNavHref(pathname);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  async function handleSignOut() {
+    await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
+    router.push("/admin/login");
+    router.refresh();
+  }
 
   const navBody = (onLinkClick?: () => void) => (
     <div className="flex h-full flex-col">
@@ -222,16 +228,15 @@ export function Sidebar({
               <Keyboard className="size-3.5" aria-hidden="true" />
             </button>
 
-            <form action={logoutAction}>
-              <button
-                type="submit"
-                aria-label="Sign out"
-                title="Sign out"
-                className="cursor-pointer rounded-md p-1.5 text-cd-faint transition-colors hover:bg-cd-surface hover:text-cd-bad"
-              >
-                <LogOut className="size-3.5" aria-hidden="true" />
-              </button>
-            </form>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              aria-label="Sign out"
+              title="Sign out"
+              className="cursor-pointer rounded-md p-1.5 text-cd-faint transition-colors hover:bg-cd-surface hover:text-cd-bad"
+            >
+              <LogOut className="size-3.5" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </div>

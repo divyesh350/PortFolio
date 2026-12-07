@@ -1,0 +1,141 @@
+"""
+File: utils.py
+Description: Shared lightweight DRY helpers for FastAPI request state, Redis operations,
+             singleton `JarvisSettings` access, and cached ARQ job enqueueing.
+
+Responsibilities:
+    - Provide `get_redis(request)` dependency/extractor replacing repeated `_redis` helpers.
+    - Provide fail-open `redis_get_str`, `redis_set_str`, `redis_delete`, and `redis_incr`.
+    - Provide `get_jarvis_settings(db, create_if_missing=False)` singleton helper.
+    - Maintain a per-loop reusable ARQ Redis pool (`enqueue_arq_job`) for fast enqueueing.
+
+Dependencies:
+    - arq
+    - fastapi
+    - redis.asyncio
+    - sqlalchemy
+
+Author: Divyesh
+Created: 2026-12-07
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from typing import Any
+
+from arq import create_pool
+from arq.connections import ArqRedis, RedisSettings
+from fastapi import Request
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.db.models.jarvis import JarvisSettings
+
+_ARQ_POOLS: dict[int, ArqRedis] = {}
+
+
+def get_redis(request: Request) -> Redis | None:
+    """Return the shared app-level Redis client attached during lifespan, or `None`."""
+    return getattr(request.app.state, "redis", None)
+
+
+async def redis_get_str(redis_client: Redis | None, key: str) -> str | None:
+    """Safely fetch a string key from Redis, normalizing bytes and failing open."""
+    if redis_client is None or not key:
+        return None
+    with contextlib.suppress(RedisError, OSError):
+        raw = await redis_client.get(key)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="ignore")
+        if isinstance(raw, str):
+            trimmed = raw.strip()
+            return trimmed if trimmed else None
+    return None
+
+
+async def redis_set_str(
+    redis_client: Redis | None,
+    key: str,
+    value: str,
+    *,
+    ex: int | None = None,
+) -> bool:
+    """Safely store a string value in Redis with optional TTL, failing open."""
+    if redis_client is None or not key:
+        return False
+    with contextlib.suppress(RedisError, OSError):
+        await redis_client.set(key, value, ex=ex)
+        return True
+    return False
+
+
+async def redis_delete(redis_client: Redis | None, *keys: str) -> None:
+    """Safely delete one or more keys from Redis, failing open."""
+    if redis_client is None or not keys:
+        return
+    with contextlib.suppress(RedisError, OSError):
+        await redis_client.delete(*keys)
+
+
+async def redis_incr(
+    redis_client: Redis | None,
+    key: str,
+    amount: int = 1,
+    *,
+    ex: int | None = None,
+) -> int | None:
+    """Safely increment an integer counter in Redis with optional TTL."""
+    if redis_client is None or not key:
+        return None
+    with contextlib.suppress(RedisError, OSError):
+        val = (
+            await redis_client.incr(key) if amount == 1 else await redis_client.incrby(key, amount)
+        )
+        if ex is not None:
+            await redis_client.expire(key, ex)
+        return int(val)
+    return None
+
+
+async def get_jarvis_settings(
+    db: AsyncSession,
+    *,
+    create_if_missing: bool = False,
+) -> JarvisSettings | None:
+    """Load the singleton `JarvisSettings(id='default')` row, optionally staging one."""
+    row = (
+        await db.execute(select(JarvisSettings).where(JarvisSettings.id == "default"))
+    ).scalar_one_or_none()
+    if row is None and create_if_missing:
+        row = JarvisSettings(id="default")
+        db.add(row)
+    return row
+
+
+async def enqueue_arq_job(job_name: str, *args: Any) -> bool:
+    """Enqueue an ARQ background job using a cached per-loop connection pool."""
+    try:
+        loop_id = id(asyncio.get_running_loop())
+        pool = _ARQ_POOLS.get(loop_id)
+        if pool is None:
+            pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+            _ARQ_POOLS[loop_id] = pool
+        await pool.enqueue_job(job_name, *args)
+        return True
+    except (RedisError, OSError, RuntimeError, ValueError):
+        _ARQ_POOLS.clear()
+        return False
+
+
+async def close_arq_pools() -> None:
+    """Close cached ARQ producer pools cleanly during application shutdown."""
+    pools = list(_ARQ_POOLS.values())
+    _ARQ_POOLS.clear()
+    for pool in pools:
+        with contextlib.suppress(RedisError, OSError, RuntimeError):
+            await pool.aclose()

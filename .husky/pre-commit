@@ -1,3 +1,4 @@
 pnpm exec lint-staged
 pnpm typecheck
 pnpm --dir scripts/job-runner exec tsc --noEmit
+bash scripts/verify-backend.sh --pre-commit

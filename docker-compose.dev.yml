@@ -1,0 +1,24 @@
+# Optional standalone local Postgres for MacBook/non-Docker development.
+# Usage: `docker compose -f docker-compose.dev.yml up -d`
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: portfolio-postgres-dev
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: portfolio
+      POSTGRES_PASSWORD: portfolio
+      POSTGRES_DB: portfolio
+    volumes:
+      - portfolio_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portfolio -d portfolio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  portfolio_pg_data:

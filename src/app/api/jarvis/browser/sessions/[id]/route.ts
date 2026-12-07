@@ -16,12 +16,15 @@ import { getPrisma } from "@/server/db/prisma";
 const bodySchema = z.object({
   action: z.enum([
     "stop",
+    "kill",
     "pause",
     "resume",
     "takeover",
     "human_done",
     "assist_done",
     "submit",
+    "approve_submit",
+    "save_to_obsidian",
   ]),
 });
 
@@ -43,7 +46,14 @@ export async function POST(
     );
   }
   try {
-    if (parsed.data.action === "submit") {
+    const action =
+      parsed.data.action === "approve_submit"
+        ? "submit"
+        : parsed.data.action === "kill"
+          ? "stop"
+          : parsed.data.action;
+
+    if (action === "submit") {
       const session = await getPrisma().browserSession.findUnique({
         where: { id },
       });
@@ -59,7 +69,10 @@ export async function POST(
       }
       return NextResponse.json({ ok: true });
     }
-    await enqueueSessionCommand(id, parsed.data.action);
+    if (action === "save_to_obsidian") {
+      return NextResponse.json({ ok: true, skippedInNextOnlyMode: true });
+    }
+    await enqueueSessionCommand(id, action);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return NextResponse.json(

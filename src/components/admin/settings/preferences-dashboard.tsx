@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ApplyProfileCard } from "@/components/admin/settings/apply-profile-card";
 import { BrowserPolicyCard } from "@/components/admin/settings/browser-policy-card";
 import { Card } from "@/components/ui/card";
 import {
@@ -998,6 +999,8 @@ export function PreferencesDashboard({
           </Badge>
         </Card>
       )}
+
+      <ApplyProfileCard />
 
       <section
         aria-labelledby="danger-zone-heading"

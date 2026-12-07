@@ -78,14 +78,26 @@ export function CareerDashboard({
         title="Career"
         description="Direct career-page Job Scout, MacBook auto-apply runner, tailored prep kits, and commute interview scorecards."
         actions={
-          <Button
-            asChild
-            variant="default"
-            size="sm"
-            className="font-mono text-xs"
-          >
-            <Link href="/admin/chat">Open Commute Interview</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              asChild
+              variant="default"
+              size="sm"
+              className="border-line bg-surface font-mono text-xs text-ink"
+            >
+              <Link href="/admin/preferences#apply-profile">
+                Apply Readiness Profile
+              </Link>
+            </Button>
+            <Button
+              asChild
+              variant="default"
+              size="sm"
+              className="font-mono text-xs"
+            >
+              <Link href="/admin/chat">Open Commute Interview</Link>
+            </Button>
+          </div>
         }
       />
 

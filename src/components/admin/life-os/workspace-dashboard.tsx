@@ -40,6 +40,7 @@ import {
   FolderKanban,
   ListChecks,
   Plus,
+  RefreshCw,
   Settings2,
   Target,
 } from "lucide-react";
@@ -177,6 +178,8 @@ export function WorkspaceDashboard() {
   // Grouped List inline add inputs keyed by bucket key
   const [groupDrafts, setGroupDrafts] = useState<Record<string, string>>({});
   const [mutatingTaskId, setMutatingTaskId] = useState<string | null>(null);
+  const [syncingGoogleTasks, setSyncingGoogleTasks] = useState(false);
+  const [googleSyncBanner, setGoogleSyncBanner] = useState<string | null>(null);
 
   // New Project Modal
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -632,6 +635,43 @@ export function WorkspaceDashboard() {
     setTaskDrawerOpen(true);
   };
 
+  const handleSyncGoogleTasks = async () => {
+    setSyncingGoogleTasks(true);
+    setGoogleSyncBanner(null);
+    try {
+      const res = await fetch("/api/admin/life-os/tasks/sync", {
+        method: "POST",
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        connected?: boolean;
+        pushed?: number;
+        pulled?: number;
+        created?: number;
+        updated?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setGoogleSyncBanner(json.error || "Google Tasks sync failed.");
+        return;
+      }
+      if (json.connected === false) {
+        setGoogleSyncBanner(
+          "Google Workspace is not connected yet. Link Google in /admin/settings.",
+        );
+        return;
+      }
+      await loadWorkspace();
+      setGoogleSyncBanner(
+        `Google Tasks synced (pushed ${json.pushed ?? 0}, pulled ${json.pulled ?? 0}, new ${json.created ?? 0}, updated ${json.updated ?? 0}).`,
+      );
+    } catch {
+      setGoogleSyncBanner("Network error during Google Tasks sync.");
+    } finally {
+      setSyncingGoogleTasks(false);
+    }
+  };
+
   return (
     <div className="space-y-7">
       <PageHeader
@@ -640,6 +680,20 @@ export function WorkspaceDashboard() {
         description="Private execution studio: active projects, daily focus queue, board flow, and subtasks."
         actions={
           <>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              disabled={syncingGoogleTasks}
+              onClick={() => void handleSyncGoogleTasks()}
+              className="border-line bg-surface font-mono text-xs text-ink"
+            >
+              <RefreshCw
+                className={`size-3.5 ${syncingGoogleTasks ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {syncingGoogleTasks ? "Syncing..." : "Sync Tasks Now"}
+            </Button>
             <Button
               type="button"
               variant="default"
@@ -669,6 +723,16 @@ export function WorkspaceDashboard() {
           </>
         }
       />
+
+      {googleSyncBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-line-strong bg-surface/80 px-4 py-2.5 font-mono text-xs text-ink"
+        >
+          {googleSyncBanner}
+        </div>
+      )}
 
       {error && (
         <div

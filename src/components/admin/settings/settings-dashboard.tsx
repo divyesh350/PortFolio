@@ -93,6 +93,7 @@ import {
   type SerializedInngestSettingsStatus,
 } from "@/components/admin/settings/inngest-keys-card";
 import { RunnerTokenCard } from "@/components/admin/settings/runner-token-card";
+import { V11ProvidersCard } from "@/components/admin/settings/v11-providers-card";
 import {
   GoogleWorkspaceCard,
   type SerializedGoogleWorkspaceStatus,
@@ -828,6 +829,7 @@ function SettingsDashboardBody({
               );
             })}
 
+            <V11ProvidersCard />
             <RunnerTokenCard />
           </div>
         </section>

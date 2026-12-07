@@ -42,3 +42,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .neon
+
+# JARVIS v11 local data & Python backend
+/data/
+/backend/.venv/
+**/.ruff_cache/
+**/*.egg-info/
+**/__pycache__/
+.pytest_cache/
+*.pyc

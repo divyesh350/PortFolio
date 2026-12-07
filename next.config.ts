@@ -16,6 +16,7 @@ const SHARED_SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   /* config options here */
+  output: process.env.NEXT_STANDALONE === "1" ? "standalone" : undefined,
   cacheComponents: true,
   partialPrefetching: true,
   async headers() {

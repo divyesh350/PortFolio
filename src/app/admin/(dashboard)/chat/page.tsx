@@ -10,8 +10,14 @@
 
 import { connection } from "next/server";
 import { CommandChatV9 } from "@/components/admin/chat/CommandChatV9";
+import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { getJarvisCommandCenterDataAction } from "@/server/actions/jarvis-phase2.actions";
-import { getStateSummary } from "@/server/jarvis/state-query-service";
+import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
+import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
+import {
+  getStateSummary,
+  type StateSummaryPayload,
+} from "@/server/jarvis/state-query-service";
 
 export const metadata = {
   title: "Chat | JARVIS Command Deck",
@@ -28,16 +34,32 @@ export default async function AdminChatPage({
   const params = await searchParams;
   const initialPrompt = params.prompt?.trim() ?? "";
 
+  const useFastApi = Boolean(getFastApiBaseUrl());
   const [cmdResult, summary] = await Promise.all([
-    getJarvisCommandCenterDataAction().catch((err) => ({
-      success: false as const,
-      data: null,
-      error: err instanceof Error ? err.message : "Failed loading chat.",
-    })),
-    getStateSummary({
-      includeServiceHealth: false,
-      includeSetup: false,
-    }).catch(() => null),
+    useFastApi
+      ? fetchFastApiJson<{
+          messages: ChatMessageRecord[];
+          proposals: JarvisProposalRecord[];
+        }>("/api/jarvis/chat")
+          .then((data) => ({ success: true as const, data, error: null }))
+          .catch((err) => ({
+            success: false as const,
+            data: null,
+            error: err instanceof Error ? err.message : "Failed loading chat.",
+          }))
+      : getJarvisCommandCenterDataAction().catch((err) => ({
+          success: false as const,
+          data: null,
+          error: err instanceof Error ? err.message : "Failed loading chat.",
+        })),
+    useFastApi
+      ? fetchFastApiJson<StateSummaryPayload>(
+          "/api/admin/state/summary?includeHealth=false&includeSetup=false",
+        ).catch(() => null)
+      : getStateSummary({
+          includeServiceHealth: false,
+          includeSetup: false,
+        }).catch(() => null),
   ]);
 
   if (!cmdResult.success || !cmdResult.data) {

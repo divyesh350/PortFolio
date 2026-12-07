@@ -1,0 +1,222 @@
+"""
+File: security.py
+Description: Cryptographic parity layer matching JARVIS v10 Node.js auth & secret encryption.
+
+Responsibilities:
+    - Derive 32-byte AES-256-GCM master key via SHA-256(AUTH_SECRET).
+    - Encrypt/decrypt ProviderSecret and SessionVaultEntry payloads seamlessly across Node & Python.
+    - Sign and verify HS256 JWTs matching the `portfolio_admin_session` cookie contract.
+    - Hash and verify `AdminUser.passwordHash` using Node-compatible scrypt (`salt:hex`).
+    - Provide SHA-256 constant-time secret and Bearer token verification.
+
+Dependencies:
+    - cryptography
+    - pyjwt
+
+Author: Divyesh
+Created: 2026-12-07
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import jwt
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+SESSION_COOKIE_NAME = "portfolio_admin_session"
+SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7  # 7 days
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_KEY_LEN = 64
+DUMMY_SCRYPT_SALT = "000102030405060708090a0b0c0d0e0f"
+
+
+@dataclass(frozen=True, slots=True)
+class EncryptedPayload:
+    """AES-256-GCM encrypted payload matching v10 Prisma `ProviderSecret` columns."""
+
+    ciphertext: str
+    iv: str
+    auth_tag: str
+    last_four: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdminSessionPayload:
+    """Decoded claims from `portfolio_admin_session` JWT."""
+
+    sub: str
+    email: str
+    name: str
+
+
+def _resolve_auth_secret(secret_override: str | None = None) -> str:
+    secret = (
+        secret_override if secret_override is not None else os.getenv("AUTH_SECRET", "")
+    ).strip()
+    if len(secret) < 32:
+        raise ValueError("AUTH_SECRET must be at least 32 characters.")
+    return secret
+
+
+def get_derived_master_key(secret_override: str | None = None) -> bytes:
+    """Derive 32-byte encryption key via SHA-256(AUTH_SECRET) matching provider-encryption.ts."""
+    secret = _resolve_auth_secret(secret_override)
+    return hashlib.sha256(secret.encode("utf-8")).digest()
+
+
+def encrypt_secret(plain_text: str, secret_override: str | None = None) -> EncryptedPayload:
+    """Encrypt a plaintext secret with AES-256-GCM (12-byte IV, separate Base64 authTag)."""
+    trimmed = plain_text.strip()
+    if not trimmed:
+        raise ValueError("Cannot encrypt empty secret.")
+
+    key = get_derived_master_key(secret_override)
+    iv = os.urandom(12)
+    aesgcm = AESGCM(key)
+    combined = aesgcm.encrypt(iv, trimmed.encode("utf-8"), None)
+    # AESGCM appends the 16-byte authentication tag at the end of the ciphertext.
+    ciphertext_bytes, tag_bytes = combined[:-16], combined[-16:]
+    last_four = trimmed[-4:] if len(trimmed) > 4 else trimmed
+
+    return EncryptedPayload(
+        ciphertext=base64.b64encode(ciphertext_bytes).decode("ascii"),
+        iv=base64.b64encode(iv).decode("ascii"),
+        auth_tag=base64.b64encode(tag_bytes).decode("ascii"),
+        last_four=last_four,
+    )
+
+
+def decrypt_secret(
+    ciphertext: str,
+    iv: str,
+    auth_tag: str,
+    secret_override: str | None = None,
+) -> str:
+    """Decrypt an AES-256-GCM payload produced by either Node.js or Python."""
+    key = get_derived_master_key(secret_override)
+    iv_bytes = base64.b64decode(iv)
+    ct_bytes = base64.b64decode(ciphertext)
+    tag_bytes = base64.b64decode(auth_tag)
+    aesgcm = AESGCM(key)
+    plaintext = aesgcm.decrypt(iv_bytes, ct_bytes + tag_bytes, None)
+    return plaintext.decode("utf-8")
+
+
+def hash_password(password: str) -> str:
+    """Hash password with Node-compatible scrypt (`saltHex:derivedHex`)."""
+    salt = os.urandom(16).hex()
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt.encode("utf-8"),
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        dklen=SCRYPT_KEY_LEN,
+    )
+    return f"{salt}:{derived.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify password against `salt:hex` scrypt hash in constant time."""
+    if ":" not in stored_hash:
+        return False
+    salt, key_hex = stored_hash.split(":", 1)
+    if not salt or not key_hex:
+        return False
+    try:
+        stored_key = bytes.fromhex(key_hex)
+    except ValueError:
+        return False
+
+    derived = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt.encode("utf-8"),
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        dklen=SCRYPT_KEY_LEN,
+    )
+    if len(stored_key) != len(derived):
+        return False
+    return hmac.compare_digest(stored_key, derived)
+
+
+def verify_password_constant_time(password: str, stored_hash: str | None) -> bool:
+    """Equalize scrypt timing even when user account is missing."""
+    if not stored_hash:
+        hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=DUMMY_SCRYPT_SALT.encode("utf-8"),
+            n=SCRYPT_N,
+            r=SCRYPT_R,
+            p=SCRYPT_P,
+            dklen=SCRYPT_KEY_LEN,
+        )
+        return False
+    return verify_password(password, stored_hash)
+
+
+def create_session_token(
+    payload: AdminSessionPayload,
+    secret_override: str | None = None,
+) -> str:
+    """Issue HS256 JWT matching `portfolio_admin_session` cookie contract."""
+    secret = _resolve_auth_secret(secret_override)
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "sub": payload.sub,
+        "email": payload.email,
+        "name": payload.name,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=SESSION_MAX_AGE_SECONDS)).timestamp()),
+    }
+    return jwt.encode(claims, secret, algorithm="HS256")
+
+
+def verify_session_token(
+    token: str,
+    secret_override: str | None = None,
+) -> AdminSessionPayload | None:
+    """Verify HS256 `portfolio_admin_session` token and extract admin claims."""
+    if not token:
+        return None
+    try:
+        secret = _resolve_auth_secret(secret_override)
+        decoded = jwt.decode(token, secret, algorithms=["HS256"])
+    except (jwt.PyJWTError, ValueError):
+        return None
+
+    sub = decoded.get("sub")
+    email = decoded.get("email")
+    name = decoded.get("name")
+    if not all(isinstance(v, str) and v for v in (sub, email, name)):
+        return None
+    return AdminSessionPayload(sub=sub, email=email, name=name)
+
+
+def verify_constant_time_secret(provided: str | None, expected: str | None) -> bool:
+    """Compare two secrets in constant time using fixed SHA-256 digests."""
+    a = (provided or "").strip()
+    b = (expected or "").strip()
+    if not a or not b:
+        return False
+    digest_a = hashlib.sha256(a.encode("utf-8")).digest()
+    digest_b = hashlib.sha256(b.encode("utf-8")).digest()
+    return hmac.compare_digest(digest_a, digest_b)
+
+
+def verify_bearer_secret(auth_header: str | None, expected: str | None) -> bool:
+    """Extract and verify `Authorization: Bearer <token>` in constant time."""
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return False
+    token = auth_header[7:].strip()
+    return verify_constant_time_secret(token, expected)

@@ -1,42 +1,65 @@
-name: CI
+name: JARVIS CI
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  check:
-    name: Format, Lint, Typecheck & Test
+  frontend:
+    name: Frontend (Next.js / TypeScript)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
         with:
-          node-version: 20
-          cache: "pnpm"
-
-      - name: Install dependencies
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install root dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Generate Prisma client
-        run: pnpm exec prisma generate
-
-      - name: Check code format
+      - name: Install job-runner dependencies
+        run: pnpm --dir scripts/job-runner install --frozen-lockfile
+      - name: Prettier format check
         run: pnpm format:check
-
-      - name: Lint codebase
+      - name: ESLint check
         run: pnpm lint
-
-      - name: Run typecheck
+      - name: TypeScript typecheck
         run: pnpm typecheck && pnpm --dir scripts/job-runner exec tsc --noEmit
+      - name: Unit & eval suites
+        run: pnpm test:evals && pnpm test
 
-      - name: Run database-free unit tests & golden evals
-        run: pnpm test && pnpm test:evals
+  backend:
+    name: Backend (FastAPI / Ruff / Pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+      - name: Sync backend dev dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev
+      - name: Verify backend (Ruff + Pytest)
+        run: bash scripts/verify-backend.sh --check
+
+  infra:
+    name: Docker & Scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose & shell scripts
+        env:
+          CLOUDFLARE_TUNNEL_TOKEN: ci-placeholder-token
+        run: |
+          docker compose config -q
+          bash -n scripts/init-vault.sh scripts/verify-backend.sh

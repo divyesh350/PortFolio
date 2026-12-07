@@ -65,6 +65,13 @@ export const GOOGLE_ENV_MAP: Record<GoogleSecretKind, string> = {
 export const GOOGLE_WORKSPACE_ALLOWED_SCOPES = [
   "https://www.googleapis.com/auth/calendar",
   "https://www.googleapis.com/auth/gmail.modify",
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/drive.readonly",
+  "https://www.googleapis.com/auth/documents",
+  "https://www.googleapis.com/auth/spreadsheets",
+  "https://www.googleapis.com/auth/presentations",
+  "https://www.googleapis.com/auth/contacts.readonly",
+  "https://www.googleapis.com/auth/tasks",
   "https://www.googleapis.com/auth/userinfo.email",
 ] as const;
 

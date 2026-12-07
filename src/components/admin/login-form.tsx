@@ -1,25 +1,49 @@
 "use client";
 
-import { useActionState } from "react";
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 
-import {
-  loginAction,
-  type AuthActionResult,
-} from "@/server/actions/auth.actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const initialState: AuthActionResult | null = null;
-
 export function LoginForm() {
-  const [state, formAction, isPending] = useActionState(
-    loginAction,
-    initialState,
-  );
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isPending, setIsPending] = useState(false);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+    setIsPending(true);
+
+    try {
+      const response = await fetch("/api/admin/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        setErrorMessage(data?.error ?? "Invalid email or password");
+        return;
+      }
+
+      router.push("/admin");
+      router.refresh();
+    } catch {
+      setErrorMessage("Unable to sign in right now. Please try again.");
+    } finally {
+      setIsPending(false);
+    }
+  }
 
   return (
-    <form action={formAction} className="mx-auto w-full max-w-md space-y-4">
-      <input type="hidden" name="ip" value="client" />
+    <form onSubmit={handleSubmit} className="mx-auto w-full max-w-md space-y-4">
       <div>
         <label htmlFor="email" className="mb-1 block text-sm text-mute">
           Email
@@ -28,6 +52,8 @@ export function LoginForm() {
           id="email"
           name="email"
           type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
           required
           autoComplete="username"
         />
@@ -40,13 +66,15 @@ export function LoginForm() {
           id="password"
           name="password"
           type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
           required
           autoComplete="current-password"
         />
       </div>
-      {state?.message ? (
+      {errorMessage ? (
         <p className="text-sm text-red" role="alert">
-          {state.message}
+          {errorMessage}
         </p>
       ) : null}
       <Button

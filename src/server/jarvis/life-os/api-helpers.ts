@@ -11,18 +11,21 @@
  * @dependencies
  * - next/server: NextResponse
  * - zod: ZodError
+ * - @/lib/fastapi-bridge: fetchFastApiJson, getFastApiBaseUrl
  * - src/server/auth/session.ts: requireAdminSession
  * - src/server/jarvis/life-os/life-os-service.ts: LifeOsError
  *
  * @usedBy
  * - src/app/api/admin/life-os/*
+ * - src/app/api/admin/preferences/apply-profile/*
  *
  * @author Divyesh
  * @created 2026-11-28
  */
 
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { requireAdminSession } from "@/server/auth/session";
 import { LifeOsError } from "./life-os-service";
 
@@ -72,4 +75,54 @@ export function handleLifeOsError(
 
   console.error(`[${contextLabel}] Failed:`, err);
   return jsonNoStore({ error: "Request failed. Please try again." }, 500);
+}
+
+export interface FastApiProxyOptions {
+  path: string;
+  contextLabel: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  req?: NextRequest;
+  forwardJsonBody?: boolean;
+  fallbackWhenUnconfigured?: unknown;
+  unconfiguredMessage?: string;
+}
+
+/**
+ * Authenticates admin access, verifies `FASTAPI_INTERNAL_URL`, and forwards
+ * JSON requests to the JARVIS v11 FastAPI backend with uniform error mapping.
+ */
+export async function proxyLifeOsToFastApi(
+  options: FastApiProxyOptions,
+): Promise<NextResponse> {
+  const unauthorized = await requireLifeOsAdmin();
+  if (unauthorized) return unauthorized;
+
+  if (!getFastApiBaseUrl()) {
+    if (options.fallbackWhenUnconfigured !== undefined) {
+      return jsonNoStore(options.fallbackWhenUnconfigured);
+    }
+    return jsonNoStore(
+      {
+        error:
+          options.unconfiguredMessage ??
+          "FastAPI backend (FASTAPI_INTERNAL_URL) is required.",
+      },
+      503,
+    );
+  }
+
+  try {
+    const init: RequestInit = { method: options.method ?? "GET" };
+    if (options.forwardJsonBody && options.req) {
+      init.headers = { "Content-Type": "application/json" };
+      init.body = await options.req.text();
+    }
+    const data = await fetchFastApiJson<Record<string, unknown>>(
+      options.path,
+      init,
+    );
+    return jsonNoStore(data);
+  } catch (err) {
+    return handleLifeOsError(err, options.contextLabel);
+  }
 }

@@ -1,0 +1,41 @@
+# Internal Caddy reverse proxy for JARVIS v11.
+# Receives plain HTTP from cloudflared on the isolated Docker bridge network.
+
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# FastAPI backend routes (REST, SSE streaming, Telegram webhook, Health)
+	handle /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	# FastAPI authenticated WebSocket routes (CDP Browser live screencast & Take Over)
+	handle /ws/* {
+		reverse_proxy api:8000
+	}
+
+	# Dockerized Obsidian desktop via Selkies (gated upstream by Cloudflare Access)
+	handle /obsidian {
+		redir /obsidian/ permanent
+	}
+
+	handle /obsidian/* {
+		reverse_proxy obsidian:3001
+	}
+
+	# Next.js 16 thin frontend (public portfolio + /admin/** Command Deck)
+	handle {
+		reverse_proxy web:3000
+	}
+}
