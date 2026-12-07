@@ -1,30 +1,32 @@
 ---
-description: Neon database and Vercel deployment conventions
-globs: vercel.json,prisma/**,src/server/db/**,.env.example
+description: Local PG17 + Neon Singapore DR & Vercel deployment conventions
+globs: vercel.json,prisma/**,src/server/db/**,backend/app/db/**,backend/alembic/**,docker-compose*.yml,.env.example
 alwaysApply: false
 ---
 
-# Neon + Vercel
+# PostgreSQL (Local PG17 + Neon DR) & Deployment
 
-## Environment variables (Vercel project settings)
+## JARVIS v11 Primary + DR Architecture
+
+- **Primary Database (Docker Ubuntu):** Local `pgvector/pgvector:0.8.7-pg17` container (`jarvis-postgres`) running on `jarvis_internal` network, guarded strictly at `<= 1 GB` by `backend/app/core/storage_guard.py` (`70%` warning, `85%` aggressive rollup/prune + Telegram alert, `95%` shed telemetry + Neon DR failover).
+- **Warm Backup & Failover (Neon Singapore `aws-ap-southeast-1`):** `backend/app/db/neon_sync.py` mirrors core operational tables (`AdminUser`, CMS, `ProviderSecret`, `JarvisSettings`, `CandidateApplyProfile`, Life OS, Finance, `JobApplication`, `Persona*`) every 6 hours via `NEON_BACKUP_URL` and exports compressed nightly `pg_dump` archives (`14 daily + 4 weekly`) to Backblaze B2 (`03:30 IST`).
+- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change.
+- **Dev Only DB:** `docker compose -f docker-compose.dev.yml up -d` starts a standalone local PG17 instance on port `5432` for MacBook development.
+
+## Vercel / Neon Serverless Mode (Fallback / Split)
 
 | Variable | Purpose |
-|----------|---------|
-| `DATABASE_URL` | Neon **pooled** connection (`-pooler` host) for runtime — set via `neon deploy` |
-| `DATABASE_URL_UNPOOLED` | Neon **direct** connection for Prisma migrate/seed (Neon CLI) |
-| `DIRECT_DATABASE_URL` | Optional alias of unpooled URL for docs/tooling |
-| `AUTH_SECRET` | Min 32 chars; JWT signing |
-| `NEXT_PUBLIC_APP_URL` | Production site URL |
-| `ADMIN_*` | Only for local `pnpm db:seed` — never commit real passwords |
+| --- | --- |
+| `DATABASE_URL` | Neon **pooled** connection (`-pooler` host) for Next.js runtime — or local PG asyncpg URL inside Docker `api`/`worker` |
+| `DATABASE_URL_UNPOOLED` | Neon **direct** connection for Prisma migrate/seed |
+| `DIRECT_DATABASE_URL` | Optional alias of unpooled URL |
+| `NEON_BACKUP_URL` | Direct Neon Singapore URL used by FastAPI v11 DR sync, initial `import-neon`, and failover |
+| `AUTH_SECRET` | Min 32 chars; HS256 JWT signing & AES-256-GCM secret key derivation |
+| `NEXT_PUBLIC_APP_URL` | Canonical public site URL (`https://divyesh.mezudion.com`) |
+| `ADMIN_*` | Only for initial `pnpm db:seed` — never commit real passwords |
 
-## Build
+## Build & Pooling
 
-- `vercel.json` runs `node scripts/vercel-build.mjs`: `prisma generate` → `prisma migrate deploy` → idempotent `prisma/seed-deploy.ts` → `next build`.
-- Set **`DIRECT_DATABASE_URL`** or **`DATABASE_URL_UNPOOLED`** on Vercel (Production + Preview) so migrate/seed can reach Neon during the build. Runtime still uses pooled **`DATABASE_URL`**.
-- Set **`SKIP_DB_DEPLOY=1`** on a Vercel env to skip migrate/seed (e.g. UI-only preview without DB).
-- Local full reset: `pnpm db:seed`. Local/production-safe sync: `pnpm db:deploy` or `pnpm db:seed:deploy`.
-
-## Connection pooling
-
-- `src/server/db/pg-pool.ts` enables SSL for `neon.tech` URLs and lowers pool size on Vercel.
-- Do not use the direct URL for serverless traffic when a pooler URL is available.
+- **Docker Stack:** `docker compose up -d --build` builds `web` (`infra/web/Dockerfile` standalone Next.js with `FASTAPI_INTERNAL_URL=http://api:8000`) and `api`/`worker` (`backend/Dockerfile`).
+- **Vercel Build (`vercel.json`):** Runs `node scripts/vercel-build.mjs`: `prisma generate` -> `prisma migrate deploy` -> idempotent `prisma/seed-deploy.ts` -> `next build`. Set `SKIP_DB_DEPLOY=1` to skip migrate/seed on UI-only previews.
+- `src/server/db/pg-pool.ts` enables TLS for `neon.tech` URLs and lowers pool size on serverless functions; `backend/app/db/session.py` manages primary asyncpg + automatic Neon DR engine switching.

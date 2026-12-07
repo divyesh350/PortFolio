@@ -2,7 +2,7 @@
 
 **Sovereign Self-Hosted AI OS: FastAPI Migration, Dockerized Ubuntu + Obsidian Stack, Cloudflare Zero Trust (`divyesh.mezudion.com`), Local Postgres (`<= 1 GB` Budget) + Neon DR, Complete Google MCP + Two-Way Tasks, Smart Multi-Provider Router, Candidate Apply Profile & Inline Live-View Browser Agent**
 
-> **Status:** Drafted PRD (`docs/jarvis-v11-prd.md`) on top of the shipped JARVIS v10 codebase (`prisma/schema.prisma`, `src/server/jarvis/`, `src/app/`). Baseline architecture & prior PRDs: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md), [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md).
+> **Status:** Implemented Baseline (Milestones M1–M6 + DRY/CI hardening shipped across `backend/`, `infra/`, and `src/`). Prior architecture & PRDs: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md), [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md). Backend module reference: [backend/README.md](../backend/README.md).
 
 | Field                    | Specification                                                                                                                                                                 |
 | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -89,8 +89,8 @@ flowchart LR
 
 ### 3.1 Clean Boundary: Next.js (UI) vs. FastAPI (Everything Else)
 
-- **Next.js (`frontend/`)** owns zero database connections, zero Prisma runtime queries, zero LLM SDKs, and zero secret decryption.
-- Server Components fetch data from `http://api:8000/api/...` forwarding the `portfolio_admin_session` cookie.
+- **Next.js (`src/`)** owns zero direct runtime DB/LLM calls when `FASTAPI_INTERNAL_URL` is configured (self-hosted Docker stack).
+- Server Components fetch data from `http://api:8000/api/...` via `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`) forwarding the `portfolio_admin_session` cookie; bridge Route Handlers reuse `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`).
 - Client Components call same-origin `/api/...` and `/ws/...` (routed by Caddy straight to FastAPI with zero CORS friction).
 - **FastAPI (`backend/`)** owns 100% of business logic, data access, auth, AI orchestration, MCP clients, cron jobs, and browser execution.
 
@@ -99,55 +99,55 @@ flowchart LR
 ```text
 backend/
 ├── app/
-│   ├── main.py                      # FastAPI app, lifespan (DB pool, Redis, Watchdog, Scheduler)
+│   ├── main.py                      # FastAPI app, lifespan (DB pool, Redis, Watchdog, APScheduler)
 │   ├── core/
+│   │   ├── auth.py                  # require_admin, require_runner_or_admin, distributed rate limits
 │   │   ├── config.py                # Pydantic Settings (env bootstrap)
 │   │   ├── security.py              # HS256 JWT (matching portfolio_admin_session), scrypt, AES-256-GCM ProviderSecret
 │   │   ├── redaction.py             # Secret, URI, OTP & live-URL redactor
-│   │   └── storage_guard.py         # 1 GB Postgres watchdog + retention pruner
+│   │   ├── storage_guard.py         # <= 1 GB Postgres watchdog + retention pruner
+│   │   └── utils.py                 # Shared get_redis, redis_*, get_jarvis_settings & ARQ pool cache
 │   ├── db/
 │   │   ├── session.py               # Async SQLAlchemy engine (primary local PG + Neon backup pool)
-│   │   ├── models/                  # Exact relational parity with v10 Prisma schema + v11 models
+│   │   ├── models/                  # Relational parity with Prisma schema + v11 models
 │   │   └── neon_sync.py             # Automated Neon backup & emergency failover switch
 │   ├── router/
 │   │   ├── model_factory.py         # Multi-provider LangChain/httpx client + WRITE_SAFE_MODELS guard
 │   │   ├── quota_rotator.py         # 85% TPM/RPM/RPD/TPD proactive rotation + load balancing
-│   │   ├── circuit_breaker.py       # Redis cooldowns (30s/60s/3600s/LA midnight) + schema breakers
-│   │   └── schema_normalizer.py     # Per-provider JSON schema sanitizer + <=2.2k tool slicer
+│   │   ├── circuit_breaker.py       # Redis cooldowns (30s/60s/3600s/LA midnight)
+│   │   ├── schema_normalizer.py     # Per-provider JSON schema sanitizer + <=2.2k tool slicer
+│   │   └── semantic_cache.py        # Redis JSON & hot dossier cache helpers
 │   ├── agents/
-│   │   ├── workflow.py              # LangGraph 1.2 StateGraph (0ms Pre-Router -> Planner -> Send() Fan-Out)
-│   │   ├── state_snapshot.py        # Canonical StateSnapshot + WriteResult<T> idempotency
-│   │   ├── outbound_guards.py       # Anti-hallucination mutation verification + ID scrubber
-│   │   └── specialists/             # Voice, Ops, Finance, Research, Brain/Obsidian, Strategy, Browser
+│   │   ├── workflow.py              # LangGraph StateGraph (0ms Pre-Router -> Planner -> Specialists)
+│   │   └── outbound_guards.py       # Anti-hallucination mutation verification, ActionChips & ID scrubber
 │   ├── rag/
-│   │   ├── embedding.py             # Strictly locked gemini-embedding-2 (768d)
-│   │   ├── hybrid_retriever.py      # Concurrent pgvector HNSW + pg_trgm/tsvector + RRF (K=60, floor 0.68)
+│   │   ├── hybrid_retriever.py      # pgvector HNSW + pg_trgm/tsvector + RRF (isPublic firewall)
 │   │   ├── rule_detector.py         # Layer 1 PersonaRule auto-adaptation
 │   │   ├── memory_compactor.py      # Layer 2 nightly (category, is_public) cluster compaction (>=0.82)
 │   │   └── training_compiler.py     # Layer 3 + Living Self-Training Vault (Dossier + SFT + DPO JSONL)
 │   ├── obsidian/
 │   │   ├── vault_watcher.py         # Real-time watchdog observer over /vault -> auto-index to pgvector
 │   │   ├── vault_service.py         # Markdown writer (YAML frontmatter, wikilinks, conflict-safe edits)
-│   │   └── mcp_server.py            # Internal MCPServer (mcp 2.3) exposing vault tools/resources
+│   │   └── mcp_server.py            # Internal FastMCP server (mcp SDK) exposing vault tools
 │   ├── google_workspace/
 │   │   ├── auth.py                  # OAuth2 refresh + Redis access-token cache (no gmail.send)
 │   │   ├── mcp_client.py            # Dynamic per-service Streamable HTTP client to Google /mcp/v1self
 │   │   └── tasks_sync.py            # Bidirectional Google Tasks REST <-> JarvisTask sync engine
 │   ├── browser/
 │   │   ├── provider_router.py       # Smart router: local_indian_ip -> kernel -> anchor -> browserless
-│   │   ├── local_playwright.py      # Playwright Chromium + CDP Page.startScreencast WebSocket streamer
-│   │   ├── session_vault.py         # 24h AES-256-GCM site cookie vault + daily health sweep
-│   │   └── playbooks/               # Career ATS, Naukri, Instahyre, Hirist, LinkedIn-assist, General Research/Action
+│   │   ├── local_runner.py          # Playwright Chromium + CDP Page.startScreencast & Take Over input relay
+│   │   └── session_manager.py       # Proposal gating, SSRF checks, live URL Redis vault & session state
 │   ├── voice/
-│   │   ├── stt.py                   # Web Speech fast path + Groq Whisper rescue
-│   │   ├── tts_router.py            # Murf Falcon 2.1 + Paired Edge-TTS twins (80%/95% quota switch)
-│   │   └── interview_service.py     # Commute Mock Interview (<55w turns) + Gemini Scorecard
+│   │   ├── stt.py                   # Groq Whisper audio transcription
+│   │   └── tts_router.py            # Murf Falcon 2.1 + Paired Edge-TTS twins (80%/95% quota switch)
+│   ├── services/                    # b2_storage, background_llm, candidate_profile, resume_service, secrets, state_snapshot
 │   ├── jobs/
-│   │   ├── scheduler.py             # Native APScheduler (15m tick, 5m Tasks sync, 02:30/03:00/06:30/08:30 IST)
-│   │   ├── worker.py                # ARQ async job queue (zero 60s timeout limits)
-│   │   └── job_scout.py             # Career-page discovery + match scoring using Apply Profile
-│   └── api/                         # Route modules preserving 100% of existing /api/* URL contracts
-└── alembic/                         # Schema migrations
+│   │   └── worker.py                # ARQ async job worker (persistent startup Redis + zero 60s timeout limits)
+│   └── api/                         # Routers + WS (/ws/browser/{session_id}) preserving /api/* URL contracts
+├── tests/                           # Shared fakes.py + M2-M6, health, security, Neon sync & storage guard suites
+├── pyproject.toml                   # Strict Ruff lint/format rules & Hatch config
+├── uv.lock                          # Locked Python 3.12 dependency graph (uv)
+└── alembic/                         # Schema migrations (0001_jarvis_v11_additive.py)
 ```
 
 ### 3.3 Replacing Serverless-Only Overhead Cleanly
@@ -365,3 +365,11 @@ Migrate incrementally so your live site stays operational throughout the transit
 | **M4 — Obsidian Shared-Volume Watchdog, Tools & Self-Improving Brain**           | Implement `vault_watcher.py`, `ObsidianNoteIndex`, `vault_service.py` (YAML + `[[wikilinks]]`), internal Python `MCPServer`, Chat/Voice/Telegram thought/idea/research capture tools, and nightly `training_compiler.py` dossier mirror into `99-JARVIS/Dossier/`.                                                             | Editing a note in Docker Obsidian indexes into `/admin/brain` within 5 seconds; sharing an idea in Chat creates a formatted Markdown file visible live in Obsidian.                                                         |
 | **M5 — Complete Google Workspace MCP + Two-Way Google Tasks Sync**               | Implement `google_workspace/mcp_client.py` targeting `/mcp/v1self` (Gmail draft-only, Calendar, Drive, Docs, Sheets, Slides, Contacts) with per-turn dynamic tool slicing + `tasks_sync.py` bidirectional sync (instant push + 5m pull).                                                                                       | Editing a task on phone Google Tasks updates `/admin/workspace` & `StateSnapshot` within 5m; JARVIS creates a Google Doc/Sheet & Gmail draft without loading all 66 schemas.                                                |
 | **M6 — Candidate Apply Profile Q&A + Local Indian-IP Browser Live View in Chat** | Build `/admin/preferences` Career & Apply Profile (resume hydration + AI Q&A onboarding + completeness score), local Playwright Chromium + CDP screencast WebSocket (`/ws/browser/{session_id}`), inline Chat Live Viewport with Pause/Take Over/Approve Submit/Save to Obsidian controls, and General Research & Action Mode. | Missing CTC/Notice questions asked & saved cleanly; asking JARVIS to research a site or prepare a job application opens an interactive live browser view directly inside `/admin/chat` using the Ubuntu server's Indian IP. |
+
+---
+
+## 12. Verification, DRY Utilities & CI/CD Hardening (Shipped)
+
+- **Shared Backend Utilities & Worker Reuse:** Common Redis (`get_redis`, `redis_get_str`, `redis_set_str`, `redis_delete`, `redis_incr`), default `JarvisSettings`, and cached `enqueue_arq_job` helpers live in `backend/app/core/utils.py`; `backend/app/jobs/worker.py` maintains one persistent startup Redis connection across all 10 ARQ jobs; `backend/tests/fakes.py` centralizes `FakeRedis`, `FakeResult`, `PubSubDouble`, and `make_enc_secret`.
+- **Shared Frontend Proxy Bridge:** `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`) and `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`) unify admin authentication, `FASTAPI_INTERNAL_URL` fallback/503 responses, cookie forwarding, and error mapping across thin Next.js bridge routes.
+- **Unified Local/CI Quality Gates:** `backend/pyproject.toml` enforces Ruff (`E`, `F`, `I`, `UP`, `B`, `SIM`, `PIE`, `RUF`, `ASYNC`) and `ruff format`; `scripts/verify-backend.sh` runs identically across `.lintstagedrc.json`, `.husky/pre-commit`, and `.github/workflows/ci.yml` parallel `frontend`, `backend` (`uv sync --frozen`), and `infra` (`docker compose config -q` + `bash -n`) jobs.

@@ -59,4 +59,8 @@ docker compose exec api python -m app.db.neon_sync import-neon
 
 # Verify database size (< 100 MB expected initially) and storage watchdog status
 docker compose exec api python -m app.core.storage_guard report
+
+# Run an immediate core sync back to Neon DR or compressed B2 backup
+docker compose exec api python -m app.db.neon_sync sync-neon
+docker compose exec api python -m app.db.neon_sync backup-b2
 ```

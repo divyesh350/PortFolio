@@ -1,5 +1,5 @@
 ---
-description: Portfolio monorepo conventions for Next.js 16 3D portfolio + admin panel
+description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v11 + Docker/Cloudflare stack
 alwaysApply: true
 ---
 
@@ -8,33 +8,30 @@ alwaysApply: true
 ## Product split
 
 - Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there. Public endpoints serving `/` (`GET /api/resume`, `POST /api/public/ask`) strictly enforce the `isPublic = true` + published CMS firewall with zero access to private JARVIS data.
-- Admin panel lives in `src/app/admin` — no 3D canvas, no Lenis, no portfolio motion shell (Note: `/admin/brain` uses interactive `d3-force` + Three.js particle globe inside admin-only views).
+- Admin panel lives in `src/app/admin` — no portfolio Three.js canvas, no Lenis, no portfolio motion shell (Note: `/admin/brain` uses interactive `d3-force`).
 - Personal identity copy is static in `src/config/personal-info.ts` + `PersonalInfoProvider`. Do not store name/tagline in the database.
-- Projects, experience, skill groups, marquee rows, and active `ResumeDocument` are database-backed (Neon Postgres via Prisma 7), with heavy binaries (resumes, Brain uploads, runner proofs, training exports) offloaded to private Backblaze B2 (`src/server/jarvis/storage/`) when configured.
-- `/api/inngest` stays strictly outside `src/proxy.ts` admin cookie matching so Inngest Cloud verifies requests natively via its signing key (`inngest-secret-service.ts` / `.env` fallback).
-- **Bundle isolation:** Never import `@browserbasehq/stagehand` or `playwright` into `src/app/` or `src/server/`; local browser automation lives exclusively inside `scripts/job-runner/`.
+- Heavy binaries (resumes, Brain uploads, runner proofs, training exports, compressed `pg_dump` snapshots) are stored in private Backblaze B2 (`backend/app/services/b2_storage.py`, `backend/app/db/neon_sync.py`, `src/server/jarvis/storage/`). Zero binary blobs belong in v11 Local PG17 (`<= 1 GB` cap enforced by `backend/app/core/storage_guard.py`).
+- When `FASTAPI_INTERNAL_URL` is configured (self-hosted Docker Compose / `https://divyesh.mezudion.com`), Caddy routes `/api/*` and `/ws/*` to FastAPI (`backend/`) and `/obsidian/*` to Obsidian; Next.js Server Components and route bridges use `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`) and `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`).
+- `/api/inngest` stays strictly outside `src/proxy.ts` admin cookie matching for legacy/Vercel serverless fallback verification.
+- **Bundle & Runtime Isolation:** Never import `@browserbasehq/stagehand` or `playwright` into `src/app/` or `src/server/`; MacBook Stagehand runner lives in `scripts/job-runner/`, and self-hosted Indian-IP Playwright Chromium lives in `backend/` (`jarvis-worker` container).
 
 ## Design system
 
 - All colors, typography scales, z-index, and utilities must come from `src/app/globals.css` tokens (`--color-*`, `--text-*`, `--font-*`). No hardcoded hex in components unless mapping to a token is impossible.
 - UI should match the reference HTML in `docs/` for the public site.
+- All `/admin/**` routes follow strict monochrome styling (`globals.css` + white/neutral zinc tokens on `#070709`; zero yellow/gold/amber utility classes inside admin UI, enforced by `tests/jarvis-v10-ui-monochrome.test.ts`). `/admin/jarvis` redirects to `/admin/chat`.
 
-## Stack
+## Stack & Safety Rules
 
-- Next.js 16 App Router, React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`).
-- Three.js for Iron Man GLB at `public/models/iron-man-mark-85.glb`.
-- GSAP + ScrollTrigger + Lenis on portfolio only; use `@gsap/react` and clean up on unmount.
-- Auth: HttpOnly JWT cookie via `jose`, scrypt password hashing, route guard in `src/proxy.ts` (never import server-only `pg`/Prisma modules inside `"use client"` cards).
-- Database & Storage: **Neon PostgreSQL** in production (optional local Docker Postgres for dev; runtime uses pooled `DATABASE_URL`; Prisma migrations use `DIRECT_DATABASE_URL` when set) + private **Backblaze B2** S3 storage (zero per-object ACLs).
-- Durable Pipelines: **Upstash QStash** (`*/15` `/api/cron/jarvis`) + single-deploy **Inngest** (`/api/inngest`) coordinated via `execution-router.ts`.
-- JARVIS v8 stays inside `src/server/jarvis` and admin routes: fuzzy resolver, ActionChips, and Google Calendar/Gmail (`gmail.send` is forbidden). Public `/` still has zero access to private Life OS or Google tokens.
-- JARVIS v9.1 Addendum A (`docs/jarvis-v9.1-addendum-a.md`): browser apply is two-stage (`browser_apply_plan`, then `browser_apply_submit`). LinkedIn is assist-only. Live Browserless/cloud browser URLs stay in Redis and are never logged, stored in Postgres, or sent to Telegram. `kernel_api_key`, `anchor_api_key`, `browserless_token`, `browserless_proxy`, and `google_places_api_key` stay out of `AI_PROVIDERS` and `CachedProviderKeys`. Places OAuth is requested only with `?includePlaces=1`. Scout discovery still blocks job boards.
-- JARVIS v10 Multi-Provider Router & Observability: `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`) gate all tool-calling turns; `quota-rotator.ts`, `RoutedFallbackRunnable`, and `llm-router.ts` enforce 85% TPM/RPM/RPD/TPD rotation, multi-provider load balancing, non-strict OpenAI-compat schema normalization (`strict: false`), `EmptyCandidateOutputError` failover, and a `52_000ms` SSE deadline guard. `usage-aggregate.ts` and `usage-repository.ts` keep `AI_USAGE_SURFACES` (`chat`, `embedding`, `transcription`) separate from infra telemetry (`qstash`, `redis`, `b2`, `google`, `browser`) and hydrate Postgres quota fallback into `/admin/usage`.
-- JARVIS v10 Monochrome Admin UI & Session Vault: All `/admin/**` routes follow strict monochrome styling (`globals.css` + white/neutral zinc tokens on `#070709`; no yellow/gold/amber utility classes inside admin UI, enforced by `tests/jarvis-v10-ui-monochrome.test.ts`). `/admin/jarvis` redirects to `/admin/chat` (`CommandChatV9`). Encrypted 24h browser logins (`BrowserSiteConfig`, `/admin/settings/browser-logins`) and `TurnFailure` / `StateSnapshot` audit tables never leak to public `/` endpoints.
+- Frontend: Next.js 16 App Router (standalone output for Docker), React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`), Three.js, GSAP + ScrollTrigger + Lenis on `/` only.
+- Unified Backend (`backend/`): Python 3.12+, FastAPI, LangGraph, official `mcp` Python SDK (`obsidian_mcp` + Google `/mcp/v1self`), SQLAlchemy 2.0 async + Alembic, APScheduler + ARQ, Redis 7, Local PG17 (`pgvector/pgvector:0.8.7-pg17`) + Neon Singapore DR mirror/failover.
+- Docker & Zero Trust (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `3001` on `0.0.0.0`, never grant `obsidian` container privileged mode or Docker socket access, and require Cloudflare Access Zero Trust on `/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`, and `/obsidian*`.
+- Memory Split & Guardrails: Operational/transactional truth stays in Postgres (`JarvisTask`, Finance, Goals, Habits, `CandidateApplyProfile`, `StateSnapshot`); narrative notes live in shared `/vault` Markdown indexed via `ObsidianNoteIndex` (`sha256` dedupe). `gmail.send` and autonomous final submits are forbidden without explicit `JarvisProposal` / `ActionChip` confirmation. Live CDP/cloud browser URLs and 24h Session Vault cookies stay in Redis / encrypted DB vault and never leak into logs or Telegram.
+- AI Routing: `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`) gate all tool-calling turns; `quota_rotator` enforces 85% TPM/RPM/RPD/TPD rotation and balancing across Gemini, Groq, Mistral, OpenRouter, NVIDIA NIM, Cloudflare Workers AI, Kilo Code Gateway, and optional local CPU LLM. Embeddings stay locked to 768d `gemini-embedding-2`.
+- Pre-commit & CI: `.husky/pre-commit`, `.lintstagedrc.json`, `scripts/verify-backend.sh`, and `.github/workflows/ci.yml` enforce Ruff (`E,F,I,UP,B,SIM,PIE,RUF,ASYNC`), `pytest`, ESLint (`--max-warnings=0`), Prettier, TypeScript checks, and `docker compose config`.
 
 ## Code quality
 
-- Prefer server components for data fetching; small client islands for motion/3D/admin forms.
-- Validate all admin mutations with Zod in `src/server/validators`.
-- After admin writes, call `refreshPortfolioFromAction()` / `refreshPortfolioFromRoute()` (tags `projects`, `skills`, `experience`, `resume`) and `revalidatePath('/')`.
-- Use `getPrisma()` from `src/server/db/prisma.ts`; do not instantiate Prisma clients ad hoc.
+- Reuse `backend/app/core/utils.py` (`get_redis`, `redis_get_str`, `redis_set_str`, `redis_delete`, `redis_incr`, `get_jarvis_settings`, `enqueue_arq_job`) and `backend/tests/fakes.py` (`FakeRedis`, `FakeResult`, `make_enc_secret`) rather than duplicating Redis/settings helpers or test doubles.
+- Reuse `src/lib/fastapi-bridge.ts` and `proxyLifeOsToFastApi()` in `src/server/jarvis/life-os/api-helpers.ts` for thin Next.js -> FastAPI proxy routes.
+- Validate admin mutations with Pydantic (backend) and Zod (`src/server/validators`); call `refreshPortfolioFromAction()` / `refreshPortfolioFromRoute()` after CMS writes.

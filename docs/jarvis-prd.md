@@ -1,6 +1,6 @@
-# JARVIS Status PRD (Baseline + v4 through v10)
+# JARVIS Status PRD (Baseline + v4 through v11)
 
-Current implementation score, credential boundaries, LLM routing order, observability/safety guarantees, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. For the full specs, see [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md), [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v7-prd.md](./jarvis-v7-prd.md), [jarvis-v6-prd.md](./jarvis-v6-prd.md), [jarvis-v5-prd.md](./jarvis-v5-prd.md), and [jarvis-system-design.md](./jarvis-system-design.md).
+Current implementation score, credential boundaries, LLM routing order, observability/safety guarantees, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. **JARVIS v11** ([jarvis-v11-prd.md](./jarvis-v11-prd.md) & [backend/README.md](../backend/README.md)) adds the self-hosted FastAPI + Docker + Obsidian + Cloudflare Zero Trust stack on top of this shipped v10 TypeScript baseline. For the full specs, see [jarvis-v11-prd.md](./jarvis-v11-prd.md), [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md), [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v7-prd.md](./jarvis-v7-prd.md), [jarvis-v6-prd.md](./jarvis-v6-prd.md), [jarvis-v5-prd.md](./jarvis-v5-prd.md), and [jarvis-system-design.md](./jarvis-system-design.md).
 
 ## Score against the brief
 
@@ -16,7 +16,7 @@ Baseline completed before this pass (10 of 12):
 - **Voice TTS (legacy note in baseline list)**: Superseded by Murf Falcon 2.1 + paired Edge twins and monthly quota routing (see v4 section). **Live Call** in Center uses browser mic + Groq Whisper + quota-aware TTS.
 - **JARVIS Data & Encrypted Keys**: Tasks, habits, finance (paise-safe loan and expense ledger), job pipeline, pgvector knowledge memory, immutable persona versioning, and AES-256-GCM encrypted keys (`groq`, `gemini`, `openrouter`, extended in this pass with `mistral` and Telegram credentials). Settings never returns full secrets or ciphertext for masked keys.
 - **Command Deck Admin UI**: Left rail with `SITE`, `LIFE OS`, and `JARVIS` groups, glowing arc ring (`keys n/4`), executive overview + `/admin/usage` observability plate, login ring, and wide Chat workspace built solely on `globals.css` tokens. In v10 (`tests/jarvis-v10-ui-monochrome.test.ts`), the entire `/admin/**` Command Deck standardized on strict black-and-white monochrome styling (superseding the earlier gold active rule while keeping public `/` Iron Man tokens untouched), and `/admin/jarvis` redirects to `/admin/chat`. Public `/` mounts zero admin chrome.
-- **CI & Pre-commit**: GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) runs Prettier check, ESLint, TypeScript typecheck, and database-free unit tests (`pnpm test`). Husky pre-commit runs Prettier, `eslint --fix` on staged TypeScript files, and full `pnpm typecheck`. Phase 4 resolution tests use a fake Prisma client.
+- **CI & Pre-commit**: GitHub Actions ([ci.yml](../.github/workflows/ci.yml)) runs parallel `frontend` (Prettier check, ESLint `--max-warnings=0`, root + `scripts/job-runner` `tsc`, `pnpm test:evals`, `pnpm test`), `backend` (`uv sync --frozen --extra dev` + [verify-backend.sh](../scripts/verify-backend.sh) strict Ruff lint/format + `pytest -v`), and `infra` (`docker compose config -q` + `bash -n`) jobs. Husky pre-commit + `lint-staged` auto-fix/format staged TS/MD/YAML/JSON and `backend/**/*.py` files and run typecheck + `verify-backend.sh --pre-commit`.
 
 Added in this pass (1 of 2 remaining brief items):
 

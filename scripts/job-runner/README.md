@@ -52,12 +52,12 @@ pnpm --dir scripts/job-runner install --ignore-workspace
 
 ```bash
 # Optional dry-run first (populates fields + uploads PDF + pauses right before Submit)
-PORTFOLIO_APP_URL="https://your-site.vercel.app" \
+PORTFOLIO_APP_URL="https://divyesh.mezudion.com" \
 JOB_RUNNER_TOKEN="jvr_..." \
 pnpm jarvis:apply -- --dry-run
 
 # Standard execution against approved queue
-PORTFOLIO_APP_URL="https://your-site.vercel.app" \
+PORTFOLIO_APP_URL="https://divyesh.mezudion.com" \
 JOB_RUNNER_TOKEN="jvr_..." \
 pnpm jarvis:apply
 ```
@@ -98,5 +98,5 @@ The worker fetches the Browserless token per session from `GET /api/jarvis/brows
 ## Verification
 
 ```bash
-pnpm --dir scripts/job-runner typecheck
+pnpm --dir scripts/job-runner exec tsc --noEmit
 ```
