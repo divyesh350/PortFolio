@@ -1,5 +1,5 @@
 # Internal Caddy reverse proxy for JARVIS v11.
-# Receives plain HTTP from cloudflared on the isolated Docker bridge network.
+# Host cloudflared.service (mezudion-services) routes *.mezudion.com to loopback :3300; Caddy listens there only.
 
 {
 	auto_https off
@@ -31,7 +31,7 @@
 	}
 
 	handle /obsidian/* {
-		reverse_proxy obsidian:3001
+		reverse_proxy http://obsidian:3000
 	}
 
 	# Next.js 16 thin frontend (public portfolio + /admin/** Command Deck)

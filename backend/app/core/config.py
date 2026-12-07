@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     my_telegram_chat_id: str = Field(default="", alias="MY_TELEGRAM_CHAT_ID")
 
     # Expanded v11 LLM Providers
-    local_llm_url: str = Field(default="http://local-llm:8080/v1", alias="LOCAL_LLM_URL")
+    local_llm_url: str = Field(default="", alias="LOCAL_LLM_URL")
 
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""

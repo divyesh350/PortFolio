@@ -1,32 +1,32 @@
 # Project JARVIS v11 — Self-Hosted Ubuntu Docker Compose Stack
-# Zero host-bound ports: all ingress routes through outbound Cloudflare Tunnel -> Caddy.
+# Caddy binds 127.0.0.1:3300 only; host cloudflared.service routes ingress to loopback.
 # Local dev standalone DB (optional): `docker compose -f docker-compose.dev.yml up -d`
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    compress: "true"
 
 services:
   caddy:
     image: caddy:2-alpine
     container_name: jarvis-caddy
     restart: unless-stopped
-    mem_limit: 64m
+    mem_limit: 128m
+    cpus: 0.5
+    ports:
+      - "${HOST_BIND_IP:-127.0.0.1}:${HOST_PORT:-3300}:80"
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     networks:
       - jarvis_internal
+    logging: *default-logging
     depends_on:
       - web
       - api
       - obsidian
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: jarvis-cloudflared
-    restart: unless-stopped
-    mem_limit: 64m
-    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
-    networks:
-      - jarvis_internal
-    depends_on:
-      - caddy
 
   web:
     build:
@@ -35,6 +35,7 @@ services:
     container_name: jarvis-web
     restart: unless-stopped
     mem_limit: 512m
+    cpus: 1.0
     environment:
       NODE_ENV: production
       PORT: "3000"
@@ -44,6 +45,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET}
     networks:
       - jarvis_internal
+    logging: *default-logging
     depends_on:
       api:
         condition: service_healthy
@@ -55,6 +57,7 @@ services:
     container_name: jarvis-api
     restart: unless-stopped
     mem_limit: 768m
+    cpus: 2.0
     env_file:
       - .env
     environment:
@@ -64,11 +67,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       OBSIDIAN_VAULT_PATH: /vault
       DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
-      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-http://local-llm:8080/v1}
     volumes:
       - ./data/obsidian-vault:/vault
     networks:
       - jarvis_internal
+    logging: *default-logging
     healthcheck:
       test:
         [
@@ -93,7 +96,9 @@ services:
         INSTALL_PLAYWRIGHT: "true"
     container_name: jarvis-worker
     restart: unless-stopped
-    mem_limit: 1024m
+    mem_limit: 1536m
+    shm_size: 512m
+    cpus: 3.0
     command: ["arq", "app.jobs.worker.WorkerSettings"]
     env_file:
       - .env
@@ -104,12 +109,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       OBSIDIAN_VAULT_PATH: /vault
       DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
-      LOCAL_LLM_URL: ${LOCAL_LLM_URL:-http://local-llm:8080/v1}
     volumes:
       - ./data/obsidian-vault:/vault
       - jarvis_browser_profiles:/app/browser-profiles
     networks:
       - jarvis_internal
+    logging: *default-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -120,8 +125,9 @@ services:
     image: pgvector/pgvector:0.8.7-pg17
     container_name: jarvis-postgres
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 768m
     shm_size: 256mb
+    cpus: 2.0
     command:
       - postgres
       - -c
@@ -140,6 +146,7 @@ services:
       - jarvis_pg_data:/var/lib/postgresql/data
     networks:
       - jarvis_internal
+    logging: *default-logging
     healthcheck:
       test:
         [
@@ -154,11 +161,12 @@ services:
     image: redis:7-alpine
     container_name: jarvis-redis
     restart: unless-stopped
-    mem_limit: 128m
+    mem_limit: 192m
+    cpus: 0.5
     command:
       - redis-server
       - --maxmemory
-      - 96mb
+      - 128mb
       - --maxmemory-policy
       - allkeys-lru
       - --appendonly
@@ -167,6 +175,7 @@ services:
       - jarvis_redis_data:/data
     networks:
       - jarvis_internal
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -177,9 +186,13 @@ services:
     image: lscr.io/linuxserver/obsidian:latest
     container_name: jarvis-obsidian
     restart: unless-stopped
-    mem_limit: 512m
-    shm_size: 512mb
-    # Security Rule (PRD §2.3): never bind host ports, never mount Docker socket, never run privileged.
+    mem_limit: 1280m
+    shm_size: 512m
+    cpus: 2.0
+    security_opt:
+      - seccomp:unconfined
+    # Security Rule (PRD §2.3): never bind host ports 3000/3001, never mount Docker socket, never --privileged.
+    # seccomp:unconfined is required for Selkies in-container browser sandbox only.
     # Reachable exclusively behind Cloudflare Access Zero Trust at /obsidian/**.
     environment:
       PUID: ${PUID:-1000}
@@ -191,28 +204,7 @@ services:
       - ./data/obsidian-vault:/config/vault
     networks:
       - jarvis_internal
-
-  local-llm:
-    profiles: ["local-llm"]
-    image: ${LOCAL_LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
-    container_name: jarvis-local-llm
-    restart: unless-stopped
-    mem_limit: 2560m
-    command:
-      - -m
-      - /models/${LOCAL_LLM_MODEL_FILE:-qwen3.5-2b-q4_k_m.gguf}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - -c
-      - "4096"
-      - -t
-      - ${LOCAL_LLM_THREADS:-4}
-    volumes:
-      - ./data/models:/models:ro
-    networks:
-      - jarvis_internal
+    logging: *default-logging
 
 volumes:
   jarvis_pg_data:
