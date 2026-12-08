@@ -64,7 +64,7 @@ def upgrade() -> None:
             full_name TEXT,
             email TEXT,
             total_experience_years DOUBLE PRECISION,
-            current_role TEXT,
+            "current_role" TEXT,
             current_company TEXT,
             primary_skills TEXT[] NOT NULL DEFAULT '{}',
             highest_education TEXT,
