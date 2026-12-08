@@ -13,6 +13,15 @@
 		-Server
 	}
 
+	# Next.js Google SSO & waitlist routes (handled by Next.js App Router, not FastAPI)
+	handle /api/auth/google/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/auth/waitlist/* {
+		reverse_proxy web:3000
+	}
+
 	# FastAPI backend routes (REST, SSE streaming, Telegram webhook, Health)
 	handle /api/* {
 		reverse_proxy api:8000 {
