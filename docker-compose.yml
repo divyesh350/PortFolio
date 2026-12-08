@@ -34,7 +34,11 @@ services:
     restart: "no"
     working_dir: /app
     command:
-      ["sh", "-c", "npx --yes -p prisma@7.10.1 -p dotenv prisma migrate deploy"]
+      [
+        "sh",
+        "-c",
+        "npm install --no-save dotenv && npx --yes prisma@7.10.1 migrate deploy",
+      ]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
     volumes:
