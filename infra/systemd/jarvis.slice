@@ -1,0 +1,9 @@
+[Unit]
+Description=JARVIS Docker Compose Shared Resource Pool (2GB RAM, 6 CPUs)
+Before=slices.target
+
+[Slice]
+MemoryAccounting=true
+MemoryMax=2G
+CPUAccounting=true
+CPUQuota=600%

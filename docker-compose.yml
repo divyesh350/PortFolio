@@ -14,8 +14,9 @@ services:
     image: caddy:2-alpine
     container_name: jarvis-caddy
     restart: unless-stopped
-    mem_limit: 64m
-    cpus: 0.25
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 64m
+    cpu_shares: 256
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${HOST_PORT:-3300}:80"
     volumes:
@@ -32,8 +33,9 @@ services:
     image: node:22-alpine
     container_name: jarvis-migrate
     restart: "no"
-    mem_limit: 256m
-    cpus: 0.5
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 256m
+    cpu_shares: 512
     working_dir: /app
     command:
       [
@@ -59,8 +61,9 @@ services:
       dockerfile: infra/web/Dockerfile
     container_name: jarvis-web
     restart: unless-stopped
-    mem_limit: 256m
-    cpus: 0.75
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 256m
+    cpu_shares: 1024
     environment:
       NODE_ENV: production
       PORT: "3000"
@@ -83,8 +86,9 @@ services:
       dockerfile: Dockerfile
     container_name: jarvis-api
     restart: unless-stopped
-    mem_limit: 320m
-    cpus: 1.0
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 320m
+    cpu_shares: 1024
     env_file:
       - .env
     environment:
@@ -123,9 +127,10 @@ services:
         INSTALL_PLAYWRIGHT: "true"
     container_name: jarvis-worker
     restart: unless-stopped
-    mem_limit: 512m
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 512m
     shm_size: 256m
-    cpus: 1.75
+    cpu_shares: 1536
     command: ["arq", "app.jobs.worker.WorkerSettings"]
     env_file:
       - .env
@@ -152,9 +157,10 @@ services:
     image: pgvector/pgvector:0.8.7-pg17
     container_name: jarvis-postgres
     restart: unless-stopped
-    mem_limit: 320m
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 320m
     shm_size: 128mb
-    cpus: 1.0
+    cpu_shares: 1024
     command:
       - postgres
       - -c
@@ -188,8 +194,9 @@ services:
     image: redis:7-alpine
     container_name: jarvis-redis
     restart: unless-stopped
-    mem_limit: 96m
-    cpus: 0.25
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 96m
+    cpu_shares: 256
     command:
       - redis-server
       - --maxmemory
@@ -213,9 +220,10 @@ services:
     image: lscr.io/linuxserver/obsidian:latest
     container_name: jarvis-obsidian
     restart: unless-stopped
-    mem_limit: 480m
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 480m
     shm_size: 256m
-    cpus: 1.0
+    cpu_shares: 768
     security_opt:
       - seccomp:unconfined
     # Security Rule (PRD §2.3): never bind host ports 3000/3001, never mount Docker socket, never --privileged.
