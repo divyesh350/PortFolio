@@ -28,6 +28,8 @@ RUN pip install --upgrade pip && pip install . \
          pip install ".[browser]" && playwright install --with-deps chromium; \
        fi
 
+COPY alembic.ini ./
+COPY alembic ./alembic
 COPY app ./app
 
 EXPOSE 8000

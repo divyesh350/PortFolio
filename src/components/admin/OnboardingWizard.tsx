@@ -188,6 +188,7 @@ export function OnboardingWizard({
       });
       const body = (await res.json().catch(() => ({}))) as {
         error?: string;
+        detail?: string;
         resume?: {
           id: string;
           version: number;
@@ -200,7 +201,9 @@ export function OnboardingWizard({
 
       if (!res.ok || !body.resume) {
         setResumeError(
-          body.error ?? "Resume extraction failed. You can skip for now.",
+          body.error ??
+            body.detail ??
+            "Resume extraction failed. You can skip for now.",
         );
         return;
       }

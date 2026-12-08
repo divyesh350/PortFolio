@@ -766,7 +766,10 @@ async def admin_upload_resume(
     if not pdf_bytes.startswith(b"%PDF-") and not (file.filename or "").lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only valid PDF files are supported.")
 
-    parsed_json = await parse_resume_pdf_with_gemini(db, pdf_bytes)
+    try:
+        parsed_json = await parse_resume_pdf_with_gemini(db, pdf_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     summary_text = build_resume_summary_text(parsed_json)
 
     max_ver = (await db.execute(select(func.max(ResumeDocument.version)))).scalar_one() or 0

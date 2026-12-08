@@ -55,6 +55,30 @@ services:
       postgres:
         condition: service_healthy
 
+  migrate-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jarvis-migrate-backend
+    restart: "no"
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 128m
+    cpu_shares: 512
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+    networks:
+      - jarvis_internal
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   web:
     build:
       context: .
@@ -64,12 +88,15 @@ services:
     cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
     mem_reservation: 256m
     cpu_shares: 1024
+    env_file:
+      - .env
     environment:
       NODE_ENV: production
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
       FASTAPI_INTERNAL_URL: http://api:8000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
       AUTH_SECRET: ${AUTH_SECRET}
     networks:
       - jarvis_internal
@@ -118,6 +145,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate-backend:
+        condition: service_completed_successfully
 
   worker:
     build:
@@ -152,6 +181,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate-backend:
+        condition: service_completed_successfully
 
   postgres:
     image: pgvector/pgvector:0.8.7-pg17

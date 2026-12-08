@@ -13,12 +13,16 @@
 		-Server
 	}
 
-	# Next.js Google SSO & waitlist routes (handled by Next.js App Router, not FastAPI)
+	# Next.js Google SSO, waitlist & onboarding routes (handled by Next.js App Router, not FastAPI)
 	handle /api/auth/google/* {
 		reverse_proxy web:3000
 	}
 
 	handle /api/auth/waitlist/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/admin/onboarding/* {
 		reverse_proxy web:3000
 	}
 
