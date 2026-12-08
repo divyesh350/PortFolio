@@ -28,6 +28,24 @@ services:
       - api
       - obsidian
 
+  migrate:
+    image: node:22-alpine
+    container_name: jarvis-migrate
+    restart: "no"
+    working_dir: /app
+    command: ["sh", "-c", "npx --yes prisma@7.10.1 migrate deploy"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+    volumes:
+      - ./prisma:/app/prisma:ro
+      - ./prisma.config.ts:/app/prisma.config.ts:ro
+    networks:
+      - jarvis_internal
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   web:
     build:
       context: .
@@ -49,6 +67,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   api:
     build:
