@@ -38,6 +38,14 @@ export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const authenticated = await hasValidSession(request);
 
+  if (pathname.startsWith("/obsidian")) {
+    if (!authenticated) {
+      return NextResponse.redirect(new URL("/admin/login", request.url));
+    }
+
+    return NextResponse.next();
+  }
+
   if (pathname.startsWith("/admin/login")) {
     if (authenticated) {
       return NextResponse.redirect(new URL("/admin", request.url));
@@ -72,5 +80,11 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/api/admin/:path*", "/api/jarvis/:path*"],
+  matcher: [
+    "/admin/:path*",
+    "/api/admin/:path*",
+    "/api/jarvis/:path*",
+    "/obsidian",
+    "/obsidian/:path*",
+  ],
 };

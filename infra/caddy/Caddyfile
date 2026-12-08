@@ -25,12 +25,16 @@
 		reverse_proxy api:8000
 	}
 
-	# Dockerized Obsidian desktop via Selkies (gated upstream by Cloudflare Access)
+	# Dockerized Obsidian desktop via Selkies (gated by JARVIS session forward_auth)
 	handle /obsidian {
-		redir /obsidian/ permanent
+		redir /obsidian/ 302
 	}
 
 	handle /obsidian/* {
+		forward_auth api:8000 {
+			uri /api/auth/obsidian-check
+			copy_headers X-Admin-User
+		}
 		reverse_proxy http://obsidian:3000
 	}
 

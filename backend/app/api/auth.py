@@ -42,6 +42,7 @@ from app.db.models.cms import AdminUser
 from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/admin/auth", tags=["auth"])
+obsidian_auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
@@ -121,4 +122,27 @@ async def me(
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content={"user": {"sub": session.sub, "email": session.email, "name": session.name}},
+    )
+
+
+@obsidian_auth_router.get("/obsidian-check")
+async def obsidian_check(
+    request: Request,
+    session: Annotated[AdminSessionPayload | None, Depends(get_current_admin)],
+) -> Response:
+    """Caddy forward_auth gate for `/obsidian/*` using the JARVIS admin session cookie."""
+    if session is None:
+        accept = request.headers.get("accept", "")
+        if "text/html" in accept:
+            return Response(
+                status_code=status.HTTP_302_FOUND,
+                headers={"Location": "/admin/login"},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"error": "Unauthorized"},
+        )
+    return Response(
+        status_code=status.HTTP_200_OK,
+        headers={"X-Admin-User": session.email},
     )

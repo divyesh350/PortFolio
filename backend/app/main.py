@@ -34,6 +34,7 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin_ops import router as admin_ops_router
+from app.api.auth import obsidian_auth_router
 from app.api.auth import router as auth_router
 from app.api.brain_jobs_browser import router as brain_jobs_browser_router
 from app.api.candidate_browser import router as candidate_browser_router
@@ -189,6 +190,7 @@ def create_app() -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(obsidian_auth_router)
     application.include_router(cms_router)
     application.include_router(life_os_router)
     application.include_router(jarvis_router)
