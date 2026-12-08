@@ -31,6 +31,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { drag } from "d3-drag";
+import { useAssistantName } from "@/context/assistant-name-context";
 import {
   forceCenter,
   forceCollide,
@@ -338,6 +339,7 @@ export function KnowledgeGraph({
   selectedKey,
   onSelectNode,
 }: KnowledgeGraphProps) {
+  const { assistantName } = useAssistantName();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomLayerRef = useRef<SVGGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(
@@ -377,7 +379,7 @@ export function KnowledgeGraph({
     const coreId = "core:persona";
     nodes.push({
       id: coreId,
-      label: `JARVIS v${activePersona.version}`,
+      label: `${assistantName} v${activePersona.version}`,
       fullLabel: `Active Persona v${activePersona.version}: ${activePersona.changeSummary || "Core System Prompt"}`,
       tier: "core",
       groupType: "persona",
@@ -442,7 +444,7 @@ export function KnowledgeGraph({
     });
 
     return { nodes, links };
-  }, [activePersona, hubs]);
+  }, [activePersona, assistantName, hubs]);
 
   // Adjacency map for instant 1-hop hover illumination
   const adjacency = useMemo(() => {
@@ -654,7 +656,7 @@ export function KnowledgeGraph({
         viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
         className="size-full cursor-grab select-none active:cursor-grabbing"
         role="img"
-        aria-label="JARVIS interactive force-directed knowledge graph"
+        aria-label={`${assistantName} interactive force-directed knowledge graph`}
       >
         <g ref={zoomLayerRef}>
           {/* Edges */}

@@ -19,6 +19,11 @@
 
 import { z } from "zod";
 import {
+  ASSISTANT_NAME_MAX_LENGTH,
+  ASSISTANT_NAME_MIN_LENGTH,
+  stripAssistantNameUnsafeChars,
+} from "@/lib/assistant-name";
+import {
   ALLOWED_PROVIDER_MODELS,
   type RoutedProvider,
 } from "@/server/jarvis/router-config";
@@ -278,6 +283,20 @@ export const updateJarvisVoiceSettingsSchema = z.object({
   murfMonthlyCharCap: z.number().int().min(1000).max(10_000_000).optional(),
   reserveMurfForLiveCall: z.boolean().optional(),
   pairedEdgeVoiceId: z.string().trim().min(1).max(128).optional(),
+});
+
+export const updateJarvisAssistantNameSchema = z.object({
+  assistantName: z
+    .string()
+    .transform((val) => stripAssistantNameUnsafeChars(val))
+    .refine(
+      (val) =>
+        val.length >= ASSISTANT_NAME_MIN_LENGTH &&
+        val.length <= ASSISTANT_NAME_MAX_LENGTH,
+      {
+        message: `Assistant name must be ${ASSISTANT_NAME_MIN_LENGTH} to ${ASSISTANT_NAME_MAX_LENGTH} characters.`,
+      },
+    ),
 });
 
 export const updateJarvisPreferredAddressSchema = z.object({

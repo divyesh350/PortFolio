@@ -33,6 +33,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { StatStrip, type StatStripItem } from "@/components/ui/stat-strip";
 import { Checkbox } from "@/components/ui/toggle";
 import { useToast } from "@/components/ui/toast";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { cn } from "@/lib/cn";
 import { ADMIN_FOCUS_COMMAND_EVENT, ADMIN_NEW_TASK_EVENT } from "@/lib/hotkeys";
 import { formatINR } from "@/server/jarvis/money";
@@ -79,6 +80,7 @@ export function TodayClient({
   initialSummary,
   initialError = null,
 }: TodayClientProps) {
+  const { assistantName } = useAssistantName();
   const router = useRouter();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
@@ -420,7 +422,7 @@ export function TodayClient({
           type="text"
           value={commandInput}
           onChange={(e) => setCommandInput(e.target.value)}
-          placeholder="Ask JARVIS or enter a command (e.g. 'With complete details, what tasks do I have?')"
+          placeholder={`Ask ${assistantName} or enter a command (e.g. 'With complete details, what tasks do I have?')`}
           className="min-w-0 flex-1 bg-transparent text-compact text-cd-text placeholder:text-cd-faint focus:outline-hidden"
         />
         <div className="hidden items-center gap-1.5 sm:flex">

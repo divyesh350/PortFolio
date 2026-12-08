@@ -517,6 +517,10 @@ export async function notifyJobScoutShortlist(
       await sendTelegramMessage(chatId, text, undefined, { replyMarkup });
     });
 
+  const settings = sendTelegramFn
+    ? null
+    : await getJarvisSettings().catch(() => null);
+
   for (const q of queuedIds.slice(0, 5)) {
     const msg = buildCareerShortlistCard({
       company: q.company,
@@ -525,6 +529,7 @@ export async function notifyJobScoutShortlist(
       atsPlatform: q.atsPlatform,
       location: q.location ?? null,
       sourceUrl: q.sourceUrl,
+      assistantName: settings?.assistantName,
     });
     const markup: TelegramReplyMarkup = {
       inline_keyboard: [

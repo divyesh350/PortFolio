@@ -37,6 +37,7 @@ import {
 } from "../persona-rules-repository";
 import { createRoutedChatModel } from "../router/model-factory";
 import type { LlmProviderName } from "../types";
+import { resolveAssistantName } from "../default-persona";
 import {
   type OptionalJarvisSettingsPrismaClient,
   updatePreferredAddress,
@@ -64,14 +65,25 @@ const SALUTATION_STOP_SPLIT_RE =
 /**
  * Extracts a clean user salutation preference (e.g. "Boss", "Sir") when explicitly stated.
  */
-export function extractPreferredAddressFromText(text: string): string | null {
+export function extractPreferredAddressFromText(
+  text: string,
+  assistantName?: string | null,
+): string | null {
   const match = text.match(SALUTATION_EXTRACT_RE);
   if (!match?.[1]) return null;
   let candidate = match[1].split(SALUTATION_STOP_SPLIT_RE)[0] ?? match[1];
   candidate = candidate.replace(/[.,!?;:"']+$/g, "").trim();
   if (!candidate || candidate.length > 40) return null;
   const lower = candidate.toLowerCase();
-  if (lower === "jarvis" || lower === "back" || lower === "later") return null;
+  const resolvedAssistant = assistantName?.trim().toLowerCase();
+  if (
+    lower === "jarvis" ||
+    (resolvedAssistant && lower === resolvedAssistant) ||
+    lower === "back" ||
+    lower === "later"
+  ) {
+    return null;
+  }
   return candidate;
 }
 
@@ -84,6 +96,7 @@ export function looksLikeBehavioralRuleSignal(text: string): boolean {
 export interface DetectRuleDeps {
   sourceMessageId?: string | null;
   resolvedKeys?: Partial<Record<LlmProviderName, string | null>>;
+  assistantName?: string | null;
   skipHeuristic?: boolean;
   prismaOverride?: unknown;
   invalidateCachesFn?: () => Promise<void>;
@@ -148,9 +161,10 @@ export async function detectAndPersistPersonaRule(
         temperature: 0,
       });
 
+      const assistantLabel = resolveAssistantName(deps?.assistantName);
       const sys = new SystemMessage(
         `You detect ONLY explicit, durable user behavioral/formatting/communication preferences or standing operating instructions ("Always reply concisely", "Answer in Hindi during commute", "Stop reminding me about X", "Call me Boss"). Do NOT record one-off tasks, facts, or questions.
-If the user explicitly states how JARVIS should address them (e.g. "Call me Boss", "Address me as Sir"), set preferredAddress to that short name/title (<= 40 chars) AND record a global PersonaRule.
+If the user explicitly states how ${assistantLabel} should address them (e.g. "Call me Boss", "Address me as Sir"), set preferredAddress to that short name/title (<= 40 chars) AND record a global PersonaRule.
 If a new preference contradicts any existing active rule ID below, include those IDs in supersedeRuleIds.
 Choose scope: global | ops | finance | voice | briefing | jobs.
 
@@ -169,7 +183,7 @@ ${ruleListText}`,
 
   const resolvedAddress =
     detectedResult.preferredAddress?.trim() ||
-    extractPreferredAddressFromText(cleanUser);
+    extractPreferredAddressFromText(cleanUser, deps?.assistantName);
   let addressPersisted = false;
   if (resolvedAddress) {
     const canPersistSettings =

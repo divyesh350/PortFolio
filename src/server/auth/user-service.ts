@@ -1,7 +1,8 @@
 /**
  * @file user-service.ts
  * @description Manages Google OAuth SSO user provisioning, .env ADMIN_EMAIL gating,
- *              legacy single-tenant row backfill, and signed waitlist context cookies.
+ *              legacy single-tenant row backfill, onboarding step updates, and
+ *              signed waitlist context cookies.
  *
  * @responsibilities
  * - Evaluate ADMIN_EMAIL and SAAS_MODE access gates
@@ -11,6 +12,7 @@
  */
 
 import { jwtVerify, SignJWT } from "jose";
+import { getAuthSecret, type AdminSessionPayload } from "@/server/auth/session";
 import { getPrisma } from "@/server/db/prisma";
 
 export const WAITLIST_CONTEXT_COOKIE = "jarvis_waitlist_ctx";
@@ -30,13 +32,7 @@ export interface GoogleUserInput {
   googleSub?: string | null;
 }
 
-function getAuthSecret(): Uint8Array {
-  const secret = process.env.AUTH_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error("AUTH_SECRET must be at least 32 characters");
-  }
-  return new TextEncoder().encode(secret);
-}
+export type UserServicePrismaClient = ReturnType<typeof getPrisma>;
 
 /**
  * Checks whether an email matches the comma-separated ADMIN_EMAIL allowlist.
@@ -65,20 +61,39 @@ export function isSaasModeEnabled(): boolean {
 /**
  * Upserts an authorized owner/member or non-privileged waitlist User record.
  * Waitlist users preserve any existing saasWaitlistOptInAt timestamp.
+ * Suspended non-owner accounts remain suspended even if SAAS_MODE is enabled.
  */
 export async function upsertGoogleUser(
   input: GoogleUserInput,
   options: { isOwner: boolean; isActiveAccess: boolean },
+  prismaOverride?: UserServicePrismaClient,
 ) {
+  const prisma = prismaOverride ?? getPrisma();
   const normalizedEmail = input.email.trim().toLowerCase();
-  const role = options.isOwner
-    ? "owner"
-    : options.isActiveAccess
-      ? "member"
-      : "waitlist";
-  const status = options.isActiveAccess ? "active" : "waitlist";
+  const existing = await prisma.user
+    .findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true, role: true, status: true },
+    })
+    .catch(() => null);
 
-  return getPrisma().user.upsert({
+  const isSuspendedNonOwner =
+    !options.isOwner && existing?.status === "suspended";
+
+  const role = isSuspendedNonOwner
+    ? existing.role
+    : options.isOwner
+      ? "owner"
+      : options.isActiveAccess
+        ? "member"
+        : "waitlist";
+  const status = isSuspendedNonOwner
+    ? "suspended"
+    : options.isActiveAccess
+      ? "active"
+      : "waitlist";
+
+  return prisma.user.upsert({
     where: { email: normalizedEmail },
     create: {
       email: normalizedEmail,
@@ -106,13 +121,24 @@ export async function upsertGoogleUser(
  */
 export async function ensureOwnerUserAndBackfill(
   ownerUserId: string,
+  prismaOverride?: UserServicePrismaClient,
 ): Promise<void> {
-  const prisma = getPrisma();
+  const prisma = prismaOverride ?? getPrisma();
+
+  const existingOwnerSettings = await prisma.jarvisSettings
+    .findUnique({
+      where: { userId: ownerUserId },
+      select: { id: true },
+    })
+    .catch(() => null);
+
   await Promise.all([
-    prisma.jarvisSettings.updateMany({
-      where: { userId: null },
-      data: { userId: ownerUserId },
-    }),
+    existingOwnerSettings
+      ? Promise.resolve({ count: 0 })
+      : prisma.jarvisSettings.updateMany({
+          where: { userId: null },
+          data: { userId: ownerUserId },
+        }),
     prisma.resumeDocument.updateMany({
       where: { userId: null },
       data: { userId: ownerUserId },
@@ -130,6 +156,58 @@ export async function ensureOwnerUserAndBackfill(
       data: { userId: ownerUserId },
     }),
   ]);
+}
+
+/**
+ * Resolves the canonical `User` record for an authenticated admin session,
+ * creating/linking one seamlessly if the session originated from legacy password login.
+ */
+export async function resolveOrEnsureSessionUser(
+  session: AdminSessionPayload,
+  prismaOverride?: UserServicePrismaClient,
+) {
+  const prisma = prismaOverride ?? getPrisma();
+  if (session.userId) {
+    const byId = await prisma.user.findUnique({
+      where: { id: session.userId },
+    });
+    if (byId) return byId;
+  }
+
+  const normalizedEmail = session.email.trim().toLowerCase();
+  const isOwner =
+    session.role === "owner" || isAuthorizedAdminEmail(normalizedEmail);
+
+  return prisma.user.upsert({
+    where: { email: normalizedEmail },
+    create: {
+      email: normalizedEmail,
+      name: session.name,
+      role: isOwner ? "owner" : "member",
+      status: "active",
+      lastLoginAt: new Date(),
+    },
+    update: {
+      lastLoginAt: new Date(),
+    },
+  });
+}
+
+/**
+ * Persists User.onboardingStep progress (never regressing completed onboarding).
+ */
+export async function updateUserOnboardingStep(
+  session: AdminSessionPayload,
+  step: number,
+  prismaOverride?: UserServicePrismaClient,
+): Promise<void> {
+  const user = await resolveOrEnsureSessionUser(session, prismaOverride);
+  if (user.onboardingCompletedAt) return;
+  const prisma = prismaOverride ?? getPrisma();
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { onboardingStep: Math.max(user.onboardingStep, step) },
+  });
 }
 
 /**

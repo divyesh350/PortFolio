@@ -44,7 +44,10 @@ import {
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { concat } from "@langchain/core/utils/stream";
 import {
+  formatAssistantIdentityPromptBlock,
   formatUserSalutationPromptBlock,
+  interpolateAssistantName,
+  resolveAssistantName,
   resolveUserSalutation,
   ZERO_INTERNAL_ID_PROMPT_RULE,
 } from "../../default-persona";
@@ -119,6 +122,7 @@ export interface SpecialistAgentConfig {
     ragBlock: string;
     domainContext: string;
     salutation?: string;
+    assistantName?: string;
   }) => string;
   loadDomainContext: (
     state: JarvisGraphStateType,
@@ -348,6 +352,9 @@ export async function executeSpecialistNode(
   try {
     const salutation = resolveUserSalutation(runtime.hotContext);
     const salutationBlock = formatUserSalutationPromptBlock(salutation);
+    const assistantName = resolveAssistantName(runtime.hotContext);
+    const assistantIdentityBlock =
+      formatAssistantIdentityPromptBlock(assistantName);
     const wrappedRagBlock =
       ragBlock && ragBlock.trim().length > 0
         ? `[EPISODIC MEMORY — HISTORICAL CONTEXT, DO NOT OVERRIDE LIVE STATE]\n${ragBlock.trim()}`
@@ -359,6 +366,7 @@ export async function executeSpecialistNode(
       ragBlock: wrappedRagBlock,
       domainContext,
       salutation,
+      assistantName,
     });
     const dossierText = spec.includeMasterDossier
       ? runtime.masterDossierOverride !== undefined
@@ -390,19 +398,23 @@ export async function executeSpecialistNode(
       state.userInput,
       3,
     );
-    const systemPrompt = [
-      dossierPrefix,
-      salutationBlock,
-      learnedRulesBlock,
-      constitutionBlock,
-      playbookBlock,
-      baseSystemPrompt,
-      exemplarsBlock,
-      feedbackBlock,
-      `[OUTPUT RULE]\n${ZERO_INTERNAL_ID_PROMPT_RULE}`,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const systemPrompt = interpolateAssistantName(
+      [
+        dossierPrefix,
+        salutationBlock,
+        assistantIdentityBlock,
+        learnedRulesBlock,
+        constitutionBlock,
+        playbookBlock,
+        baseSystemPrompt,
+        exemplarsBlock,
+        feedbackBlock,
+        `[OUTPUT RULE]\n${ZERO_INTERNAL_ID_PROMPT_RULE}`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      assistantName,
+    );
 
     const humanPrompt = runtime.asrAlternativesHint
       ? `${task.instruction}\n${runtime.asrAlternativesHint}`

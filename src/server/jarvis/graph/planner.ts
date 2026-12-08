@@ -26,6 +26,7 @@
 
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
+import { resolveAssistantName } from "../default-persona";
 import type { JarvisProposalRecord } from "../proposal-repository";
 import { createRoutedChatModel } from "../router/model-factory";
 import type { ThinkingLevel } from "../router/gemini-hydrogen";
@@ -138,29 +139,46 @@ function matchesTargetSlot(clean: string): boolean {
 /**
  * True when the latest assistant line in the rolling summary is an actionable offer.
  */
-export function hasLatestAssistantOffer(recentSummary: string): boolean {
+function buildAssistantSpeakerRegex(assistantName?: string | null): RegExp {
+  const cleanName = assistantName?.trim();
+  if (!cleanName || cleanName.toLowerCase() === "jarvis") {
+    return /^(?:jarvis|assistant):\s*/i;
+  }
+  const escaped = cleanName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^(?:jarvis|assistant|${escaped}):\\s*`, "i");
+}
+
+export function hasLatestAssistantOffer(
+  recentSummary: string,
+  assistantName?: string | null,
+): boolean {
+  const speakerRe = buildAssistantSpeakerRegex(assistantName);
   const lines = recentSummary
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (!/^(?:jarvis|assistant):/i.test(line)) continue;
+    if (!speakerRe.test(line)) continue;
     return RECENT_OFFER_TOPIC_RE.test(line) && OFFER_CUE_RE.test(line);
   }
   return false;
 }
 
-function extractOfferQuote(recentSummary: string): string {
+function extractOfferQuote(
+  recentSummary: string,
+  assistantName?: string | null,
+): string {
+  const speakerRe = buildAssistantSpeakerRegex(assistantName);
   const lines = recentSummary
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (!/^(?:jarvis|assistant):/i.test(line)) continue;
+    if (!speakerRe.test(line)) continue;
     if (!RECENT_OFFER_TOPIC_RE.test(line) || !OFFER_CUE_RE.test(line)) continue;
-    const stripped = line.replace(/^(?:jarvis|assistant):\s*/i, "").trim();
+    const stripped = line.replace(speakerRe, "").trim();
     return stripped.length > 320 ? `${stripped.slice(0, 317)}...` : stripped;
   }
   return "";
@@ -811,15 +829,19 @@ const SHORT_APPROVAL_WORDS_RE =
 const STRATEGY_OR_MEMORY_RE =
   /\b(?:strategy|review|career|interview|system\s+design|roadmap|remember|memory|memories|persona|brain|advice|what\s+did\s+we)\b/i;
 
-function extractLastJarvisLine(recentSummary: string): string {
+function extractLastJarvisLine(
+  recentSummary: string,
+  assistantName?: string | null,
+): string {
+  const speakerRe = buildAssistantSpeakerRegex(assistantName);
   const lines = recentSummary
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (/^jarvis:/i.test(line)) {
-      return line.replace(/^jarvis:\s*/i, "").trim();
+    if (speakerRe.test(line)) {
+      return line.replace(speakerRe, "").trim();
     }
   }
   return "";
@@ -1106,7 +1128,8 @@ export async function planTurnTasks(
       ? `\nActive Pending Proposals:\n${pendingProposals.map((p) => `- [${p.id}] (${p.kind}) ${p.summary}`).join("\n")}`
       : "";
 
-  const systemPrompt = `You are the JARVIS task planner. Decompose the user's message into 1 to ${maxParallel} independent specialist subtasks.
+  const assistantName = resolveAssistantName(ctx.hotContext);
+  const systemPrompt = `You are the ${assistantName} task planner. Decompose the user's message into 1 to ${maxParallel} independent specialist subtasks.
 Available specialists:
 - OpsAgent (thinkingLevel: "low"): stored targets and goals (income target, monthly income, loan principal, monthly loan target, family support, relocation), creating or logging habits (configured: ${ctx.definedHabitNames.join(", ") || "none"}), tasks (create/complete/list), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals (update_goal, create_task, log_habit, create_reminder).
 - FinanceAgent (thinkingLevel: "high"): ledger writes and queries (expenses, loan payments, finance summary, voiding, resetting, approving ledger proposals).

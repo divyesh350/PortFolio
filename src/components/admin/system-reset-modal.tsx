@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { cn } from "@/lib/cn";
 import type {
   ResetCategoryKey,
@@ -71,6 +72,7 @@ export function SystemResetModal({
   onClose,
   onResetComplete,
 }: SystemResetModalProps) {
+  const { assistantName } = useAssistantName();
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -263,8 +265,8 @@ export function SystemResetModal({
               Selective reset
             </h1>
             <p className="mt-1 font-mono text-xs text-mute">
-              Wipe chosen JARVIS data. API keys and public portfolio stay
-              intact.
+              Wipe chosen {assistantName} data. API keys and public portfolio
+              stay intact.
             </p>
           </div>
           <button

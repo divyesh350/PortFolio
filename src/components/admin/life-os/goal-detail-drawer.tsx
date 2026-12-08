@@ -43,6 +43,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -94,6 +95,7 @@ function GoalInspectorBody({
   onClose,
   onSaved,
 }: GoalInspectorBodyProps) {
+  const { assistantName } = useAssistantName();
   const [title, setTitle] = useState(goal.title);
   const [horizon, setHorizon] = useState<string>(goal.horizon);
   const [goalType, setGoalType] = useState<string>(goal.goalType);
@@ -328,7 +330,9 @@ function GoalInspectorBody({
             className="shrink-0 border-arc/40 bg-arc/10 font-mono text-xs text-arc hover:bg-arc/20"
           >
             <Sparkles className="size-3.5" aria-hidden="true" />
-            {decomposeLoading ? "Checking..." : "Break Down with JARVIS"}
+            {decomposeLoading
+              ? "Checking..."
+              : `Break Down with ${assistantName}`}
           </Button>
         </div>
 

@@ -12,19 +12,21 @@ import { connection } from "next/server";
 import { CommandChatV9 } from "@/components/admin/chat/CommandChatV9";
 import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { getJarvisCommandCenterDataAction } from "@/server/actions/jarvis-phase2.actions";
+import { getSessionForAppRender } from "@/server/auth/session";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
 import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 import {
   getStateSummary,
   type StateSummaryPayload,
 } from "@/server/jarvis/state-query-service";
+import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
 
 export const metadata = {
   title: "Chat | JARVIS Command Deck",
 };
 
 interface AdminChatPageProps {
-  searchParams: Promise<{ prompt?: string }>;
+  searchParams: Promise<{ prompt?: string; welcome?: string }>;
 }
 
 export default async function AdminChatPage({
@@ -33,9 +35,10 @@ export default async function AdminChatPage({
   await connection();
   const params = await searchParams;
   const initialPrompt = params.prompt?.trim() ?? "";
+  const welcomeMode = params.welcome === "1";
 
   const useFastApi = Boolean(getFastApiBaseUrl());
-  const [cmdResult, summary] = await Promise.all([
+  const [cmdResult, summary, session, settings] = await Promise.all([
     useFastApi
       ? fetchFastApiJson<{
           messages: ChatMessageRecord[];
@@ -60,7 +63,17 @@ export default async function AdminChatPage({
           includeServiceHealth: false,
           includeSetup: false,
         }).catch(() => null),
+    welcomeMode
+      ? getSessionForAppRender().catch(() => null)
+      : Promise.resolve(null),
+    welcomeMode ? getJarvisSettings().catch(() => null) : Promise.resolve(null),
   ]);
+
+  const preferredAddress =
+    settings?.preferredAddress?.trim() ||
+    summary?.salutation?.trim() ||
+    session?.name?.split(" ")[0] ||
+    "Boss";
 
   if (!cmdResult.success || !cmdResult.data) {
     return (
@@ -83,6 +96,8 @@ export default async function AdminChatPage({
       initialProposals={cmdResult.data.proposals}
       initialSummary={summary}
       initialPrompt={initialPrompt}
+      welcomeMode={welcomeMode}
+      preferredAddress={preferredAddress}
     />
   );
 }

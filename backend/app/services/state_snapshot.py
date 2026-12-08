@@ -28,7 +28,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_jarvis_settings, redis_set_str
+from app.core.utils import get_jarvis_settings, redis_set_str, resolve_assistant_name
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import (
     FinanceBudget,
@@ -322,6 +322,7 @@ async def get_state_summary(db: AsyncSession) -> dict[str, Any]:
 
     return {
         "istDate": today_ist.isoformat(),
+        "assistantName": resolve_assistant_name(settings),
         "preferredAddress": settings.preferredAddress if settings else None,
         "tasks": {
             "openCount": len(open_tasks),

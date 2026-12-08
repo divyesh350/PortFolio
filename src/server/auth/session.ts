@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 
 export const SESSION_COOKIE = "portfolio_admin_session";
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
 export interface AdminSessionPayload {
   sub: string;
@@ -12,10 +12,11 @@ export interface AdminSessionPayload {
   email: string;
   name: string;
   role?: "owner" | "member" | "waitlist";
+  status?: "active" | "waitlist" | "suspended";
   onboardingComplete?: boolean;
 }
 
-function getAuthSecret(): Uint8Array {
+export function getAuthSecret(): Uint8Array {
   const secret = process.env.AUTH_SECRET;
 
   if (!secret || secret.length < 32) {
@@ -33,6 +34,7 @@ export async function createSessionToken(
     name: payload.name,
     ...(payload.userId ? { userId: payload.userId } : {}),
     ...(payload.role ? { role: payload.role } : {}),
+    ...(payload.status ? { status: payload.status } : {}),
     ...(typeof payload.onboardingComplete === "boolean"
       ? { onboardingComplete: payload.onboardingComplete }
       : {}),
@@ -49,7 +51,10 @@ export async function verifySessionToken(
 ): Promise<AdminSessionPayload | null> {
   try {
     // jwtVerify reads wall-clock time for `exp`; defer until request/navigation.
-    await connection();
+    // Skip connection() only when running directly under `node --test` outside a Next.js request scope.
+    if (!process.env.NODE_TEST_CONTEXT) {
+      await connection();
+    }
     const { payload } = await jwtVerify(token, getAuthSecret(), {
       algorithms: ["HS256"],
     });
@@ -70,10 +75,24 @@ export async function verifySessionToken(
       payload.role === "waitlist"
         ? payload.role
         : undefined;
+    const status =
+      payload.status === "active" ||
+      payload.status === "waitlist" ||
+      payload.status === "suspended"
+        ? payload.status
+        : undefined;
     const onboardingComplete =
       typeof payload.onboardingComplete === "boolean"
         ? payload.onboardingComplete
         : undefined;
+
+    if (
+      role === "waitlist" ||
+      status === "waitlist" ||
+      status === "suspended"
+    ) {
+      return null;
+    }
 
     return {
       sub,
@@ -81,6 +100,7 @@ export async function verifySessionToken(
       name,
       ...(userId ? { userId } : {}),
       ...(role ? { role } : {}),
+      ...(status ? { status } : {}),
       ...(typeof onboardingComplete === "boolean"
         ? { onboardingComplete }
         : {}),

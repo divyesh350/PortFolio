@@ -79,6 +79,7 @@ import {
   type ProposalPrismaClient,
   rejectProposal,
 } from "./proposal-repository";
+import { getJarvisSettings } from "./voice-settings-repository";
 import {
   type OptionalProviderPrismaClient,
   resolveTelegramSecret,
@@ -236,12 +237,21 @@ export async function dispatchChatResponseToTelegram(
   });
 
   if (result.createdProposals && result.createdProposals.length > 0) {
+    const settingsClient =
+      options?.prisma && "jarvisSettings" in options.prisma
+        ? (options.prisma as never)
+        : undefined;
+    const settings =
+      !options?.prisma || settingsClient
+        ? await getJarvisSettings(settingsClient).catch(() => null)
+        : null;
     for (const proposal of result.createdProposals) {
       await sendTelegramMessage(
         chatId,
         buildPendingProposalCard({
           kind: proposal.kind,
           summary: proposal.summary,
+          assistantName: settings?.assistantName,
         }),
         options?.prisma,
         {

@@ -25,6 +25,8 @@
 
 import React, { useMemo, useState } from "react";
 
+import { useAssistantName } from "@/context/assistant-name-context";
+
 export interface BrainKnowledgeEntry {
   id: string;
   title: string | null;
@@ -74,6 +76,7 @@ export function KnowledgeUploader({
   onRefresh,
   onSelectMemory,
 }: KnowledgeUploaderProps) {
+  const { assistantName } = useAssistantName();
   const [activeTab, setActiveTab] = useState<IngestTab>("file");
   const [category, setCategory] = useState<string>("career");
   const [isPublic, setIsPublic] = useState<boolean>(false);
@@ -495,8 +498,9 @@ export function KnowledgeUploader({
           <div className="space-y-2">
             {rules.length === 0 ? (
               <p className="py-2 text-xs text-mute">
-                No learned behavioral rules recorded yet. Tell JARVIS e.g.
-                &ldquo;Always keep Telegram summaries under 4 bullets&rdquo;.
+                No learned behavioral rules recorded yet. Tell {assistantName}{" "}
+                e.g. &ldquo;Always keep Telegram summaries under 4
+                bullets&rdquo;.
               </p>
             ) : (
               rules.map((r) => (

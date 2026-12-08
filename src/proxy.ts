@@ -37,6 +37,13 @@ async function getProxySessionState(
     const { payload } = await jwtVerify(token, secret, {
       algorithms: ["HS256"],
     });
+    if (
+      payload.role === "waitlist" ||
+      payload.status === "waitlist" ||
+      payload.status === "suspended"
+    ) {
+      return { authenticated: false };
+    }
     const onboardingComplete =
       typeof payload.onboardingComplete === "boolean"
         ? payload.onboardingComplete
@@ -49,6 +56,14 @@ async function getProxySessionState(
 
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
+
+  if (
+    pathname.startsWith("/api/auth/google/") ||
+    pathname.startsWith("/api/auth/waitlist/")
+  ) {
+    return NextResponse.next();
+  }
+
   const { authenticated, onboardingComplete } =
     await getProxySessionState(request);
 

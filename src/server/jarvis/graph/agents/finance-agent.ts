@@ -82,7 +82,7 @@ Voice output rules:
 - NEVER print internal database IDs.`
         : "";
 
-    return `You are JARVIS FinanceAgent handling ${salutation}'s financial ledger and approval proposals.
+    return `You are {{ASSISTANT_NAME}} FinanceAgent handling ${salutation}'s financial ledger and approval proposals.
 CRITICAL RULES:
 - \`logExpense\`, \`logLoanPayment\`, \`voidFinanceEntry\`, and \`resetLoanPayments\` ONLY queue a \`JarvisProposal\` for approval — NEVER claim a ledger entry was posted, voided, or reset unless \`executeProposal\` returned \`{ ok: true }\` in this turn.
 - Always quote the exact rupee amount the user gave.

@@ -46,6 +46,8 @@ import {
   type VoiceTurnCompletedPayload,
 } from "@/hooks/use-live-voice-call";
 import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
 import { formatProposalExpiryHint } from "@/lib/ist-format";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
@@ -53,6 +55,7 @@ import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 
 interface LiveCallStageProps {
   messages: ChatMessageRecord[];
+  assistantName?: string;
   proposals?: JarvisProposalRecord[];
   proposalFeedback?: {
     tone: "emerald" | "danger";
@@ -82,6 +85,7 @@ function getOneWordStatus(
 
 export function LiveCallStage({
   messages,
+  assistantName: assistantNameProp,
   proposals = [],
   proposalFeedback = null,
   onClose,
@@ -92,6 +96,10 @@ export function LiveCallStage({
   isProposalPending = false,
   resolvingProposalId = null,
 }: LiveCallStageProps) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const displayAssistantName = resolveAssistantName(
+    assistantNameProp ?? ctxAssistantName,
+  );
   const transcriptRef = useRef<HTMLDivElement>(null);
   const reactorRef = useRef<HTMLDivElement>(null);
   const mountedNowMs = useMountedNowMs();
@@ -210,7 +218,7 @@ export function LiveCallStage({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <p className="font-mono text-3xs tracking-widest text-arc uppercase">
-            Voice Link
+            {displayAssistantName} Voice Link
           </p>
           <h2 className="font-display text-lg font-bold tracking-wider text-ink uppercase">
             {interviewMode ? "Mock Interview" : "Live Call"}
@@ -349,7 +357,7 @@ export function LiveCallStage({
                   className="flex flex-col items-center py-1 text-center"
                 >
                   <span className="mb-1 font-mono text-3xs font-bold tracking-widest text-arc uppercase">
-                    JARVIS
+                    {displayAssistantName}
                   </span>
                   <p className="max-w-lg text-sm/relaxed whitespace-pre-wrap text-ink">
                     {msg.content}
@@ -364,7 +372,7 @@ export function LiveCallStage({
                 className="flex items-center justify-center gap-2 py-2 font-mono text-xs text-ink"
               >
                 <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                <span>Transcribing and executing...</span>
+                <span>{displayAssistantName} is thinking...</span>
               </div>
             )}
 
@@ -435,7 +443,7 @@ export function LiveCallStage({
             statusWord === "LISTENING"
               ? "Send spoken turn now"
               : isBusyTurn
-                ? "Interrupt JARVIS audio"
+                ? `Interrupt ${displayAssistantName} audio`
                 : "Resume listening"
           }
           className="group relative cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-arc"

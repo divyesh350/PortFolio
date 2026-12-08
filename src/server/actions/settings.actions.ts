@@ -29,6 +29,7 @@
 
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireAdminSession } from "@/server/auth/session";
 import {
   type AiProvider,
@@ -73,6 +74,7 @@ import {
   getJarvisSettings,
   type JarvisSettingsRecord,
   type OrchestrationMode,
+  updateAssistantName,
   updateJarvisModelPreferences,
   updateJarvisOrchestrationSettings,
   updateJarvisSettings,
@@ -92,6 +94,7 @@ import {
   saveProviderSecretSchema,
   saveTelegramSecretSchema,
   saveUpstashSecretSchema,
+  updateJarvisAssistantNameSchema,
   updateJarvisModelPreferencesSchema,
   updateJarvisOrchestrationSettingsSchema,
   updateJarvisPreferredAddressSchema,
@@ -687,6 +690,48 @@ export async function updateJarvisOrchestrationSettingsAction(input: {
         err instanceof Error
           ? err.message
           : "Failed to save orchestration settings.",
+    };
+  }
+}
+
+/**
+ * Updates the custom AI assistant display name (`assistantName`) on JarvisSettings
+ * and revalidates the /admin layout cache.
+ */
+export async function updateJarvisAssistantNameAction(input: {
+  assistantName: string;
+}): Promise<SettingsActionResult> {
+  try {
+    await requireAdminSession();
+
+    const parsed = updateJarvisAssistantNameSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          "Assistant name must be 1 to 24 characters.",
+      };
+    }
+
+    await updateAssistantName(parsed.data.assistantName);
+    try {
+      revalidatePath("/admin", "layout");
+    } catch {
+      // No-op outside Next.js request context
+    }
+    const loaded = await loadSanitizedSettings();
+    return {
+      success: true,
+      ...loaded,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to save assistant display name.",
     };
   }
 }

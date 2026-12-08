@@ -94,6 +94,7 @@ import {
 } from "./telegram-service";
 import { buildProposalReplyMarkup } from "./telegram-webhook";
 import { sanitizeForSpeech, synthesizeSelectedSpeech } from "./voice-service";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import {
   getJarvisSettings,
   type OptionalJarvisSettingsPrismaClient,
@@ -221,7 +222,10 @@ export function buildScheduleWindowMessage(
     ScheduleWindowRecord,
     "name" | "weekdays" | "startTime" | "endTime"
   >,
-  options?: { matchingHabitName?: string | null },
+  options?: {
+    matchingHabitName?: string | null;
+    assistantName?: string | null;
+  },
 ): string {
   const canonicalDays = normalizeWeekdays(window.weekdays);
   const daysLabel =
@@ -237,6 +241,7 @@ export function buildScheduleWindowMessage(
     daysLabel,
     timeLabel,
     matchingHabitName: options?.matchingHabitName,
+    assistantName: options?.assistantName,
   });
 }
 
@@ -391,6 +396,18 @@ export async function executeCronDispatcher(options?: {
     }
   }
 
+  const dispatchSettingsClient = options?.prisma
+    ? "jarvisSettings" in options.prisma
+      ? (options.prisma as OptionalJarvisSettingsPrismaClient)
+      : undefined
+    : undefined;
+  const canReadDispatchSettings =
+    !options?.prisma || Boolean(dispatchSettingsClient);
+  const dispatchSettings = canReadDispatchSettings
+    ? await getJarvisSettings(dispatchSettingsClient).catch(() => null)
+    : null;
+  const dispatchAssistantName = resolveAssistantName(dispatchSettings);
+
   for (const due of dueWindows) {
     const { window, dispatchDate, dispatchDateStr } = due;
     const winStartMs = performance.now();
@@ -498,7 +515,10 @@ export async function executeCronDispatcher(options?: {
       }
     }
 
-    let text = buildScheduleWindowMessage(window, { matchingHabitName });
+    let text = buildScheduleWindowMessage(window, {
+      matchingHabitName,
+      assistantName: dispatchAssistantName,
+    });
 
     if (
       !matchedHabit &&
@@ -587,6 +607,9 @@ export async function executeCronDispatcher(options?: {
         const rendered = renderSmartTemplate(
           "DAILY_COMMAND_BRIEFING",
           {
+            assistantName: resolveAssistantName(
+              jarvisSettings ?? dispatchSettings,
+            ),
             salutation: resolveUserSalutation(jarvisSettings),
             dateLabel: dispatchDateStr,
             tasks: pendingTasks.slice(0, 4).map((t) => ({
@@ -839,10 +862,11 @@ export async function executeCronDispatcher(options?: {
         : null;
       const reminderMsg = buildReminderNudgeCard({
         kind: "reminder",
-        title: "JARVIS REMINDER",
+        title: `${dispatchAssistantName.toUpperCase()} REMINDER`,
         body,
         dueTimeIst,
         rationale: reminder.rationale,
+        assistantName: dispatchAssistantName,
       });
       const publishWebFn =
         options?.publishWebReminderFn ?? publishWebReminderNotice;
@@ -870,7 +894,7 @@ export async function executeCronDispatcher(options?: {
             {
               dedupeKey: buildReminderDedupeKey(reminder.id, reminder.dueAt),
               kind: "reminder",
-              title: "JARVIS Reminder",
+              title: `${dispatchAssistantName} Reminder`,
               body,
               priority: "high",
               actionHref: "/admin/jarvis",
@@ -1002,6 +1026,7 @@ export async function executeCronDispatcher(options?: {
           },
           prisma: options?.prisma as ProactiveNudgePrismaClient | undefined,
           myChatId,
+          assistantName: resolveAssistantName(settings ?? dispatchSettings),
           skipHabitNames: promptedWindowHabits,
           fetchImpl: options?.fetchImpl,
           createModelFn: options?.createNudgeModelFn,

@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { formatIstTime } from "@/lib/ist-format";
 import {
   clearTestChatAction,
@@ -57,6 +58,7 @@ export function TestChat({
   initialMessages,
   onMemoriesUpdated,
 }: TestChatProps) {
+  const { assistantName } = useAssistantName();
   const [messages, setMessages] =
     useState<ChatMessageRecord[]>(initialMessages);
   const [inputText, setInputText] = useState("");
@@ -171,7 +173,7 @@ export function TestChat({
         <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-3">
           <div className="flex items-center gap-2">
             <h3 className="font-display text-lg font-bold text-ink uppercase">
-              JARVIS Live Brain Test
+              {assistantName} Live Brain Test
             </h3>
             <span className="font-mono text-xs text-mute">
               (Reasoning Tier • 10-turn window)
@@ -217,7 +219,7 @@ export function TestChat({
                       msg.role === "user" ? "text-ink" : "text-arc"
                     }`}
                   >
-                    {msg.role === "user" ? "You (Divyesh)" : "JARVIS"}
+                    {msg.role === "user" ? "You (Divyesh)" : assistantName}
                   </span>
                   <span className="font-mono text-3xs text-mute">
                     {formatIstTime(msg.createdAt)}

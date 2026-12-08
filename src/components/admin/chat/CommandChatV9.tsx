@@ -42,6 +42,8 @@ import { TraceDisclosure } from "@/components/ui/trace-disclosure";
 import { useToast } from "@/components/ui/toast";
 import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import type { VoiceTurnCompletedPayload } from "@/hooks/use-live-voice-call";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
 import { formatProposalExpiryHint } from "@/lib/ist-format";
 import { clearTestChatAction } from "@/server/actions/jarvis.actions";
@@ -68,6 +70,9 @@ interface CommandChatV9Props {
   initialProposals: JarvisProposalRecord[];
   initialSummary: StateSummaryPayload | null;
   initialPrompt?: string;
+  welcomeMode?: boolean;
+  preferredAddress?: string;
+  assistantName?: string;
 }
 
 interface TurnTelemetryMeta {
@@ -91,12 +96,26 @@ const QUICK_PROMPTS = [
   "Review my loan payoff and monthly spend.",
 ] as const;
 
+const WELCOME_STARTERS = [
+  "Summarize my compiled profile and 90-day goals.",
+  "What tasks and calendar events are on deck today?",
+  "Check my connected Google Workspace status.",
+  "Help me plan today's deep work block.",
+] as const;
+
 export function CommandChatV9({
   initialMessages,
   initialProposals,
   initialSummary,
   initialPrompt = "",
+  welcomeMode = false,
+  preferredAddress = "Boss",
+  assistantName: assistantNameProp,
 }: CommandChatV9Props) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const activeAssistantName = resolveAssistantName(
+    assistantNameProp ?? ctxAssistantName,
+  );
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const nowMs = useMountedNowMs();
@@ -121,6 +140,7 @@ export function CommandChatV9({
   const [contextOpen, setContextOpen] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showWelcomeBanner, setShowWelcomeBanner] = useState(welcomeMode);
 
   const threadEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -133,6 +153,16 @@ export function CommandChatV9({
       setContextOpen(true);
     }
   }, []);
+
+  // Strip `?welcome=1` cleanly from URL while preserving banner visibility
+  useEffect(() => {
+    if (!welcomeMode) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("welcome")) {
+      url.searchParams.delete("welcome");
+      window.history.replaceState({}, "", url.pathname + url.search);
+    }
+  }, [welcomeMode]);
 
   // Keep transcript scrolled cleanly to latest activity
   useEffect(() => {
@@ -267,7 +297,7 @@ export function CommandChatV9({
                 ? "Querying state..."
                 : count > 1
                   ? `Running ${count} specialists...`
-                  : "Thinking...",
+                  : `${activeAssistantName} is thinking...`,
             );
             return;
           }
@@ -419,7 +449,7 @@ export function CommandChatV9({
             const errMsg =
               typeof data.message === "string" && data.message.trim()
                 ? data.message.trim()
-                : "JARVIS encountered an error.";
+                : `${activeAssistantName} encountered an error.`;
             const combined = streamedText.trim()
               ? `${streamedText.trim()}\n\n---\n\n${errMsg}`
               : errMsg;
@@ -491,7 +521,7 @@ export function CommandChatV9({
         setLiveTools([]);
       }
     },
-    [invalidateState, isStreaming],
+    [activeAssistantName, invalidateState, isStreaming],
   );
 
   // Auto-submit `?prompt=...` once when navigated from Today's inline command bar
@@ -687,7 +717,7 @@ export function CommandChatV9({
         <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-cd-line px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <h1 className="text-sm font-semibold tracking-tight text-cd-text">
-              Chat
+              {activeAssistantName} Chat
             </h1>
             {isStreaming && streamingStatus ? (
               <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-cd-text">
@@ -754,6 +784,7 @@ export function CommandChatV9({
           <div className="flex-1 overflow-hidden">
             <LiveCallStage
               messages={messages}
+              assistantName={activeAssistantName}
               proposals={proposals}
               onClose={() => setIsLiveCallOpen(false)}
               onVoiceTurnComplete={handleVoiceTurnComplete}
@@ -773,28 +804,77 @@ export function CommandChatV9({
             <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
               <div className="mx-auto flex w-full max-w-thread flex-col gap-6">
                 <BrowserSessionPanel />
+                {showWelcomeBanner && messages.length > 0 ? (
+                  <div className="space-y-3 rounded-xl border border-cd-line-strong bg-cd-surface p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-3xs tracking-eyebrow text-cd-muted uppercase">
+                          Brain Compiled · Command Deck Ready
+                        </p>
+                        <h2 className="mt-1 text-base font-semibold text-cd-text">
+                          Welcome, {preferredAddress}. {activeAssistantName} is
+                          calibrated to your operating rules.
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="Dismiss welcome banner"
+                        onClick={() => setShowWelcomeBanner(false)}
+                        className="cursor-pointer rounded-sm p-1 text-cd-faint hover:text-cd-text"
+                      >
+                        <X className="size-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WELCOME_STARTERS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => {
+                            setShowWelcomeBanner(false);
+                            void sendMessage(prompt);
+                          }}
+                          className="cursor-pointer rounded-full border border-cd-line-strong bg-cd-bg px-3 py-1 text-xs text-cd-text transition-colors hover:border-cd-text"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 {messages.length === 0 && !isStreaming ? (
                   <div className="space-y-6 py-12 text-center">
                     <div className="space-y-2">
                       <p className="font-mono text-2xs tracking-eyebrow text-cd-faint uppercase">
-                        JARVIS Command Chat
+                        {showWelcomeBanner
+                          ? "Brain Compiled · Command Deck Ready"
+                          : `${activeAssistantName} Command Chat`}
                       </p>
                       <h2 className="font-serif-editorial text-3xl text-cd-text sm:text-4xl">
-                        How can I help right now?
+                        {showWelcomeBanner
+                          ? `Ready when you are, ${preferredAddress}.`
+                          : "How can I help right now?"}
                       </h2>
                       <p className="mx-auto max-w-md text-xs text-cd-muted">
-                        State questions run directly against SQL for
-                        zero-hallucination counts. Writes and money changes
-                        pause for confirmation.
+                        {showWelcomeBanner
+                          ? "Your persona rules, goals, schedule windows, and master dossier are live. Pick a starter below or issue any command."
+                          : "State questions run directly against SQL for zero-hallucination counts. Writes and money changes pause for confirmation."}
                       </p>
                     </div>
 
                     <div className="flex flex-wrap justify-center gap-2">
-                      {QUICK_PROMPTS.map((prompt) => (
+                      {(showWelcomeBanner
+                        ? WELCOME_STARTERS
+                        : QUICK_PROMPTS
+                      ).map((prompt) => (
                         <button
                           key={prompt}
                           type="button"
-                          onClick={() => void sendMessage(prompt)}
+                          onClick={() => {
+                            setShowWelcomeBanner(false);
+                            void sendMessage(prompt);
+                          }}
                           className="cursor-pointer rounded-full border border-cd-line bg-cd-surface px-3.5 py-1.5 text-xs text-cd-muted transition-colors hover:border-cd-line-strong hover:text-cd-text"
                         >
                           {prompt}
@@ -936,6 +1016,7 @@ export function CommandChatV9({
                           <MessageFeedbackControls
                             messageId={msg.id}
                             routeAgentLabel={primaryAgentLabel}
+                            assistantName={activeAssistantName}
                           />
                         ) : null}
                       </div>
@@ -966,7 +1047,8 @@ export function CommandChatV9({
                       </div>
                     ) : (
                       <p className="font-mono text-xs text-cd-faint">
-                        {streamingStatus || "Working..."}
+                        {streamingStatus ||
+                          `${activeAssistantName} is thinking...`}
                       </p>
                     )}
                   </div>
@@ -1056,7 +1138,7 @@ export function CommandChatV9({
                 className="mx-auto flex w-full max-w-thread flex-col gap-2 rounded-2xl border border-cd-line-strong bg-cd-surface p-2.5 focus-within:border-cd-muted"
               >
                 <label htmlFor="v9-chat-composer" className="sr-only">
-                  Message JARVIS
+                  Message {activeAssistantName}
                 </label>
                 <textarea
                   ref={textareaRef}
@@ -1065,13 +1147,19 @@ export function CommandChatV9({
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
+                    if (
+                      e.nativeEvent.isComposing ||
+                      e.nativeEvent.keyCode === 229
+                    ) {
+                      return;
+                    }
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void sendMessage(inputText);
                     }
                   }}
                   disabled={isStreaming}
-                  placeholder="Ask JARVIS, log work, or approve a pending proposal..."
+                  placeholder={`Ask ${activeAssistantName}, log work, or approve a pending proposal...`}
                   className="max-h-[160px] min-h-11 w-full resize-none bg-transparent px-1.5 py-1 text-compact/relaxed text-cd-text placeholder:text-cd-faint focus:outline-hidden"
                 />
 

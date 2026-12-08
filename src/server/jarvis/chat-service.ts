@@ -34,7 +34,10 @@
 
 import { getPrisma } from "@/server/db/prisma";
 import {
+  formatAssistantIdentityPromptBlock,
   formatUserSalutationPromptBlock,
+  interpolateAssistantName,
+  resolveAssistantName,
   resolveUserSalutation,
 } from "./default-persona";
 import { extractAndSaveFactsInline } from "./fact-extraction";
@@ -1029,15 +1032,31 @@ export async function ensureInitialOnboardingQuestion(options?: {
   let replyContent = FALLBACK_ONBOARDING_QUESTION.question;
 
   try {
-    const activePersona = await getActivePersona();
+    const [activePersona, jarvisSettings] = await Promise.all([
+      getActivePersona(),
+      getJarvisSettings().catch(() => null),
+    ]);
+    const assistantName = resolveAssistantName(jarvisSettings);
     const loopResult = await executeToolLoop(
       [
-        { role: "system", content: activePersona.systemPrompt },
+        {
+          role: "system",
+          content: interpolateAssistantName(
+            activePersona.systemPrompt,
+            assistantName,
+          ),
+        },
+        {
+          role: "system",
+          content: formatAssistantIdentityPromptBlock(assistantName),
+        },
         { role: "system", content: profileContext },
         {
           role: "user",
-          content:
-            "This is the first time opening JARVIS with an empty profile. Ask me one concise onboarding question using askUser with 2 to 5 option labels so we can start saving my targets.",
+          content: interpolateAssistantName(
+            "This is the first time opening {{ASSISTANT_NAME}} with an empty profile. Ask me one concise onboarding question using askUser with 2 to 5 option labels so we can start saving my targets.",
+            assistantName,
+          ),
         },
       ],
       {
@@ -1704,9 +1723,14 @@ async function prepareChatTurn(
       const { classifyTurnIntent, resolveFollowUpWithContext } =
         await import("./graph/planner");
       const priorTurnState = await loadTurnState(channel).catch(() => null);
+      const turnAssistantName = resolveAssistantName(
+        hotContext ?? jarvisSettings,
+      );
       const followUp = resolveFollowUpWithContext(
         cleanInput,
-        lastAssistantMessage ? `JARVIS: ${lastAssistantMessage}` : "",
+        lastAssistantMessage
+          ? `${turnAssistantName}: ${lastAssistantMessage}`
+          : "",
         lastAssistantMessage,
       );
       const routeClass = classifyTurnIntent(followUp.resolvedInput, {
@@ -1911,15 +1935,25 @@ async function prepareChatTurn(
   const orderedHistory = recentRaw.slice().reverse();
 
   const manualSalutation = resolveUserSalutation(hotContext ?? jarvisSettings);
+  const manualAssistantName = resolveAssistantName(
+    hotContext ?? jarvisSettings,
+  );
 
   const outboundMessages: LlmMessage[] = [
     {
       role: "system",
-      content: activePersonaPrompt,
+      content: interpolateAssistantName(
+        activePersonaPrompt,
+        manualAssistantName,
+      ),
     },
     {
       role: "system",
       content: formatUserSalutationPromptBlock(manualSalutation),
+    },
+    {
+      role: "system",
+      content: formatAssistantIdentityPromptBlock(manualAssistantName),
     },
     {
       role: "system",

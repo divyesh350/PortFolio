@@ -38,7 +38,13 @@
  */
 
 import { getPrisma } from "@/server/db/prisma";
-import { resolveUserSalutation } from "../default-persona";
+import {
+  DEFAULT_ASSISTANT_NAME,
+  formatAssistantIdentityDirective,
+  interpolateAssistantName,
+  resolveAssistantName,
+  resolveUserSalutation,
+} from "../default-persona";
 import { recordCronRun, type CronRunEngine } from "../cron-log-repository";
 import { getActivePersona } from "../persona-repository";
 import {
@@ -91,6 +97,7 @@ export interface TrainingSourcesPayload {
   nextVersion: number;
   paused: boolean;
   preferredAddress?: string | null;
+  assistantName?: string | null;
   persona: {
     version: number;
     systemPrompt: string;
@@ -326,6 +333,7 @@ export async function gatherTrainingSources(): Promise<TrainingSourcesPayload> {
     nextVersion: (latestArtifact?.version ?? 0) + 1,
     paused: Boolean(settings?.systemJobStates?.selfTrainerPaused),
     preferredAddress: settings?.preferredAddress ?? null,
+    assistantName: resolveAssistantName(settings),
     persona: persona
       ? {
           version: persona.version,
@@ -380,6 +388,9 @@ export function buildFallbackMasterDossier(
   const salutation = resolveUserSalutation({
     preferredAddress: sources.preferredAddress,
   });
+  const assistantName = resolveAssistantName({
+    assistantName: sources.assistantName,
+  });
   const ownerLabel =
     salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
 
@@ -396,34 +407,38 @@ export function buildFallbackMasterDossier(
     .map((f) => `- [${f.agentName}] ${f.correction!.trim()}`)
     .join("\n");
 
-  const rawDossier = [
-    "# Identity & Operating Rules",
-    sources.persona?.systemPrompt
-      ? sources.persona.systemPrompt.slice(0, 1200)
-      : `${ownerLabel} — Full-Stack & AI Engineer.`,
-    personalMems ||
-      "- Focused on high-leverage engineering, career velocity, and clean execution.",
-    "",
-    "# Career, Stack & Verified Metrics",
-    sources.resume
-      ? `Active Resume v${sources.resume.version} (${sources.resume.fileName}):\n${sources.resume.summaryText.slice(0, 2200)}`
-      : "Full-Stack & AI Engineer skilled in Next.js, TypeScript, React, LangGraph, and PostgreSQL/pgvector.",
-    careerMems,
-    "",
-    "# Active Projects & Ventures",
-    ventureMems ||
-      "- Mezudion & Interactive AI Portfolio (JARVIS Command Deck v6).",
-    "",
-    "# Habits, Routines & Guardrails",
-    habitMems ||
-      "- Daily IST routines tracked via QStash/Inngest schedule windows and habits.",
-    "",
-    "# Learned Do's and Don'ts",
-    rulesBlock,
-    correctionsBlock,
-  ]
-    .filter((line) => line !== undefined)
-    .join("\n");
+  const rawDossier = interpolateAssistantName(
+    [
+      "# Identity & Operating Rules",
+      formatAssistantIdentityDirective("{{ASSISTANT_NAME}}"),
+      sources.persona?.systemPrompt
+        ? sources.persona.systemPrompt.slice(0, 1200)
+        : `${ownerLabel} — Full-Stack & AI Engineer.`,
+      personalMems ||
+        "- Focused on high-leverage engineering, career velocity, and clean execution.",
+      "",
+      "# Career, Stack & Verified Metrics",
+      sources.resume
+        ? `Active Resume v${sources.resume.version} (${sources.resume.fileName}):\n${sources.resume.summaryText.slice(0, 2200)}`
+        : "Full-Stack & AI Engineer skilled in Next.js, TypeScript, React, LangGraph, and PostgreSQL/pgvector.",
+      careerMems,
+      "",
+      "# Active Projects & Ventures",
+      ventureMems ||
+        "- Mezudion & Interactive AI Portfolio ({{ASSISTANT_NAME}} Command Deck v6).",
+      "",
+      "# Habits, Routines & Guardrails",
+      habitMems ||
+        "- Daily IST routines tracked via QStash/Inngest schedule windows and habits.",
+      "",
+      "# Learned Do's and Don'ts",
+      rulesBlock,
+      correctionsBlock,
+    ]
+      .filter((line) => line !== undefined)
+      .join("\n"),
+    assistantName,
+  );
 
   return redactTrainingText(rawDossier);
 }
@@ -478,10 +493,15 @@ export async function compileMasterDossierMarkdown(
   const salutation = resolveUserSalutation({
     preferredAddress: sources.preferredAddress,
   });
+  const assistantName = resolveAssistantName({
+    assistantName: sources.assistantName,
+  });
   const ownerLabel =
     salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
 
-  const prompt = `Synthesize a dense, contradiction-free Master Reference Dossier (target 1,500 to 2,500 tokens) for ${ownerLabel}'s personal AI operator JARVIS.
+  const prompt = interpolateAssistantName(
+    `${formatAssistantIdentityDirective("{{ASSISTANT_NAME}}")}
+Synthesize a dense, contradiction-free Master Reference Dossier (target 1,500 to 2,500 tokens) for ${ownerLabel}'s personal AI operator {{ASSISTANT_NAME}}.
 Address the user as "${salutation}" where applicable.
 
 Use ONLY these exact 5 top-level Markdown headings in order:
@@ -497,7 +517,7 @@ STRICT GROUNDING RULES:
 - Write tight, structured Markdown bullets suitable as a cached LLM prefix prompt.
 
 Active Persona Prompt:
-${(sources.persona?.systemPrompt || "JARVIS Personal Operator").slice(0, 1500)}
+${(sources.persona?.systemPrompt || "{{ASSISTANT_NAME}} Personal Operator").slice(0, 1500)}
 
 Active Persona Rules:
 ${rulesText || "- None recorded yet."}
@@ -510,7 +530,9 @@ Active Categorized Memories:
 ${(memoriesText || "None stored yet.").slice(0, 8000)}
 
 Learned Feedback Corrections:
-${correctionsText || "- None recorded yet."}`;
+${correctionsText || "- None recorded yet."}`,
+    assistantName,
+  );
 
   try {
     const fetchImpl = deps?.fetchImpl ?? fetch;
@@ -608,6 +630,7 @@ async function generateGoldenCorrectionReply(
   dossierExcerpt: string,
   deps?: CompilerLlmDeps,
   salutation = "Divyesh",
+  assistantName = DEFAULT_ASSISTANT_NAME,
 ): Promise<string> {
   const correction = (sample.correction ?? "").trim();
   const fallbackGolden = correction
@@ -632,7 +655,8 @@ async function generateGoldenCorrectionReply(
       "medium",
     );
 
-    const prompt = `Rewrite the rejected JARVIS assistant reply into an ideal golden assistant reply that strictly satisfies the user's feedback correction. Return ONLY the rewritten assistant reply text (no JSON, no explanation).
+    const prompt = interpolateAssistantName(
+      `Rewrite the rejected {{ASSISTANT_NAME}} assistant reply into an ideal golden assistant reply that strictly satisfies the user's feedback correction. Return ONLY the rewritten assistant reply text (no JSON, no explanation).
 
 Agent: ${sample.agentName}
 Dossier Context Excerpt:
@@ -645,7 +669,9 @@ Rejected Assistant Reply:
 ${sample.assistantReply}
 
 Required Correction from ${salutation}:
-${correction}`;
+${correction}`,
+      assistantName,
+    );
 
     const res = await fetchImpl(endpoint, {
       method: "POST",
@@ -780,10 +806,16 @@ export async function compileSftAndDpoDatasets(
   const salutation = resolveUserSalutation({
     preferredAddress: sources.preferredAddress,
   });
+  const assistantName = resolveAssistantName({
+    assistantName: sources.assistantName,
+  });
   const ownerLabel =
     salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
   const systemAnchor = redactTrainingText(
-    `You are JARVIS, ${ownerLabel}'s personal AI operator. Address the user as "${salutation}". Grounds:\n${dossierMarkdown.slice(0, 1400)}`,
+    interpolateAssistantName(
+      `${formatAssistantIdentityDirective("{{ASSISTANT_NAME}}")} You are {{ASSISTANT_NAME}}, ${ownerLabel}'s personal AI operator. Address the user as "${salutation}". Grounds:\n${dossierMarkdown.slice(0, 1400)}`,
+      assistantName,
+    ),
   );
 
   const sftRecords: ChatMlSftRecord[] = [];
@@ -812,6 +844,7 @@ export async function compileSftAndDpoDatasets(
               dossierMarkdown,
               deps,
               salutation,
+              assistantName,
             )
           : `Adjusted per correction (${sample.correction.trim()}): ${sample.assistantReply}`;
       if (rewriteCount < MAX_REWRITES_PER_RUN) rewriteCount++;

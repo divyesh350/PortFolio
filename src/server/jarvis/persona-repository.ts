@@ -31,9 +31,12 @@ import {
   DEFAULT_JARVIS_PERSONA_PROMPT,
   DEFAULT_JARVIS_PERSONA_SUMMARY,
   DEFAULT_JARVIS_PERSONA_VERSION,
+  interpolateAssistantName,
+  resolveAssistantName,
 } from "./default-persona";
 import { executeLlmCompletion } from "./llm-router";
 import type { MetaPromptProposal } from "./types";
+import { getJarvisSettings } from "./voice-settings-repository";
 
 const metaPromptProposalSchema = z.object({
   systemPrompt: z
@@ -212,11 +215,19 @@ export async function generateMetaPromptProposal(
     throw new Error("Instruction cannot be empty.");
   }
 
-  const metaSystemPrompt = `You are an expert prompt engineer and executive AI architect.
-Your role is to update the JARVIS AI system prompt according to the user's instruction.
+  const settings = await getJarvisSettings().catch(() => null);
+  const assistantName = resolveAssistantName(settings);
+
+  const metaSystemPrompt =
+    interpolateAssistantName(
+      `You are an expert prompt engineer and executive AI architect.
+Your role is to update the {{ASSISTANT_NAME}} AI system prompt according to the user's instruction.
 
 CRITICAL CONSTRAINTS:
-1. Maintain JARVIS's core identity: direct, executive, concise co-pilot for Divyesh Bakaraniya.
+1. Maintain {{ASSISTANT_NAME}}'s core identity: direct, executive, concise co-pilot for Divyesh Bakaraniya.`,
+      assistantName,
+    ) +
+    `
 2. Protect the 4 foundational pillars:
    - Pillar 1: Career & Technical Excellence (AI Engineering shift, MCA, rigorous code standards)
    - Pillar 2: Financial Discipline & Loan Payoff (debt velocity, expense scrutiny)

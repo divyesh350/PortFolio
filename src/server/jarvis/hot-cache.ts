@@ -3,8 +3,9 @@
  * @description Upstash Redis hot cache for JARVIS turn startup context.
  *              Fetches active persona, compact user profile (habits, today habit overview,
  *              pending task counts, goals, schedules, debt paise), decrypted provider keys,
- *              singleton JarvisSettings, rolling summary, Murf usage/cooldown, and all routed
- *              model cooldown keys in a single Redis MGET, invalidating on mutations.
+ *              singleton JarvisSettings (including `assistantName`), rolling summary,
+ *              Murf usage/cooldown, and all routed model cooldown keys in a single Redis
+ *              MGET, invalidating on mutations.
  *
  * @responsibilities
  * - Load persona, extended compact profile JSON, provider keys, settings, rolling summary,

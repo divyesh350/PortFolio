@@ -27,6 +27,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_jarvis_settings, resolve_assistant_name
 from app.router.model_factory import run_routed_completion
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,8 @@ async def refresh_rolling_summary_offloaded(
 ) -> str | None:
     """Update rolling conversation summary offloaded to background LLM pool."""
     try:
+        settings = await get_jarvis_settings(db)
+        assistant_name = resolve_assistant_name(settings)
         res = await run_routed_completion(
             db=db,
             redis_client=redis_client,
@@ -101,7 +104,7 @@ async def refresh_rolling_summary_offloaded(
                     "role": "user",
                     "content": (
                         f"Previous:\n{previous_summary[:1000]}\n\n"
-                        f"Turn:\nUser: {user_input[:500]}\nJARVIS: {assistant_reply[:600]}"
+                        f"Turn:\nUser: {user_input[:500]}\n{assistant_name}: {assistant_reply[:600]}"
                     ),
                 },
             ],

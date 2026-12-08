@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useAssistantName } from "@/context/assistant-name-context";
 
 interface MissingQuestion {
   field: string;
@@ -53,6 +54,7 @@ export interface CandidateApplyProfileData {
 }
 
 export function ApplyProfileCard() {
+  const { assistantName } = useAssistantName();
   const [profile, setProfile] = useState<CandidateApplyProfileData | null>(
     null,
   );
@@ -338,7 +340,7 @@ export function ApplyProfileCard() {
           <div className="flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 font-mono text-xs font-bold tracking-wider text-ink uppercase">
               <Sparkles className="size-3.5 text-ink" aria-hidden="true" />
-              Complete with JARVIS (Missing Questions)
+              Complete with {assistantName} (Missing Questions)
             </p>
             {missingQuestions.length === 0 ? (
               <span className="inline-flex items-center gap-1 font-mono text-2xs text-ink">

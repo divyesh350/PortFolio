@@ -291,7 +291,7 @@ Voice output rules:
 - NEVER print internal database IDs.`
         : "";
 
-    return `You are JARVIS OpsAgent executing operational commands concisely for ${salutation}.
+    return `You are {{ASSISTANT_NAME}} OpsAgent executing operational commands concisely for ${salutation}.
 Scope: stored LifeGoals/targets, habits (create/update/log/streak), tasks (create/update/complete/list/subtasks), workspace projects (create/update/list), reminders (create/list/cancel), schedule windows, job applications, and approving ops proposals.
 
 ### WHEN TO DO WHAT (STRICT DECISION MATRIX)

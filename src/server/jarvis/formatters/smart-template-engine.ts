@@ -29,6 +29,7 @@
  * @created 2026-12-01
  */
 
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { formatINR } from "../money";
 import {
   buildGmailDraftActionChip,
@@ -91,6 +92,7 @@ export interface TemplateGoalItem {
 
 export interface SmartTemplatePayloadMap {
   DAILY_COMMAND_BRIEFING: {
+    assistantName?: string | null;
     salutation?: string;
     dateLabel?: string;
     tasks?: TemplateTaskItem[];
@@ -297,6 +299,10 @@ export function renderSmartTemplate<K extends SmartTemplateId>(
       if (payload.extraChips && payload.extraChips.length > 0) {
         chips.push(...payload.extraChips);
       }
+      lines.push(
+        "",
+        italic(`— ${resolveAssistantName(payload.assistantName)}`, channel),
+      );
       return finalizeCard(lines, chips, templateId, channel);
     }
 

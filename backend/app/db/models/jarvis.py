@@ -258,6 +258,9 @@ class JarvisSettings(Base):
         "jobScoutConfig", JSONB, nullable=True
     )
     preferredAddress: Mapped[str | None] = mapped_column("preferredAddress", String, nullable=True)
+    assistantName: Mapped[str] = mapped_column(
+        "assistantName", String, default="JARVIS", nullable=False
+    )
     googleCalendarSyncId: Mapped[str | None] = mapped_column(
         "googleCalendarSyncId", String, nullable=True
     )

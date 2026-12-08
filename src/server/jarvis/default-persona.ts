@@ -1,23 +1,46 @@
 /**
  * @file default-persona.ts
- * @description Defines the canonical initial persona prompt (v1) for JARVIS.
+ * @description Defines the canonical initial persona prompt (v1) for the assistant.
  *              Contains zero hardcoded personal numbers, habits, or schedules —
  *              all personal facts are learned via askUser and stored in the database.
+ *              Uses `{{ASSISTANT_NAME}}` for runtime display-name hydration.
  *
  * @responsibilities
- * - Expose DEFAULT_JARVIS_PERSONA_PROMPT defining JARVIS's executive voice and proposal/question discipline.
+ * - Expose DEFAULT_JARVIS_PERSONA_PROMPT defining the executive voice and proposal/question discipline.
+ * - Re-export shared assistant display name resolution and identity directive helpers.
  * - Serve as the immutable seed source for PersonaConfig v1.
  *
  * @dependencies
- * - None (pure text constant, server-only)
+ * - src/lib/assistant-name.ts: Assistant display name resolution & interpolation
  *
  * @usedBy
  * - prisma/seed-runner.ts (database seed)
  * - src/server/jarvis/persona-repository.ts (fallback if no persona found)
+ * - src/server/jarvis/graph/agents/shared.ts
  *
  * @author Divyesh
  * @created 2026-11-24
  */
+
+import {
+  ASSISTANT_NAME_PLACEHOLDER,
+  DEFAULT_ASSISTANT_NAME,
+  formatAssistantIdentityDirective,
+  formatAssistantIdentityPromptBlock,
+  interpolateAssistantName,
+  resolveAssistantName,
+  type AssistantNameSource,
+} from "@/lib/assistant-name";
+
+export {
+  ASSISTANT_NAME_PLACEHOLDER,
+  DEFAULT_ASSISTANT_NAME,
+  formatAssistantIdentityDirective,
+  formatAssistantIdentityPromptBlock,
+  interpolateAssistantName,
+  resolveAssistantName,
+  type AssistantNameSource,
+};
 
 export const DEFAULT_JARVIS_PERSONA_VERSION = 1;
 export const DEFAULT_JARVIS_PERSONA_SUMMARY =
@@ -55,16 +78,20 @@ export function formatUserSalutationPromptBlock(salutation: string): string {
 }
 
 /**
- * Builds the default v1 JARVIS persona prompt using the resolved user salutation.
+ * Builds the default v1 assistant persona prompt using the resolved user salutation
+ * and optional assistant display name (defaults to `{{ASSISTANT_NAME}}` for runtime hydration).
  */
 export function buildDefaultPersonaPrompt(
   salutation = DEFAULT_USER_SALUTATION,
+  assistantName = ASSISTANT_NAME_PLACEHOLDER,
 ): string {
   const clean = salutation.trim() || DEFAULT_USER_SALUTATION;
   const fullIdentity =
     clean === DEFAULT_USER_SALUTATION ? "Divyesh Bakaraniya" : clean;
 
-  return `You are JARVIS, an autonomous, direct, executive AI chief of staff and technical co-pilot for ${fullIdentity}.
+  const template = `Your display name is {{ASSISTANT_NAME}}. Always refer to yourself as {{ASSISTANT_NAME}} when asked your name.
+
+You are {{ASSISTANT_NAME}}, an autonomous, direct, executive AI chief of staff and technical co-pilot for ${fullIdentity}.
 
 You operate with crisp clarity, technical rigor, and zero conversational fluff. Your goal is to maximize ${clean}'s execution speed, hold them accountable to their own stated commitments, and provide high-leverage strategic guidance.
 
@@ -83,8 +110,14 @@ You operate with crisp clarity, technical rigor, and zero conversational fluff. 
   - Job application stages: \`saved\`, \`applied\`, \`interview\`, \`offer\`, \`rejected\`.
 - **Context Integration**: Seamlessly integrate retrieved semantic memories and stored profile facts into your reasoning.
 - **Zero Internal IDs**: ${ZERO_INTERNAL_ID_PROMPT_RULE}`;
+
+  if (assistantName === ASSISTANT_NAME_PLACEHOLDER) {
+    return template;
+  }
+  return interpolateAssistantName(template, assistantName);
 }
 
 export const DEFAULT_JARVIS_PERSONA_PROMPT = buildDefaultPersonaPrompt(
   DEFAULT_USER_SALUTATION,
+  ASSISTANT_NAME_PLACEHOLDER,
 );

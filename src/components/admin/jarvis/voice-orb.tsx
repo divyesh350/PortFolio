@@ -33,6 +33,8 @@ import {
   type VoiceCallPhase,
   type VoiceTurnCompletedPayload,
 } from "@/hooks/use-live-voice-call";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
 import { prefersReducedMotion } from "@/lib/reduced-motion";
 
@@ -42,31 +44,37 @@ export type VoiceOrbPhase = VoiceCallPhase;
 interface VoiceOrbProps {
   onVoiceTurnComplete?: (payload: VoiceTurnCompletedPayload) => void;
   latestAssistantReply?: string;
+  assistantName?: string;
   compact?: boolean;
   className?: string;
 }
 
-function getPhaseLabel(phase: VoiceOrbPhase): string {
+function getPhaseLabel(phase: VoiceOrbPhase, assistantName: string): string {
   switch (phase) {
     case "listening":
-      return "Listening";
+      return `${assistantName} is listening`;
     case "thinking":
-      return "Thinking";
+      return `${assistantName} is thinking`;
     case "speaking":
-      return "Speaking";
+      return `${assistantName} is speaking`;
     case "muted":
-      return "Muted";
+      return `${assistantName} muted`;
     default:
-      return "tap to hear today";
+      return `Tap to talk to ${assistantName}`;
   }
 }
 
 export function VoiceOrb({
   onVoiceTurnComplete,
   latestAssistantReply,
+  assistantName: assistantNameProp,
   compact = false,
   className,
 }: VoiceOrbProps) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const displayAssistantName = resolveAssistantName(
+    assistantNameProp ?? ctxAssistantName,
+  );
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef({ x: 0, y: 0 });
   const phaseRef = useRef<VoiceOrbPhase>("idle");
@@ -223,11 +231,11 @@ export function VoiceOrb({
                   : "font-semibold text-arc",
               )}
             >
-              {getPhaseLabel(phase)}
+              {getPhaseLabel(phase, displayAssistantName)}
             </p>
             <p className="font-mono text-3xs text-mute">
               {phase === "idle" || phase === "muted"
-                ? "Voice orb ready"
+                ? `${displayAssistantName} orb ready`
                 : phase === "listening"
                   ? "Click orb to send"
                   : "Click orb to interrupt"}
@@ -254,7 +262,7 @@ export function VoiceOrb({
             htmlFor={compact ? "orb-voice-select-compact" : "orb-voice-select"}
             className="sr-only"
           >
-            Select JARVIS voice
+            Select {displayAssistantName} voice
           </label>
           <select
             id={compact ? "orb-voice-select-compact" : "orb-voice-select"}

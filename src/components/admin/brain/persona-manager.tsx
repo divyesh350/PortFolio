@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { formatIstDate, formatIstDateTime } from "@/lib/ist-format";
 import {
   proposePromptMutationAction,
@@ -56,6 +57,7 @@ export function PersonaManager({
   personaHistory,
   onPersonaUpdated,
 }: PersonaManagerProps) {
+  const { assistantName } = useAssistantName();
   const [instruction, setInstruction] = useState("");
   const [proposal, setProposal] = useState<MetaPromptProposal | null>(null);
   const [showFullPrompt, setShowFullPrompt] = useState(false);
@@ -157,7 +159,7 @@ export function PersonaManager({
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-2xl font-black text-ink uppercase">
-                JARVIS Persona v{activePersona.version}
+                {assistantName} Persona v{activePersona.version}
               </h2>
               <Badge className="border-arc/50 bg-arc/10 font-bold text-arc">
                 ACTIVE

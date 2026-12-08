@@ -41,16 +41,27 @@ import { Sidebar } from "@/components/shell/Sidebar";
 import { CommandPalette } from "@/components/ui/command-palette";
 import { QueryProvider } from "@/components/ui/query-provider";
 import { ToastProvider } from "@/components/ui/toast";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { useAdminHotkeys } from "@/lib/hotkeys";
 
 export const ADMIN_KEYS_UPDATED_EVENT = "jarvis:keys-updated";
 
 interface AdminShellProps {
   userNameSlot: React.ReactNode;
+  assistantName?: string;
   children: React.ReactNode;
 }
 
-function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
+function AdminShellInner({
+  userNameSlot,
+  assistantName: assistantNameProp,
+  children,
+}: AdminShellProps) {
+  const { assistantName: contextAssistantName } = useAssistantName();
+  const resolvedAssistantName = resolveAssistantName(
+    assistantNameProp ?? contextAssistantName,
+  );
   const router = useRouter();
   const pathname = usePathname();
   const isFullViewportChat = pathname === "/admin/chat";
@@ -92,6 +103,7 @@ function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
     <div className="admin-command-deck flex min-h-screen flex-col bg-cd-bg text-cd-text lg:flex-row">
       <Sidebar
         userNameSlot={userNameSlot}
+        assistantName={resolvedAssistantName}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
@@ -112,6 +124,7 @@ function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
         open={commandOpen}
         onOpenChange={setCommandOpen}
         onNavigate={handleNavigate}
+        assistantName={resolvedAssistantName}
         onOpenNewTask={() => setQuickCaptureOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
       />
@@ -126,12 +139,19 @@ function AdminShellInner({ userNameSlot, children }: AdminShellProps) {
   );
 }
 
-export function AdminShell({ userNameSlot, children }: AdminShellProps) {
+export function AdminShell({
+  userNameSlot,
+  assistantName,
+  children,
+}: AdminShellProps) {
   return (
     <QueryProvider>
       <ToastProvider>
         <NotificationCenterProvider>
-          <AdminShellInner userNameSlot={userNameSlot}>
+          <AdminShellInner
+            userNameSlot={userNameSlot}
+            assistantName={assistantName}
+          >
             {children}
           </AdminShellInner>
         </NotificationCenterProvider>

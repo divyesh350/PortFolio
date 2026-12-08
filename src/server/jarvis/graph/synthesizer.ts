@@ -26,6 +26,9 @@ import {
   SystemMessage,
 } from "@langchain/core/messages";
 import {
+  formatAssistantIdentityDirective,
+  interpolateAssistantName,
+  resolveAssistantName,
   resolveUserSalutation,
   ZERO_INTERNAL_ID_PROMPT_RULE,
 } from "../default-persona";
@@ -94,14 +97,21 @@ export async function synthesizeAgentResults(
     );
 
     const salutation = resolveUserSalutation(ctx.hotContext);
+    const assistantName = resolveAssistantName(ctx.hotContext);
+    const identityDirective = formatAssistantIdentityDirective(assistantName);
     const messages = [
       new SystemMessage(
-        `You are JARVIS synthesizing completed specialist outputs into one concise, executive reply for ${salutation}.
+        interpolateAssistantName(
+          `${identityDirective}
+
+You are {{ASSISTANT_NAME}} synthesizing completed specialist outputs into one concise, executive reply for ${salutation}.
 RULES:
 - Preserve exact numbers, rupee amounts, habit names, and URLs reported by the specialists.
 - Finance proposals are PENDING APPROVAL — state clearly that they are queued for approval and NOT yet written to the ledger unless executeProposal succeeded.
 - Do not repeat tool boilerplate; be crisp and structured.
 - ${ZERO_INTERNAL_ID_PROMPT_RULE}`,
+          assistantName,
+        ),
       ),
       new HumanMessage(
         `User request: ${userInput}\n\nSpecialist results JSON:\n${JSON.stringify(compactPayload)}`,

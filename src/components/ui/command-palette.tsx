@@ -17,28 +17,39 @@ import {
   Search,
 } from "lucide-react";
 import { ADMIN_NAV_GROUPS } from "@/components/admin/admin-nav";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { ADMIN_HOTKEYS } from "@/lib/hotkeys";
 
 interface CommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onNavigate: (href: string) => void;
+  assistantName?: string;
   onOpenNewTask?: () => void;
   onOpenShortcuts?: () => void;
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const displayAssistantName = resolveAssistantName(
+    props.assistantName ?? ctxAssistantName,
+  );
   if (!props.open) return null;
-  return <CommandPaletteDialog {...props} />;
+  return (
+    <CommandPaletteDialog {...props} assistantName={displayAssistantName} />
+  );
 }
 
 function CommandPaletteDialog({
   open,
   onOpenChange,
   onNavigate,
+  assistantName,
   onOpenNewTask,
   onOpenShortcuts,
 }: CommandPaletteProps) {
+  const displayAssistantName = resolveAssistantName(assistantName);
   const [search, setSearch] = useState("");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -117,7 +128,7 @@ function CommandPaletteDialog({
             autoFocus
             value={search}
             onValueChange={setSearch}
-            placeholder="Jump to a screen, ask JARVIS, or create a task..."
+            placeholder={`Jump to a screen, ask ${displayAssistantName}, or create a task...`}
             className="w-full bg-transparent text-sm text-cd-text placeholder:text-cd-faint focus:outline-hidden"
           />
           <button
@@ -132,7 +143,8 @@ function CommandPaletteDialog({
 
         <Command.List className="max-h-[340px] overflow-y-auto p-2 text-compact">
           <Command.Empty className="px-3 py-6 text-center text-xs text-cd-muted">
-            No matching command. Press Enter to ask JARVIS in Chat.
+            No matching command. Press Enter to ask {displayAssistantName} in
+            Chat.
           </Command.Empty>
 
           <Command.Group
@@ -155,7 +167,7 @@ function CommandPaletteDialog({
 
             {search.trim().length > 0 ? (
               <Command.Item
-                value={`ask jarvis ${search.trim()}`}
+                value={`ask ${displayAssistantName.toLowerCase()} jarvis ${search.trim()}`}
                 onSelect={() =>
                   runAndClose(() =>
                     onNavigate(
@@ -167,7 +179,9 @@ function CommandPaletteDialog({
               >
                 <span className="flex items-center gap-2.5">
                   <MessageSquare className="size-3.5 text-cd-text" />
-                  <span>Ask JARVIS: &ldquo;{search.trim()}&rdquo;</span>
+                  <span>
+                    Ask {displayAssistantName}: &ldquo;{search.trim()}&rdquo;
+                  </span>
                 </span>
                 <ArrowRight className="size-3.5 text-cd-muted" />
               </Command.Item>

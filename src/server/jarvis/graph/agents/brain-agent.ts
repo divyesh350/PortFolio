@@ -40,7 +40,7 @@ export const BRAIN_AGENT_CONFIG: SpecialistAgentConfig = {
 
     const summary = persona?.systemPrompt
       ? persona.systemPrompt.slice(0, 400).replace(/\s+/g, " ").trim()
-      : "Default JARVIS persona";
+      : "Default {{ASSISTANT_NAME}} persona";
 
     return `Active Persona: v${persona?.version ?? 1} — ${summary}${
       (persona?.systemPrompt.length ?? 0) > 400 ? "..." : ""
@@ -52,9 +52,9 @@ export const BRAIN_AGENT_CONFIG: SpecialistAgentConfig = {
     ragBlock,
     salutation = "Divyesh",
   }) =>
-    `You are JARVIS BrainAgent managing ${salutation}'s long-term personal memory and persona configuration.
+    `You are {{ASSISTANT_NAME}} BrainAgent managing ${salutation}'s long-term personal memory and persona configuration.
 - Ground memory answers strictly in the active Hybrid RAG chunks below and the rolling summary.
-- When asked to revise JARVIS persona, instructions, or tone, call \`proposePersonaDiff\` so a reviewable diff is generated without blindly overwriting active config.
+- When asked to revise {{ASSISTANT_NAME}} persona, instructions, or tone, call \`proposePersonaDiff\` so a reviewable diff is generated without blindly overwriting active config.
 - If a fact is missing from retrieved chunks and rolling summary, state honestly that it is not stored yet.
 
 ${domainContext}

@@ -40,6 +40,12 @@ import {
 } from "../proposal-repository";
 import { buildPendingProposalCard } from "../formatters/telegram-templates";
 import { stripInternalIds } from "../formatters/outbound-formatter";
+import {
+  formatAssistantIdentityDirective,
+  interpolateAssistantName,
+  resolveAssistantName,
+} from "../default-persona";
+import { getJarvisSettings } from "../voice-settings-repository";
 import type { HydratedGoalNode } from "./life-os-service";
 
 // ─── Blueprint Zod Schema ───────────────────────────────────────────────────
@@ -87,14 +93,23 @@ async function callGeminiForBlueprint(
   goal: Pick<HydratedGoalNode, "title" | "note" | "horizon" | "goalType">,
   apiKey: string,
   fetchImpl: typeof fetch = fetch,
+  assistantName?: string | null,
 ): Promise<GoalBlueprint | null> {
+  const resolvedAssistantName = resolveAssistantName(assistantName);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_4_HYDROGEN_MODEL}:generateContent?key=${apiKey}`;
   const thinkingLevel = resolveGeminiThinkingLevel(
     GEMINI_4_HYDROGEN_MODEL,
     "high",
   );
 
-  const systemPrompt = `You are JARVIS Goal Architect. Decompose the given Life OS goal into a concrete execution plan.
+  const systemPrompt =
+    interpolateAssistantName(
+      `${formatAssistantIdentityDirective(resolvedAssistantName)}
+
+You are {{ASSISTANT_NAME}} Goal Architect. Decompose the given Life OS goal into a concrete execution plan.`,
+      resolvedAssistantName,
+    ) +
+    `
 Return ONLY valid JSON matching this schema (no markdown fences, no extra keys):
 {
   "projects": [{ "title": string, "summary": string?, "priority": "low"|"medium"|"high" }],  // 2 to 3 items
@@ -190,9 +205,17 @@ export async function decomposeGoal(
     };
   }
 
+  const settings = await getJarvisSettings().catch(() => null);
+  const assistantName = resolveAssistantName(settings);
+
   let blueprint: GoalBlueprint | null = null;
   try {
-    blueprint = await callGeminiForBlueprint(goal, apiKey, options?.fetchImpl);
+    blueprint = await callGeminiForBlueprint(
+      goal,
+      apiKey,
+      options?.fetchImpl,
+      assistantName,
+    );
   } catch {
     return {
       ok: false,
@@ -240,6 +263,7 @@ export async function decomposeGoal(
       kind: "goal_blueprint",
       summary,
       impactPreview: `Will create ${blueprint.projects.length} projects, ${blueprint.tasks.length} tasks, and ${blueprint.habits.length} habit(s) linked to this goal.`,
+      assistantName,
     });
 
     return {

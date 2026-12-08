@@ -37,7 +37,13 @@ from app.core.storage_guard import (
     evaluate_storage_status,
     get_database_size_bytes,
 )
-from app.core.utils import get_jarvis_settings, get_redis
+from app.core.utils import (
+    get_jarvis_settings,
+    get_redis,
+    redis_delete,
+    resolve_assistant_name,
+    validate_assistant_name_input,
+)
 from app.db.models.jarvis import (
     AgentFeedback,
     BrowserSiteConfig,
@@ -660,6 +666,7 @@ async def get_preferences_settings(
     s = await get_jarvis_settings(db)
     return {
         "settings": {
+            "assistantName": resolve_assistant_name(s),
             "orchestrationMode": s.orchestrationMode if s else "auto",
             "maxParallelAgents": s.maxParallelAgents if s else 4,
             "ragTopK": s.ragTopK if s else 4,
@@ -683,7 +690,16 @@ async def update_preferences_settings(
 ) -> dict[str, bool]:
     s = await get_jarvis_settings(db, create_if_missing=True)
     assert s is not None
+    if "assistantName" in body:
+        try:
+            body = {
+                **body,
+                "assistantName": validate_assistant_name_input(body["assistantName"]),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     for k in (
+        "assistantName",
         "orchestrationMode",
         "maxParallelAgents",
         "ragTopK",
@@ -699,7 +715,9 @@ async def update_preferences_settings(
         if k in body:
             setattr(s, k, body[k])
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
+    redis_client = get_redis(request)
+    await invalidate_state_snapshot(redis_client)
+    await redis_delete(redis_client, "jarvis:hot:settings:v1")
     return {"success": True}
 
 

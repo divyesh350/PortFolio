@@ -25,6 +25,7 @@
 
 import React, { useRef, useState } from "react";
 import { PageHeader } from "@/components/admin/page-header";
+import { useAssistantName } from "@/context/assistant-name-context";
 
 export interface SerializedSystemJob {
   jobKey: string;
@@ -162,6 +163,7 @@ export function SchedulesDashboard({
 }: {
   initialData: SchedulesHubClientData;
 }) {
+  const { assistantName } = useAssistantName();
   const [data, setData] = useState<SchedulesHubClientData>(initialData);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<{
@@ -364,7 +366,7 @@ export function SchedulesDashboard({
       <PageHeader
         eyebrow="SYSTEMS // AUTONOMOUS ORCHESTRATOR"
         title="Scheduled Jobs Hub"
-        description="Unified Command Deck view of QStash system automations, recurring JARVIS routines, and scheduled reminders — with pause switches, delivery badges, plain-English rationale, and execution history."
+        description={`Unified Command Deck view of QStash system automations, recurring ${assistantName} routines, and scheduled reminders — with pause switches, delivery badges, plain-English rationale, and execution history.`}
         actions={
           <div className="flex flex-wrap gap-2">
             <button
@@ -662,8 +664,9 @@ export function SchedulesDashboard({
         <div className="space-y-3">
           {data.scheduleWindows.length === 0 && data.reminders.length === 0 ? (
             <div className="rounded-xl border border-line bg-cd-surface/40 p-6 text-center text-xs text-mute">
-              No recurring routines or pending reminders yet. Ask JARVIS in
-              Command Center or click &ldquo;+ New Routine&rdquo;.
+              No recurring routines or pending reminders yet. Ask{" "}
+              {assistantName} in Command Center or click &ldquo;+ New
+              Routine&rdquo;.
             </div>
           ) : (
             <>

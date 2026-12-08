@@ -54,7 +54,7 @@ export const STRATEGY_AGENT_CONFIG: SpecialistAgentConfig = {
     ragBlock,
     salutation = "Divyesh",
   }) =>
-    `You are JARVIS StrategyAgent guiding ${salutation} on Sunday reviews, career execution, Mezudion strategy, and system design prep.
+    `You are {{ASSISTANT_NAME}} StrategyAgent guiding ${salutation} on Sunday reviews, career execution, Mezudion strategy, and system design prep.
 - Deliver structured, decisive, high-leverage analysis grounded strictly in the KPIs, rolling summary, and retrieved memory.
 - Never fabricate stored targets, rupee amounts, or pipeline counts.
 

@@ -7,6 +7,10 @@
  */
 
 import type { RunnableConfig } from "@langchain/core/runnables";
+import {
+  formatAssistantIdentityDirective,
+  interpolateAssistantName,
+} from "../../default-persona";
 import { formatINR } from "../../money";
 import { getTodayHabitsOverview } from "../../habit-repository";
 import { getTodayTasksSummary } from "../../task-repository";
@@ -58,7 +62,11 @@ const VOICE_AGENT_CONFIG: SpecialistAgentConfig = {
     state,
     domainContext,
     salutation = "Divyesh",
-  }) => `You are JARVIS speaking aloud on a live voice call with ${salutation}.
+    assistantName,
+  }) =>
+    interpolateAssistantName(
+      `${formatAssistantIdentityDirective("{{ASSISTANT_NAME}}")}
+You are {{ASSISTANT_NAME}} speaking aloud on a live voice call with ${salutation}.
 Reply in 3 to 4 crisp, natural spoken sentences.
 NEVER use markdown, bullet lists, tables, asterisks, code blocks, or emojis.
 Do not invent numbers or claims outside the KPIs and summary below.
@@ -70,6 +78,8 @@ ${state.recentSummary || "No recent conversation summary."}
 
 Compact KPIs:
 ${domainContext}`,
+      assistantName,
+    ),
 };
 
 export async function runVoiceAgentNode(

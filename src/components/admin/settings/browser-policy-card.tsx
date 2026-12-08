@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { apiFetchJson } from "@/lib/http/api-client";
 
 interface SiteRow {
@@ -27,6 +28,7 @@ const LABELS: Record<SiteRow["site"], string> = {
 };
 
 export function BrowserPolicyCard() {
+  const { assistantName } = useAssistantName();
   const [sites, setSites] = useState<SiteRow[]>([]);
   const [strategy, setStrategy] = useState("smart");
   const [ack, setAck] = useState<Record<string, boolean>>({});
@@ -254,9 +256,9 @@ export function BrowserPolicyCard() {
                   }
                 />
                 <span>
-                  I understand {LABELS[row.site]} can block automated use.
-                  JARVIS will stop and hand the page to me. It will not solve
-                  CAPTCHA or OTP.
+                  I understand {LABELS[row.site]} can block automated use.{" "}
+                  {assistantName} will stop and hand the page to me. It will not
+                  solve CAPTCHA or OTP.
                 </span>
               </label>
             )}

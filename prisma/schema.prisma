@@ -512,6 +512,7 @@ model JarvisSettings {
   systemJobStates       Json?
   jobScoutConfig        Json?
   preferredAddress      String?
+  assistantName         String   @default("JARVIS")
   googleCalendarSyncId  String?
   googleConnectedEmail  String?
   browserlessRegion     String?  @default("lon")

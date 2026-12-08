@@ -40,6 +40,7 @@ import {
   type B2OperationDeps,
 } from "@/server/jarvis/storage/b2-client";
 import { sendTelegramMessage } from "@/server/jarvis/telegram-service";
+import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
 
 const reportSchema = z.object({
   applyStatus: z.enum([
@@ -171,9 +172,10 @@ export async function POST(
     });
 
     if (applyStatus === "applied_auto" || applyStatus === "needs_attention") {
-      const chatId = await resolveTelegramSecret("telegram_chat").catch(
-        () => null,
-      );
+      const [chatId, settings] = await Promise.all([
+        resolveTelegramSecret("telegram_chat").catch(() => null),
+        getJarvisSettings().catch(() => null),
+      ]);
       if (chatId) {
         const msg = buildRunnerAlertCard({
           status: applyStatus,
@@ -181,6 +183,7 @@ export async function POST(
           company: updated.company,
           confirmationId,
           notes: noteParts || null,
+          assistantName: settings?.assistantName,
         });
         await sendTelegramMessage(chatId, msg).catch(() => {});
       }

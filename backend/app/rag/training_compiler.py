@@ -29,7 +29,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.redaction import redact_secrets
-from app.core.utils import get_jarvis_settings
+from app.core.utils import (
+    format_assistant_identity_directive,
+    get_jarvis_settings,
+    interpolate_assistant_name,
+    resolve_assistant_name,
+)
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     AgentFeedback,
@@ -77,6 +82,8 @@ async def run_training_compiler(
     salutation = (
         settings.preferredAddress if settings and settings.preferredAddress else None
     ) or "Divyesh"
+    assistant_name = resolve_assistant_name(settings)
+    identity_directive = format_assistant_identity_directive(assistant_name)
 
     persona = (
         await db.execute(select(PersonaConfig).where(PersonaConfig.isActive.is_(True)).limit(1))
@@ -132,12 +139,21 @@ async def run_training_compiler(
         or "- No corrections recorded yet."
     )
 
+    raw_persona_prompt = (
+        persona.systemPrompt
+        if persona
+        else "You are {{ASSISTANT_NAME}}, Sovereign AI OS for Divyesh Bakaraniya."
+    )
+    hydrated_persona_prompt = interpolate_assistant_name(raw_persona_prompt, assistant_name)
+
     dossier_text = redact_secrets(
         "\n".join(
             [
                 "# Identity & Operating Rules",
+                identity_directive,
+                f"Assistant Display Name: {assistant_name}",
                 f"Primary Operator: {salutation}",
-                persona.systemPrompt if persona else "Sovereign AI OS for Divyesh Bakaraniya.",
+                hydrated_persona_prompt,
                 "",
                 "## Active PersonaRules",
                 rules_md,
@@ -217,7 +233,7 @@ async def run_training_compiler(
             dpo_lines.append(
                 json.dumps(
                     {
-                        "prompt": "Respond cleanly according to JARVIS operating rules.",
+                        "prompt": f"Respond cleanly according to {assistant_name} operating rules.",
                         "chosen": redact_secrets(fb.correction),
                         "rejected": redact_secrets(rejected_msg.content[:600])
                         if rejected_msg

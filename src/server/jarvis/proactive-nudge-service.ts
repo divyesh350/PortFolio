@@ -31,6 +31,8 @@
 
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { z } from "zod";
+import { resolveAssistantName } from "@/lib/assistant-name";
+import { getJarvisSettings } from "./voice-settings-repository";
 import {
   buildHabitActionChips,
   buildProposalActionChips,
@@ -190,7 +192,10 @@ export function isHabitEligibleForNudge(
   return matchingWindowHabitNames.has(habit.name.toLowerCase());
 }
 
-function buildDeterministicNudgeCopy(candidate: EligibleNudgeCandidate): {
+function buildDeterministicNudgeCopy(
+  candidate: EligibleNudgeCandidate,
+  assistantName?: string | null,
+): {
   title: string;
   body: string;
 } {
@@ -228,8 +233,9 @@ function buildDeterministicNudgeCopy(candidate: EligibleNudgeCandidate): {
     };
   }
 
+  const resolvedAssistantName = resolveAssistantName(assistantName);
   return {
-    title: "JARVIS Nudge",
+    title: `${resolvedAssistantName} Nudge`,
     body: "Review your active goals and tasks in Command Center.",
   };
 }
@@ -267,6 +273,7 @@ async function synthesizeNudgeCopyMap(
   candidates: EligibleNudgeCandidate[],
   clock: NudgeKolkataClock,
   options?: {
+    assistantName?: string | null;
     createModelFn?: <TOutput = unknown>(
       profile: "ops",
       opts?: RoutedChatModelOptions<TOutput>,
@@ -276,9 +283,13 @@ async function synthesizeNudgeCopyMap(
   copyByKey: Map<string, { title: string; body: string }>;
   usedAi: boolean;
 }> {
+  const resolvedAssistantName = resolveAssistantName(options?.assistantName);
   const copyByKey = new Map<string, { title: string; body: string }>();
   for (const c of candidates) {
-    copyByKey.set(c.dedupeKey, buildDeterministicNudgeCopy(c));
+    copyByKey.set(
+      c.dedupeKey,
+      buildDeterministicNudgeCopy(c, resolvedAssistantName),
+    );
   }
 
   const aiCandidates = candidates.filter((c) => c.kind !== "drift");
@@ -307,7 +318,7 @@ async function synthesizeNudgeCopyMap(
 
     const response = await model.invoke([
       new SystemMessage(
-        `You are JARVIS writing concise operational nudges for Divyesh (IST date ${clock.kolkataDateStr}).
+        `You are ${resolvedAssistantName} writing concise operational nudges for Divyesh (IST date ${clock.kolkataDateStr}).
 For each item key below, return a crisp title (<= 60 chars) and 1-sentence alert body (<= 180 chars) referencing exact priority, deadline, or habit streak. No markdown or emojis.`,
       ),
       new HumanMessage(`Items needing nudges:\n${summaryLines}`),
@@ -344,6 +355,7 @@ export async function evaluateAndDispatchProactiveNudges(options: {
   clock: NudgeKolkataClock;
   prisma?: ProactiveNudgePrismaClient;
   myChatId?: string | null;
+  assistantName?: string | null;
   matchingWindowHabitNames?: ReadonlySet<string>;
   skipHabitNames?: ReadonlySet<string>;
   fetchImpl?: typeof fetch;
@@ -354,6 +366,19 @@ export async function evaluateAndDispatchProactiveNudges(options: {
   sendTelegramFn?: typeof sendTelegramMessage;
 }): Promise<ProactiveNudgeResult> {
   const { now, clock, prisma } = options;
+
+  let resolvedAssistantName = options.assistantName ?? null;
+  if (!resolvedAssistantName) {
+    const settingsClient =
+      prisma && "jarvisSettings" in prisma ? (prisma as never) : undefined;
+    if (!prisma || settingsClient) {
+      const settings = await getJarvisSettings(settingsClient).catch(
+        () => null,
+      );
+      resolvedAssistantName = settings?.assistantName ?? null;
+    }
+  }
+  const activeAssistantName = resolveAssistantName(resolvedAssistantName);
 
   const canReadNotifs = !prisma || "jarvisNotification" in prisma;
   if (!canReadNotifs) {
@@ -479,6 +504,7 @@ export async function evaluateAndDispatchProactiveNudges(options: {
 
   const batch = unseenCandidates.slice(0, 6);
   const { copyByKey, usedAi } = await synthesizeNudgeCopyMap(batch, clock, {
+    assistantName: activeAssistantName,
     createModelFn: options.createModelFn,
   });
 
@@ -495,7 +521,7 @@ export async function evaluateAndDispatchProactiveNudges(options: {
   for (const candidate of batch) {
     const rawCopy =
       copyByKey.get(candidate.dedupeKey) ??
-      buildDeterministicNudgeCopy(candidate);
+      buildDeterministicNudgeCopy(candidate, activeAssistantName);
     const copy = formatNotificationFields(rawCopy.title, rawCopy.body);
 
     let replyMarkup:
@@ -616,6 +642,7 @@ export async function evaluateAndDispatchProactiveNudges(options: {
         title: copy.title,
         body: copy.body,
         dueTimeIst: candidate.dueLabel ?? null,
+        assistantName: activeAssistantName,
       });
       try {
         const res = await sendFn(

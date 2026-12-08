@@ -27,6 +27,30 @@ import { requireAdminSession } from "@/server/auth/session";
 
 export const DEFAULT_JSON_MAX_BYTES = 256 * 1024;
 
+/**
+ * Resolves the external public origin for OAuth redirect URIs and redirects,
+ * honoring reverse-proxy headers (`x-forwarded-host`, `x-forwarded-proto`) and
+ * `NEXT_PUBLIC_APP_URL` when running behind Caddy/Docker or Vercel.
+ */
+export function resolveRequestOrigin(req: NextRequest): string {
+  const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (fwdHost) {
+    const fwdProto =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+      req.nextUrl.protocol.replace(":", "") ||
+      "https";
+    return `${fwdProto}://${fwdHost}`.replace(/\/+$/, "");
+  }
+
+  const hostname = req.nextUrl.hostname;
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured && (hostname === "0.0.0.0" || hostname === "web")) {
+    return configured.replace(/\/+$/, "");
+  }
+
+  return req.nextUrl.origin.replace(/\/+$/, "");
+}
+
 export function jsonNoStoreError(error: string, status: number): NextResponse {
   return NextResponse.json(
     { error },

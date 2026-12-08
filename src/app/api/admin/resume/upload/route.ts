@@ -42,8 +42,9 @@ import {
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  let session;
   try {
-    await requireAdminSession();
+    session = await requireAdminSession();
   } catch {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -131,6 +132,7 @@ export async function POST(req: NextRequest) {
             parsedJson,
             summaryText,
             isActive: setActive,
+            userId: session.userId ?? null,
           },
           select: {
             id: true,

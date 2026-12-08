@@ -28,6 +28,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { useAssistantName } from "@/context/assistant-name-context";
 import { createParticleSphereField } from "./particle-sphere";
 import { prefersReducedMotion } from "@/lib/reduced-motion";
 
@@ -36,6 +37,7 @@ interface ParticleGlobeProps {
 }
 
 export function ParticleGlobe({ className }: ParticleGlobeProps) {
+  const { assistantName } = useAssistantName();
   const containerRef = useRef<HTMLDivElement>(null);
   const pointerRef = useRef({ x: 0, y: 0 });
 
@@ -196,7 +198,7 @@ export function ParticleGlobe({ className }: ParticleGlobeProps) {
   return (
     <div
       ref={containerRef}
-      aria-label="JARVIS particle knowledge globe"
+      aria-label={`${assistantName} particle knowledge globe`}
       onPointerMove={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();
         pointerRef.current = {

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from typing import Any
 
 from arq import create_pool
@@ -37,6 +38,60 @@ from app.core.config import get_settings
 from app.db.models.jarvis import JarvisSettings
 
 _ARQ_POOLS: dict[int, ArqRedis] = {}
+DEFAULT_ASSISTANT_NAME = "JARVIS"
+ASSISTANT_NAME_MIN_LENGTH = 1
+ASSISTANT_NAME_MAX_LENGTH = 24
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def strip_assistant_name_unsafe_chars(raw: str) -> str:
+    """Strip control characters, HTML tags/angle brackets, and normalize whitespace."""
+    cleaned = _CONTROL_CHAR_RE.sub("", raw)
+    cleaned = _HTML_TAG_RE.sub("", cleaned)
+    cleaned = cleaned.replace("<", "").replace(">", "")
+    return _WHITESPACE_RE.sub(" ", cleaned).strip()
+
+
+def validate_assistant_name_input(raw: Any) -> str:
+    """Validate and sanitize an explicit assistant display name (1-24 clean characters)."""
+    if not isinstance(raw, str):
+        raise ValueError("Assistant name must be 1 to 24 characters.")
+    cleaned = strip_assistant_name_unsafe_chars(raw)
+    if len(cleaned) < ASSISTANT_NAME_MIN_LENGTH:
+        raise ValueError("Assistant name must be 1 to 24 characters.")
+    if len(cleaned) > ASSISTANT_NAME_MAX_LENGTH:
+        raise ValueError(f"Assistant name must be {ASSISTANT_NAME_MAX_LENGTH} characters or fewer.")
+    return cleaned
+
+
+def resolve_assistant_name(source: Any = None) -> str:
+    """Resolve the active assistant display name from settings or string, defaulting to JARVIS."""
+    candidate = source.assistantName if hasattr(source, "assistantName") else source
+    if not isinstance(candidate, str):
+        return DEFAULT_ASSISTANT_NAME
+    cleaned = strip_assistant_name_unsafe_chars(candidate)
+    if not cleaned:
+        return DEFAULT_ASSISTANT_NAME
+    return cleaned[:ASSISTANT_NAME_MAX_LENGTH].strip() or DEFAULT_ASSISTANT_NAME
+
+
+def format_assistant_identity_directive(assistant_name: Any = None) -> str:
+    """Return the canonical identity directive prepended to prompts."""
+    resolved = resolve_assistant_name(assistant_name)
+    return (
+        f"Your display name is {resolved}. "
+        f"Always refer to yourself as {resolved} when asked your name."
+    )
+
+
+def interpolate_assistant_name(text: str, assistant_name: Any = None) -> str:
+    """Interpolate {{ASSISTANT_NAME}} tokens using the resolved assistant display name."""
+    if not text:
+        return ""
+    resolved = resolve_assistant_name(assistant_name)
+    return text.replace("{{ASSISTANT_NAME}}", resolved)
 
 
 def get_redis(request: Request) -> Redis | None:

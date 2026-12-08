@@ -38,10 +38,13 @@ import {
 } from "@/components/admin/admin-nav";
 import { NotificationBellButton } from "@/components/admin/notifications/notification-center";
 import { StatusChip } from "@/components/shell/StatusChip";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
 
 interface SidebarProps {
   userNameSlot: React.ReactNode;
+  assistantName?: string;
   onOpenCommandPalette: () => void;
   onOpenShortcuts: () => void;
 }
@@ -84,9 +87,15 @@ function renderNavIcon(iconName: AdminNavLink["iconName"]) {
 
 export function Sidebar({
   userNameSlot,
+  assistantName: assistantNameProp,
   onOpenCommandPalette,
   onOpenShortcuts,
 }: SidebarProps) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const displayAssistantName = resolveAssistantName(
+    assistantNameProp ?? ctxAssistantName,
+  );
+  const assistantInitial = displayAssistantName.charAt(0).toUpperCase() || "J";
   const pathname = usePathname();
   const router = useRouter();
   const activeHref = resolveActiveAdminNavHref(pathname);
@@ -109,10 +118,10 @@ export function Sidebar({
             className="flex min-w-0 items-center gap-2 rounded-md focus-visible:outline-hidden"
           >
             <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-cd-line-strong bg-cd-surface font-mono text-2xs font-semibold text-cd-text">
-              J
+              {assistantInitial}
             </span>
             <span className="truncate text-compact font-semibold tracking-tight text-cd-text">
-              JARVIS Deck
+              {displayAssistantName} Deck
             </span>
           </Link>
           <NotificationBellButton compact />
@@ -283,7 +292,7 @@ export function Sidebar({
             href="/admin"
             className="truncate text-compact font-semibold text-cd-text"
           >
-            JARVIS Deck
+            {displayAssistantName} Deck
           </Link>
         </div>
 

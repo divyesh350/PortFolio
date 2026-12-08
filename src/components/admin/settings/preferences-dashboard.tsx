@@ -10,6 +10,7 @@ import {
   Mic,
   Play,
   RefreshCw,
+  Sparkles,
   Trash2,
   UserCheck,
 } from "lucide-react";
@@ -30,11 +31,22 @@ import type {
 import type { VoiceOption } from "@/server/jarvis/voice-service";
 import {
   type MurfMonthlyUsageSummary,
+  updateJarvisAssistantNameAction,
   updateJarvisModelPreferencesAction,
   updateJarvisOrchestrationSettingsAction,
   updateJarvisPreferredAddressAction,
   updateJarvisVoiceSettingsAction,
 } from "@/server/actions/settings.actions";
+import { useAssistantName } from "@/context/assistant-name-context";
+import {
+  ASSISTANT_NAME_MAX_LENGTH,
+  ASSISTANT_NAME_PRESETS,
+  DEFAULT_ASSISTANT_NAME,
+  resolveAssistantName,
+  stripAssistantNameControlAndHtml,
+  stripAssistantNameUnsafeChars,
+  validateAssistantNameInput,
+} from "@/lib/assistant-name";
 import type {
   JarvisSettingsRecord,
   OrchestrationMode,
@@ -122,10 +134,17 @@ export function PreferencesDashboard({
   initialMurfMonthlyUsage,
 }: PreferencesDashboardProps) {
   const router = useRouter();
+  const {
+    assistantName: ctxAssistantName,
+    setAssistantName: setGlobalAssistantName,
+  } = useAssistantName();
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const [providers] = useState(initialProviders);
   const [voiceSettings, setVoiceSettings] =
     useState<JarvisSettingsRecord>(initialVoiceSettings);
+  const displayAssistantName = resolveAssistantName(
+    voiceSettings.assistantName ?? ctxAssistantName,
+  );
   const [voices] = useState<VoiceOption[]>(initialVoices);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [murfUsage, setMurfUsage] = useState<MurfMonthlyUsageSummary>(() => {
@@ -150,6 +169,12 @@ export function PreferencesDashboard({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeLoading, setActiveLoading] = useState<string | null>(null);
+  const [assistantNameInput, setAssistantNameInput] = useState<string>(() =>
+    resolveAssistantName(initialVoiceSettings.assistantName),
+  );
+  const [assistantNameError, setAssistantNameError] = useState<string | null>(
+    null,
+  );
   const [preferredAddressInput, setPreferredAddressInput] = useState<string>(
     initialVoiceSettings.preferredAddress ?? "",
   );
@@ -194,6 +219,46 @@ export function PreferencesDashboard({
     );
     return snap;
   }, [murfUsage.usedChars, voiceSettings.murfMonthlyCharCap]);
+
+  const handleAssistantNameSave = (overrideValue?: string) => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setAssistantNameError(null);
+
+    const raw =
+      overrideValue !== undefined ? overrideValue : assistantNameInput;
+    const validation = validateAssistantNameInput(raw);
+    if (!validation.ok) {
+      setAssistantNameError(validation.error);
+      return;
+    }
+
+    const cleanName = validation.value;
+    setAssistantNameInput(cleanName);
+    setActiveLoading("assistantName");
+
+    startTransition(async () => {
+      const res = await updateJarvisAssistantNameAction({
+        assistantName: cleanName,
+      });
+      setActiveLoading(null);
+
+      if (res.success && res.voiceSettings) {
+        const savedName = resolveAssistantName(res.voiceSettings.assistantName);
+        setVoiceSettings(res.voiceSettings);
+        setAssistantNameInput(savedName);
+        setGlobalAssistantName(savedName);
+        setStatusMessage(
+          `Saved assistant display name: "${savedName}". Cache invalidated.`,
+        );
+        router.refresh();
+      } else {
+        const msg = res.error || "Failed to save assistant display name.";
+        setAssistantNameError(msg);
+        setErrorMessage(msg);
+      }
+    });
+  };
 
   const handlePreferredAddressSave = (overrideValue?: string | null) => {
     setErrorMessage(null);
@@ -403,6 +468,143 @@ export function PreferencesDashboard({
 
       <BrowserPolicyCard />
 
+      {/* Assistant Display Name Section */}
+      <section
+        aria-labelledby="assistant-name-prefs-heading"
+        className="space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div>
+            <h2
+              id="assistant-name-prefs-heading"
+              className="font-display text-lg font-bold tracking-wider text-ink uppercase"
+            >
+              Assistant Display Name
+            </h2>
+            <p className="font-mono text-xs text-mute">
+              Customize how your AI assistant introduces itself across prompts,
+              Command Deck headers, Voice Live Call, and Telegram cards.
+            </p>
+          </div>
+          <Badge
+            data-testid="active-assistant-name-badge"
+            className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink"
+          >
+            <Sparkles className="size-3" aria-hidden="true" />
+            {displayAssistantName}
+          </Badge>
+        </div>
+
+        <Card className="border-line p-5">
+          <form
+            aria-labelledby="assistant-name-prefs-heading"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAssistantNameSave();
+            }}
+            className="space-y-4"
+          >
+            <div className="space-y-1.5">
+              <label
+                htmlFor="prefs-assistant-name"
+                className="block font-mono text-2xs tracking-wider text-mute uppercase"
+              >
+                Assistant Display Name
+              </label>
+              <p
+                id="prefs-assistant-name-hint"
+                className="font-mono text-2xs text-mute"
+              >
+                1–24 characters (control chars &amp; HTML stripped). Default:{" "}
+                {DEFAULT_ASSISTANT_NAME}.
+              </p>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {ASSISTANT_NAME_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={activeLoading === "assistantName" && isPending}
+                    onClick={() => setAssistantNameInput(preset)}
+                    className={`cursor-pointer rounded-sm border px-2.5 py-1 font-mono text-3xs uppercase transition ${
+                      assistantNameInput.trim().toUpperCase() === preset
+                        ? "border-ink bg-ink/10 text-ink"
+                        : "border-line bg-surface text-mute hover:border-line-strong hover:text-ink"
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="prefs-assistant-name"
+                name="assistantName"
+                type="text"
+                maxLength={ASSISTANT_NAME_MAX_LENGTH}
+                enterKeyHint="done"
+                aria-describedby="prefs-assistant-name-hint"
+                aria-invalid={assistantNameError ? true : undefined}
+                placeholder={DEFAULT_ASSISTANT_NAME}
+                value={assistantNameInput}
+                onChange={(e) => {
+                  const clean = stripAssistantNameControlAndHtml(
+                    e.target.value,
+                  ).slice(0, ASSISTANT_NAME_MAX_LENGTH);
+                  setAssistantNameInput(clean);
+                  if (assistantNameError) setAssistantNameError(null);
+                }}
+                onBlur={() => {
+                  const validation = validateAssistantNameInput(
+                    stripAssistantNameUnsafeChars(assistantNameInput),
+                  );
+                  if (!validation.ok) {
+                    setAssistantNameError(validation.error);
+                  } else {
+                    setAssistantNameInput(validation.value);
+                  }
+                }}
+                className="min-h-11 w-full rounded-lg border border-line bg-surface/60 px-3 font-mono text-sm text-ink focus:border-ink focus:outline-hidden"
+              />
+              {assistantNameError ? (
+                <p role="alert" className="font-mono text-xs text-red">
+                  {assistantNameError}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-1">
+              {displayAssistantName !== DEFAULT_ASSISTANT_NAME && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={activeLoading === "assistantName" && isPending}
+                  onClick={() =>
+                    handleAssistantNameSave(DEFAULT_ASSISTANT_NAME)
+                  }
+                  className="min-h-11 border border-line bg-surface font-mono text-xs text-ink hover:bg-line/30"
+                >
+                  Reset to {DEFAULT_ASSISTANT_NAME}
+                </Button>
+              )}
+              <Button
+                type="submit"
+                size="sm"
+                data-testid="save-assistant-name-btn"
+                disabled={activeLoading === "assistantName" && isPending}
+                className="min-h-11 bg-cd-btn-bg px-4 font-mono text-xs font-bold text-bg hover:bg-white"
+              >
+                {activeLoading === "assistantName" && isPending ? (
+                  <RefreshCw
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : null}
+                Save display name
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </section>
+
       {/* User Salutation Section */}
       <section aria-labelledby="salutation-prefs-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
@@ -414,9 +616,9 @@ export function PreferencesDashboard({
               User Salutation
             </h2>
             <p className="font-mono text-xs text-mute">
-              How JARVIS addresses you in Web Chat, Telegram briefings, and Live
-              Voice Calls. Also updates automatically if you say &ldquo;Call me
-              Boss&rdquo; in chat.
+              How {displayAssistantName} addresses you in Web Chat, Telegram
+              briefings, and Live Voice Calls. Also updates automatically if you
+              say &ldquo;Call me Boss&rdquo; in chat.
             </p>
           </div>
           <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
@@ -742,7 +944,7 @@ export function PreferencesDashboard({
         <Card className="space-y-5 border-line p-5">
           <div
             role="radiogroup"
-            aria-label="JARVIS orchestration mode"
+            aria-label={`${displayAssistantName} orchestration mode`}
             className="grid grid-cols-1 gap-3 sm:grid-cols-2"
           >
             {(
@@ -1003,6 +1205,50 @@ export function PreferencesDashboard({
       <ApplyProfileCard />
 
       <section
+        aria-labelledby="onboarding-calibration-heading"
+        className="space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2">
+          <div>
+            <h2
+              id="onboarding-calibration-heading"
+              className="font-display text-lg font-bold tracking-wider text-ink uppercase"
+            >
+              AI Onboarding &amp; Calibration
+            </h2>
+            <p className="font-mono text-xs text-mute">
+              Re-run the 3-step AI wizard to re-sync your resume, adaptive
+              operating rules, 90-day goals, and schedule windows.
+            </p>
+          </div>
+          <Badge className="gap-1 border-line-strong bg-ink/10 font-mono text-xs text-ink">
+            <Sparkles className="size-3" aria-hidden="true" />
+            v11.1 Wizard
+          </Badge>
+        </div>
+
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-line p-5">
+          <div className="max-w-xl space-y-1">
+            <p className="font-mono text-sm font-bold text-ink">
+              Re-calibrate {displayAssistantName} persona &amp; dossier
+            </p>
+            <p className="font-mono text-2xs text-mute">
+              Walk through resume extraction and adaptive Q&amp;A again, then
+              recompile `jarvis-master-dossier.md`.
+            </p>
+          </div>
+          <Link
+            href="/admin/onboarding?rerun=1"
+            data-testid="rerun-ai-onboarding-link"
+            className="inline-flex min-h-10 items-center gap-2 rounded-sm border border-cd-btn-bg bg-cd-btn-bg px-4 py-2 font-mono text-xs font-bold tracking-wider text-cd-btn-ink uppercase transition hover:opacity-90"
+          >
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            Re-run AI Onboarding
+          </Link>
+        </Card>
+      </section>
+
+      <section
         aria-labelledby="danger-zone-heading"
         data-testid="preferences-danger-zone"
         className="space-y-3 border-t border-danger/20 pt-4"
@@ -1015,14 +1261,14 @@ export function PreferencesDashboard({
             Danger zone
           </h2>
           <p className="mt-1 font-mono text-xs text-mute">
-            Selectively wipe JARVIS and Life OS data. API keys, settings, and
-            public portfolio content are always preserved.
+            Selectively wipe {displayAssistantName} and Life OS data. API keys,
+            settings, and public portfolio content are always preserved.
           </p>
         </div>
         <Card className="flex flex-wrap items-center justify-between gap-4 border border-danger/30 bg-danger/5 p-5">
           <div className="max-w-xl space-y-1">
             <p className="font-mono text-sm font-bold text-ink">
-              Reset JARVIS data
+              Reset {displayAssistantName} data
             </p>
             <p className="font-mono text-2xs text-mute">
               Start training from scratch with checkboxes for chat, brain, Life
@@ -1037,7 +1283,7 @@ export function PreferencesDashboard({
             className="border border-danger/40 bg-danger/15 font-mono text-xs text-danger hover:bg-danger/25"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
-            Reset JARVIS data
+            Reset {displayAssistantName} data
           </Button>
         </Card>
       </section>

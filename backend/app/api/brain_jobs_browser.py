@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import require_admin, require_runner_or_admin
 from app.core.config import get_settings
 from app.core.security import AdminSessionPayload, encrypt_secret
-from app.core.utils import get_jarvis_settings, get_redis
+from app.core.utils import get_jarvis_settings, get_redis, resolve_assistant_name
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSession,
@@ -618,8 +618,10 @@ async def preview_voice_audio(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> Response:
+    settings = await get_jarvis_settings(db)
+    assistant_name = resolve_assistant_name(settings)
     sample_text = str(
-        body.get("text") or "Hello Divyesh, JARVIS v11 sovereign voice check is online."
+        body.get("text") or f"Hello Divyesh, {assistant_name} sovereign voice check is online."
     )[:400]
     audio_bytes, tts_provider, _ = await synthesize_speech_mp3(
         db, get_redis(request), sample_text, is_live_call=False

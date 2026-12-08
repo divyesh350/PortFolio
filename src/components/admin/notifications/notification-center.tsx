@@ -41,6 +41,7 @@ import {
   useTransition,
 } from "react";
 import Link from "next/link";
+import { useAssistantName } from "@/context/assistant-name-context";
 import {
   Bell,
   BellRing,
@@ -159,6 +160,7 @@ export function NotificationCenterProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const { assistantName } = useAssistantName();
   const [snapshot, setSnapshot] = useState<NotificationsSnapshot>({
     unreadCount: 0,
     notifications: [],
@@ -639,7 +641,7 @@ export function NotificationCenterProvider({
       {!isOpen && toasts.length > 0 && (
         <div
           role="region"
-          aria-label="Live JARVIS notifications"
+          aria-label={`Live ${assistantName} notifications`}
           className="fixed right-4 bottom-4 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2"
           onMouseEnter={() => {
             toastPauseRef.current = true;

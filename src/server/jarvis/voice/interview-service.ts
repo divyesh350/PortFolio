@@ -28,7 +28,12 @@
 
 import { z } from "zod";
 import { getPrisma } from "@/server/db/prisma";
-import { resolveUserSalutation } from "../default-persona";
+import {
+  formatAssistantIdentityDirective,
+  interpolateAssistantName,
+  resolveAssistantName,
+  resolveUserSalutation,
+} from "../default-persona";
 import type { HotJarvisTurnContext } from "../hot-cache";
 import { resolveProviderKey } from "../provider-secret-service";
 import {
@@ -58,9 +63,13 @@ export function buildCommuteInterviewSystemPrompt(params: {
   jdSummary?: string | null;
   masterDossier?: string | null;
   preferredAddress?: string | null;
+  assistantName?: string | null;
 }): string {
   const salutation = resolveUserSalutation({
     preferredAddress: params.preferredAddress,
+  });
+  const assistantName = resolveAssistantName({
+    assistantName: params.assistantName,
   });
   const candidateLabel =
     salutation === "Divyesh" ? "Divyesh Bakaraniya" : salutation;
@@ -74,7 +83,9 @@ export function buildCommuteInterviewSystemPrompt(params: {
     6000,
   );
 
-  return `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}You are conducting a focused, hands-free Commute Voice Mock Interview for ${candidateLabel} preparing for: ${roleDesc}.
+  return interpolateAssistantName(
+    `${dossierPrefix ? `${dossierPrefix}\n\n` : ""}${formatAssistantIdentityDirective("{{ASSISTANT_NAME}}")}
+You are {{ASSISTANT_NAME}}, conducting a focused, hands-free Commute Voice Mock Interview for ${candidateLabel} preparing for: ${roleDesc}.
 STRICT SPOKEN CADENCE RULES:
 1. Keep every response strictly under 55 words (2-3 clean spoken sentences, NO markdown bullets, NO asterisks, NO emoji).
 2. If ${salutation} just answered a question, briefly give ONE concrete critique (1 sentence noting what was strong or missing), then immediately ask ONE sharp follow-up or next question.
@@ -83,7 +94,9 @@ STRICT SPOKEN CADENCE RULES:
 
 Candidate Resume Profile:
 ${(params.resumeSummary || "Full-Stack & AI Engineer shipping Next.js, LangGraph, PostgreSQL/pgvector, and TypeScript systems.").slice(0, 1800)}
-${params.jdSummary ? `\nTarget JD Summary:\n${params.jdSummary.slice(0, 800)}` : ""}`;
+${params.jdSummary ? `\nTarget JD Summary:\n${params.jdSummary.slice(0, 800)}` : ""}`,
+    assistantName,
+  );
 }
 
 export async function runCommuteInterviewVoiceTurn(
@@ -147,6 +160,7 @@ export async function runCommuteInterviewVoiceTurn(
     jdSummary: targetJob?.jdSummary,
     masterDossier,
     preferredAddress: options.hotContext.settings?.preferredAddress ?? null,
+    assistantName: options.hotContext.settings?.assistantName ?? null,
   });
 
   const messages = [

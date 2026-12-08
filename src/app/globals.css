@@ -742,6 +742,15 @@ select.jarvis-select:hover:not(:disabled) {
   outline-offset: 2px;
 }
 
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 .admin-command-deck ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

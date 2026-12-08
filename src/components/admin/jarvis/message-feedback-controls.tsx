@@ -22,10 +22,13 @@
 
 import React, { useState } from "react";
 import { ThumbsDown, ThumbsUp } from "lucide-react";
+import { useAssistantName } from "@/context/assistant-name-context";
+import { resolveAssistantName } from "@/lib/assistant-name";
 
 interface MessageFeedbackControlsProps {
   messageId: string;
   routeAgentLabel?: string | null;
+  assistantName?: string;
 }
 
 type AgentChoice =
@@ -47,7 +50,12 @@ function mapLabelToAgent(raw?: string | null): AgentChoice {
 export function MessageFeedbackControls({
   messageId,
   routeAgentLabel,
+  assistantName: assistantNameProp,
 }: MessageFeedbackControlsProps) {
+  const { assistantName: ctxAssistantName } = useAssistantName();
+  const displayAssistantName = resolveAssistantName(
+    assistantNameProp ?? ctxAssistantName,
+  );
   const [submittedRating, setSubmittedRating] = useState<1 | -1 | null>(null);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [correction, setCorrection] = useState("");
@@ -102,8 +110,8 @@ export function MessageFeedbackControls({
               type="button"
               disabled={saving}
               onClick={() => setPopoverOpen((v) => !v)}
-              title="Correct JARVIS"
-              aria-label="Thumbs down and correct response"
+              title={`Correct ${displayAssistantName}`}
+              aria-label={`Thumbs down and correct ${displayAssistantName} response`}
               className={`inline-flex cursor-pointer items-center gap-1 rounded-sm border px-1.5 py-0.5 transition ${
                 popoverOpen
                   ? "border-cd-line-strong bg-cd-surface-2 text-cd-text"
@@ -111,7 +119,7 @@ export function MessageFeedbackControls({
               }`}
             >
               <ThumbsDown className="size-3" aria-hidden="true" />
-              <span>Correct</span>
+              <span>Correct {displayAssistantName}</span>
             </button>
           </>
         ) : (

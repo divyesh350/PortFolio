@@ -23,6 +23,11 @@
  * @created 2026-11-24
  */
 
+import {
+  DEFAULT_ASSISTANT_NAME,
+  resolveAssistantName,
+  validateAssistantNameInput,
+} from "@/lib/assistant-name";
 import { getPrisma, isPrismaMissingSchemaError } from "@/server/db/prisma";
 
 const SETTINGS_CACHE_TTL_MS = 30_000;
@@ -130,6 +135,7 @@ export interface JarvisSettingsRecord {
   systemJobStates?: SystemJobStates;
   jobScoutConfig?: JobScoutConfig;
   preferredAddress?: string | null;
+  assistantName?: string;
   googleCalendarSyncId?: string | null;
   googleConnectedEmail?: string | null;
   browserlessRegion?: BrowserlessRegion;
@@ -157,6 +163,7 @@ export interface JarvisSettingsRowShape {
   systemJobStates?: unknown;
   jobScoutConfig?: unknown;
   preferredAddress?: string | null;
+  assistantName?: string | null;
   googleCalendarSyncId?: string | null;
   googleConnectedEmail?: string | null;
   browserlessRegion?: string | null;
@@ -202,6 +209,7 @@ export const DEFAULT_JARVIS_SETTINGS: JarvisSettingsRecord = {
   systemJobStates: { ...DEFAULT_SYSTEM_JOB_STATES },
   jobScoutConfig: { ...DEFAULT_JOB_SCOUT_CONFIG },
   preferredAddress: null,
+  assistantName: DEFAULT_ASSISTANT_NAME,
   googleCalendarSyncId: null,
   googleConnectedEmail: null,
   browserlessRegion: DEFAULT_BROWSERLESS_REGION,
@@ -332,6 +340,7 @@ export function parseJarvisSettingsRecord(
     systemJobStates: parseSystemJobStates(row.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
     preferredAddress: normalizeOptionalString(row.preferredAddress),
+    assistantName: resolveAssistantName(row.assistantName),
     googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
     googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
     browserlessRegion: normalizeBrowserlessRegion(row.browserlessRegion),
@@ -375,6 +384,7 @@ function mapRowToRecord(row: JarvisSettingsRowShape): JarvisSettingsRecord {
     systemJobStates: parseSystemJobStates(row.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(row.jobScoutConfig),
     preferredAddress: normalizeOptionalString(row.preferredAddress),
+    assistantName: resolveAssistantName(row.assistantName),
     googleCalendarSyncId: normalizeOptionalString(row.googleCalendarSyncId),
     googleConnectedEmail: normalizeOptionalString(row.googleConnectedEmail),
     browserlessRegion: normalizeBrowserlessRegion(row.browserlessRegion),
@@ -435,16 +445,16 @@ export async function getJarvisSettings(
     cachedDefaultSettings = null;
   }
 
-  const prisma =
-    client === undefined
-      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
-      : client;
-
-  if (!prisma.jarvisSettings) {
-    return { ...DEFAULT_JARVIS_SETTINGS };
-  }
-
   try {
+    const prisma =
+      client === undefined
+        ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+        : client;
+
+    if (!prisma.jarvisSettings) {
+      return { ...DEFAULT_JARVIS_SETTINGS };
+    }
+
     const row = await loadSettingsRow(prisma);
     const resolved = row ? mapRowToRecord(row) : { ...DEFAULT_JARVIS_SETTINGS };
     if (client === undefined) {
@@ -485,6 +495,7 @@ function buildPreservedDefaults(existing: JarvisSettingsRowShape | null) {
     systemJobStates: parseSystemJobStates(existing?.systemJobStates),
     jobScoutConfig: parseJobScoutConfig(existing?.jobScoutConfig),
     preferredAddress: normalizeOptionalString(existing?.preferredAddress),
+    assistantName: resolveAssistantName(existing?.assistantName),
     googleCalendarSyncId: normalizeOptionalString(
       existing?.googleCalendarSyncId,
     ),
@@ -834,6 +845,62 @@ export async function updatePreferredAddress(
     await import("./hot-cache")
       .then((m) => m.invalidateSettingsHotCache())
       .catch(() => {});
+  }
+
+  return mapRowToRecord(saved);
+}
+
+/**
+ * Updates the custom AI assistant display name (`assistantName`) on JarvisSettings
+ * and immediately invalidates the hot settings cache (`jarvis:hot:settings:v1`).
+ */
+export async function updateAssistantName(
+  assistantName: string,
+  client?: OptionalJarvisSettingsPrismaClient,
+): Promise<JarvisSettingsRecord> {
+  const validated = validateAssistantNameInput(assistantName);
+  if (!validated.ok) {
+    throw new Error(validated.error);
+  }
+
+  const prisma =
+    client === undefined
+      ? (getPrisma() as unknown as OptionalJarvisSettingsPrismaClient)
+      : client;
+
+  if (!prisma.jarvisSettings) {
+    throw new Error("JarvisSettings storage is unavailable.");
+  }
+
+  const existing = await prisma.jarvisSettings.findUnique({
+    where: { id: "default" },
+  });
+  const base = buildPreservedDefaults(existing);
+
+  const saved = await prisma.jarvisSettings.upsert({
+    where: { id: "default" },
+    update: {
+      ...base,
+      assistantName: validated.value,
+      updatedAt: new Date(),
+    },
+    create: {
+      id: "default",
+      ...base,
+      assistantName: validated.value,
+    },
+  });
+
+  if (!client) {
+    cachedDefaultSettings = null;
+    await Promise.all([
+      import("./hot-cache")
+        .then((m) => m.invalidateSettingsHotCache())
+        .catch(() => {}),
+      import("./state-snapshot-service")
+        .then((m) => m.invalidateAuthoritativeState())
+        .catch(() => {}),
+    ]);
   }
 
   return mapRowToRecord(saved);

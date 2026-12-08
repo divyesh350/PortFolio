@@ -23,6 +23,7 @@
  * @created 2026-11-28
  */
 
+import { resolveAssistantName } from "@/lib/assistant-name";
 import {
   buildHabitActionChips,
   buildProposalActionChips,
@@ -181,6 +182,11 @@ export interface MorningBriefingPriorityItem {
   area?: string | null;
 }
 
+function formatAssistantSignatureLine(assistantName?: string | null): string {
+  const cleanName = resolveAssistantName(assistantName);
+  return `<i>— ${safeHtmlText(cleanName)}</i>`;
+}
+
 export interface MorningBriefingCardInput {
   header?: string;
   dateLabel?: string;
@@ -189,6 +195,7 @@ export interface MorningBriefingCardInput {
   habitsLoggedCount?: number;
   habitsTotalCount?: number;
   nextAction?: string | null;
+  assistantName?: string | null;
 }
 
 /**
@@ -236,6 +243,8 @@ export function buildMorningBriefingCard(
     lines.push("", `<b>Next Action:</b> ${safeHtmlText(input.nextAction)}`);
   }
 
+  lines.push("", formatAssistantSignatureLine(input.assistantName));
+
   return lines.join("\n").trim();
 }
 
@@ -246,6 +255,7 @@ export interface ScheduleWindowCardInput {
   matchingHabitName?: string | null;
   priorities?: MorningBriefingPriorityItem[];
   nextAction?: string | null;
+  assistantName?: string | null;
 }
 
 /**
@@ -254,8 +264,11 @@ export interface ScheduleWindowCardInput {
 export function buildScheduleWindowCard(
   input: ScheduleWindowCardInput,
 ): string {
+  const assistantLabel = safeHtmlText(
+    resolveAssistantName(input.assistantName),
+  );
   const lines: string[] = [
-    `🗓️ <b>JARVIS · ${safeHtmlText(input.name)}</b>`,
+    `🗓️ <b>${assistantLabel} · ${safeHtmlText(input.name)}</b>`,
     "",
     `• Days: ${safeHtmlText(input.daysLabel)}`,
     `• Time: ${safeHtmlText(input.timeLabel)}`,
@@ -284,6 +297,8 @@ export function buildScheduleWindowCard(
     lines.push("", `<b>Next Action:</b> ${safeHtmlText(input.nextAction)}`);
   }
 
+  lines.push("", formatAssistantSignatureLine(input.assistantName));
+
   return lines.join("\n").trim();
 }
 
@@ -304,6 +319,7 @@ export interface PendingProposalCardInput {
   kind?: string | null;
   summary: string;
   impactPreview?: string | null;
+  assistantName?: string | null;
 }
 
 /**
@@ -326,6 +342,8 @@ export function buildPendingProposalCard(
     lines.push(`<i>${safeHtmlText(input.impactPreview)}</i>`);
   }
 
+  lines.push("", formatAssistantSignatureLine(input.assistantName));
+
   return lines.join("\n").trim();
 }
 
@@ -335,6 +353,7 @@ export interface ReminderNudgeCardInput {
   body: string;
   dueTimeIst?: string | null;
   rationale?: string | null;
+  assistantName?: string | null;
 }
 
 /**
@@ -365,6 +384,8 @@ export function buildReminderNudgeCard(input: ReminderNudgeCardInput): string {
     lines.push("", `<i>${safeHtmlText(input.rationale)}</i>`);
   }
 
+  lines.push("", formatAssistantSignatureLine(input.assistantName));
+
   return lines.join("\n").trim();
 }
 
@@ -375,6 +396,7 @@ export interface CareerShortlistCardInput {
   atsPlatform?: string | null;
   location?: string | null;
   sourceUrl: string;
+  assistantName?: string | null;
 }
 
 /**
@@ -402,6 +424,8 @@ export function buildCareerShortlistCard(
     );
   }
 
+  lines.push("", formatAssistantSignatureLine(input.assistantName));
+
   return lines.join("\n").trim();
 }
 
@@ -411,12 +435,14 @@ export interface RunnerAlertCardInput {
   company: string;
   confirmationId?: string | null;
   notes?: string | null;
+  assistantName?: string | null;
 }
 
 /**
  * Formats a Local MacBook Runner completion / attention alert in Telegram HTML.
  */
 export function buildRunnerAlertCard(input: RunnerAlertCardInput): string {
+  const signature = formatAssistantSignatureLine(input.assistantName);
   if (input.status === "applied_auto") {
     const lines = [
       "✅ <b>Applied via Local Runner</b>",
@@ -425,6 +451,7 @@ export function buildRunnerAlertCard(input: RunnerAlertCardInput): string {
     if (input.confirmationId) {
       lines.push(`• Ref: <code>${safeHtmlText(input.confirmationId)}</code>`);
     }
+    lines.push("", signature);
     return lines.join("\n");
   }
 
@@ -433,5 +460,7 @@ export function buildRunnerAlertCard(input: RunnerAlertCardInput): string {
     "⏸️ <b>Runner Needs Attention</b>",
     `<b>${safeHtmlText(input.role)}</b> at <b>${safeHtmlText(input.company)}</b>`,
     `• ${safeHtmlText(input.notes || fallbackNote)}`,
+    "",
+    signature,
   ].join("\n");
 }

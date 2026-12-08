@@ -43,7 +43,13 @@ from app.browser.provider_router import BrowserRouterError
 from app.browser.session_manager import create_browser_session, send_session_command
 from app.core.config import get_settings
 from app.core.redaction import redact_secrets
-from app.core.utils import get_jarvis_settings, redis_get_str
+from app.core.utils import (
+    format_assistant_identity_directive,
+    get_jarvis_settings,
+    interpolate_assistant_name,
+    redis_get_str,
+    resolve_assistant_name,
+)
 from app.db.models.jarvis import (
     JarvisMessage,
     JarvisProposal,
@@ -679,6 +685,8 @@ async def run_jarvis_turn(
     salutation = (
         settings.preferredAddress if settings and settings.preferredAddress else None
     ) or "Divyesh"
+    assistant_name = resolve_assistant_name(settings)
+    identity_directive = format_assistant_identity_directive(assistant_name)
 
     rules = (
         (await db.execute(select(PersonaRule).where(PersonaRule.isActive.is_(True))))
@@ -815,13 +823,17 @@ async def run_jarvis_turn(
         persona = (
             await db.execute(select(PersonaConfig).where(PersonaConfig.isActive.is_(True)).limit(1))
         ).scalar_one_or_none()
-        persona_prompt = (
-            persona.systemPrompt if persona else "You are JARVIS, Divyesh's sovereign AI OS."
+        raw_persona_prompt = (
+            persona.systemPrompt
+            if persona
+            else "You are {{ASSISTANT_NAME}}, Divyesh's sovereign AI OS."
         )
+        persona_prompt = interpolate_assistant_name(raw_persona_prompt, assistant_name)
 
-        system_prompt = (
+        system_prompt = interpolate_assistant_name(
             f"{rules_block}\n\n"
             f"Address the user as: {salutation}\n\n"
+            f"[ASSISTANT IDENTITY]\n{identity_directive}\n\n"
             f"{persona_prompt}\n\n"
             f"{render_authoritative_state_block(state['snapshot'])}\n"
             + dossier_block
@@ -830,7 +842,8 @@ async def run_jarvis_turn(
                 "\n\nRespond in under 50 spoken words with zero markdown."
                 if state.get("voice_mode")
                 else ""
-            )
+            ),
+            assistant_name,
         )
 
         messages: list[dict[str, Any]] = [

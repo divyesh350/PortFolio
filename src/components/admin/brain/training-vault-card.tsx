@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useAssistantName } from "@/context/assistant-name-context";
 
 export interface SerializedTrainingArtifact {
   id: string;
@@ -80,6 +81,7 @@ export function TrainingVaultCard({
   initialB2Configured = false,
   onCompiled,
 }: TrainingVaultCardProps) {
+  const { assistantName } = useAssistantName();
   const [artifact, setArtifact] = useState<SerializedTrainingArtifact | null>(
     initialArtifact,
   );
@@ -358,7 +360,7 @@ export function TrainingVaultCard({
             <p className="font-mono text-2xs text-mute">
               {sanitizedExport
                 ? "Sanitized external export view (financial figures stripped)"
-                : "Private JARVIS internal view (secrets scrubbed)"}
+                : `Private ${assistantName} internal view (secrets scrubbed)`}
             </p>
           </div>
           <button
