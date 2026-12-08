@@ -13,30 +13,44 @@ function getAuthSecret(): Uint8Array | null {
   return new TextEncoder().encode(secret);
 }
 
-async function hasValidSession(request: NextRequest): Promise<boolean> {
+interface ProxySessionState {
+  authenticated: boolean;
+  onboardingComplete?: boolean;
+}
+
+async function getProxySessionState(
+  request: NextRequest,
+): Promise<ProxySessionState> {
   const token = request.cookies.get(SESSION_COOKIE)?.value;
 
   if (!token) {
-    return false;
+    return { authenticated: false };
   }
 
   const secret = getAuthSecret();
 
   if (!secret) {
-    return false;
+    return { authenticated: false };
   }
 
   try {
-    await jwtVerify(token, secret, { algorithms: ["HS256"] });
-    return true;
+    const { payload } = await jwtVerify(token, secret, {
+      algorithms: ["HS256"],
+    });
+    const onboardingComplete =
+      typeof payload.onboardingComplete === "boolean"
+        ? payload.onboardingComplete
+        : undefined;
+    return { authenticated: true, onboardingComplete };
   } catch {
-    return false;
+    return { authenticated: false };
   }
 }
 
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const authenticated = await hasValidSession(request);
+  const { pathname, searchParams } = request.nextUrl;
+  const { authenticated, onboardingComplete } =
+    await getProxySessionState(request);
 
   if (pathname.startsWith("/obsidian")) {
     if (!authenticated) {
@@ -48,6 +62,9 @@ export async function proxy(request: NextRequest) {
 
   if (pathname.startsWith("/admin/login")) {
     if (authenticated) {
+      if (onboardingComplete === false) {
+        return NextResponse.redirect(new URL("/admin/onboarding", request.url));
+      }
       return NextResponse.redirect(new URL("/admin", request.url));
     }
 
@@ -57,6 +74,21 @@ export async function proxy(request: NextRequest) {
   if (pathname.startsWith("/admin")) {
     if (!authenticated) {
       return NextResponse.redirect(new URL("/admin/login", request.url));
+    }
+
+    if (
+      onboardingComplete === false &&
+      !pathname.startsWith("/admin/onboarding")
+    ) {
+      return NextResponse.redirect(new URL("/admin/onboarding", request.url));
+    }
+
+    if (
+      onboardingComplete === true &&
+      pathname === "/admin/onboarding" &&
+      searchParams.get("rerun") !== "1"
+    ) {
+      return NextResponse.redirect(new URL("/admin/chat", request.url));
     }
 
     return NextResponse.next();

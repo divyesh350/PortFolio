@@ -195,6 +195,8 @@ model LifeGoal {
   projects     WorkspaceProject[]
   habits       HabitDefinition[]
   tasks        JarvisTask[]
+  userId       String?
+  user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -202,6 +204,7 @@ model LifeGoal {
   @@index([horizon, status])
   @@index([areaId])
   @@index([parentGoalId])
+  @@index([userId])
 }
 
 model WorkspaceProject {
@@ -283,6 +286,8 @@ model JarvisTask {
   googleUpdatedAt    DateTime?         @map("google_updated_at")
   syncStatus         String            @default("synced") @map("sync_status")
   subtasks           TaskSubtask[]
+  userId             String?
+  user               User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
@@ -290,6 +295,7 @@ model JarvisTask {
   @@index([projectTag])
   @@index([workspaceProjectId])
   @@index([goalId])
+  @@index([userId])
 }
 
 model TaskSubtask {
@@ -515,8 +521,12 @@ model JarvisSettings {
   browserProviderStrategy String @default("smart")
   placesAuthMode        String?  @default("api_key")
   googleCloudProjectId  String?
+  userId                String?  @unique
+  user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+
+  @@index([userId])
 }
 
 model BrowserSession {
@@ -626,9 +636,12 @@ model ResumeDocument {
   parsedJson  Json
   summaryText String
   isActive    Boolean  @default(false)
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
 
   @@index([isActive])
+  @@index([userId])
 }
 
 model CronRunLog {
@@ -651,10 +664,38 @@ model PersonaRule {
   sourceMessageId String?
   isActive        Boolean  @default(true)
   supersededById  String?
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   @@index([isActive, scope])
+  @@index([userId])
+}
+
+model User {
+  id                    String    @id @default(cuid())
+  email                 String    @unique
+  name                  String?
+  avatarUrl             String?
+  googleSub             String?   @unique
+  role                  String    @default("waitlist") // "owner" | "member" | "waitlist"
+  status                String    @default("waitlist") // "active" | "waitlist" | "suspended"
+  onboardingStep        Int       @default(1) // 1: Resume, 2: Personality Q&A, 3: Complete
+  onboardingCompletedAt DateTime?
+  onboardingAnswersJson Json?
+  saasWaitlistOptInAt   DateTime?
+  lastLoginAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  settings     JarvisSettings?
+  resumes      ResumeDocument[]
+  personaRules PersonaRule[]
+  goals        LifeGoal[]
+  tasks        JarvisTask[]
+
+  @@index([role, status])
 }
 
 model AgentFeedback {

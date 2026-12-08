@@ -8,8 +8,11 @@ const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
 export interface AdminSessionPayload {
   sub: string;
+  userId?: string;
   email: string;
   name: string;
+  role?: "owner" | "member" | "waitlist";
+  onboardingComplete?: boolean;
 }
 
 function getAuthSecret(): Uint8Array {
@@ -28,6 +31,11 @@ export async function createSessionToken(
   return new SignJWT({
     email: payload.email,
     name: payload.name,
+    ...(payload.userId ? { userId: payload.userId } : {}),
+    ...(payload.role ? { role: payload.role } : {}),
+    ...(typeof payload.onboardingComplete === "boolean"
+      ? { onboardingComplete: payload.onboardingComplete }
+      : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(payload.sub)
@@ -54,7 +62,29 @@ export async function verifySessionToken(
       return null;
     }
 
-    return { sub, email, name };
+    const userId =
+      typeof payload.userId === "string" ? payload.userId : undefined;
+    const role =
+      payload.role === "owner" ||
+      payload.role === "member" ||
+      payload.role === "waitlist"
+        ? payload.role
+        : undefined;
+    const onboardingComplete =
+      typeof payload.onboardingComplete === "boolean"
+        ? payload.onboardingComplete
+        : undefined;
+
+    return {
+      sub,
+      email,
+      name,
+      ...(userId ? { userId } : {}),
+      ...(role ? { role } : {}),
+      ...(typeof onboardingComplete === "boolean"
+        ? { onboardingComplete }
+        : {}),
+    };
   } catch {
     return null;
   }
