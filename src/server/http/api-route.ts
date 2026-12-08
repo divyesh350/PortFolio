@@ -33,22 +33,50 @@ export const DEFAULT_JSON_MAX_BYTES = 256 * 1024;
  * `NEXT_PUBLIC_APP_URL` when running behind Caddy/Docker or Vercel.
  */
 export function resolveRequestOrigin(req: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(
+    /\/+$/,
+    "",
+  );
   const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
   if (fwdHost) {
-    const fwdProto =
+    let fwdProto =
       req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
       req.nextUrl.protocol.replace(":", "") ||
       "https";
+    const hostOnly = fwdHost.split(":")[0]?.toLowerCase() ?? "";
+    const isLocalHost =
+      hostOnly === "localhost" ||
+      hostOnly === "127.0.0.1" ||
+      hostOnly === "0.0.0.0";
+    if (
+      fwdProto === "http" &&
+      !isLocalHost &&
+      process.env.NODE_ENV === "production"
+    ) {
+      fwdProto = "https";
+    }
     return `${fwdProto}://${fwdHost}`.replace(/\/+$/, "");
   }
 
   const hostname = req.nextUrl.hostname;
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configured && (hostname === "0.0.0.0" || hostname === "web")) {
-    return configured.replace(/\/+$/, "");
+    return configured;
   }
 
-  return req.nextUrl.origin.replace(/\/+$/, "");
+  const origin = req.nextUrl.origin.replace(/\/+$/, "");
+  const isLocalOrigin =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "0.0.0.0";
+  if (
+    origin.startsWith("http://") &&
+    !isLocalOrigin &&
+    process.env.NODE_ENV === "production"
+  ) {
+    return origin.replace(/^http:\/\//, "https://");
+  }
+
+  return origin;
 }
 
 export function jsonNoStoreError(error: string, status: number): NextResponse {
