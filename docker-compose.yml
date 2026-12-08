@@ -14,8 +14,8 @@ services:
     image: caddy:2-alpine
     container_name: jarvis-caddy
     restart: unless-stopped
-    mem_limit: 128m
-    cpus: 0.5
+    mem_limit: 64m
+    cpus: 0.25
     ports:
       - "${HOST_BIND_IP:-127.0.0.1}:${HOST_PORT:-3300}:80"
     volumes:
@@ -32,12 +32,14 @@ services:
     image: node:22-alpine
     container_name: jarvis-migrate
     restart: "no"
+    mem_limit: 256m
+    cpus: 0.5
     working_dir: /app
     command:
       [
         "sh",
         "-c",
-        "npm install --no-save dotenv && npx --yes prisma@7.10.1 migrate deploy",
+        "npm install --no-save prisma@7.10.1 dotenv && ./node_modules/.bin/prisma migrate deploy",
       ]
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
@@ -57,8 +59,8 @@ services:
       dockerfile: infra/web/Dockerfile
     container_name: jarvis-web
     restart: unless-stopped
-    mem_limit: 512m
-    cpus: 1.0
+    mem_limit: 256m
+    cpus: 0.75
     environment:
       NODE_ENV: production
       PORT: "3000"
@@ -81,8 +83,8 @@ services:
       dockerfile: Dockerfile
     container_name: jarvis-api
     restart: unless-stopped
-    mem_limit: 768m
-    cpus: 2.0
+    mem_limit: 320m
+    cpus: 1.0
     env_file:
       - .env
     environment:
@@ -121,9 +123,9 @@ services:
         INSTALL_PLAYWRIGHT: "true"
     container_name: jarvis-worker
     restart: unless-stopped
-    mem_limit: 1536m
-    shm_size: 512m
-    cpus: 3.0
+    mem_limit: 512m
+    shm_size: 256m
+    cpus: 1.75
     command: ["arq", "app.jobs.worker.WorkerSettings"]
     env_file:
       - .env
@@ -150,17 +152,17 @@ services:
     image: pgvector/pgvector:0.8.7-pg17
     container_name: jarvis-postgres
     restart: unless-stopped
-    mem_limit: 768m
-    shm_size: 256mb
-    cpus: 2.0
+    mem_limit: 320m
+    shm_size: 128mb
+    cpus: 1.0
     command:
       - postgres
       - -c
-      - shared_buffers=128MB
+      - shared_buffers=64MB
       - -c
-      - work_mem=16MB
+      - work_mem=8MB
       - -c
-      - maintenance_work_mem=64MB
+      - maintenance_work_mem=32MB
       - -c
       - max_wal_size=128MB
     environment:
@@ -186,12 +188,12 @@ services:
     image: redis:7-alpine
     container_name: jarvis-redis
     restart: unless-stopped
-    mem_limit: 192m
-    cpus: 0.5
+    mem_limit: 96m
+    cpus: 0.25
     command:
       - redis-server
       - --maxmemory
-      - 128mb
+      - 64mb
       - --maxmemory-policy
       - allkeys-lru
       - --appendonly
@@ -211,9 +213,9 @@ services:
     image: lscr.io/linuxserver/obsidian:latest
     container_name: jarvis-obsidian
     restart: unless-stopped
-    mem_limit: 1280m
-    shm_size: 512m
-    cpus: 2.0
+    mem_limit: 480m
+    shm_size: 256m
+    cpus: 1.0
     security_opt:
       - seccomp:unconfined
     # Security Rule (PRD §2.3): never bind host ports 3000/3001, never mount Docker socket, never --privileged.
