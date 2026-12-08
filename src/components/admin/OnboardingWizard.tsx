@@ -24,6 +24,11 @@ import {
   validateAssistantNameInput,
 } from "@/lib/assistant-name";
 import { useAssistantName } from "@/context/assistant-name-context";
+import {
+  normalizeOnboardingResumeExtract,
+  type OnboardingResumeExtract,
+} from "@/lib/onboarding-resume";
+import { GoogleDriveResumePicker } from "@/components/admin/resume/google-drive-resume-picker";
 import type {
   OnboardingGoalDraft,
   OnboardingProfileDraft,
@@ -37,21 +42,7 @@ export interface OnboardingResumePreview {
   fileName: string;
   summaryText: string;
   isActive: boolean;
-  extracted: {
-    summary: string;
-    skills: Array<{ name: string; category: string }>;
-    experience: Array<{
-      company: string;
-      role: string;
-      startDate: string;
-      endDate: string;
-    }>;
-    projects: Array<{
-      title: string;
-      tagline: string;
-      techStack: string[];
-    }>;
-  };
+  extracted: OnboardingResumeExtract;
 }
 
 interface OnboardingWizardProps {
@@ -208,12 +199,10 @@ export function OnboardingWizard({
         return;
       }
 
-      const parsedJson = body.resume.parsedJson ?? {
-        summary: body.resume.summaryText,
-        skills: [],
-        experience: [],
-        projects: [],
-      };
+      const parsedJson = normalizeOnboardingResumeExtract(
+        body.resume.parsedJson,
+        body.resume.summaryText,
+      );
 
       setResumePreview({
         id: body.resume.id,
@@ -244,8 +233,13 @@ export function OnboardingWizard({
         }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setResumeError(body.error ?? "Failed to activate resume.");
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          detail?: string;
+        };
+        setResumeError(
+          body.error ?? body.detail ?? "Failed to activate resume.",
+        );
         return;
       }
       setResumePreview((prev) => (prev ? { ...prev, isActive: true } : prev));
@@ -316,13 +310,16 @@ export function OnboardingWizard({
         done?: boolean;
         profileDraft?: OnboardingProfileDraft;
         error?: string;
+        detail?: string;
       };
 
       if (!res.ok) {
         setHistory(history);
         setTurnIndex(turnIndex);
         setAnswerInput(cleanAnswer);
-        setInterviewError(data.error ?? "Unable to save interview answer.");
+        setInterviewError(
+          data.error ?? data.detail ?? "Unable to save interview answer.",
+        );
         return;
       }
 
@@ -415,8 +412,13 @@ export function OnboardingWizard({
         }),
       });
       if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setCompleteError(body.error ?? "Failed to save onboarding profile.");
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          detail?: string;
+        };
+        setCompleteError(
+          body.error ?? body.detail ?? "Failed to save onboarding profile.",
+        );
         return;
       }
       setGlobalAssistantName(validatedName.value);
@@ -562,6 +564,30 @@ export function OnboardingWizard({
               }}
             />
           </label>
+
+          {workspaceConnected ? (
+            <GoogleDriveResumePicker
+              setActive={false}
+              disabled={uploadingResume}
+              onError={(msg) => setResumeError(msg)}
+              onImported={(payload) => {
+                if (!payload.resume) return;
+                setResumeError(null);
+                setResumeSkipped(false);
+                setResumePreview({
+                  id: payload.resume.id,
+                  version: payload.resume.version,
+                  fileName: payload.resume.fileName,
+                  summaryText: payload.resume.summaryText,
+                  isActive: payload.resume.isActive,
+                  extracted: normalizeOnboardingResumeExtract(
+                    payload.resume.parsedJson,
+                    payload.resume.summaryText,
+                  ),
+                });
+              }}
+            />
+          ) : null}
 
           {resumeError ? (
             <p

@@ -25,6 +25,7 @@
 
 import React, { useState } from "react";
 import { PageHeader } from "@/components/admin/page-header";
+import { GoogleDriveResumePicker } from "@/components/admin/resume/google-drive-resume-picker";
 import type { ResumePortfolioDiff } from "@/server/jarvis/resume/resume-service";
 
 export interface ResumeVersionSummary {
@@ -379,6 +380,21 @@ export function ResumeManager({
           />
           <span>Set as live downloadable PDF immediately after upload</span>
         </label>
+
+        <div className="border-t border-line pt-3">
+          <GoogleDriveResumePicker
+            setActive={setLiveOnUpload}
+            disabled={uploading}
+            onError={(msg) => setStatusMessage({ type: "error", text: msg })}
+            onImported={async (payload) => {
+              await refreshVersions(payload.resume?.id);
+              setStatusMessage({
+                type: "ok",
+                text: `Imported v${payload.resume?.version} from Google Drive & parsed via Gemini 4 Hydrogen.`,
+              });
+            }}
+          />
+        </div>
       </form>
 
       {/* Safe CMS Diff Preview */}

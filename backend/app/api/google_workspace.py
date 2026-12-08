@@ -232,3 +232,52 @@ async def run_tasks_sync_now_route(
     fullResync: bool = Query(default=False),
 ) -> dict[str, Any]:
     return await sync_google_tasks_two_way(db, get_redis(request), full_resync=fullResync)
+
+
+@router.get("/api/admin/google/drive/resumes")
+async def list_google_drive_resumes(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    q: str | None = Query(default=None, max_length=120),
+) -> dict[str, Any]:
+    """List PDF and Google Doc files from the connected Google Drive."""
+    clauses = [
+        "trashed = false",
+        "(mimeType = 'application/pdf' or mimeType = 'application/vnd.google-apps.document')",
+    ]
+    if q and q.strip():
+        escaped = q.strip().replace("\\", "\\\\").replace("'", "\\'")
+        clauses.append(f"name contains '{escaped}'")
+    drive_q = quote(" and ".join(clauses), safe="")
+    fields = quote("files(id,name,mimeType,size,modifiedTime,webViewLink)", safe="")
+    url = (
+        "https://www.googleapis.com/drive/v3/files"
+        f"?q={drive_q}&orderBy=modifiedTime%20desc&pageSize=20&fields={fields}"
+    )
+
+    try:
+        res = await google_authorized_fetch(db, get_redis(request), "GET", url)
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not res.is_success:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to list Google Drive files (HTTP {res.status_code}).",
+        )
+
+    raw_files = res.json().get("files") or []
+    files = [
+        {
+            "id": f.get("id"),
+            "name": f.get("name") or "Untitled",
+            "mimeType": f.get("mimeType") or "",
+            "size": int(f["size"]) if str(f.get("size") or "").isdigit() else None,
+            "modifiedTime": f.get("modifiedTime"),
+            "webViewLink": f.get("webViewLink"),
+        }
+        for f in raw_files
+        if isinstance(f, dict) and f.get("id")
+    ]
+    return {"files": files}

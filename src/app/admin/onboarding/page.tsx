@@ -14,6 +14,7 @@ import {
 } from "@/components/admin/OnboardingWizard";
 import type { OnboardingProfileDraft } from "@/server/jarvis/onboarding/onboarding-service";
 import { resolveAssistantName } from "@/lib/assistant-name";
+import { normalizeOnboardingResumeExtract } from "@/lib/onboarding-resume";
 import { getSessionForAppRender } from "@/server/auth/session";
 import { resolveOrEnsureSessionUser } from "@/server/auth/user-service";
 import { getPrisma } from "@/server/db/prisma";
@@ -103,14 +104,8 @@ async function AdminOnboardingContent({
   let initialResume: OnboardingResumePreview | null = null;
   if (latestResume) {
     const parsed = resumeExtractSchema.safeParse(latestResume.parsedJson);
-    if (parsed.success) {
-      initialResume = {
-        id: latestResume.id,
-        version: latestResume.version,
-        fileName: latestResume.fileName,
-        summaryText: latestResume.summaryText,
-        isActive: latestResume.isActive,
-        extracted: {
+    const extracted = parsed.success
+      ? {
           summary: parsed.data.summary,
           skills: parsed.data.skills.map((s) => ({
             name: s.name,
@@ -127,9 +122,20 @@ async function AdminOnboardingContent({
             tagline: p.tagline,
             techStack: p.techStack,
           })),
-        },
-      };
-    }
+        }
+      : normalizeOnboardingResumeExtract(
+          latestResume.parsedJson,
+          latestResume.summaryText,
+        );
+
+    initialResume = {
+      id: latestResume.id,
+      version: latestResume.version,
+      fileName: latestResume.fileName,
+      summaryText: latestResume.summaryText,
+      isActive: latestResume.isActive,
+      extracted,
+    };
   }
 
   const initialStep = isRerun ? 1 : user?.onboardingStep === 2 ? 2 : 1;

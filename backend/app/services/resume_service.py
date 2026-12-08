@@ -123,20 +123,33 @@ async def parse_resume_pdf_with_gemini(db: AsyncSession, pdf_bytes: bytes) -> di
             "thinkingConfig": {"thinkingLevel": "HIGH"},
         },
     }
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        resp = await client.post(url, json=body)
-        if not resp.is_success:
-            raise ValueError(f"Gemini resume extraction failed (HTTP {resp.status_code}).")
-        data = resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            resp = await client.post(url, json=body)
+    except httpx.HTTPError as exc:
+        raise ValueError(f"Gemini resume extraction request failed: {exc}") from exc
+
+    if not resp.is_success:
+        raise ValueError(f"Gemini resume extraction failed (HTTP {resp.status_code}).")
+    data = resp.json()
 
     candidates = data.get("candidates") or []
-    parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+    first_content = (
+        (candidates[0].get("content") or {})
+        if candidates and isinstance(candidates[0], dict)
+        else {}
+    )
+    parts = first_content.get("parts") or []
     raw_text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+    if raw_text.startswith("```"):
+        raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE).strip()
     if not raw_text:
         raise ValueError("Gemini returned empty resume JSON.")
     parsed = json.loads(raw_text)
+    if isinstance(parsed, list) and len(parsed) == 1 and isinstance(parsed[0], dict):
+        parsed = parsed[0]
     if not isinstance(parsed, dict):
-        raise TypeError("Extracted resume payload is not a JSON object.")
+        raise ValueError("Extracted resume payload is not a JSON object.")
     return parsed
 
 

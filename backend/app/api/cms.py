@@ -16,8 +16,11 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import (
     APIRouter,
     Depends,
@@ -36,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import get_redis
 from app.db.models.cms import (
     Experience,
     Project,
@@ -44,6 +48,7 @@ from app.db.models.cms import (
     SkillMarqueeRow,
 )
 from app.db.session import get_db_session
+from app.google_workspace.auth import GoogleAuthError, google_authorized_fetch
 from app.services.b2_storage import (
     build_resume_b2_key,
     get_b2_bytes,
@@ -63,6 +68,7 @@ from app.services.resume_service import (
 )
 
 router = APIRouter(tags=["cms"])
+logger = logging.getLogger(__name__)
 
 
 def _serialize_project(p: Project) -> dict[str, Any]:
@@ -750,20 +756,24 @@ async def admin_list_resumes(
     }
 
 
-@router.post("/api/admin/resume/upload")
-async def admin_upload_resume(
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-    file: Annotated[UploadFile, File()],
-    setActive: Annotated[str, Form()] = "false",
+class ResumeFromDrivePayload(BaseModel):
+    fileId: str = Field(min_length=1, max_length=256)
+    setActive: bool = False
+
+
+async def _persist_uploaded_resume(
+    db: AsyncSession,
+    redis_client: Any,
+    pdf_bytes: bytes,
+    file_name: str,
+    mime_type: str,
+    activate: bool,
 ) -> dict[str, Any]:
-    pdf_bytes = await file.read()
     if not pdf_bytes:
         raise HTTPException(status_code=400, detail="Please select a PDF file to upload.")
     if len(pdf_bytes) > MAX_RESUME_PDF_BYTES:
         raise HTTPException(status_code=400, detail="Resume PDF must be 8 MB or smaller.")
-    if not pdf_bytes.startswith(b"%PDF-") and not (file.filename or "").lower().endswith(".pdf"):
+    if not pdf_bytes.startswith(b"%PDF-") and not file_name.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only valid PDF files are supported.")
 
     try:
@@ -780,18 +790,24 @@ async def admin_upload_resume(
     b2_cfg = await resolve_b2_settings(db)
     if b2_cfg is not None:
         b2_key = build_resume_b2_key(next_version)
-        await upload_b2_bytes(b2_cfg, b2_key, pdf_bytes, "application/pdf")
+        try:
+            await upload_b2_bytes(b2_cfg, b2_key, pdf_bytes, "application/pdf")
+        except (BotoCoreError, ClientError, OSError) as exc:
+            logger.exception("B2 resume upload failed for version %s", next_version)
+            raise HTTPException(
+                status_code=502,
+                detail=f"Failed to upload resume PDF to Backblaze B2: {exc}",
+            ) from exc
     else:
         stored_bytes = pdf_bytes
 
-    activate = setActive.lower() == "true"
     if activate:
         await db.execute(update(ResumeDocument).values(isActive=False))
 
     doc = ResumeDocument(
         version=next_version,
-        fileName=file.filename or "resume.pdf",
-        mimeType=file.content_type or "application/pdf",
+        fileName=file_name or "resume.pdf",
+        mimeType=mime_type or "application/pdf",
         fileSize=len(pdf_bytes),
         fileBytes=stored_bytes,
         b2ObjectKey=b2_key,
@@ -804,15 +820,113 @@ async def admin_upload_resume(
     await db.refresh(doc)
 
     if activate:
-        await embed_resume_to_brain(db, doc)
+        try:
+            await embed_resume_to_brain(db, doc)
+        except Exception as exc:
+            logger.warning("Failed to embed resume v%s into Brain: %s", doc.version, exc)
+            await db.rollback()
 
-    profile_hydrated = await hydrate_candidate_profile_from_resume(
-        db,
-        parsed_json,
-        getattr(request.app.state, "redis", None),
-    )
-    diff = await compute_resume_portfolio_diff(db, parsed_json)
+    profile_hydrated: dict[str, Any] | None = None
+    try:
+        profile_hydrated = await hydrate_candidate_profile_from_resume(
+            db,
+            parsed_json,
+            redis_client,
+        )
+    except Exception as exc:
+        logger.warning("Failed to hydrate candidate profile from resume v%s: %s", doc.version, exc)
+        await db.rollback()
+
+    try:
+        diff = await compute_resume_portfolio_diff(db, parsed_json)
+    except Exception as exc:
+        logger.warning("Failed to compute resume diff for v%s: %s", doc.version, exc)
+        diff = {"projects": [], "experiences": [], "skills": []}
+
     return {"resume": _serialize_resume_meta(doc), "diff": diff, "applyProfile": profile_hydrated}
+
+
+@router.post("/api/admin/resume/upload")
+async def admin_upload_resume(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    file: Annotated[UploadFile, File()],
+    setActive: Annotated[str, Form()] = "false",
+) -> dict[str, Any]:
+    pdf_bytes = await file.read()
+    return await _persist_uploaded_resume(
+        db=db,
+        redis_client=get_redis(request),
+        pdf_bytes=pdf_bytes,
+        file_name=file.filename or "resume.pdf",
+        mime_type=file.content_type or "application/pdf",
+        activate=setActive.lower() == "true",
+    )
+
+
+@router.post("/api/admin/resume/from-drive")
+async def admin_upload_resume_from_drive(
+    payload: ResumeFromDrivePayload,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    file_id = payload.fileId.strip()
+    redis_client = get_redis(request)
+    safe_id = quote(file_id, safe="")
+    try:
+        meta_res = await google_authorized_fetch(
+            db,
+            redis_client,
+            "GET",
+            f"https://www.googleapis.com/drive/v3/files/{safe_id}?fields=id,name,mimeType,size",
+        )
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not meta_res.is_success:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unable to read Google Drive file metadata (HTTP {meta_res.status_code}).",
+        )
+    meta = meta_res.json()
+    drive_name = str(meta.get("name") or "resume.pdf").strip()
+    drive_mime = str(meta.get("mimeType") or "").strip()
+
+    if drive_mime == "application/vnd.google-apps.document":
+        download_url = (
+            f"https://www.googleapis.com/drive/v3/files/{safe_id}/export?mimeType=application/pdf"
+        )
+        file_name = drive_name if drive_name.lower().endswith(".pdf") else f"{drive_name}.pdf"
+    elif drive_mime == "application/pdf" or drive_name.lower().endswith(".pdf"):
+        download_url = f"https://www.googleapis.com/drive/v3/files/{safe_id}?alt=media"
+        file_name = drive_name if drive_name.lower().endswith(".pdf") else f"{drive_name}.pdf"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files and Google Docs can be imported as resumes.",
+        )
+
+    try:
+        file_res = await google_authorized_fetch(db, redis_client, "GET", download_url)
+    except GoogleAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not file_res.is_success:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to download file from Google Drive (HTTP {file_res.status_code}).",
+        )
+
+    return await _persist_uploaded_resume(
+        db=db,
+        redis_client=redis_client,
+        pdf_bytes=file_res.content,
+        file_name=file_name,
+        mime_type="application/pdf",
+        activate=payload.setActive,
+    )
 
 
 @router.post("/api/admin/resume/{resume_id}/activate")
