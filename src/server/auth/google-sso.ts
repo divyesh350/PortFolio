@@ -263,6 +263,12 @@ export async function handleGoogleOAuthCallback(
   });
 
   if (!tokenRes.ok) {
+    const errBody = await tokenRes.text().catch(() => "");
+    console.error(
+      "[google-sso] Token exchange failed:",
+      tokenRes.status,
+      errBody,
+    );
     return clearStateAndRedirect("/admin/login?error=oauth_token_failed");
   }
 
