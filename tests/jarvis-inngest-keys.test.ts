@@ -105,7 +105,12 @@ function buildMockPrisma(initialEntries: Record<string, string> = {}): {
       return records.filter((r) => allowed.has(r.provider));
     },
     async upsert({ where, update, create }) {
-      const idx = records.findIndex((r) => r.provider === where.provider);
+      const w = where as {
+        provider?: string;
+        tenantId_provider?: { provider?: string };
+      };
+      const prov = w.provider ?? w.tenantId_provider?.provider ?? "";
+      const idx = records.findIndex((r) => r.provider === prov);
       if (idx >= 0) {
         records[idx] = {
           ...records[idx],

@@ -279,24 +279,34 @@ async def execute_local_browser_session(
     if session_row is None:
         return {"ok": False, "error": "BrowserSession not found"}
 
-    # Enforce 1-concurrent-session cap inside worker to protect container RAM
+    # Enforce per-tenant concurrent-session cap & entitlement inside worker
+    from app.services.entitlements import check_tenant_entitlement, record_browser_minutes
+
+    ent = await check_tenant_entitlement(db, session_row.tenantId, "docker_browser")
+    max_conc = max(1, ent.max_concurrent_browsers) if ent.allowed else 0
     other_active = (
         await db.execute(
             select(func.count(BrowserSession.id)).where(
                 BrowserSession.id != session_id,
+                BrowserSession.tenantId == session_row.tenantId,
                 BrowserSession.providerUsed == "local_indian_ip",
                 BrowserSession.status.in_(["running", "paused", "takeover", "review"]),
             )
         )
     ).scalar_one() or 0
-    if int(other_active) >= 1:
+    if max_conc <= 0 or int(other_active) >= max_conc:
         session_row.status = "failed"
-        session_row.errorKind = "concurrency_limit"
+        session_row.errorKind = "concurrency_limit" if max_conc > 0 else "upgrade_required"
         session_row.stage = "rejected"
         session_row.endedAt = datetime.now(UTC)
-        append_step_log(session_row, "Rejected: 1 concurrent local Docker browser cap active")
+        append_step_log(
+            session_row,
+            f"Rejected: concurrent local Docker browser cap ({max_conc}) reached",
+        )
         await db.commit()
-        return {"ok": False, "error": "Another local Docker browser session is already active."}
+        return {"ok": False, "error": "Concurrent local Docker browser limit reached."}
+
+    started_mono = time.monotonic()
 
     session_row.status = "running"
     session_row.stage = "launching_chromium"
@@ -560,5 +570,8 @@ async def execute_local_browser_session(
                 await browser.close()
             await release_browser_lock(redis_client, session_id)
             await redis_delete(redis_client, browser_latest_frame_key(session_id))
+            elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))
+            with contextlib.suppress(Exception):
+                await record_browser_minutes(db, session_row.tenantId, elapsed_mins)
 
     return {"ok": True, "sessionId": session_id, "status": session_row.status}

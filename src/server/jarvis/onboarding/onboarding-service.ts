@@ -801,7 +801,9 @@ export async function completeOnboardingForSession(
         const kind = win.kind?.trim() || "deep_work";
 
         await tx.scheduleWindow.upsert({
-          where: { name: win.title.trim() },
+          where: {
+            tenantId_name: { tenantId: "default", name: win.title.trim() },
+          },
           create: {
             name: win.title.trim(),
             kind,

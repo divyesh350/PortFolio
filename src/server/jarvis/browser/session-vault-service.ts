@@ -190,7 +190,7 @@ export async function saveVaultEntry(input: {
 
   const prisma = getPrisma();
   const conn = await prisma.siteConnection.upsert({
-    where: { site: input.site },
+    where: { tenantId_site: { tenantId: "default", site: input.site } },
     create: {
       site: input.site,
       loginState: "verified",
@@ -287,7 +287,7 @@ export async function revokeVaultForSite(
     data: { revokedAt: now },
   });
   await prisma.siteConnection.upsert({
-    where: { site },
+    where: { tenantId_site: { tenantId: "default", site } },
     create: {
       site,
       loginState: "unconfigured",

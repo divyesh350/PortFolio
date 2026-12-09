@@ -19,6 +19,7 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -227,7 +228,15 @@ def get_db_manager() -> DatabaseManager:
 
 
 async def get_db_session() -> AsyncIterator[AsyncSession]:
-    """FastAPI dependency yielding an AsyncSession from the active DB pool."""
+    """FastAPI dependency yielding an AsyncSession with PostgreSQL RLS tenant context."""
+    from app.core.utils import get_current_tenant_id
+
     maker = get_db_manager().get_active_session_maker()
     async with maker() as session:
+        tid = get_current_tenant_id()
+        with contextlib.suppress(SQLAlchemyError):
+            await session.execute(
+                text("SELECT set_config('app.current_tenant_id', :tid, true)"),
+                {"tid": tid},
+            )
         yield session

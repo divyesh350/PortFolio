@@ -257,6 +257,25 @@ async def start_v11_browser_session(
             status_code=exc.status_code,
             content={"error": exc.explanation, "errorDiagnostic": exc.to_diagnostic()},
         )
+    except PermissionError as exc:
+        return JSONResponse(
+            status_code=402,
+            content={
+                "error": str(exc),
+                "code": "UPGRADE_REQUIRED",
+                "upgradeCta": "/admin/settings#billing",
+                "errorDiagnostic": {
+                    "code": "UPGRADE_REQUIRED",
+                    "title": "Upgrade required for Docker Browser",
+                    "explanation": str(exc),
+                    "remediationAction": {
+                        "label": "Upgrade to Pro",
+                        "type": "navigate",
+                        "routeOrPayload": "/admin/settings#billing",
+                    },
+                },
+            },
+        )
     except (ValueError, BrowserRouterError) as exc:
         return JSONResponse(
             status_code=400,
@@ -371,16 +390,19 @@ async def browser_screencast_ws(
         await websocket.close(code=4001)
         return
 
-    await websocket.accept()
-    redis_client = getattr(websocket.app.state, "redis", None)
+    from app.core.utils import set_current_tenant_id
 
+    set_current_tenant_id(admin.tenant_id)
     session_row = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
     ).scalar_one_or_none()
-    if session_row is not None:
-        await websocket.send_json(
-            {"type": "status", "session": serialize_browser_session(session_row)}
-        )
+    if session_row is None or session_row.tenantId != admin.tenant_id:
+        await websocket.close(code=4403)
+        return
+
+    await websocket.accept()
+    redis_client = getattr(websocket.app.state, "redis", None)
+    await websocket.send_json({"type": "status", "session": serialize_browser_session(session_row)})
 
     cached_frame = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
     if cached_frame:

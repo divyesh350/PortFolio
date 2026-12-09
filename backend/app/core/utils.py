@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+from contextvars import ContextVar
 from typing import Any
 
 from arq import create_pool
@@ -38,12 +39,34 @@ from app.core.config import get_settings
 from app.db.models.jarvis import JarvisSettings
 
 _ARQ_POOLS: dict[int, ArqRedis] = {}
+CURRENT_TENANT_ID: ContextVar[str] = ContextVar("current_tenant_id", default="default")
 DEFAULT_ASSISTANT_NAME = "JARVIS"
 ASSISTANT_NAME_MIN_LENGTH = 1
 ASSISTANT_NAME_MAX_LENGTH = 24
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _HTML_TAG_RE = re.compile(r"<[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
+
+
+def get_current_tenant_id() -> str:
+    """Return the active tenant ID from contextvars (defaults to 'default')."""
+    tid = CURRENT_TENANT_ID.get()
+    return tid.strip() if isinstance(tid, str) and tid.strip() else "default"
+
+
+def set_current_tenant_id(tenant_id: str | None) -> Any:
+    """Bind tenant_id into CURRENT_TENANT_ID and return the ContextVar reset token."""
+    tid = (tenant_id or "default").strip() or "default"
+    return CURRENT_TENANT_ID.set(tid)
+
+
+def tenant_redis_key(tenant_id: str | None, suffix: str) -> str:
+    """Prefix any Redis key with `t:{tenantId}:` for strict multi-tenant namespace isolation."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    clean_suffix = suffix.lstrip(":")
+    if clean_suffix.startswith(f"t:{tid}:"):
+        return clean_suffix
+    return f"t:{tid}:{clean_suffix}"
 
 
 def strip_assistant_name_unsafe_chars(raw: str) -> str:
@@ -161,13 +184,20 @@ async def get_jarvis_settings(
     db: AsyncSession,
     *,
     create_if_missing: bool = False,
+    tenant_id: str | None = None,
 ) -> JarvisSettings | None:
-    """Load the singleton `JarvisSettings(id='default')` row, optionally staging one."""
+    """Load the tenant's `JarvisSettings` row, optionally staging one."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     row = (
-        await db.execute(select(JarvisSettings).where(JarvisSettings.id == "default"))
+        await db.execute(select(JarvisSettings).where(JarvisSettings.tenantId == tid))
     ).scalar_one_or_none()
+    if row is None and tid == "default":
+        row = (
+            await db.execute(select(JarvisSettings).where(JarvisSettings.id == "default"))
+        ).scalar_one_or_none()
     if row is None and create_if_missing:
-        row = JarvisSettings(id="default")
+        row_id = "default" if tid == "default" else f"settings_{tid}"
+        row = JarvisSettings(id=row_id, tenantId=tid)
         db.add(row)
     return row
 

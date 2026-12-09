@@ -33,6 +33,7 @@ from app.core.security import (
     verify_bearer_secret,
     verify_session_token,
 )
+from app.core.utils import set_current_tenant_id
 from app.db.session import get_db_session
 from app.services.secrets import resolve_secret
 
@@ -101,7 +102,10 @@ async def get_current_admin(request: Request) -> AdminSessionPayload | None:
     if not token:
         return None
     secret = get_settings().auth_secret or None
-    return verify_session_token(token, secret_override=secret)
+    session = verify_session_token(token, secret_override=secret)
+    if session is not None:
+        set_current_tenant_id(session.tenant_id)
+    return session
 
 
 async def require_admin(

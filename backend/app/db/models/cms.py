@@ -15,7 +15,16 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Index, Integer, LargeBinary, String, Text
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +37,9 @@ class AdminUser(Base):
     __tablename__ = "AdminUser"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     passwordHash: Mapped[str] = mapped_column("passwordHash", String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
@@ -143,10 +155,16 @@ class ResumeDocument(Base):
     """Versioned ResumeDocument table (`ResumeDocument`). Binary bytes live in B2."""
 
     __tablename__ = "ResumeDocument"
-    __table_args__ = (Index("ResumeDocument_isActive_idx", "isActive"),)
+    __table_args__ = (
+        Index("ResumeDocument_isActive_idx", "isActive"),
+        UniqueConstraint("tenantId", "version", name="ResumeDocument_tenantId_version_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    version: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
     fileName: Mapped[str] = mapped_column("fileName", String, nullable=False)
     mimeType: Mapped[str] = mapped_column(
         "mimeType", String, default="application/pdf", nullable=False

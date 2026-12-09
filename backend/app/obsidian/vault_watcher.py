@@ -61,11 +61,20 @@ def should_ignore_vault_path(relative_path: str) -> bool:
     return norm.startswith(IGNORED_PREFIXES)
 
 
-async def delete_note_index(db: AsyncSession, relative_path: str) -> int:
+async def delete_note_index(
+    db: AsyncSession,
+    relative_path: str,
+    *,
+    tenant_id: str | None = None,
+) -> int:
     """Soft-delete old vectors and remove ObsidianNoteIndex row for deleted/moved notes."""
+    from app.core.utils import get_current_tenant_id
+
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     res = await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == tid,
             KnowledgeEmbedding.sourceType == "obsidian",
             KnowledgeEmbedding.sourceRef == relative_path,
             KnowledgeEmbedding.isActive.is_(True),
@@ -73,7 +82,10 @@ async def delete_note_index(db: AsyncSession, relative_path: str) -> int:
         .values(isActive=False)
     )
     await db.execute(
-        delete(ObsidianNoteIndex).where(ObsidianNoteIndex.relativePath == relative_path)
+        delete(ObsidianNoteIndex).where(
+            ObsidianNoteIndex.tenantId == tid,
+            ObsidianNoteIndex.relativePath == relative_path,
+        )
     )
     await db.commit()
     return int(res.rowcount or 0)
@@ -84,15 +96,20 @@ async def sync_note_file(
     redis_client: Redis | None,
     vault_root: str | Path,
     relative_path: str,
+    *,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Index a single `.md` file into ObsidianNoteIndex + KnowledgeEmbedding if hash changed."""
+    from app.core.utils import get_current_tenant_id
+
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     norm_rel = relative_path.replace("\\", "/").lstrip("/")
     if should_ignore_vault_path(norm_rel):
         return {"status": "ignored", "relative_path": norm_rel}
 
     full_path = Path(vault_root) / norm_rel
     if not full_path.exists():
-        removed = await delete_note_index(db, norm_rel)
+        removed = await delete_note_index(db, norm_rel, tenant_id=tid)
         return {"status": "deleted", "relative_path": norm_rel, "deactivated_chunks": removed}
 
     raw_bytes = full_path.read_bytes()
@@ -100,7 +117,10 @@ async def sync_note_file(
 
     existing_idx = (
         await db.execute(
-            select(ObsidianNoteIndex).where(ObsidianNoteIndex.relativePath == norm_rel)
+            select(ObsidianNoteIndex).where(
+                ObsidianNoteIndex.tenantId == tid,
+                ObsidianNoteIndex.relativePath == norm_rel,
+            )
         )
     ).scalar_one_or_none()
 
@@ -125,6 +145,7 @@ async def sync_note_file(
     await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == tid,
             KnowledgeEmbedding.sourceType == "obsidian",
             KnowledgeEmbedding.sourceRef == norm_rel,
             KnowledgeEmbedding.isActive.is_(True),
@@ -137,6 +158,7 @@ async def sync_note_file(
         vec = await generate_gemini_embedding(db, f"{parsed.title}\n{chunk_text}")
         db.add(
             KnowledgeEmbedding(
+                tenantId=tid,
                 title=parsed.title if len(chunks) == 1 else f"{parsed.title} ({idx + 1})",
                 content=chunk_text,
                 category=parsed.category,
@@ -157,6 +179,7 @@ async def sync_note_file(
     if existing_idx is None:
         db.add(
             ObsidianNoteIndex(
+                tenantId=tid,
                 relativePath=norm_rel,
                 folder=folder,
                 title=parsed.title,
@@ -204,8 +227,13 @@ async def scan_and_sync_vault(
     db: AsyncSession,
     redis_client: Redis | None,
     vault_root: str | Path,
+    *,
+    tenant_id: str | None = None,
 ) -> dict[str, int]:
     """Reconcile all `.md` files under `/vault` against `ObsidianNoteIndex`."""
+    from app.core.utils import get_current_tenant_id
+
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     root = Path(vault_root)
     counts = {"indexed": 0, "unchanged": 0, "deleted": 0}
     relpaths = await asyncio.to_thread(_list_vault_markdown_relpaths, root)
@@ -215,15 +243,23 @@ async def scan_and_sync_vault(
     on_disk: set[str] = set()
     for rel in relpaths:
         on_disk.add(rel)
-        res = await sync_note_file(db, redis_client, root, rel)
+        res = await sync_note_file(db, redis_client, root, rel, tenant_id=tid)
         status = res.get("status")
         if status in counts:
             counts[str(status)] += 1
 
-    indexed_rows = (await db.execute(select(ObsidianNoteIndex.relativePath))).scalars().all()
+    indexed_rows = (
+        (
+            await db.execute(
+                select(ObsidianNoteIndex.relativePath).where(ObsidianNoteIndex.tenantId == tid)
+            )
+        )
+        .scalars()
+        .all()
+    )
     for rel in indexed_rows:
         if rel not in on_disk:
-            await delete_note_index(db, rel)
+            await delete_note_index(db, rel, tenant_id=tid)
             counts["deleted"] += 1
 
     return counts

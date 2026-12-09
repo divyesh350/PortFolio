@@ -132,15 +132,19 @@ function createInMemoryOnboardingPrisma() {
         create,
         update,
       }: {
-        where: { provider: string };
+        where: {
+          provider?: string;
+          tenantId_provider?: { tenantId: string; provider: string };
+        };
         create: Record<string, unknown>;
         update: Record<string, unknown>;
       }) {
-        const existing = providerSecrets.get(where.provider);
+        const prov = where.provider ?? where.tenantId_provider?.provider ?? "";
+        const existing = providerSecrets.get(prov);
         const row = existing
           ? { ...existing, ...update }
           : { id: `sec_${idSeq++}`, ...create };
-        providerSecrets.set(where.provider, row);
+        providerSecrets.set(prov, row);
         return row;
       },
     },
@@ -256,15 +260,19 @@ function createInMemoryOnboardingPrisma() {
         create,
         update,
       }: {
-        where: { name: string };
+        where: {
+          name?: string;
+          tenantId_name?: { tenantId: string; name: string };
+        };
         create: Record<string, unknown>;
         update: Record<string, unknown>;
       }) {
-        const existing = scheduleWindows.get(where.name);
+        const winName = where.name ?? where.tenantId_name?.name ?? "";
+        const existing = scheduleWindows.get(winName);
         const row = existing
           ? { ...existing, ...update }
           : { id: `win_${idSeq++}`, ...create };
-        scheduleWindows.set(where.name, row);
+        scheduleWindows.set(winName, row);
         return { ...row };
       },
     },

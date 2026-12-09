@@ -173,30 +173,73 @@ async def task_neon_mirror_sync(ctx: dict[str, Any]) -> dict[str, object]:
     return await asyncio.to_thread(sync_core_tables_to_neon)
 
 
+async def _run_per_tenant(
+    ctx: dict[str, Any],
+    fn: Callable[[AsyncSession, Redis, str], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Iterate across active tenants when SAAS_MODE=true, setting RLS context per tenant."""
+    from sqlalchemy import select, text
+
+    from app.core.utils import set_current_tenant_id
+    from app.db.models.tenant import Tenant
+
+    async with _worker_deps(ctx) as (db, r):
+        tenant_ids = ["default"]
+        if get_settings().saas_mode:
+            rows = (
+                (
+                    await db.execute(
+                        select(Tenant.id).where(Tenant.billingStatus.in_(["trialing", "active"]))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if rows:
+                tenant_ids = list(rows)
+
+        results: dict[str, Any] = {}
+        for tid in tenant_ids:
+            set_current_tenant_id(tid)
+            await db.execute(
+                text("SELECT set_config('app.current_tenant_id', :tid, true)"),
+                {"tid": tid},
+            )
+            results[tid] = await fn(db, r, tid)
+        return {"ok": True, "tenantsProcessed": len(tenant_ids), "results": results}
+
+
 async def task_obsidian_sync(ctx: dict[str, Any]) -> dict[str, Any]:
     """Reconcile full Obsidian `/vault` into `ObsidianNoteIndex` + `KnowledgeEmbedding`."""
-    return await _run_db_job(
+    from app.obsidian.vault_service import resolve_tenant_vault_root
+
+    return await _run_per_tenant(
         ctx,
-        lambda db, r: scan_and_sync_vault(db, r, get_settings().obsidian_vault_path),
+        lambda db, r, tid: scan_and_sync_vault(
+            db,
+            r,
+            resolve_tenant_vault_root(get_settings().obsidian_vault_path, tid),
+            tenant_id=tid,
+        ),
     )
 
 
 async def task_memory_compactor(ctx: dict[str, Any]) -> dict[str, Any]:
     """Run Layer 2 nightly `(category, isPublic)` cluster compaction."""
-    return await _run_db_job(ctx, lambda db, _r: run_memory_compactor(db))
+    return await _run_per_tenant(ctx, lambda db, _r, _tid: run_memory_compactor(db))
 
 
 async def task_training_compiler(ctx: dict[str, Any]) -> dict[str, Any]:
     """Run Layer 3 + Obsidian Master Dossier + SFT/DPO compilation."""
-    return await _run_db_job(ctx, run_training_compiler)
+    return await _run_per_tenant(ctx, lambda db, r, _tid: run_training_compiler(db, r))
 
 
 async def task_google_tasks_sync(
     ctx: dict[str, Any], *, full_resync: bool = False
 ) -> dict[str, Any]:
     """Run periodic or manual bidirectional Google Tasks <-> JarvisTask sync."""
-    return await _run_db_job(
-        ctx, lambda db, r: sync_google_tasks_two_way(db, r, full_resync=full_resync)
+    return await _run_per_tenant(
+        ctx, lambda db, r, _tid: sync_google_tasks_two_way(db, r, full_resync=full_resync)
     )
 
 

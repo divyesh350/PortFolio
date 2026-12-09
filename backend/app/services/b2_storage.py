@@ -25,9 +25,21 @@ from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_current_tenant_id
 from app.services.secrets import resolve_many_secrets
 
 B2_KEYS = ["b2_endpoint", "b2_region", "b2_bucket", "b2_key_id", "b2_app_key"]
+
+
+def tenant_b2_key(key: str, *, tenant_id: str | None = None) -> str:
+    """Prefix Backblaze B2 object keys with `tenants/{tenantId}/` for multi-tenant isolation."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    clean = key.lstrip("/")
+    if clean.startswith(f"tenants/{tid}/"):
+        return clean
+    if tid == "default":
+        return clean
+    return f"tenants/{tid}/{clean}"
 
 
 @dataclass(frozen=True, slots=True)

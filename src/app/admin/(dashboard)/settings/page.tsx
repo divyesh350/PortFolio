@@ -41,6 +41,7 @@ import {
 } from "@/server/jarvis/jobs/inngest-secret-service";
 import { getGoogleWorkspaceStatus } from "@/server/jarvis/google/google-auth";
 import { PageHeader } from "@/components/admin/page-header";
+import { BillingPanel } from "@/components/admin/settings/BillingPanel";
 import type {
   SerializedB2FieldStatus,
   SerializedB2SettingsStatus,
@@ -127,6 +128,7 @@ export default async function AdminSettingsPage() {
           scopes: [...googleStatus.scopes],
         }}
       />
+      <BillingPanel />
     </div>
   );
 }

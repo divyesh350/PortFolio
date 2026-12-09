@@ -29,6 +29,8 @@ from typing import Any
 import yaml
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
+from app.core.utils import get_current_tenant_id
 from app.rag.hybrid_retriever import hybrid_retrieve
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -67,6 +69,18 @@ def slugify_note_name(title: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9\s_-]+", "", title).strip()
     cleaned = re.sub(r"\s+", "-", cleaned).strip("-")
     return cleaned[:90] or "note"
+
+
+def resolve_tenant_vault_root(
+    base_vault_root: str | Path,
+    tenant_id: str | None = None,
+) -> Path:
+    """Return `/vault/tenants/{tenantId}` for SaaS/non-default tenants, or `/vault` for default."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    base = Path(base_vault_root)
+    if tid != "default" or get_settings().saas_mode:
+        return base / "tenants" / tid
+    return base
 
 
 def resolve_safe_vault_path(vault_root: str | Path, relative_path: str) -> Path:

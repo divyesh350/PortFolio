@@ -175,7 +175,9 @@ export async function rollbackPersonaVersion(
 
   const restored = await prisma.$transaction(async (tx) => {
     const target = await tx.personaConfig.findUnique({
-      where: { version: targetVersion },
+      where: {
+        tenantId_version: { tenantId: "default", version: targetVersion },
+      },
     });
 
     if (!target) {

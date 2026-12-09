@@ -26,9 +26,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
+from app.core.utils import get_current_tenant_id
 from app.db.models.jarvis import ProviderSecret
 
 logger = logging.getLogger(__name__)
+
+_SYSTEM_SHARED_ENV_KEYS = frozenset(
+    {
+        "b2_endpoint",
+        "b2_region",
+        "b2_bucket",
+        "b2_key_id",
+        "b2_app_key",
+        "google_client_id",
+        "google_client_secret",
+        "job_runner_token",
+        "telegram_webhook",
+        "neon_backup_url",
+    }
+)
 
 SECRET_ENV_MAP: dict[str, str] = {
     # Core LLM providers
@@ -80,12 +96,24 @@ SECRET_ENV_MAP: dict[str, str] = {
 }
 
 
-async def resolve_secret(db: AsyncSession | None, key_name: str) -> str | None:
+async def resolve_secret(
+    db: AsyncSession | None,
+    key_name: str,
+    *,
+    tenant_id: str | None = None,
+) -> str | None:
     """Resolve a secret by key_name (`ProviderSecret` DB row first, then env fallback)."""
-    auth_secret = get_settings().auth_secret or None
+    settings = get_settings()
+    auth_secret = settings.auth_secret or None
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     if db is not None:
         row = (
-            await db.execute(select(ProviderSecret).where(ProviderSecret.provider == key_name))
+            await db.execute(
+                select(ProviderSecret).where(
+                    ProviderSecret.tenantId == tid,
+                    ProviderSecret.provider == key_name,
+                )
+            )
         ).scalar_one_or_none()
         if row is not None:
             try:
@@ -94,12 +122,14 @@ async def resolve_secret(db: AsyncSession | None, key_name: str) -> str | None:
                     row.iv,
                     row.authTag,
                     secret_override=auth_secret,
+                    tenant_id=tid,
                 )
             except (InvalidTag, ValueError) as exc:
                 logger.warning("Failed to decrypt ProviderSecret %s: %s", key_name, exc)
 
+    allow_env = (not settings.saas_mode) or tid == "default" or key_name in _SYSTEM_SHARED_ENV_KEYS
     env_name = SECRET_ENV_MAP.get(key_name)
-    if env_name:
+    if allow_env and env_name:
         env_val = os.getenv(env_name, "").strip()
         if env_val:
             return env_val
@@ -109,14 +139,25 @@ async def resolve_secret(db: AsyncSession | None, key_name: str) -> str | None:
 async def resolve_many_secrets(
     db: AsyncSession | None,
     key_names: list[str],
+    *,
+    tenant_id: str | None = None,
 ) -> dict[str, str | None]:
     """Batch-resolve multiple secrets in a single ProviderSecret query."""
-    auth_secret = get_settings().auth_secret or None
+    settings = get_settings()
+    auth_secret = settings.auth_secret or None
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     resolved: dict[str, str | None] = {name: None for name in key_names}
 
     if db is not None and key_names:
         rows = (
-            (await db.execute(select(ProviderSecret).where(ProviderSecret.provider.in_(key_names))))
+            (
+                await db.execute(
+                    select(ProviderSecret).where(
+                        ProviderSecret.tenantId == tid,
+                        ProviderSecret.provider.in_(key_names),
+                    )
+                )
+            )
             .scalars()
             .all()
         )
@@ -127,30 +168,47 @@ async def resolve_many_secrets(
                     row.iv,
                     row.authTag,
                     secret_override=auth_secret,
+                    tenant_id=tid,
                 )
             except (InvalidTag, ValueError) as exc:
                 logger.warning("Failed to decrypt %s: %s", row.provider, exc)
 
     for name in key_names:
         if not resolved[name]:
+            allow_env = (
+                (not settings.saas_mode) or tid == "default" or name in _SYSTEM_SHARED_ENV_KEYS
+            )
             env_name = SECRET_ENV_MAP.get(name)
-            if env_name:
+            if allow_env and env_name:
                 val = os.getenv(env_name, "").strip()
                 if val:
                     resolved[name] = val
     return resolved
 
 
-async def upsert_secret(db: AsyncSession, key_name: str, plaintext: str) -> dict[str, Any]:
+async def upsert_secret(
+    db: AsyncSession,
+    key_name: str,
+    plaintext: str,
+    *,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """Encrypt and upsert a secret row in `ProviderSecret`."""
     auth_secret = get_settings().auth_secret or None
-    encrypted = encrypt_secret(plaintext, secret_override=auth_secret)
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    encrypted = encrypt_secret(plaintext, secret_override=auth_secret, tenant_id=tid)
 
     existing = (
-        await db.execute(select(ProviderSecret).where(ProviderSecret.provider == key_name))
+        await db.execute(
+            select(ProviderSecret).where(
+                ProviderSecret.tenantId == tid,
+                ProviderSecret.provider == key_name,
+            )
+        )
     ).scalar_one_or_none()
     if existing is None:
         existing = ProviderSecret(
+            tenantId=tid,
             provider=key_name,
             ciphertext=encrypted.ciphertext,
             iv=encrypted.iv,
@@ -173,9 +231,20 @@ async def upsert_secret(db: AsyncSession, key_name: str, plaintext: str) -> dict
     }
 
 
-async def delete_secret(db: AsyncSession, key_name: str) -> bool:
+async def delete_secret(
+    db: AsyncSession,
+    key_name: str,
+    *,
+    tenant_id: str | None = None,
+) -> bool:
     """Remove stored secret from `ProviderSecret` to restore environment fallback."""
-    res = await db.execute(delete(ProviderSecret).where(ProviderSecret.provider == key_name))
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    res = await db.execute(
+        delete(ProviderSecret).where(
+            ProviderSecret.tenantId == tid,
+            ProviderSecret.provider == key_name,
+        )
+    )
     await db.commit()
     return (res.rowcount or 0) > 0
 
@@ -183,10 +252,21 @@ async def delete_secret(db: AsyncSession, key_name: str) -> bool:
 async def get_secret_status_map(
     db: AsyncSession,
     key_names: list[str],
+    *,
+    tenant_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return masked configuration status for admin settings UI (never returns secrets)."""
+    settings = get_settings()
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     rows = (
-        (await db.execute(select(ProviderSecret).where(ProviderSecret.provider.in_(key_names))))
+        (
+            await db.execute(
+                select(ProviderSecret).where(
+                    ProviderSecret.tenantId == tid,
+                    ProviderSecret.provider.in_(key_names),
+                )
+            )
+        )
         .scalars()
         .all()
     )
@@ -196,7 +276,8 @@ async def get_secret_status_map(
     for name in key_names:
         row = by_name.get(name)
         env_name = SECRET_ENV_MAP.get(name)
-        env_set = bool(env_name and os.getenv(env_name, "").strip())
+        allow_env = (not settings.saas_mode) or tid == "default" or name in _SYSTEM_SHARED_ENV_KEYS
+        env_set = bool(allow_env and env_name and os.getenv(env_name, "").strip())
         if row is not None:
             statuses[name] = {
                 "configured": True,

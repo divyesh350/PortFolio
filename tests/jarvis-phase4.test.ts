@@ -84,8 +84,16 @@ function createFakeProviderPrisma(initialSecrets: StoredSecret[] = []) {
 
   return {
     providerSecret: {
-      findUnique: async ({ where }: { where: { provider: string } }) => {
-        const found = store.get(where.provider);
+      findUnique: async ({
+        where,
+      }: {
+        where: {
+          provider?: string;
+          tenantId_provider?: { tenantId: string; provider: string };
+        };
+      }) => {
+        const key = where.provider ?? where.tenantId_provider?.provider ?? "";
+        const found = store.get(key);
         if (!found) return null;
         return {
           ciphertext: found.ciphertext,

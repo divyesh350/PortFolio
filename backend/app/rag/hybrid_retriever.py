@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_current_tenant_id
 from app.services.resume_service import generate_gemini_embedding
 
 logger = logging.getLogger(__name__)
@@ -53,14 +54,16 @@ async def hybrid_retrieve(
     top_k: int = 4,
     public_only: bool = False,
     source_type_filter: str | None = None,
+    tenant_id: str | None = None,
 ) -> list[RetrievedChunk]:
     """Execute hybrid vector + lexical RRF retrieval over `KnowledgeEmbedding`."""
     clean_query = query.strip()
     if not clean_query:
         return []
 
-    where_clauses = ['"isActive" = true']
-    params: dict[str, object] = {"q": clean_query, "limit": max(1, top_k) * 3}
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    where_clauses = ['"isActive" = true', '"tenantId" = :tenant_id']
+    params: dict[str, object] = {"q": clean_query, "limit": max(1, top_k) * 3, "tenant_id": tid}
     if public_only:
         where_clauses.append('"isPublic" = true')
     if source_type_filter:

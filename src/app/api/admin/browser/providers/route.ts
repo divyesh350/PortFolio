@@ -94,7 +94,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   if (parsed.data.provider) {
     await prisma.browserProviderConfig.upsert({
-      where: { provider: parsed.data.provider },
+      where: {
+        tenantId_provider: {
+          tenantId: "default",
+          provider: parsed.data.provider,
+        },
+      },
       create: {
         provider: parsed.data.provider,
         enabled: parsed.data.enabled ?? true,

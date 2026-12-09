@@ -340,7 +340,9 @@ export async function recordBrowserProviderOutcome(input: {
   try {
     const prisma = getPrisma();
     const existing = await prisma.browserProviderConfig.findUnique({
-      where: { provider: input.provider },
+      where: {
+        tenantId_provider: { tenantId: "default", provider: input.provider },
+      },
     });
 
     const isSameMonth = !existing?.monthKey || existing.monthKey === monthKey;
@@ -351,7 +353,9 @@ export async function recordBrowserProviderOutcome(input: {
     const tripBreaker = !input.ok && nextFailures >= 2;
 
     await prisma.browserProviderConfig.upsert({
-      where: { provider: input.provider },
+      where: {
+        tenantId_provider: { tenantId: "default", provider: input.provider },
+      },
       create: {
         provider: input.provider,
         enabled: true,

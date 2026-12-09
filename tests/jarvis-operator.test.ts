@@ -210,7 +210,12 @@ function createFakeOperatorPrisma(seed?: {
     },
     providerSecret: {
       findUnique: async ({ where }) => {
-        const row = secretStore.get(where.provider);
+        const w = where as {
+          provider?: string;
+          tenantId_provider?: { provider?: string };
+        };
+        const key = w.provider ?? w.tenantId_provider?.provider ?? "";
+        const row = secretStore.get(key);
         return row
           ? { ciphertext: row.ciphertext, iv: row.iv, authTag: row.authTag }
           : null;

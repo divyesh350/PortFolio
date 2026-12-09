@@ -295,9 +295,17 @@ describe("JARVIS Phase 3: Asia/Kolkata Calendar Day & ScheduleWindow Tick", () =
 
     const fakePrisma = {
       providerSecret: {
-        findUnique: async ({ where }: { where: { provider: string } }) => {
-          if (where.provider === "telegram_bot") return botSecret;
-          if (where.provider === "telegram_chat") return chatSecret;
+        findUnique: async ({
+          where,
+        }: {
+          where: {
+            provider?: string;
+            tenantId_provider?: { tenantId: string; provider: string };
+          };
+        }) => {
+          const prov = where.provider ?? where.tenantId_provider?.provider;
+          if (prov === "telegram_bot") return botSecret;
+          if (prov === "telegram_chat") return chatSecret;
           return null;
         },
         findMany: async () => [],

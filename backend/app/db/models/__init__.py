@@ -47,6 +47,7 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
+from app.db.models.tenant import Tenant
 from app.db.models.v11 import (
     CandidateApplyProfile,
     LlmUsageDailySummary,
@@ -94,6 +95,7 @@ __all__ = [
     "SkillGroup",
     "SkillMarqueeRow",
     "TaskSubtask",
+    "Tenant",
     "TrainingArtifact",
     "TurnFailure",
     "VoiceTwin",

@@ -87,7 +87,12 @@ export async function getJobRunnerTokenStatus(): Promise<JobRunnerTokenStatus> {
   try {
     const prisma = getPrisma();
     const row = await prisma.providerSecret.findUnique({
-      where: { provider: JOB_RUNNER_PROVIDER_KEY },
+      where: {
+        tenantId_provider: {
+          tenantId: "default",
+          provider: JOB_RUNNER_PROVIDER_KEY,
+        },
+      },
       select: { lastFour: true, updatedAt: true },
     });
     if (row) {
@@ -128,7 +133,12 @@ export async function generateAndSaveJobRunnerToken(): Promise<{
   const prisma = getPrisma();
 
   const saved = await prisma.providerSecret.upsert({
-    where: { provider: JOB_RUNNER_PROVIDER_KEY },
+    where: {
+      tenantId_provider: {
+        tenantId: "default",
+        provider: JOB_RUNNER_PROVIDER_KEY,
+      },
+    },
     update: {
       ciphertext: encrypted.ciphertext,
       iv: encrypted.iv,
@@ -154,7 +164,14 @@ export async function generateAndSaveJobRunnerToken(): Promise<{
 export async function revokeJobRunnerToken(): Promise<void> {
   const prisma = getPrisma();
   await prisma.providerSecret
-    .delete({ where: { provider: JOB_RUNNER_PROVIDER_KEY } })
+    .delete({
+      where: {
+        tenantId_provider: {
+          tenantId: "default",
+          provider: JOB_RUNNER_PROVIDER_KEY,
+        },
+      },
+    })
     .catch(() => {});
 }
 

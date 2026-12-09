@@ -30,7 +30,13 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_jarvis_settings, redis_set_str, resolve_assistant_name
+from app.core.utils import (
+    get_current_tenant_id,
+    get_jarvis_settings,
+    redis_set_str,
+    resolve_assistant_name,
+    tenant_redis_key,
+)
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import JarvisProposal, LlmUsageLog, SiteConnection
 from app.db.models.life_os import (
@@ -183,30 +189,54 @@ def compute_derived_goal_progress(
     }
 
 
-async def invalidate_state_snapshot(redis_client: Redis | None) -> None:
-    """Evict cached `jarvis:state:v1` and bump monotonic version."""
+async def invalidate_state_snapshot(
+    redis_client: Redis | None,
+    *,
+    tenant_id: str | None = None,
+) -> None:
+    """Evict cached `t:{tenantId}:jarvis:state:v1` and bump monotonic version."""
     if redis_client is None:
         return
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     try:
-        await redis_client.delete(STATE_CACHE_KEY, "jarvis:hot:profile:v1")
-        await redis_client.incr(STATE_VERSION_KEY)
+        keys_to_del = [
+            tenant_redis_key(tid, STATE_CACHE_KEY),
+            tenant_redis_key(tid, "jarvis:hot:profile:v1"),
+        ]
+        if tid == "default":
+            keys_to_del.append(STATE_CACHE_KEY)
+        await redis_client.delete(*keys_to_del)
+        await redis_client.incr(tenant_redis_key(tid, STATE_VERSION_KEY))
     except (RedisError, OSError):
         pass
 
 
-async def get_state_summary(db: AsyncSession) -> dict[str, Any]:
+async def get_state_summary(
+    db: AsyncSession,
+    *,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """Build canonical live operational summary directly from Postgres."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     today_ist = get_ist_today_date()
     month_start_ist = datetime(today_ist.year, today_ist.month, 1, tzinfo=IST)
 
     tasks = (
-        (await db.execute(select(JarvisTask).order_by(JarvisTask.createdAt.asc()))).scalars().all()
+        (
+            await db.execute(
+                select(JarvisTask)
+                .where(JarvisTask.tenantId == tid)
+                .order_by(JarvisTask.createdAt.asc())
+            )
+        )
+        .scalars()
+        .all()
     )
     habits = (
         (
             await db.execute(
                 select(HabitDefinition)
-                .where(HabitDefinition.isActive.is_(True))
+                .where(HabitDefinition.tenantId == tid, HabitDefinition.isActive.is_(True))
                 .order_by(HabitDefinition.sortOrder.asc())
             )
         )
@@ -214,39 +244,71 @@ async def get_state_summary(db: AsyncSession) -> dict[str, Any]:
         .all()
     )
     habit_logs_today = (
-        (await db.execute(select(HabitLog).where(HabitLog.logDate == today_ist))).scalars().all()
+        (
+            await db.execute(
+                select(HabitLog).where(HabitLog.tenantId == tid, HabitLog.logDate == today_ist)
+            )
+        )
+        .scalars()
+        .all()
     )
-    goals = (await db.execute(select(LifeGoal))).scalars().all()
+    goals = (await db.execute(select(LifeGoal).where(LifeGoal.tenantId == tid))).scalars().all()
     finance_entries = (
-        (await db.execute(select(FinanceEntry).where(FinanceEntry.voidedAt.is_(None))))
+        (
+            await db.execute(
+                select(FinanceEntry).where(
+                    FinanceEntry.tenantId == tid, FinanceEntry.voidedAt.is_(None)
+                )
+            )
+        )
         .scalars()
         .all()
     )
     budgets = (
-        (await db.execute(select(FinanceBudget).where(FinanceBudget.isActive.is_(True))))
+        (
+            await db.execute(
+                select(FinanceBudget).where(
+                    FinanceBudget.tenantId == tid, FinanceBudget.isActive.is_(True)
+                )
+            )
+        )
         .scalars()
         .all()
     )
     commitments = (
         (
             await db.execute(
-                select(RecurringCommitment).where(RecurringCommitment.isActive.is_(True))
+                select(RecurringCommitment).where(
+                    RecurringCommitment.tenantId == tid, RecurringCommitment.isActive.is_(True)
+                )
             )
         )
         .scalars()
         .all()
     )
     schedules = (
-        (await db.execute(select(ScheduleWindow).where(ScheduleWindow.isActive.is_(True))))
+        (
+            await db.execute(
+                select(ScheduleWindow).where(
+                    ScheduleWindow.tenantId == tid, ScheduleWindow.isActive.is_(True)
+                )
+            )
+        )
         .scalars()
         .all()
     )
     pending_proposals = (
-        (await db.execute(select(JarvisProposal).where(JarvisProposal.status == "pending")))
+        (
+            await db.execute(
+                select(JarvisProposal).where(
+                    JarvisProposal.tenantId == tid, JarvisProposal.status == "pending"
+                )
+            )
+        )
         .scalars()
         .all()
     )
-    settings = await get_jarvis_settings(db)
+    settings = await get_jarvis_settings(db, tenant_id=tid)
 
     logged_by_habit = {h.habitName.lower(): h.completed for h in habit_logs_today}
     habits_today = [
@@ -366,25 +428,29 @@ async def get_authoritative_state_snapshot(
     redis_client: Redis | None = None,
     *,
     force_refresh: bool = False,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return cached canonical `StateSnapshot` (`jarvis:state:v1`), refreshing on miss."""
+    """Return cached canonical `StateSnapshot` (`t:{tenantId}:jarvis:state:v1`), refreshing on miss."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    cache_key = tenant_redis_key(tid, STATE_CACHE_KEY)
+    version_key = tenant_redis_key(tid, STATE_VERSION_KEY)
     if redis_client is not None and not force_refresh:
         try:
-            raw = await redis_client.get(STATE_CACHE_KEY)
+            raw = await redis_client.get(cache_key)
             if raw:
                 return dict(json.loads(raw))
         except (RedisError, OSError, json.JSONDecodeError):
             pass
 
-    summary = await get_state_summary(db)
+    summary = await get_state_summary(db, tenant_id=tid)
     version = 1
     if redis_client is not None:
         try:
-            ver_val = await redis_client.get(STATE_VERSION_KEY)
+            ver_val = await redis_client.get(version_key)
             if ver_val:
                 version = int(ver_val)
             else:
-                await redis_client.set(STATE_VERSION_KEY, "1")
+                await redis_client.set(version_key, "1")
         except (RedisError, OSError, ValueError):
             pass
 
@@ -393,7 +459,7 @@ async def get_authoritative_state_snapshot(
         "generatedAt": datetime.now(UTC).isoformat(),
         **summary,
     }
-    await redis_set_str(redis_client, STATE_CACHE_KEY, json.dumps(snapshot), ex=STATE_TTL_SECONDS)
+    await redis_set_str(redis_client, cache_key, json.dumps(snapshot), ex=STATE_TTL_SECONDS)
     return snapshot
 
 
@@ -481,8 +547,10 @@ async def get_ui_state_summary(
     include_setup: bool = True,
     redis_client: Redis | None = None,
     user_name: str | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Build `StateSummaryPayload` matching `src/server/jarvis/state-query-service.ts` 1:1."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     now_ist = get_ist_now()
     today_ist = now_ist.date()
     ist_date_key = today_ist.isoformat()
@@ -490,13 +558,21 @@ async def get_ui_state_summary(
     sixty_days_ago = today_ist - timedelta(days=60)
 
     tasks = (
-        (await db.execute(select(JarvisTask).order_by(JarvisTask.createdAt.asc()))).scalars().all()
+        (
+            await db.execute(
+                select(JarvisTask)
+                .where(JarvisTask.tenantId == tid)
+                .order_by(JarvisTask.createdAt.asc())
+            )
+        )
+        .scalars()
+        .all()
     )
     habits = (
         (
             await db.execute(
                 select(HabitDefinition)
-                .where(HabitDefinition.isActive.is_(True))
+                .where(HabitDefinition.tenantId == tid, HabitDefinition.isActive.is_(True))
                 .order_by(HabitDefinition.sortOrder.asc())
             )
         )
@@ -507,23 +583,45 @@ async def get_ui_state_summary(
         (
             await db.execute(
                 select(HabitLog)
-                .where(HabitLog.logDate >= sixty_days_ago, HabitLog.completed.is_(True))
+                .where(
+                    HabitLog.tenantId == tid,
+                    HabitLog.logDate >= sixty_days_ago,
+                    HabitLog.completed.is_(True),
+                )
                 .order_by(HabitLog.logDate.desc())
             )
         )
         .scalars()
         .all()
     )
-    goals = (await db.execute(select(LifeGoal).order_by(LifeGoal.createdAt.asc()))).scalars().all()
-    areas = (await db.execute(select(LifeArea))).scalars().all()
-    area_name_by_id = {a.id: a.name for a in areas}
-    finance_entries = (
-        (await db.execute(select(FinanceEntry).where(FinanceEntry.voidedAt.is_(None))))
+    goals = (
+        (
+            await db.execute(
+                select(LifeGoal).where(LifeGoal.tenantId == tid).order_by(LifeGoal.createdAt.asc())
+            )
+        )
         .scalars()
         .all()
     )
-    schedules = (await db.execute(select(ScheduleWindow))).scalars().all()
-    settings = await get_jarvis_settings(db)
+    areas = (await db.execute(select(LifeArea).where(LifeArea.tenantId == tid))).scalars().all()
+    area_name_by_id = {a.id: a.name for a in areas}
+    finance_entries = (
+        (
+            await db.execute(
+                select(FinanceEntry).where(
+                    FinanceEntry.tenantId == tid, FinanceEntry.voidedAt.is_(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    schedules = (
+        (await db.execute(select(ScheduleWindow).where(ScheduleWindow.tenantId == tid)))
+        .scalars()
+        .all()
+    )
+    settings = await get_jarvis_settings(db, tenant_id=tid)
 
     # Tasks
     open_rows: list[JarvisTask] = []

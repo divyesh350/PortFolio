@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,9 +26,15 @@ class PersonaConfig(Base):
     """PersonaConfig table (`PersonaConfig`)."""
 
     __tablename__ = "PersonaConfig"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "version", name="PersonaConfig_tenantId_version_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    version: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
     systemPrompt: Mapped[str] = mapped_column("systemPrompt", Text, nullable=False)
     changeSummary: Mapped[str] = mapped_column("changeSummary", Text, nullable=False)
     isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
@@ -43,6 +49,9 @@ class KnowledgeEmbedding(Base):
     __tablename__ = "KnowledgeEmbedding"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     title: Mapped[str | None] = mapped_column(String, nullable=True)
     autoTitle: Mapped[str | None] = mapped_column("autoTitle", String, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -84,6 +93,9 @@ class JarvisMessage(Base):
     __tablename__ = "JarvisMessage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     role: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     metadataJson: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONB, nullable=True)
@@ -98,6 +110,9 @@ class JarvisProposal(Base):
     __tablename__ = "JarvisProposal"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     source: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
@@ -122,8 +137,14 @@ class JobApplication(Base):
     """JobApplication table (`JobApplication`)."""
 
     __tablename__ = "JobApplication"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "urlHash", name="JobApplication_tenantId_urlHash_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     company: Mapped[str] = mapped_column(String, nullable=False)
     role: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, default="applied", nullable=False)
@@ -132,7 +153,7 @@ class JobApplication(Base):
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     sourceUrl: Mapped[str | None] = mapped_column("sourceUrl", String, nullable=True)
-    urlHash: Mapped[str | None] = mapped_column("urlHash", String, unique=True, nullable=True)
+    urlHash: Mapped[str | None] = mapped_column("urlHash", String, nullable=True)
     atsPlatform: Mapped[str | None] = mapped_column("atsPlatform", String, nullable=True)
     location: Mapped[str | None] = mapped_column(String, nullable=True)
     compensationText: Mapped[str | None] = mapped_column("compensationText", String, nullable=True)
@@ -163,9 +184,15 @@ class ProviderSecret(Base):
     """Encrypted secrets table (`ProviderSecret`)."""
 
     __tablename__ = "ProviderSecret"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "provider", name="ProviderSecret_tenantId_provider_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    provider: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String, nullable=False)
     ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
     iv: Mapped[str] = mapped_column(String, nullable=False)
     authTag: Mapped[str] = mapped_column("authTag", String, nullable=False)
@@ -184,6 +211,9 @@ class LlmUsageLog(Base):
     __tablename__ = "LlmUsageLog"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     surface: Mapped[str] = mapped_column(String, default="chat", nullable=False)
     operation: Mapped[str] = mapped_column(String, default="completion", nullable=False)
     backend: Mapped[str] = mapped_column(String, default="provider", nullable=False)
@@ -225,6 +255,9 @@ class JarvisSettings(Base):
     __tablename__ = "JarvisSettings"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default="default")
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", unique=True, nullable=False
+    )
     activeVoiceProvider: Mapped[str] = mapped_column(
         "activeVoiceProvider", String, default="edge", nullable=False
     )
@@ -323,6 +356,9 @@ class BrowserSession(Base):
     __tablename__ = "BrowserSession"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     provider: Mapped[str] = mapped_column(String, nullable=False)
     providerUsed: Mapped[str | None] = mapped_column("provider_used", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
@@ -375,8 +411,14 @@ class BrowserSiteConfig(Base):
     """BrowserSiteConfig table (`BrowserSiteConfig`)."""
 
     __tablename__ = "BrowserSiteConfig"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "site", name="BrowserSiteConfig_tenantId_site_key"),
+    )
 
     site: Mapped[str] = mapped_column(String, primary_key=True)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     mode: Mapped[str] = mapped_column(String, default="off", nullable=False)
     dailyCap: Mapped[int] = mapped_column("dailyCap", Integer, default=5, nullable=False)
     provider: Mapped[str] = mapped_column(String, default="browserless", nullable=False)
@@ -397,9 +439,17 @@ class BrowserProviderConfig(Base):
     """BrowserProviderConfig table (`BrowserProviderConfig`)."""
 
     __tablename__ = "BrowserProviderConfig"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenantId", "provider", name="BrowserProviderConfig_tenantId_provider_key"
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    provider: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     monthlyBudgetMicros: Mapped[int] = mapped_column(
@@ -425,9 +475,15 @@ class SiteConnection(Base):
     """SiteConnection table (`SiteConnection`)."""
 
     __tablename__ = "SiteConnection"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "site", name="SiteConnection_tenantId_site_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    site: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    site: Mapped[str] = mapped_column(String, nullable=False)
     loginState: Mapped[str] = mapped_column(
         "loginState", String, default="unconfigured", nullable=False
     )
@@ -459,6 +515,9 @@ class SessionVaultEntry(Base):
     __tablename__ = "SessionVaultEntry"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     site: Mapped[str] = mapped_column(String, nullable=False)
     siteConnectionId: Mapped[str | None] = mapped_column("siteConnectionId", String, nullable=True)
     domainFilter: Mapped[str] = mapped_column("domainFilter", String, nullable=False)
@@ -490,6 +549,9 @@ class CronRunLog(Base):
     __tablename__ = "CronRunLog"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     jobKey: Mapped[str] = mapped_column("jobKey", String, nullable=False)
     jobKind: Mapped[str] = mapped_column("jobKind", String, nullable=False)
     engine: Mapped[str] = mapped_column(String, default="arq", nullable=False)
@@ -507,6 +569,9 @@ class PersonaRule(Base):
     __tablename__ = "PersonaRule"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     ruleText: Mapped[str] = mapped_column("ruleText", Text, nullable=False)
     scope: Mapped[str] = mapped_column(String, default="global", nullable=False)
     sourceMessageId: Mapped[str | None] = mapped_column("sourceMessageId", String, nullable=True)
@@ -526,6 +591,9 @@ class AgentFeedback(Base):
     __tablename__ = "AgentFeedback"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     messageId: Mapped[str] = mapped_column("messageId", String, nullable=False)
     agentName: Mapped[str] = mapped_column("agentName", String, nullable=False)
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -539,9 +607,15 @@ class TrainingArtifact(Base):
     """TrainingArtifact table (`TrainingArtifact`)."""
 
     __tablename__ = "TrainingArtifact"
+    __table_args__ = (
+        UniqueConstraint("tenantId", "version", name="TrainingArtifact_tenantId_version_key"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    version: Mapped[int] = mapped_column(Integer, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
     dossierB2Key: Mapped[str | None] = mapped_column("dossierB2Key", String, nullable=True)
     sftB2Key: Mapped[str | None] = mapped_column("sftB2Key", String, nullable=True)
     dpoB2Key: Mapped[str | None] = mapped_column("dpoB2Key", String, nullable=True)
@@ -561,6 +635,9 @@ class TurnFailure(Base):
     __tablename__ = "TurnFailure"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     channel: Mapped[str] = mapped_column(String, nullable=False)
     userInput: Mapped[str] = mapped_column("userInput", Text, nullable=False)
     assistantReply: Mapped[str | None] = mapped_column("assistantReply", Text, nullable=True)
@@ -592,6 +669,9 @@ class OnboardingDraft(Base):
     __tablename__ = "OnboardingDraft"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", unique=True, nullable=False
+    )
     userId: Mapped[str] = mapped_column("userId", String, unique=True, nullable=False)
     currentStage: Mapped[int] = mapped_column("currentStage", Integer, default=1, nullable=False)
     keysVerifiedJson: Mapped[dict[str, Any]] = mapped_column(

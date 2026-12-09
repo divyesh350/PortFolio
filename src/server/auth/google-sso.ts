@@ -345,7 +345,12 @@ export async function handleGoogleOAuthCallback(
       if (tokens.refresh_token) {
         const encrypted = encryptSecret(tokens.refresh_token);
         await prisma.providerSecret.upsert({
-          where: { provider: "google_refresh_token" },
+          where: {
+            tenantId_provider: {
+              tenantId: "default",
+              provider: "google_refresh_token",
+            },
+          },
           create: {
             provider: "google_refresh_token",
             ciphertext: encrypted.ciphertext,

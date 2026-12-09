@@ -972,7 +972,9 @@ export async function publishTrainingArtifacts(input: {
       data: { isLatest: false },
     });
     await tx.trainingArtifact.upsert({
-      where: { version: input.version },
+      where: {
+        tenantId_version: { tenantId: "default", version: input.version },
+      },
       create: {
         version: input.version,
         dossierB2Key,

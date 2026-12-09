@@ -28,7 +28,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 SESSION_COOKIE_NAME = "portfolio_admin_session"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7  # 7 days
@@ -56,6 +58,7 @@ class AdminSessionPayload:
     sub: str
     email: str
     name: str
+    tenant_id: str = "default"
 
 
 def _resolve_auth_secret(secret_override: str | None = None) -> str:
@@ -73,13 +76,35 @@ def get_derived_master_key(secret_override: str | None = None) -> bytes:
     return hashlib.sha256(secret.encode("utf-8")).digest()
 
 
-def encrypt_secret(plain_text: str, secret_override: str | None = None) -> EncryptedPayload:
-    """Encrypt a plaintext secret with AES-256-GCM (12-byte IV, separate Base64 authTag)."""
+def derive_tenant_dek(tenant_id: str = "default", secret_override: str | None = None) -> bytes:
+    """Derive a per-tenant 32-byte AES-256-GCM key via HKDF-SHA256(AUTH_SECRET, tenantId)."""
+    secret = _resolve_auth_secret(secret_override)
+    tid = (tenant_id or "default").strip() or "default"
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"jarvis-v12-tenant-dek",
+        info=tid.encode("utf-8"),
+    )
+    return hkdf.derive(secret.encode("utf-8"))
+
+
+def encrypt_secret(
+    plain_text: str,
+    secret_override: str | None = None,
+    *,
+    tenant_id: str | None = None,
+) -> EncryptedPayload:
+    """Encrypt a plaintext secret with AES-256-GCM (per-tenant HKDF when tenant_id is set)."""
     trimmed = plain_text.strip()
     if not trimmed:
         raise ValueError("Cannot encrypt empty secret.")
 
-    key = get_derived_master_key(secret_override)
+    key = (
+        derive_tenant_dek(tenant_id, secret_override)
+        if tenant_id is not None
+        else get_derived_master_key(secret_override)
+    )
     iv = os.urandom(12)
     aesgcm = AESGCM(key)
     combined = aesgcm.encrypt(iv, trimmed.encode("utf-8"), None)
@@ -100,14 +125,26 @@ def decrypt_secret(
     iv: str,
     auth_tag: str,
     secret_override: str | None = None,
+    *,
+    tenant_id: str | None = None,
 ) -> str:
-    """Decrypt an AES-256-GCM payload produced by either Node.js or Python."""
-    key = get_derived_master_key(secret_override)
+    """Decrypt an AES-256-GCM payload (enforces per-tenant HKDF isolation)."""
     iv_bytes = base64.b64decode(iv)
     ct_bytes = base64.b64decode(ciphertext)
     tag_bytes = base64.b64decode(auth_tag)
-    aesgcm = AESGCM(key)
-    plaintext = aesgcm.decrypt(iv_bytes, ct_bytes + tag_bytes, None)
+
+    if tenant_id is not None:
+        tenant_key = derive_tenant_dek(tenant_id, secret_override)
+        try:
+            plaintext = AESGCM(tenant_key).decrypt(iv_bytes, ct_bytes + tag_bytes, None)
+            return plaintext.decode("utf-8")
+        except Exception:
+            # Allow legacy pre-M4 SHA-256 master key fallback ONLY for the 'default' owner tenant
+            if tenant_id != "default":
+                raise
+
+    key = get_derived_master_key(secret_override)
+    plaintext = AESGCM(key).decrypt(iv_bytes, ct_bytes + tag_bytes, None)
     return plaintext.decode("utf-8")
 
 
@@ -176,6 +213,7 @@ def create_session_token(
         "sub": payload.sub,
         "email": payload.email,
         "name": payload.name,
+        "tenantId": payload.tenant_id or "default",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=SESSION_MAX_AGE_SECONDS)).timestamp()),
     }
@@ -200,7 +238,9 @@ def verify_session_token(
     name = decoded.get("name")
     if not all(isinstance(v, str) and v for v in (sub, email, name)):
         return None
-    return AdminSessionPayload(sub=sub, email=email, name=name)
+    raw_tid = decoded.get("tenantId")
+    tenant_id = raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else "default"
+    return AdminSessionPayload(sub=sub, email=email, name=name, tenant_id=tenant_id)
 
 
 def verify_constant_time_secret(provided: str | None, expected: str | None) -> bool:

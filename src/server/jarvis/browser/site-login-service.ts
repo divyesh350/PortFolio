@@ -187,7 +187,7 @@ export async function startInteractiveLoginWizard(input: {
   });
 
   await getPrisma().siteConnection.upsert({
-    where: { site: input.site },
+    where: { tenantId_site: { tenantId: "default", site: input.site } },
     create: {
       site: input.site,
       loginState: "unconfigured",
@@ -254,7 +254,7 @@ return { ...verified, cookies };
       const msg =
         "Portal still shows a login wall. Finish signing in inside the viewer and try again.";
       await getPrisma().siteConnection.upsert({
-        where: { site: input.site },
+        where: { tenantId_site: { tenantId: "default", site: input.site } },
         create: {
           site: input.site,
           loginState: "expired",
@@ -289,7 +289,7 @@ return { ...verified, cookies };
     const now = new Date();
     const expiresAt = new Date(now.getTime() + DEFAULT_VAULT_TTL_MS);
     await getPrisma().siteConnection.upsert({
-      where: { site: input.site },
+      where: { tenantId_site: { tenantId: "default", site: input.site } },
       create: {
         site: input.site,
         loginState: "verified",
@@ -331,7 +331,7 @@ export async function testSiteConnection(
 
   if (site === "ats") {
     await prisma.siteConnection.upsert({
-      where: { site },
+      where: { tenantId_site: { tenantId: "default", site } },
       create: {
         site,
         loginState: "verified",
@@ -357,7 +357,7 @@ export async function testSiteConnection(
     const msg =
       "No active 24h Session Vault found. Reconnect or import cookies.";
     await prisma.siteConnection.upsert({
-      where: { site },
+      where: { tenantId_site: { tenantId: "default", site } },
       create: {
         site,
         loginState: "expired",
@@ -375,7 +375,7 @@ export async function testSiteConnection(
 
   if (!(await kernelProviderAdapter.isConfigured())) {
     await prisma.siteConnection.update({
-      where: { site },
+      where: { tenantId_site: { tenantId: "default", site } },
       data: { lastHealthCheckAt: now, lastError: null },
     });
     return {
@@ -412,7 +412,7 @@ export async function testSiteConnection(
       : "Portal session expired or returned a login wall.";
 
     await prisma.siteConnection.upsert({
-      where: { site },
+      where: { tenantId_site: { tenantId: "default", site } },
       create: {
         site,
         loginState: nextState,

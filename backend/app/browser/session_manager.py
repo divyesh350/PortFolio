@@ -42,6 +42,7 @@ from app.browser.provider_router import select_browser_provider
 from app.core.config import get_settings
 from app.core.utils import (
     enqueue_arq_job,
+    get_current_tenant_id,
     redis_delete,
     redis_get_str,
     redis_set_str,
@@ -51,6 +52,7 @@ from app.db.models.jarvis import BrowserSession, JarvisProposal
 from app.obsidian import vault_service
 from app.obsidian.vault_watcher import sync_note_file
 from app.services.b2_storage import resolve_b2_settings, upload_b2_bytes
+from app.services.entitlements import check_tenant_entitlement
 from app.services.state_snapshot import invalidate_state_snapshot
 
 ALLOWED_SESSION_MODES = frozenset({"job_apply", "web_research", "web_action"})
@@ -255,8 +257,10 @@ async def create_browser_session(
     goal_prompt: str = "",
     job_application_id: str | None = None,
     requested_provider: str | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a `BrowserSession` row, select runtime via router, and queue ARQ execution."""
+    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
     safe_url = await validate_safe_target_url_async(url)
     norm_mode = mode if mode in ALLOWED_SESSION_MODES else "web_research"
     derived_kind = (
@@ -273,6 +277,10 @@ async def create_browser_session(
         site=resolved_site,
         requested_provider=requested_provider,
     )
+    if decision.provider == "local_playwright":
+        ent = await check_tenant_entitlement(db, tid, "docker_browser")
+        if not ent.allowed:
+            raise PermissionError(ent.reason)
 
     step_log = [
         {
@@ -281,6 +289,7 @@ async def create_browser_session(
         }
     ]
     session_row = BrowserSession(
+        tenantId=tid,
         provider=decision.provider,
         providerUsed=decision.provider,
         executionMode=decision.execution_mode,

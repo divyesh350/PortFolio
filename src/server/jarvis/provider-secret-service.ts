@@ -195,7 +195,10 @@ export type KeySource = "database" | "environment" | "missing";
 
 export interface ProviderSecretStore {
   findUnique(args: {
-    where: { provider: string };
+    where: {
+      provider?: string;
+      tenantId_provider?: { tenantId: string; provider: string };
+    };
   }): Promise<{ ciphertext: string; iv: string; authTag: string } | null>;
   findMany(args: {
     select: { provider: boolean; lastFour: boolean; updatedAt: boolean };
@@ -367,7 +370,7 @@ async function resolveStoredSecret(
   if (prisma.providerSecret) {
     try {
       const row = await prisma.providerSecret.findUnique({
-        where: { provider: key },
+        where: { tenantId_provider: { tenantId: "default", provider: key } },
       });
 
       if (row && row.ciphertext && row.iv && row.authTag) {
@@ -663,7 +666,7 @@ async function saveEncryptedSecret<T extends StoredSecretKey>(
   const prisma = getPrisma();
 
   await prisma.providerSecret.upsert({
-    where: { provider: key },
+    where: { tenantId_provider: { tenantId: "default", provider: key } },
     update: {
       ciphertext: encrypted.ciphertext,
       iv: encrypted.iv,

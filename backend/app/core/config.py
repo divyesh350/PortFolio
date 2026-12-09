@@ -68,6 +68,17 @@ class Settings(BaseSettings):
     # Expanded v11 LLM Providers
     local_llm_url: str = Field(default="", alias="LOCAL_LLM_URL")
 
+    # v12 Multi-Tenant SaaS & Billing (Stripe + Razorpay)
+    saas_mode: bool = Field(default=False, alias="SAAS_MODE")
+    stripe_secret_key: str = Field(default="", alias="STRIPE_SECRET_KEY")
+    stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
+    stripe_price_pro: str = Field(default="", alias="STRIPE_PRICE_PRO")
+    stripe_price_ultra: str = Field(default="", alias="STRIPE_PRICE_ULTRA")
+    stripe_price_overflow: str = Field(default="", alias="STRIPE_PRICE_OVERFLOW")
+    razorpay_key_id: str = Field(default="", alias="RAZORPAY_KEY_ID")
+    razorpay_key_secret: str = Field(default="", alias="RAZORPAY_KEY_SECRET")
+    razorpay_webhook_secret: str = Field(default="", alias="RAZORPAY_WEBHOOK_SECRET")
+
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""
         return to_asyncpg_url(self.database_url)

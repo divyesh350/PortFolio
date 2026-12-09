@@ -36,6 +36,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.admin_ops import router as admin_ops_router
 from app.api.auth import obsidian_auth_router
 from app.api.auth import router as auth_router
+from app.api.billing import router as billing_router
 from app.api.brain_jobs_browser import router as brain_jobs_browser_router
 from app.api.candidate_browser import router as candidate_browser_router
 from app.api.cms import router as cms_router
@@ -200,6 +201,7 @@ def create_app() -> FastAPI:
     application.include_router(candidate_browser_router)
     application.include_router(brain_jobs_browser_router)
     application.include_router(onboarding_router)
+    application.include_router(billing_router)
     return application
 
 

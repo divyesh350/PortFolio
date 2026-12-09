@@ -26,9 +26,19 @@ class ObsidianNoteIndex(Base):
     """Tracks SHA-256 hashes & metadata of indexed Markdown files under `/vault`."""
 
     __tablename__ = "ObsidianNoteIndex"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenantId",
+            "relative_path",
+            name="ObsidianNoteIndex_tenantId_relative_path_key",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    relativePath: Mapped[str] = mapped_column("relative_path", String, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    relativePath: Mapped[str] = mapped_column("relative_path", String, nullable=False)
     folder: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
     contentHash: Mapped[str] = mapped_column("content_hash", String, nullable=False)
@@ -56,15 +66,19 @@ class LlmUsageDailySummary(Base):
     __tablename__ = "LlmUsageDailySummary"
     __table_args__ = (
         UniqueConstraint(
+            "tenantId",
             "date_ist",
             "provider",
             "model",
             "surface",
-            name="LlmUsageDailySummary_date_provider_model_surface_key",
+            name="LlmUsageDailySummary_tenant_date_provider_model_surface_key",
         ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
     dateIst: Mapped[str] = mapped_column("date_ist", String, nullable=False)
     provider: Mapped[str] = mapped_column(String, nullable=False)
     model: Mapped[str] = mapped_column(String, nullable=False)
@@ -85,6 +99,9 @@ class CandidateApplyProfile(Base):
     __tablename__ = "CandidateApplyProfile"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default="default")
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", unique=True, nullable=False
+    )
     fullName: Mapped[str | None] = mapped_column("full_name", String, nullable=True)
     email: Mapped[str | None] = mapped_column(String, nullable=True)
     totalExperienceYears: Mapped[float | None] = mapped_column(

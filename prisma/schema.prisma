@@ -6,13 +6,32 @@ datasource db {
   provider = "postgresql"
 }
 
+model Tenant {
+  id                    String    @id @default(cuid())
+  slug                  String    @unique
+  planTier              String    @default("starter") // "starter" | "pro" | "ultra"
+  billingStatus         String    @default("trialing") // "trialing" | "active" | "past_due" | "canceled"
+  stripeCustomerId      String?   @unique
+  razorpayCustomerId    String?   @unique
+  aiKeyMode             String    @default("byok") // "byok" | "managed"
+  browserMinutesUsed    Int       @default(0)
+  browserMinutesCap     Int       @default(0)
+  onboardingStage       Int       @default(1)
+  onboardingCompletedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
 model AdminUser {
   id           String   @id @default(cuid())
+  tenantId     String   @default("default")
   email        String   @unique
   passwordHash String
   name         String
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+
+  @@index([tenantId])
 }
 
 model Project {
@@ -47,36 +66,36 @@ model SkillGroup {
 }
 
 model SkillMarqueeRow {
-  id            String   @id @default(cuid())
-  direction     String
-  shiftPercent  Int      @default(16)
-  items         Json
-  isPublished   Boolean  @default(true)
-  sortOrder     Int      @default(0)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id           String   @id @default(cuid())
+  direction    String
+  shiftPercent Int      @default(16)
+  items        Json
+  isPublished  Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@index([isPublished, sortOrder])
 }
 
 model Experience {
-  id              String   @id @default(cuid())
-  externalKey     String?  @unique
-  highlightsHash  String?
-  role            String
-  company         String
-  companyUrl      String?
-  location        String
-  employmentType  String?
-  period          String
-  isCurrent       Boolean  @default(false)
-  summary         String?
-  highlights      String[]
-  techStack       String[]
-  isPublished     Boolean  @default(true)
-  sortOrder       Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id             String   @id @default(cuid())
+  externalKey    String?  @unique
+  highlightsHash String?
+  role           String
+  company        String
+  companyUrl     String?
+  location       String
+  employmentType String?
+  period         String
+  isCurrent      Boolean  @default(false)
+  summary        String?
+  highlights     String[]
+  techStack      String[]
+  isPublished    Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([isPublished, sortOrder])
 }
@@ -90,17 +109,21 @@ enum MemoryKind {
 
 model PersonaConfig {
   id            String   @id @default(cuid())
-  version       Int      @unique
+  tenantId      String   @default("default")
+  version       Int
   systemPrompt  String
   changeSummary String
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
 
+  @@unique([tenantId, version])
   @@index([isActive])
+  @@index([tenantId])
 }
 
 model KnowledgeEmbedding {
   id             String                      @id @default(cuid())
+  tenantId       String                      @default("default")
   title          String?
   autoTitle      String?
   content        String
@@ -127,20 +150,24 @@ model KnowledgeEmbedding {
   @@index([isPublic, isActive])
   @@index([embeddingModel])
   @@index([supersededById])
+  @@index([tenantId])
 }
 
 model JarvisMessage {
   id        String   @id @default(cuid())
+  tenantId  String   @default("default")
   role      String
   content   String
   metadata  Json?
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+  @@index([tenantId])
 }
 
 model JarvisProposal {
   id          String    @id @default(cuid())
+  tenantId    String    @default("default")
   source      String
   kind        String
   summary     String
@@ -154,11 +181,13 @@ model JarvisProposal {
 
   @@index([status, expiresAt])
   @@index([kind, payloadHash, status])
+  @@index([tenantId])
 }
 
 model LifeArea {
   id          String   @id @default(cuid())
-  slug        String   @unique
+  tenantId    String   @default("default")
+  slug        String
   name        String
   icon        String   @default("compass")
   colorToken  String   @default("gold")
@@ -172,43 +201,48 @@ model LifeArea {
   projects WorkspaceProject[]
   habits   HabitDefinition[]
 
+  @@unique([tenantId, slug])
   @@index([isArchived, sortOrder])
+  @@index([tenantId])
 }
 
 model LifeGoal {
-  id           String    @id @default(cuid())
+  id           String             @id @default(cuid())
+  tenantId     String             @default("default")
   title        String
   kind         String
   target       Float?
   current      Float?
   unit         String?
   note         String?
-  horizon      String    @default("short")
-  goalType     String    @default("numeric")
-  status       String    @default("active")
+  horizon      String             @default("short")
+  goalType     String             @default("numeric")
+  status       String             @default("active")
   targetDate   DateTime?
   areaId       String?
-  area         LifeArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  area         LifeArea?          @relation(fields: [areaId], references: [id], onDelete: SetNull)
   parentGoalId String?
-  parentGoal   LifeGoal? @relation("GoalHierarchy", fields: [parentGoalId], references: [id], onDelete: SetNull)
-  childGoals   LifeGoal[] @relation("GoalHierarchy")
+  parentGoal   LifeGoal?          @relation("GoalHierarchy", fields: [parentGoalId], references: [id], onDelete: SetNull)
+  childGoals   LifeGoal[]         @relation("GoalHierarchy")
   projects     WorkspaceProject[]
   habits       HabitDefinition[]
   tasks        JarvisTask[]
   userId       String?
   user         User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
 
   @@index([kind])
   @@index([horizon, status])
   @@index([areaId])
   @@index([parentGoalId])
   @@index([userId])
+  @@index([tenantId])
 }
 
 model WorkspaceProject {
   id         String       @id @default(cuid())
+  tenantId   String       @default("default")
   title      String
   summary    String?
   status     String       @default("active")
@@ -224,11 +258,13 @@ model WorkspaceProject {
 
   @@index([status, areaId])
   @@index([goalId])
+  @@index([tenantId])
 }
 
 model HabitDefinition {
   id            String    @id @default(cuid())
-  name          String    @unique
+  tenantId      String    @default("default")
+  name          String
   description   String?
   targetDays    Int       @default(7)
   cadence       String    @default("daily")
@@ -243,14 +279,17 @@ model HabitDefinition {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  @@unique([tenantId, name])
   @@index([isActive, sortOrder])
   @@index([areaId])
   @@index([goalId])
+  @@index([tenantId])
 }
 
 model ScheduleWindow {
   id            String    @id @default(cuid())
-  name          String    @unique
+  tenantId      String    @default("default")
+  name          String
   kind          String
   weekdays      String[]
   startTime     String
@@ -264,11 +303,14 @@ model ScheduleWindow {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
+  @@unique([tenantId, name])
   @@index([kind, isActive])
+  @@index([tenantId])
 }
 
 model JarvisTask {
   id                 String            @id @default(cuid())
+  tenantId           String            @default("default")
   title              String
   description        String?
   status             String            @default("pending")
@@ -296,10 +338,12 @@ model JarvisTask {
   @@index([workspaceProjectId])
   @@index([goalId])
   @@index([userId])
+  @@index([tenantId])
 }
 
 model TaskSubtask {
   id          String     @id @default(cuid())
+  tenantId    String     @default("default")
   taskId      String
   task        JarvisTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
   title       String
@@ -308,19 +352,25 @@ model TaskSubtask {
   createdAt   DateTime   @default(now())
 
   @@index([taskId, sortOrder])
+  @@index([tenantId])
 }
 
 model FinanceBudget {
   id                String   @id @default(cuid())
-  category          String   @unique
+  tenantId          String   @default("default")
+  category          String
   monthlyLimitPaise Int
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
+
+  @@unique([tenantId, category])
+  @@index([tenantId])
 }
 
 model RecurringCommitment {
   id          String   @id @default(cuid())
+  tenantId    String   @default("default")
   title       String
   category    String
   amountPaise Int
@@ -331,10 +381,12 @@ model RecurringCommitment {
   updatedAt   DateTime @updatedAt
 
   @@index([isActive, dayOfMonth])
+  @@index([tenantId])
 }
 
 model HabitLog {
   id        String   @id @default(cuid())
+  tenantId  String   @default("default")
   habitName String
   logDate   DateTime @default(now()) @db.Date
   date      DateTime @default(now())
@@ -343,12 +395,14 @@ model HabitLog {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@unique([habitName, logDate])
+  @@unique([tenantId, habitName, logDate])
   @@index([habitName, date])
+  @@index([tenantId])
 }
 
 model FinanceEntry {
   id          String    @id @default(cuid())
+  tenantId    String    @default("default")
   amount      Float     @default(0)
   amountPaise Int       @default(0)
   type        String
@@ -362,17 +416,19 @@ model FinanceEntry {
 
   @@index([type, category, date])
   @@index([type, voidedAt, date])
+  @@index([tenantId])
 }
 
 model JobApplication {
   id                    String    @id @default(cuid())
+  tenantId              String    @default("default")
   company               String
   role                  String
   status                String    @default("applied")
   appliedAt             DateTime? @default(now())
   notes                 String?
   sourceUrl             String?
-  urlHash               String?   @unique
+  urlHash               String?
   atsPlatform           String?
   location              String?
   compensationText      String?
@@ -390,12 +446,15 @@ model JobApplication {
 
   browserSessions BrowserSession[]
 
+  @@unique([tenantId, urlHash])
   @@index([status, appliedAt])
   @@index([applyStatus, matchScore])
+  @@index([tenantId])
 }
 
 model Reminder {
   id               String    @id @default(cuid())
+  tenantId         String    @default("default")
   title            String
   message          String?
   dueAt            DateTime
@@ -413,11 +472,13 @@ model Reminder {
   updatedAt        DateTime  @updatedAt
 
   @@index([dueAt, isCompleted])
+  @@index([tenantId])
 }
 
 model JarvisNotification {
   id             String    @id @default(cuid())
-  dedupeKey      String    @unique
+  tenantId       String    @default("default")
+  dedupeKey      String
   kind           String
   title          String
   body           String
@@ -434,25 +495,30 @@ model JarvisNotification {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
+  @@unique([tenantId, dedupeKey])
   @@index([webDismissedAt, webReadAt, createdAt])
   @@index([kind, createdAt])
+  @@index([tenantId])
 }
 
 model BriefingDispatch {
   id           String   @id @default(cuid())
+  tenantId     String   @default("default")
   windowId     String
   dispatchDate DateTime @db.Date
   sentAt       DateTime @default(now())
   payload      String?
   createdAt    DateTime @default(now())
 
-  @@unique([windowId, dispatchDate])
+  @@unique([tenantId, windowId, dispatchDate])
   @@index([dispatchDate])
+  @@index([tenantId])
 }
 
 model ProviderSecret {
   id         String   @id @default(cuid())
-  provider   String   @unique
+  tenantId   String   @default("default")
+  provider   String
   ciphertext String
   iv         String
   authTag    String
@@ -460,11 +526,14 @@ model ProviderSecret {
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
+  @@unique([tenantId, provider])
   @@index([provider])
+  @@index([tenantId])
 }
 
 model LlmUsageLog {
   id               String   @id @default(cuid())
+  tenantId         String   @default("default")
   surface          String   @default("chat")
   operation        String   @default("completion")
   backend          String   @default("provider")
@@ -488,6 +557,7 @@ model LlmUsageLog {
   @@index([provider, errorKind, createdAt])
   @@index([surface, createdAt])
   @@index([agentName, createdAt])
+  @@index([tenantId])
 }
 
 model VoiceTwin {
@@ -498,58 +568,60 @@ model VoiceTwin {
 }
 
 model JarvisSettings {
-  id                    String   @id @default("default")
-  activeVoiceProvider   String   @default("edge")
-  activeVoiceId         String?
-  voiceCallAutoSend     Boolean  @default(true)
-  modelPreferences      Json?
-  orchestrationMode     String   @default("auto")
-  maxParallelAgents     Int      @default(4)
-  ragTopK               Int      @default(4)
-  murfMonthlyCharCap    Int      @default(100000)
-  reserveMurfForLiveCall Boolean @default(false)
-  pairedEdgeVoiceId     String   @default("en-US-ChristopherNeural")
-  systemJobStates       Json?
-  jobScoutConfig        Json?
-  preferredAddress      String?
-  assistantName         String   @default("JARVIS")
-  googleCalendarSyncId  String?
-  googleConnectedEmail  String?
-  browserlessRegion     String?  @default("lon")
-  browserSessionMinutes Int?     @default(10)
-  browserMonthlyUnitCap Int?     @default(15000)
-  browserKillSwitch     Boolean  @default(false)
-  browserProviderStrategy String @default("smart")
-  browserLaunchDefault    String @default("ask")
-  placesAuthMode        String?  @default("api_key")
-  googleCloudProjectId  String?
+  id                      String   @id @default("default")
+  tenantId                String   @unique @default("default")
+  activeVoiceProvider     String   @default("edge")
+  activeVoiceId           String?
+  voiceCallAutoSend       Boolean  @default(true)
+  modelPreferences        Json?
+  orchestrationMode       String   @default("auto")
+  maxParallelAgents       Int      @default(4)
+  ragTopK                 Int      @default(4)
+  murfMonthlyCharCap      Int      @default(100000)
+  reserveMurfForLiveCall  Boolean  @default(false)
+  pairedEdgeVoiceId       String   @default("en-US-ChristopherNeural")
+  systemJobStates         Json?
+  jobScoutConfig          Json?
+  preferredAddress        String?
+  assistantName           String   @default("JARVIS")
+  googleCalendarSyncId    String?
+  googleConnectedEmail    String?
+  browserlessRegion       String?  @default("lon")
+  browserSessionMinutes   Int?     @default(10)
+  browserMonthlyUnitCap   Int?     @default(15000)
+  browserKillSwitch       Boolean  @default(false)
+  browserProviderStrategy String   @default("smart")
+  browserLaunchDefault    String   @default("ask")
+  placesAuthMode          String?  @default("api_key")
+  googleCloudProjectId    String?
   // M3: SaaS mode & AI behavior preferences
-  aiKeyMode             String   @default("byok")               // "byok" | "managed"
-  behaviorStyleTone     String   @default("efficient")          // "efficient"|"professional"|"candid"|"strict_coach"|"friendly"|"technical"
-  behaviorWarmth        String   @default("default")            // "default"|"more"|"less"
-  behaviorEnthusiasm    String   @default("default")            // "default"|"more"|"less"
-  behaviorEmoji         String   @default("default")            // "default"|"more"|"none"
-  behaviorVisualAnswers String   @default("default")            // "default"|"more"|"minimal"
-  behaviorHeadersLists  String   @default("default")            // "default"|"structured"|"prose"
-  userId                String?  @unique
-  user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  aiKeyMode               String   @default("byok") // "byok" | "managed"
+  behaviorStyleTone       String   @default("efficient") // "efficient"|"professional"|"candid"|"strict_coach"|"friendly"|"technical"
+  behaviorWarmth          String   @default("default") // "default"|"more"|"less"
+  behaviorEnthusiasm      String   @default("default") // "default"|"more"|"less"
+  behaviorEmoji           String   @default("default") // "default"|"more"|"none"
+  behaviorVisualAnswers   String   @default("default") // "default"|"more"|"minimal"
+  behaviorHeadersLists    String   @default("default") // "default"|"structured"|"prose"
+  userId                  String?  @unique
+  user                    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
 
   @@index([userId])
 }
 
 model BrowserSession {
-  id                String    @id @default(cuid())
+  id                String          @id @default(cuid())
+  tenantId          String          @default("default")
   provider          String
-  providerUsed      String?   @map("provider_used")
+  providerUsed      String?         @map("provider_used")
   site              String
   sourceUrl         String?
   targetUrl         String?
   mode              String?
-  sessionKind       String    @default("general")
-  obsidianNotePath  String?   @map("obsidian_note_path")
-  executionMode     String?   @default("cdp")
+  sessionKind       String          @default("general")
+  obsidianNotePath  String?         @map("obsidian_note_path")
+  executionMode     String?         @default("cdp")
   externalSessionId String?
   costMicros        Int?
   siteConnectionId  String?
@@ -566,16 +638,18 @@ model BrowserSession {
   unitsEstimate     Int?
   stepLogJson       Json?
   fieldSummaryJson  Json?
-  startedAt         DateTime  @default(now())
+  startedAt         DateTime        @default(now())
   endedAt           DateTime?
-  updatedAt         DateTime  @updatedAt
+  updatedAt         DateTime        @updatedAt
 
   @@index([status, startedAt])
   @@index([site, startedAt])
+  @@index([tenantId])
 }
 
 model BrowserSiteConfig {
   site            String    @id
+  tenantId        String    @default("default")
   mode            String    @default("off")
   dailyCap        Int       @default(5)
   provider        String    @default("browserless")
@@ -584,11 +658,15 @@ model BrowserSiteConfig {
   autoPausedAt    DateTime?
   autoPauseReason String?
   updatedAt       DateTime  @updatedAt
+
+  @@unique([tenantId, site])
+  @@index([tenantId])
 }
 
 model BrowserProviderConfig {
   id                  String    @id @default(cuid())
-  provider            String    @unique
+  tenantId            String    @default("default")
+  provider            String
   enabled             Boolean   @default(true)
   priority            Int       @default(100)
   monthlyBudgetMicros Int       @default(5000000)
@@ -600,11 +678,15 @@ model BrowserProviderConfig {
   failureCount        Int       @default(0)
   metadataJson        Json?
   updatedAt           DateTime  @updatedAt
+
+  @@unique([tenantId, provider])
+  @@index([tenantId])
 }
 
 model SiteConnection {
   id                String    @id @default(cuid())
-  site              String    @unique
+  tenantId          String    @default("default")
+  site              String
   loginState        String    @default("unconfigured")
   authMode          String    @default("none")
   accountLabel      String?
@@ -616,10 +698,14 @@ model SiteConnection {
   lastError         String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
+
+  @@unique([tenantId, site])
+  @@index([tenantId])
 }
 
 model SessionVaultEntry {
   id               String    @id @default(cuid())
+  tenantId         String    @default("default")
   site             String
   siteConnectionId String?
   domainFilter     String
@@ -635,11 +721,13 @@ model SessionVaultEntry {
   updatedAt        DateTime  @updatedAt
 
   @@index([site, revokedAt, expiresAt])
+  @@index([tenantId])
 }
 
 model ResumeDocument {
   id          String   @id @default(cuid())
-  version     Int      @unique
+  tenantId    String   @default("default")
+  version     Int
   fileName    String
   mimeType    String   @default("application/pdf")
   fileSize    Int
@@ -652,12 +740,15 @@ model ResumeDocument {
   user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now())
 
+  @@unique([tenantId, version])
   @@index([isActive])
   @@index([userId])
+  @@index([tenantId])
 }
 
 model CronRunLog {
   id        String   @id @default(cuid())
+  tenantId  String   @default("default")
   jobKey    String
   jobKind   String
   engine    String   @default("qstash")
@@ -667,10 +758,12 @@ model CronRunLog {
   ranAt     DateTime @default(now())
 
   @@index([jobKey, ranAt(sort: Desc)])
+  @@index([tenantId])
 }
 
 model PersonaRule {
   id              String   @id @default(cuid())
+  tenantId        String   @default("default")
   ruleText        String
   scope           String   @default("global")
   sourceMessageId String?
@@ -683,10 +776,12 @@ model PersonaRule {
 
   @@index([isActive, scope])
   @@index([userId])
+  @@index([tenantId])
 }
 
 model User {
   id                    String    @id @default(cuid())
+  tenantId              String    @default("default")
   email                 String    @unique
   name                  String?
   avatarUrl             String?
@@ -708,10 +803,12 @@ model User {
   tasks        JarvisTask[]
 
   @@index([role, status])
+  @@index([tenantId])
 }
 
 model AgentFeedback {
   id         String   @id @default(cuid())
+  tenantId   String   @default("default")
   messageId  String
   agentName  String
   rating     Int
@@ -719,11 +816,13 @@ model AgentFeedback {
   createdAt  DateTime @default(now())
 
   @@index([agentName, rating, createdAt(sort: Desc)])
+  @@index([tenantId])
 }
 
 model TrainingArtifact {
   id                String   @id @default(cuid())
-  version           Int      @unique
+  tenantId          String   @default("default")
+  version           Int
   dossierB2Key      String?
   sftB2Key          String?
   dpoB2Key          String?
@@ -734,11 +833,14 @@ model TrainingArtifact {
   isLatest          Boolean  @default(false)
   createdAt         DateTime @default(now())
 
+  @@unique([tenantId, version])
   @@index([isLatest])
+  @@index([tenantId])
 }
 
 model TurnFailure {
   id                  String   @id @default(cuid())
+  tenantId            String   @default("default")
   channel             String
   userInput           String
   assistantReply      String?
@@ -759,11 +861,13 @@ model TurnFailure {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([channel, errorKind, createdAt(sort: Desc)])
+  @@index([tenantId])
 }
 
 model ObsidianNoteIndex {
   id              String   @id @default(cuid())
-  relativePath    String   @unique @map("relative_path")
+  tenantId        String   @default("default")
+  relativePath    String   @map("relative_path")
   folder          String
   title           String
   contentHash     String   @map("content_hash")
@@ -776,11 +880,14 @@ model ObsidianNoteIndex {
   createdAt       DateTime @default(now()) @map("created_at")
   updatedAt       DateTime @updatedAt @map("updated_at")
 
+  @@unique([tenantId, relativePath])
   @@index([folder])
+  @@index([tenantId])
 }
 
 model LlmUsageDailySummary {
   id           String   @id @default(cuid())
+  tenantId     String   @default("default")
   dateIst      String   @map("date_ist")
   provider     String
   model        String
@@ -792,44 +899,47 @@ model LlmUsageDailySummary {
   avgLatencyMs Int      @default(0) @map("avg_latency_ms")
   createdAt    DateTime @default(now()) @map("created_at")
 
-  @@unique([dateIst, provider, model, surface])
+  @@unique([tenantId, dateIst, provider, model, surface])
+  @@index([tenantId])
 }
 
 model CandidateApplyProfile {
-  id                    String   @id @default("default")
-  fullName              String?  @map("full_name")
-  email                 String?
-  totalExperienceYears  Float?   @map("total_experience_years")
-  currentRole           String?  @map("current_role")
-  currentCompany        String?  @map("current_company")
-  primarySkills         String[] @default([]) @map("primary_skills")
-  highestEducation      String?  @map("highest_education")
-  topProjectsSummary    String?  @map("top_projects_summary")
-  currentCtcInr         Int?     @map("current_ctc_inr")
-  expectedCtcMinInr     Int?     @map("expected_ctc_min_inr")
-  expectedCtcTargetInr  Int?     @map("expected_ctc_target_inr")
-  variableBonusNotes    String?  @map("variable_bonus_notes")
-  isCtcNegotiable       Boolean? @map("is_ctc_negotiable")
-  noticePeriodDays      Int?     @map("notice_period_days")
-  isServingNotice       Boolean? @map("is_serving_notice")
-  earliestJoiningDate   String?  @map("earliest_joining_date")
-  currentCity           String?  @map("current_city")
-  preferredLocations    String[] @default([]) @map("preferred_locations")
-  willingToRelocate     Boolean? @map("willing_to_relocate")
-  workMode              String?  @map("work_mode")
-  workAuth              String?  @map("work_auth")
+  id                      String   @id @default("default")
+  tenantId                String   @unique @default("default")
+  fullName                String?  @map("full_name")
+  email                   String?
+  totalExperienceYears    Float?   @map("total_experience_years")
+  currentRole             String?  @map("current_role")
+  currentCompany          String?  @map("current_company")
+  primarySkills           String[] @default([]) @map("primary_skills")
+  highestEducation        String?  @map("highest_education")
+  topProjectsSummary      String?  @map("top_projects_summary")
+  currentCtcInr           Int?     @map("current_ctc_inr")
+  expectedCtcMinInr       Int?     @map("expected_ctc_min_inr")
+  expectedCtcTargetInr    Int?     @map("expected_ctc_target_inr")
+  variableBonusNotes      String?  @map("variable_bonus_notes")
+  isCtcNegotiable         Boolean? @map("is_ctc_negotiable")
+  noticePeriodDays        Int?     @map("notice_period_days")
+  isServingNotice         Boolean? @map("is_serving_notice")
+  earliestJoiningDate     String?  @map("earliest_joining_date")
+  currentCity             String?  @map("current_city")
+  preferredLocations      String[] @default([]) @map("preferred_locations")
+  willingToRelocate       Boolean? @map("willing_to_relocate")
+  workMode                String?  @map("work_mode")
+  workAuth                String?  @map("work_auth")
   requiresVisaSponsorship Boolean? @map("requires_visa_sponsorship")
-  phone                 String?
-  linksJson             Json?    @map("links_json")
-  narrativeBankJson     Json?    @map("narrative_bank_json")
-  customQaOverridesJson Json?    @map("custom_qa_overrides_json")
-  completenessScore     Int      @default(0) @map("completeness_score")
-  updatedAt             DateTime @updatedAt @map("updated_at")
+  phone                   String?
+  linksJson               Json?    @map("links_json")
+  narrativeBankJson       Json?    @map("narrative_bank_json")
+  customQaOverridesJson   Json?    @map("custom_qa_overrides_json")
+  completenessScore       Int      @default(0) @map("completeness_score")
+  updatedAt               DateTime @updatedAt @map("updated_at")
 }
 
 // M3: Persistent 5-stage onboarding draft (survives page refresh, enables re-run)
 model OnboardingDraft {
   id                String   @id @default(cuid())
+  tenantId          String   @unique @default("default")
   userId            String   @unique
   currentStage      Int      @default(1)
   keysVerifiedJson  Json     @default("{}")
