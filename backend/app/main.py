@@ -43,6 +43,7 @@ from app.api.google_workspace import router as google_workspace_router
 from app.api.health import router as health_router
 from app.api.jarvis import router as jarvis_router
 from app.api.life_os import router as life_os_router
+from app.api.onboarding import router as onboarding_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
 from app.core.utils import close_arq_pools
@@ -198,6 +199,7 @@ def create_app() -> FastAPI:
     application.include_router(admin_ops_router)
     application.include_router(candidate_browser_router)
     application.include_router(brain_jobs_browser_router)
+    application.include_router(onboarding_router)
     return application
 
 

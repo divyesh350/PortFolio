@@ -523,6 +523,14 @@ model JarvisSettings {
   browserLaunchDefault    String @default("ask")
   placesAuthMode        String?  @default("api_key")
   googleCloudProjectId  String?
+  // M3: SaaS mode & AI behavior preferences
+  aiKeyMode             String   @default("byok")               // "byok" | "managed"
+  behaviorStyleTone     String   @default("efficient")          // "efficient"|"professional"|"candid"|"strict_coach"|"friendly"|"technical"
+  behaviorWarmth        String   @default("default")            // "default"|"more"|"less"
+  behaviorEnthusiasm    String   @default("default")            // "default"|"more"|"less"
+  behaviorEmoji         String   @default("default")            // "default"|"more"|"none"
+  behaviorVisualAnswers String   @default("default")            // "default"|"more"|"minimal"
+  behaviorHeadersLists  String   @default("default")            // "default"|"structured"|"prose"
   userId                String?  @unique
   user                  User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt             DateTime @default(now())
@@ -817,4 +825,18 @@ model CandidateApplyProfile {
   customQaOverridesJson Json?    @map("custom_qa_overrides_json")
   completenessScore     Int      @default(0) @map("completeness_score")
   updatedAt             DateTime @updatedAt @map("updated_at")
+}
+
+// M3: Persistent 5-stage onboarding draft (survives page refresh, enables re-run)
+model OnboardingDraft {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  currentStage      Int      @default(1)
+  keysVerifiedJson  Json     @default("{}")
+  behaviorPrefsJson Json     @default("{}")
+  jobPrefsJson      Json     @default("{}")
+  lifeSetupJson     Json     @default("{}")
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
 }

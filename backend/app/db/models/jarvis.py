@@ -289,6 +289,26 @@ class JarvisSettings(Base):
     googleCloudProjectId: Mapped[str | None] = mapped_column(
         "googleCloudProjectId", String, nullable=True
     )
+    # M3: SaaS mode & AI behavior preference columns
+    aiKeyMode: Mapped[str] = mapped_column("aiKeyMode", String, default="byok", nullable=False)
+    behaviorStyleTone: Mapped[str] = mapped_column(
+        "behaviorStyleTone", String, default="efficient", nullable=False
+    )
+    behaviorWarmth: Mapped[str] = mapped_column(
+        "behaviorWarmth", String, default="default", nullable=False
+    )
+    behaviorEnthusiasm: Mapped[str] = mapped_column(
+        "behaviorEnthusiasm", String, default="default", nullable=False
+    )
+    behaviorEmoji: Mapped[str] = mapped_column(
+        "behaviorEmoji", String, default="default", nullable=False
+    )
+    behaviorVisualAnswers: Mapped[str] = mapped_column(
+        "behaviorVisualAnswers", String, default="default", nullable=False
+    )
+    behaviorHeadersLists: Mapped[str] = mapped_column(
+        "behaviorHeadersLists", String, default="default", nullable=False
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -560,6 +580,31 @@ class TurnFailure(Base):
     status: Mapped[str] = mapped_column(String, default="open", nullable=False)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class OnboardingDraft(Base):
+    """Persistent 5-stage onboarding wizard draft (`OnboardingDraft`). M3."""
+
+    __tablename__ = "OnboardingDraft"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    userId: Mapped[str] = mapped_column("userId", String, unique=True, nullable=False)
+    currentStage: Mapped[int] = mapped_column("currentStage", Integer, default=1, nullable=False)
+    keysVerifiedJson: Mapped[dict[str, Any]] = mapped_column(
+        "keysVerifiedJson", JSONB, default=dict, nullable=False
+    )
+    behaviorPrefsJson: Mapped[dict[str, Any]] = mapped_column(
+        "behaviorPrefsJson", JSONB, default=dict, nullable=False
+    )
+    jobPrefsJson: Mapped[dict[str, Any]] = mapped_column(
+        "jobPrefsJson", JSONB, default=dict, nullable=False
+    )
+    lifeSetupJson: Mapped[dict[str, Any]] = mapped_column(
+        "lifeSetupJson", JSONB, default=dict, nullable=False
     )
     updatedAt: Mapped[datetime] = mapped_column(
         "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

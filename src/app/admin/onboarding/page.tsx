@@ -1,8 +1,8 @@
 /**
  * @file page.tsx
- * @description 3-step AI-guided onboarding wizard page for first-time authorized users
- *              (and optional ?rerun=1 re-calibration from /admin/preferences), wrapping
- *              runtime session/searchParams reads in Suspense for Next.js 16 Cache Components.
+ * @description M3 — 5-stage SaaS onboarding wizard page. Compulsory for first-time
+ *              authorized users; re-runnable from /admin/preferences?rerun=1.
+ *              Wraps runtime session/searchParams reads in Suspense for Next.js 16.
  */
 
 import { Suspense } from "react";
