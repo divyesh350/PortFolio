@@ -38,9 +38,14 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { ApprovalCard } from "@/components/admin/jarvis/ApprovalCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  type ApprovalDecidedEvent,
+  useApprovalSync,
+} from "@/hooks/use-approval-sync";
 import { cn } from "@/lib/cn";
 
 export interface BrowserStepLogEntry {
@@ -63,6 +68,8 @@ export interface LiveBrowserSessionView {
   targetUrl?: string | null;
   liveUrl?: string | null;
   obsidianNotePath?: string | null;
+  submitProposalId?: string | null;
+  startedAt?: string | null;
   wsPath?: string | null;
   stepLogJson?: BrowserStepLogEntry[] | null;
 }
@@ -164,6 +171,21 @@ export function LiveBrowserDock({
       }
     },
     [onSessionUpdated],
+  );
+
+  useApprovalSync(
+    useCallback(
+      (evt: ApprovalDecidedEvent) => {
+        if (
+          sessionId &&
+          (evt.proposalId === session?.submitProposalId ||
+            evt.kind?.startsWith("browser_"))
+        ) {
+          void refreshSession(sessionId);
+        }
+      },
+      [refreshSession, session?.submitProposalId, sessionId],
+    ),
   );
 
   useEffect(() => {
@@ -616,8 +638,40 @@ export function LiveBrowserDock({
             </div>
           ) : null}
 
-          {session.status === "review" ||
-          session.status === "waiting_approval" ? (
+          {(session.status === "review" ||
+            session.status === "waiting_approval") &&
+          session.submitProposalId ? (
+            <ApprovalCard
+              proposal={{
+                id: session.submitProposalId,
+                source: "browser",
+                kind: "browser_web_action",
+                summary: `Approve final submit/action on ${session.site}`,
+                payload: {
+                  sessionId: session.id,
+                  site: session.site,
+                  url: displayUrl,
+                },
+                status: "pending",
+                payloadHash: session.submitProposalId,
+                resolvedAt: null,
+                createdAt: session.startedAt
+                  ? new Date(session.startedAt)
+                  : new Date(0),
+                updatedAt: session.startedAt
+                  ? new Date(session.startedAt)
+                  : new Date(0),
+                expiresAt: session.startedAt
+                  ? new Date(session.startedAt)
+                  : new Date(0),
+              }}
+              channel="browser"
+              compact
+              allowModify={false}
+              onDecided={() => void refreshSession(session.id)}
+            />
+          ) : session.status === "review" ||
+            session.status === "waiting_approval" ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cd-line-strong bg-cd-surface-2 p-2.5">
               <span className="font-mono text-2xs text-cd-text">
                 Approval required before final submit

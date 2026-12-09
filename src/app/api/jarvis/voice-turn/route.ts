@@ -298,6 +298,16 @@ async function executeVoiceTurnPipeline({
     chatResult.pendingProposals !== undefined ||
     executedProposalTool;
 
+  const compactVoiceSteps = (chatResult.routeTrace?.agents ?? [])
+    .slice(0, 6)
+    .map((ag, idx) => ({
+      stepId: `vstep_${idx + 1}`,
+      phase: "thinking",
+      title: `${ag.agent.replace(/Agent$/, "")} (${ag.model})`,
+      status: ag.ok ? "ok" : "warning",
+      latencyMs: ag.latencyMs,
+    }));
+
   const headers = new Headers({
     "Cache-Control": "no-store",
     "Content-Type": "audio/mpeg",
@@ -309,6 +319,16 @@ async function executeVoiceTurnPipeline({
     "X-Jarvis-Mutated-Domains": JSON.stringify(chatResult.mutatedDomains ?? []),
     "X-Jarvis-Has-Proposals": String(hasCreatedProposals),
     "X-Jarvis-Proposals-Changed": String(proposalsChanged),
+    "X-Jarvis-Execution-Steps": encodeURIComponent(
+      JSON.stringify(compactVoiceSteps),
+    ),
+    ...(hasCreatedProposals && chatResult.createdProposals?.[0]
+      ? {
+          "X-Jarvis-Created-Proposal": encodeURIComponent(
+            JSON.stringify(chatResult.createdProposals[0]),
+          ),
+        }
+      : {}),
     "X-Jarvis-Voice-Provider": audioResult.provider,
     "X-Jarvis-Voice-Id": audioResult.voiceId,
     "X-Jarvis-Audio-Format": audioResult.format,

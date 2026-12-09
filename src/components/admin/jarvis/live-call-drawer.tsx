@@ -28,29 +28,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  Clock,
-  Loader2,
-  Mic,
-  MicOff,
-  PhoneOff,
-  Square,
-  X,
-} from "lucide-react";
+import { Loader2, Mic, MicOff, PhoneOff, Square, X } from "lucide-react";
+import { ApprovalCard } from "@/components/admin/jarvis/ApprovalCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  type ApprovalDecidedEvent,
+  useApprovalSync,
+} from "@/hooks/use-approval-sync";
 import {
   useLiveVoiceCall,
   type VoiceCallPhase,
   type VoiceTurnCompletedPayload,
 } from "@/hooks/use-live-voice-call";
-import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
 import { useAssistantName } from "@/context/assistant-name-context";
 import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
-import { formatProposalExpiryHint } from "@/lib/ist-format";
 import type { ChatMessageRecord } from "@/server/jarvis/chat-service";
+import type { ExecutionTraceStep } from "@/server/jarvis/graph/state";
 import type { JarvisProposalRecord } from "@/server/jarvis/proposal-repository";
 
 interface LiveCallStageProps {
@@ -102,17 +97,44 @@ export function LiveCallStage({
   );
   const transcriptRef = useRef<HTMLDivElement>(null);
   const reactorRef = useRef<HTMLDivElement>(null);
-  const mountedNowMs = useMountedNowMs();
   const [interviewMode, setInterviewMode] = useState(false);
   const [scoringBusy, setScoringBusy] = useState(false);
   const [scorecardSummary, setScorecardSummary] = useState<string | null>(null);
+  const [latestSteps, setLatestSteps] = useState<ExecutionTraceStep[]>([]);
+  const [resolvedMap, setResolvedMap] = useState<
+    Record<string, { status: "approved" | "rejected"; at: string }>
+  >({});
+
+  useApprovalSync(
+    useCallback((evt: ApprovalDecidedEvent) => {
+      if (evt.status === "approved" || evt.status === "rejected") {
+        setResolvedMap((prev) => ({
+          ...prev,
+          [evt.proposalId]: {
+            status: evt.status as "approved" | "rejected",
+            at: evt.resolvedAt || new Date().toISOString(),
+          },
+        }));
+      }
+    }, []),
+  );
 
   const handleAmplitudeChange = useCallback((level: number) => {
     reactorRef.current?.style.setProperty("--reactor-level", level.toFixed(3));
   }, []);
 
+  const handleTurnCompleteWithMeta = useCallback(
+    (payload: VoiceTurnCompletedPayload) => {
+      if (payload.executionSteps && payload.executionSteps.length > 0) {
+        setLatestSteps(payload.executionSteps);
+      }
+      onVoiceTurnComplete?.(payload);
+    },
+    [onVoiceTurnComplete],
+  );
+
   const voice = useLiveVoiceCall({
-    onVoiceTurnComplete,
+    onVoiceTurnComplete: handleTurnCompleteWithMeta,
     onAmplitudeChange: handleAmplitudeChange,
     latestAssistantReply,
     continuousCall: true,
@@ -341,12 +363,24 @@ export function LiveCallStage({
           </div>
         ) : (
           <>
-            {messages.map((msg) =>
-              msg.role === "user" ? (
+            {messages.map((msg) => {
+              const isViaVoice = Boolean(
+                (msg.metadata as Record<string, unknown> | null | undefined)
+                  ?.viaVoice,
+              );
+              const stepPills = msg.metadata?.executionTrace?.steps ?? [];
+              return msg.role === "user" ? (
                 <div key={msg.id} className="flex flex-col items-end">
-                  <span className="mb-0.5 px-1 font-mono text-3xs font-bold text-ink uppercase">
-                    Divyesh
-                  </span>
+                  <div className="mb-0.5 flex items-center gap-1.5 px-1">
+                    {isViaVoice ? (
+                      <Badge className="border-cd-line bg-cd-surface font-mono text-3xs text-cd-muted">
+                        via Voice
+                      </Badge>
+                    ) : null}
+                    <span className="font-mono text-3xs font-bold text-ink uppercase">
+                      Divyesh
+                    </span>
+                  </div>
                   <div className="max-w-md rounded-2xl rounded-br-sm border border-line bg-surface px-3.5 py-2 text-xs/relaxed text-ink">
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
@@ -354,78 +388,98 @@ export function LiveCallStage({
               ) : (
                 <div
                   key={msg.id}
-                  className="flex flex-col items-center py-1 text-center"
+                  className="flex flex-col items-center space-y-1.5 py-1 text-center"
                 >
-                  <span className="mb-1 font-mono text-3xs font-bold tracking-widest text-arc uppercase">
-                    {displayAssistantName}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-3xs font-bold tracking-widest text-arc uppercase">
+                      {displayAssistantName}
+                    </span>
+                    {isViaVoice ? (
+                      <Badge className="border-cd-line bg-cd-surface font-mono text-3xs text-cd-muted">
+                        via Voice
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {stepPills.length > 0 ? (
+                    <div className="flex flex-wrap justify-center gap-1">
+                      {stepPills.slice(0, 4).map((st) => (
+                        <span
+                          key={st.stepId}
+                          className="rounded-full border border-cd-line bg-cd-surface px-2 py-0.5 font-mono text-3xs text-cd-muted"
+                        >
+                          {st.title}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                   <p className="max-w-lg text-sm/relaxed whitespace-pre-wrap text-ink">
                     {msg.content}
                   </p>
                 </div>
-              ),
-            )}
+              );
+            })}
+
+            {interimTranscript ? (
+              <div className="flex flex-col items-end">
+                <span className="mb-0.5 px-1 font-mono text-3xs text-cd-faint uppercase">
+                  Listening...
+                </span>
+                <div className="max-w-md rounded-2xl rounded-br-sm border border-cd-line bg-cd-surface px-3.5 py-2 text-xs/relaxed text-cd-muted italic">
+                  {interimTranscript}
+                </div>
+              </div>
+            ) : null}
 
             {phase === "thinking" && (
               <div
                 role="status"
-                className="flex items-center justify-center gap-2 py-2 font-mono text-xs text-ink"
+                className="flex flex-col items-center justify-center gap-1.5 py-2 font-mono text-xs text-ink"
               >
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                <span>{displayAssistantName} is thinking...</span>
+                <div className="flex items-center gap-2">
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>{displayAssistantName} is thinking...</span>
+                </div>
+                {latestSteps.length > 0 ? (
+                  <div className="flex flex-wrap justify-center gap-1">
+                    {latestSteps.slice(0, 4).map((st) => (
+                      <span
+                        key={st.stepId}
+                        className="rounded-full border border-cd-line bg-cd-surface px-2 py-0.5 font-mono text-3xs text-cd-muted"
+                      >
+                        {st.title}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             )}
 
-            {proposals.length > 0 && onApproveProposal && onSkipProposal && (
+            {proposals.length > 0 && (
               <div className="mx-auto max-w-lg space-y-2 pt-2">
                 {proposals.map((proposal) => {
-                  const isBusy =
-                    isProposalPending && resolvingProposalId === proposal.id;
+                  const synced = resolvedMap[proposal.id];
                   return (
-                    <div
+                    <ApprovalCard
                       key={proposal.id}
-                      data-testid="transcript-proposal-card"
-                      className="space-y-2 rounded-xl border border-line-strong bg-cd-surface-2 p-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <Badge className="border-line-strong bg-cd-surface-2 font-mono text-3xs text-ink uppercase">
-                          Pending Approval · {proposal.source}
-                        </Badge>
-                        <span className="inline-flex items-center gap-1 font-mono text-3xs text-mute tabular-nums">
-                          <Clock className="size-3" aria-hidden="true" />
-                          {formatProposalExpiryHint(
-                            proposal.expiresAt,
-                            mountedNowMs,
-                          )}
-                        </span>
-                      </div>
-                      <p className="text-xs/relaxed font-medium text-ink tabular-nums">
-                        {proposal.summary}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={isBusy}
-                          onClick={() => onApproveProposal(proposal)}
-                          className="h-7 gap-1 bg-emerald px-2.5 font-mono text-xs font-bold text-bg hover:bg-emerald/90"
-                        >
-                          <Check className="size-3" aria-hidden="true" />
-                          {isBusy ? "Approving..." : "Approve"}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="sm"
-                          disabled={isBusy}
-                          onClick={() => onSkipProposal(proposal)}
-                          className="h-7 gap-1 border-line px-2.5 font-mono text-xs text-ink-soft hover:border-danger/60 hover:text-danger"
-                        >
-                          <X className="size-3" aria-hidden="true" />
-                          Skip
-                        </Button>
-                      </div>
-                    </div>
+                      proposal={proposal}
+                      channel="voice"
+                      compact
+                      externalBusy={
+                        isProposalPending && resolvingProposalId === proposal.id
+                      }
+                      resolvedStatus={synced?.status ?? null}
+                      resolvedAt={synced?.at ?? null}
+                      onDecided={(res) => {
+                        if (res.status === "approved") {
+                          onApproveProposal?.(proposal);
+                        } else {
+                          onSkipProposal?.(proposal);
+                        }
+                      }}
+                    />
                   );
                 })}
               </div>
@@ -587,4 +641,4 @@ export function LiveCallStage({
   );
 }
 
-export { LiveCallStage as LiveCallDrawer };
+export { LiveCallStage as LiveCallDrawer, LiveCallStage as LiveCallStageV2 };

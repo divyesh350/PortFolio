@@ -21,7 +21,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
-  Clock,
   CornerDownLeft,
   ExternalLink,
   Loader2,
@@ -39,6 +38,7 @@ import {
 import { PlacesResultsTable } from "@/components/admin/browser/PlacesResultsTable";
 import { ChatContextDrawer } from "@/components/admin/chat/ChatContextDrawer";
 import { ExecutionTraceAccordion } from "@/components/admin/chat/ExecutionTraceAccordion";
+import { ApprovalCard } from "@/components/admin/jarvis/ApprovalCard";
 import { AssistantMarkdown } from "@/components/admin/jarvis/assistant-markdown";
 import { LiveCallStage } from "@/components/admin/jarvis/live-call-drawer";
 import { MessageFeedbackControls } from "@/components/admin/jarvis/message-feedback-controls";
@@ -48,12 +48,14 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TraceDisclosure } from "@/components/ui/trace-disclosure";
 import { useToast } from "@/components/ui/toast";
-import { useMountedNowMs } from "@/hooks/use-mounted-now-ms";
+import {
+  type ApprovalDecidedEvent,
+  useApprovalSync,
+} from "@/hooks/use-approval-sync";
 import type { VoiceTurnCompletedPayload } from "@/hooks/use-live-voice-call";
 import { useAssistantName } from "@/context/assistant-name-context";
 import { resolveAssistantName } from "@/lib/assistant-name";
 import { cn } from "@/lib/cn";
-import { formatProposalExpiryHint } from "@/lib/ist-format";
 import { clearTestChatAction } from "@/server/actions/jarvis.actions";
 import {
   approveProposalAction,
@@ -144,7 +146,6 @@ export function CommandChatV9({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
-  const nowMs = useMountedNowMs();
 
   const [messages, setMessages] = useState<ChatMessageRecord[]>(
     Array.isArray(initialMessages) ? initialMessages : [],
@@ -240,6 +241,21 @@ export function CommandChatV9({
       }
     },
     [queryClient],
+  );
+
+  useApprovalSync(
+    useCallback(
+      (evt: ApprovalDecidedEvent) => {
+        setProposals((prev) => prev.filter((p) => p.id !== evt.proposalId));
+        if (
+          Array.isArray(evt.mutatedDomains) &&
+          evt.mutatedDomains.length > 0
+        ) {
+          invalidateState(evt.mutatedDomains as MutatedDomain[]);
+        }
+      },
+      [invalidateState],
+    ),
   );
 
   const sendMessage = useCallback(
@@ -1014,17 +1030,29 @@ export function CommandChatV9({
         id: `voice_u_${Date.now()}`,
         role: "user",
         content: payload.userTranscript,
+        metadata: { viaVoice: true } as ChatMessageRecord["metadata"],
         createdAt: new Date(),
       },
       {
         id: payload.assistantMessageId || `voice_a_${Date.now()}`,
         role: "assistant",
         content: payload.assistantReply,
+        metadata: {
+          viaVoice: true,
+          ...(payload.executionSteps && payload.executionSteps.length > 0
+            ? { executionTrace: { steps: payload.executionSteps } }
+            : {}),
+        } as ChatMessageRecord["metadata"],
         createdAt: new Date(),
       },
     ]);
     invalidateState(payload.mutatedDomains);
-    if (payload.hasProposals || payload.proposalsChanged) {
+    if (payload.createdProposal) {
+      const created = payload.createdProposal;
+      setProposals((prev) =>
+        prev.some((p) => p.id === created.id) ? prev : [created, ...prev],
+      );
+    } else if (payload.hasProposals || payload.proposalsChanged) {
       getPendingProposalsAction()
         .then((pRes) => {
           if (pRes.success && pRes.proposals) {
@@ -1505,63 +1533,21 @@ export function CommandChatV9({
                 {/* Inline Pending Proposals */}
                 {proposals.length > 0 ? (
                   <div className="space-y-2.5 pt-1">
-                    {proposals.map((proposal) => {
-                      const isBusy = busyProposalId === proposal.id;
-                      const expiry = formatProposalExpiryHint(
-                        proposal.expiresAt,
-                        nowMs,
-                      );
-                      return (
-                        <div
-                          key={proposal.id}
-                          className="space-y-3 rounded-xl border border-cd-line-strong bg-cd-surface-2 p-4"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-3xs tracking-label text-cd-text uppercase">
-                              Approval required ·{" "}
-                              {proposal.kind.replace(/_/g, " ")}
-                            </span>
-                            {expiry ? (
-                              <span className="inline-flex items-center gap-1 font-mono text-2xs text-cd-faint">
-                                <Clock className="size-3" />
-                                {expiry}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <p className="text-compact font-medium text-cd-text">
-                            {proposal.summary}
-                          </p>
-
-                          <div className="flex items-center gap-2">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="primary"
-                              disabled={isBusy}
-                              aria-label={`Approve proposal: ${proposal.summary}`}
-                              onClick={() =>
-                                void handleApproveProposal(proposal)
-                              }
-                            >
-                              <Check className="size-3.5" />
-                              {isBusy ? "Approving..." : "Approve"}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={isBusy}
-                              aria-label={`Skip proposal: ${proposal.summary}`}
-                              onClick={() => void handleSkipProposal(proposal)}
-                            >
-                              <X className="size-3.5" />
-                              {isBusy ? "Skipping..." : "Skip"}
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                    {proposals.map((proposal) => (
+                      <ApprovalCard
+                        key={proposal.id}
+                        proposal={proposal}
+                        channel="web"
+                        onDecided={(res) => {
+                          setProposals((prev) =>
+                            prev.filter((p) => p.id !== res.proposalId),
+                          );
+                          invalidateState(
+                            res.mutatedDomains as MutatedDomain[],
+                          );
+                        }}
+                      />
+                    ))}
                   </div>
                 ) : null}
 

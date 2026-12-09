@@ -102,7 +102,10 @@ _GREETING_RE = re.compile(
     r"^(?:hi|hello|hey|yo|good\s+(?:morning|afternoon|evening))(?:\s*,?\s*jarvis)?[!.\s]*$|^jarvis[!.\s]*$",
     re.IGNORECASE,
 )
-_APPROVE_RE = re.compile(r"^(?:yes|yep|yeah|approve|confirm|ok\s+do\s+it)[!.\s]*$", re.IGNORECASE)
+_APPROVE_RE = re.compile(
+    r"^(?:yes(?:\s*,?\s*(?:approve|confirm|please|do\s+it))?|yep|yeah|approve(?:\s+it)?|confirm(?:\s+it)?|ok\s+do\s+it)[!.\s]*$",
+    re.IGNORECASE,
+)
 _STATE_QUERY_RE = re.compile(
     r"\b(?:what\s+(?:tasks?|habits?|goals?|loan|balance|budget|schedule)|my\s+(?:tasks?|habits?|goals?|day|status|summary))\b",
     re.IGNORECASE,
@@ -650,7 +653,15 @@ async def _execute_tool(
         await invalidate_state_snapshot(redis_client)
         mutated.append("proposals")
         proposals.append(
-            {"id": prop.id, "kind": prop.kind, "summary": prop.summary, "status": prop.status}
+            {
+                "id": prop.id,
+                "source": prop.source,
+                "kind": prop.kind,
+                "summary": prop.summary,
+                "payload": prop.payload,
+                "status": prop.status,
+                "expiresAt": prop.expiresAt.isoformat() if prop.expiresAt else None,
+            }
         )
         return {"ok": True, "isWrite": True, "proposalSummary": summary}, mutated, proposals
 
@@ -831,7 +842,15 @@ async def _execute_tool(
         prop = await ensure_submit_proposal(db, redis_client, row, action_description=summary)
         mutated.extend(["browser", "proposals"])
         proposals.append(
-            {"id": prop.id, "kind": prop.kind, "summary": prop.summary, "status": prop.status}
+            {
+                "id": prop.id,
+                "source": prop.source,
+                "kind": prop.kind,
+                "summary": prop.summary,
+                "payload": prop.payload,
+                "status": prop.status,
+                "expiresAt": prop.expiresAt.isoformat() if prop.expiresAt else None,
+            }
         )
         return (
             {
@@ -1029,47 +1048,51 @@ async def run_jarvis_turn(
             return {"route_mode": "deterministic", "specialist": "voice", "reply": reply}
 
         if _APPROVE_RE.match(text):
-            pending = (
-                await db.execute(
-                    select(JarvisProposal)
-                    .where(JarvisProposal.status == "pending")
-                    .order_by(JarvisProposal.createdAt.desc())
-                    .limit(1)
+            pending_rows = (
+                (
+                    await db.execute(
+                        select(JarvisProposal)
+                        .where(JarvisProposal.status == "pending")
+                        .order_by(JarvisProposal.createdAt.desc())
+                        .limit(3)
+                    )
                 )
-            ).scalar_one_or_none()
-            if pending is not None:
-                pending.status = "approved"
-                pending.resolvedAt = datetime.now(UTC)
-                await db.commit()
-                extra_reply = ""
-                if pending.kind == "delete_calendar_event":
-                    try:
-                        await call_google_mcp_tool(
-                            db,
-                            redis_client,
-                            "google_calendar",
-                            "delete_event",
-                            dict(pending.payload or {}),
-                            channel=state.get("channel", "web"),
-                            approved_by_proposal=True,
-                        )
-                        extra_reply = " (Calendar event deleted.)"
-                    except GoogleAuthError as exc:
-                        extra_reply = f" (Execution note: {exc})"
-                elif pending.kind in ("browser_apply_submit", "browser_web_action"):
-                    sid = str((pending.payload or {}).get("sessionId") or "")
-                    if sid:
-                        try:
-                            await send_session_command(db, redis_client, sid, "approve_submit")
-                            extra_reply = " (Approved browser action execution.)"
-                        except ValueError as exc:
-                            extra_reply = f" (Browser note: {exc})"
-                await invalidate_state_snapshot(redis_client)
+                .scalars()
+                .all()
+            )
+            if len(pending_rows) > 1:
+                titles = "; ".join(p.summary[:60] for p in pending_rows)
+                await _step_complete(
+                    intent_step,
+                    "warning",
+                    t_intent,
+                    f"{len(pending_rows)} pending proposals require explicit choice",
+                )
                 return {
                     "route_mode": "deterministic",
                     "specialist": "ops",
-                    "reply": f"Approved: {pending.summary}{extra_reply}",
-                    "mutated_domains": ["proposals"],
+                    "reply": (
+                        f"You have {len(pending_rows)} pending approvals ({titles}). "
+                        "Tap Approve on the specific card you want to execute."
+                    ),
+                }
+            if len(pending_rows) == 1:
+                from app.services.approval_engine import decide_approval
+
+                pending = pending_rows[0]
+                res = await decide_approval(
+                    db,
+                    redis_client,
+                    pending.id,
+                    "approve",
+                    channel=state.get("channel", "web"),
+                )
+                await _step_complete(intent_step, "ok", t_intent, f"Approved {pending.kind}")
+                return {
+                    "route_mode": "deterministic",
+                    "specialist": "ops",
+                    "reply": f"Approved: {pending.summary}",
+                    "mutated_domains": list(res.get("mutatedDomains") or ["proposals"]),
                 }
 
         capture_match = _QUICK_CAPTURE_RE.match(text)
@@ -1447,12 +1470,18 @@ async def run_jarvis_turn(
         **trace_model_info,
     }
 
-    user_msg = JarvisMessage(role="user", content=clean_input, metadataJson={"channel": channel})
+    is_voice = bool(voice_mode or channel == "voice")
+    user_msg = JarvisMessage(
+        role="user",
+        content=clean_input,
+        metadataJson={"channel": channel, **({"viaVoice": True} if is_voice else {})},
+    )
     assistant_msg = JarvisMessage(
         role="assistant",
         content=reply_text,
         metadataJson={
             "channel": channel,
+            **({"viaVoice": True} if is_voice else {}),
             "specialist": final_state.get("specialist"),
             "actionChips": final_state.get("action_chips") or [],
             "executionTrace": execution_trace,

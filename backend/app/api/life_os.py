@@ -18,23 +18,22 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from sqlalchemy import delete, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.browser.session_manager import send_session_command
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
 from app.core.utils import get_redis
-from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import (
     FinanceBudget,
     FinanceEntry,
@@ -48,9 +47,8 @@ from app.db.models.life_os import (
     WorkspaceProject,
 )
 from app.db.session import get_db_session
-from app.google_workspace.auth import GoogleAuthError
-from app.google_workspace.mcp_client import call_google_mcp_tool
 from app.google_workspace.tasks_sync import enqueue_google_task_delete, enqueue_google_task_push
+from app.services.approval_engine import APPROVAL_EVENTS_CHANNEL, decide_approval
 from app.services.life_os_goals import list_goals_tree
 from app.services.state_snapshot import (
     IST,
@@ -1181,47 +1179,90 @@ async def execute_quick_action(
 
     if kind in ("proposal_approve", "proposal_reject"):
         prop_id = str(body.get("proposalId") or "")
-        prop = (
-            await db.execute(select(JarvisProposal).where(JarvisProposal.id == prop_id))
-        ).scalar_one_or_none()
-        if prop is None:
-            raise HTTPException(status_code=404, detail="Proposal not found")
-        if prop.status != "pending":
-            return {"ok": True, "success": True, "alreadyResolved": True}
-        prop.status = "approved" if kind == "proposal_approve" else "rejected"
-        prop.resolvedAt = datetime.now(UTC)
-        await db.commit()
-        execution_result: dict[str, Any] | None = None
-        if kind == "proposal_approve" and prop.kind == "delete_calendar_event":
-            try:
-                execution_result = await call_google_mcp_tool(
-                    db,
-                    redis_client,
-                    "google_calendar",
-                    "delete_event",
-                    dict(prop.payload or {}),
-                    approved_by_proposal=True,
-                )
-            except (GoogleAuthError, SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
-                execution_result = {"ok": False, "error": str(exc)}
-        elif kind == "proposal_approve" and prop.kind in (
-            "browser_apply_submit",
-            "browser_web_action",
-        ):
-            sid = str((prop.payload or {}).get("sessionId") or "")
-            if sid:
-                try:
-                    execution_result = await send_session_command(
-                        db, redis_client, sid, "approve_submit"
-                    )
-                except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
-                    execution_result = {"ok": False, "error": str(exc)}
-        await invalidate_state_snapshot(redis_client)
-        return {
-            "ok": True,
-            "success": True,
-            "mutatedDomains": ["proposals"],
-            **({"execution": execution_result} if execution_result is not None else {}),
-        }
+        decision = "approve" if kind == "proposal_approve" else "reject"
+        try:
+            return await decide_approval(db, redis_client, prop_id, decision, channel="web")
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     raise HTTPException(status_code=400, detail=f"Unsupported action kind: {kind}")
+
+
+# ---------------------------------------------------------------------------
+# Universal Idempotent Approval Engine (/api/jarvis/approvals/*)
+# ---------------------------------------------------------------------------
+
+
+class ApprovalDecisionPayload(BaseModel):
+    decision: Literal["approve", "reject", "modify"]
+    modifiedPayload: dict[str, Any] | None = None
+    channel: str = "web"
+
+
+@router.post("/api/jarvis/approvals/{proposal_id}/decide")
+async def decide_jarvis_approval(
+    proposal_id: str,
+    payload: ApprovalDecisionPayload,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    try:
+        return await decide_approval(
+            db,
+            get_redis(request),
+            proposal_id,
+            payload.decision,
+            modified_payload=payload.modifiedPayload,
+            channel=payload.channel,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/api/jarvis/approvals/stream")
+async def stream_approval_events(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+) -> StreamingResponse:
+    redis_client = get_redis(request)
+
+    async def event_stream() -> Any:
+        if redis_client is None or not hasattr(redis_client, "pubsub"):
+            while not await request.is_disconnected():
+                yield ": ping\n\n"
+                await asyncio.sleep(15.0)
+            return
+
+        pubsub = redis_client.pubsub()
+        await pubsub.subscribe(APPROVAL_EVENTS_CHANNEL)
+        try:
+            yield 'event: connected\ndata: {"ok": true}\n\n'
+            while not await request.is_disconnected():
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
+                if msg is None:
+                    yield ": ping\n\n"
+                    continue
+                if msg.get("type") != "message":
+                    continue
+                raw_data = msg.get("data")
+                if isinstance(raw_data, bytes):
+                    raw_data = raw_data.decode("utf-8", errors="ignore")
+                yield f"event: approval_decided\ndata: {raw_data}\n\n"
+        except asyncio.CancelledError:
+            raise
+        finally:
+            with contextlib.suppress(RedisError, OSError):
+                await pubsub.unsubscribe(APPROVAL_EVENTS_CHANNEL)
+                if hasattr(pubsub, "aclose"):
+                    await pubsub.aclose()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

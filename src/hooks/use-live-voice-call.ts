@@ -31,7 +31,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MutatedDomain } from "@/server/jarvis/proposal-repository";
+import type { ExecutionTraceStep } from "@/server/jarvis/graph/state";
+import type {
+  JarvisProposalRecord,
+  MutatedDomain,
+} from "@/server/jarvis/proposal-repository";
 import {
   createVoiceEndpointState,
   evaluateWebSpeechTranscript,
@@ -60,6 +64,9 @@ export interface VoiceTurnCompletedPayload {
   hasProposals: boolean;
   proposalsChanged: boolean;
   voiceProvider: string;
+  viaVoice?: boolean;
+  executionSteps?: ExecutionTraceStep[];
+  createdProposal?: JarvisProposalRecord | null;
 }
 
 export interface UseLiveVoiceCallOptions {
@@ -867,7 +874,35 @@ export function useLiveVoiceCall({
           res.headers.get("X-Jarvis-Proposals-Changed") === "true" ||
           hasProposals;
         const voiceProvider =
-          res.headers.get("X-Jarvis-Voice-Provider") || "murf";
+          res.headers.get("X-Jarvis-Voice-Provider") ||
+          res.headers.get("X-Jarvis-TTS-Provider") ||
+          "murf";
+        const rawSteps = res.headers.get("X-Jarvis-Execution-Steps");
+        const rawCreatedProp = res.headers.get("X-Jarvis-Created-Proposal");
+
+        let executionSteps: ExecutionTraceStep[] | undefined;
+        try {
+          if (rawSteps) {
+            const parsedSteps = JSON.parse(decodeURIComponent(rawSteps));
+            if (Array.isArray(parsedSteps)) {
+              executionSteps = parsedSteps as ExecutionTraceStep[];
+            }
+          }
+        } catch {
+          executionSteps = undefined;
+        }
+
+        let createdProposal: JarvisProposalRecord | null = null;
+        try {
+          if (rawCreatedProp) {
+            const parsedProp = JSON.parse(decodeURIComponent(rawCreatedProp));
+            if (parsedProp && typeof parsedProp === "object") {
+              createdProposal = parsedProp as JarvisProposalRecord;
+            }
+          }
+        } catch {
+          createdProposal = null;
+        }
 
         const userTranscript = rawUser
           ? decodeURIComponent(rawUser)
@@ -916,6 +951,9 @@ export function useLiveVoiceCall({
               hasProposals,
               proposalsChanged,
               voiceProvider,
+              viaVoice: true,
+              ...(executionSteps ? { executionSteps } : {}),
+              ...(createdProposal ? { createdProposal } : {}),
             });
           }
           if (

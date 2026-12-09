@@ -50,6 +50,7 @@ from app.db.session import get_db_session
 from app.google_workspace.tasks_sync import enqueue_google_task_push
 from app.rag.hybrid_retriever import hybrid_retrieve
 from app.router.model_factory import run_routed_completion
+from app.services.approval_engine import decide_approval
 from app.services.secrets import resolve_secret
 from app.services.state_snapshot import get_ist_today_date, invalidate_state_snapshot
 from app.voice.stt import transcribe_audio_with_groq
@@ -422,18 +423,42 @@ async def voice_turn(
     )
     total_ms = max(1, int((time.perf_counter() - t0) * 1000))
 
+    raw_steps = list(turn_res.execution_trace.get("steps") or [])[:6]
+    compact_steps = [
+        {
+            "stepId": s.get("stepId"),
+            "phase": s.get("phase"),
+            "title": str(s.get("title") or "")[:90],
+            "status": s.get("status", "ok"),
+            "latencyMs": s.get("latencyMs"),
+        }
+        for s in raw_steps
+        if isinstance(s, dict)
+    ]
     reply_preview = quote(turn_res.reply[:1200], safe="")
     transcript_preview = quote(transcript[:300], safe="")
+    steps_header = quote(json.dumps(compact_steps), safe="")
+    headers: dict[str, str] = {
+        "X-Jarvis-Assistant-Reply": reply_preview,
+        "X-Jarvis-Transcript": transcript_preview,
+        "X-Jarvis-Message-Id": turn_res.assistant_message_id or "",
+        "X-Jarvis-TTS-Provider": tts_provider,
+        "X-Jarvis-Mutated-Domains": ",".join(turn_res.mutated_domains),
+        "X-Jarvis-Proposals-Changed": "true"
+        if (turn_res.created_proposals or "proposals" in turn_res.mutated_domains)
+        else "false",
+        "X-Jarvis-Execution-Steps": steps_header,
+        "Server-Timing": f"stt;dur={stt_ms}, llm;dur={llm_ms}, tts;dur={tts_ms}, total;dur={total_ms}",
+    }
+    if turn_res.created_proposals:
+        headers["X-Jarvis-Created-Proposal"] = quote(
+            json.dumps(turn_res.created_proposals[0]), safe=""
+        )
+
     return Response(
         content=audio_bytes,
         media_type="audio/mpeg",
-        headers={
-            "X-Jarvis-Assistant-Reply": reply_preview,
-            "X-Jarvis-Transcript": transcript_preview,
-            "X-Jarvis-Message-Id": turn_res.assistant_message_id or "",
-            "X-Jarvis-TTS-Provider": tts_provider,
-            "Server-Timing": f"stt;dur={stt_ms}, llm;dur={llm_ms}, tts;dur={tts_ms}, total;dur={total_ms}",
-        },
+        headers=headers,
     )
 
 
@@ -536,6 +561,19 @@ async def telegram_webhook(
             await db.commit()
             await invalidate_state_snapshot(redis_client)
             toast = f"✅ Logged {habit_name}" if completed else f"✕ Unmarked {habit_name}"
+        elif data.startswith(("prop:approve:", "prop:reject:")):
+            parts = data.split(":", 2)
+            prop_id = parts[2]
+            decision = "approve" if parts[1] == "approve" else "reject"
+            try:
+                res = await decide_approval(db, redis_client, prop_id, decision, channel="telegram")
+                toast = (
+                    "✅ Already resolved"
+                    if res.get("alreadyResolved")
+                    else ("✅ Approved" if decision == "approve" else "✕ Rejected")
+                )
+            except (LookupError, ValueError):
+                toast = "Proposal not found"
 
         if bot_token and cb_id:
             async with httpx.AsyncClient(timeout=8.0) as client:
