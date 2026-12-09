@@ -45,8 +45,14 @@ function applyOptimisticSummaryToggle(
   prev: StateSummaryPayload,
   vars: QuickToggleVars,
 ): StateSummaryPayload {
+  const openTasks = Array.isArray(prev.tasks?.open) ? prev.tasks.open : [];
+  const recentlyCompleted = Array.isArray(prev.tasks?.recentlyCompleted)
+    ? prev.tasks.recentlyCompleted
+    : [];
+  const habitItems = Array.isArray(prev.habits?.items) ? prev.habits.items : [];
+
   if (vars.kind === "task_complete") {
-    const hit = prev.tasks.open.find((t) => t.id === vars.taskId);
+    const hit = openTasks.find((t) => t.id === vars.taskId);
     if (!hit) return prev;
     return {
       ...prev,
@@ -60,21 +66,21 @@ function applyOptimisticSummaryToggle(
         overdueCount: hit.isOverdue
           ? Math.max(0, prev.tasks.overdueCount - 1)
           : prev.tasks.overdueCount,
-        open: prev.tasks.open.filter((t) => t.id !== vars.taskId),
+        open: openTasks.filter((t) => t.id !== vars.taskId),
         recentlyCompleted: [
           {
             id: hit.id,
             title: hit.title,
             updatedAt: new Date().toISOString(),
           },
-          ...prev.tasks.recentlyCompleted,
+          ...recentlyCompleted,
         ],
       },
     };
   }
 
   const completed = vars.kind === "habit_mark";
-  const nextItems = prev.habits.items.map((h) => {
+  const nextItems = habitItems.map((h) => {
     if (h.name !== vars.habitName) return h;
     return {
       ...h,
@@ -209,11 +215,22 @@ export function ChatContextDrawer({
 
   if (!open) return null;
 
+  const openTasks = Array.isArray(summary?.tasks?.open)
+    ? summary.tasks.open
+    : [];
+  const habitItems = Array.isArray(summary?.habits?.items)
+    ? summary.habits.items
+    : [];
+  const goalItems = Array.isArray(summary?.goals?.items)
+    ? summary.goals.items
+    : [];
+  const money = summary?.money;
+
   return (
     <aside
       aria-label="Workspace Context"
       className={cn(
-        "fixed inset-y-0 right-0 z-40 flex w-[300px] max-w-[85vw] flex-col border-l border-cd-line bg-cd-surface xl:static xl:z-auto xl:h-full xl:w-[300px] xl:shrink-0",
+        "fixed inset-y-0 right-0 z-40 flex w-75 max-w-[85vw] flex-col border-l border-cd-line bg-cd-surface xl:static xl:z-auto xl:h-full xl:w-75 xl:shrink-0",
       )}
     >
       <div className="flex h-12 items-center justify-between border-b border-cd-line px-4">
@@ -253,7 +270,7 @@ export function ChatContextDrawer({
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="font-mono text-2xs tracking-label text-cd-faint uppercase">
-              Open Tasks ({summary?.tasks.openCount ?? 0})
+              Open Tasks ({summary?.tasks?.openCount ?? 0})
             </h3>
             <Link
               href="/admin/workspace"
@@ -262,9 +279,9 @@ export function ChatContextDrawer({
               All
             </Link>
           </div>
-          {summary && summary.tasks.open.length > 0 ? (
+          {openTasks.length > 0 ? (
             <div className="space-y-2">
-              {summary.tasks.open.slice(0, 5).map((task) => (
+              {openTasks.slice(0, 5).map((task) => (
                 <div
                   key={task.id}
                   className="flex items-start justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-2"
@@ -298,8 +315,8 @@ export function ChatContextDrawer({
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <h3 className="font-mono text-2xs tracking-label text-cd-faint uppercase">
-              Habits ({summary?.habits.doneToday ?? 0}/
-              {summary?.habits.total ?? 0})
+              Habits ({summary?.habits?.doneToday ?? 0}/
+              {summary?.habits?.total ?? 0})
             </h3>
             <Link
               href="/admin/habits"
@@ -308,9 +325,9 @@ export function ChatContextDrawer({
               Manage
             </Link>
           </div>
-          {summary && summary.habits.items.length > 0 ? (
+          {habitItems.length > 0 ? (
             <div className="space-y-1.5">
-              {summary.habits.items.map((h) => (
+              {habitItems.map((h) => (
                 <div
                   key={h.name}
                   className="flex items-center justify-between rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-2"
@@ -350,7 +367,7 @@ export function ChatContextDrawer({
             </Link>
           </div>
           <div className="space-y-2 rounded-lg border border-cd-line bg-cd-bg/60 p-3">
-            {summary?.goals.items.slice(0, 3).map((g) => (
+            {goalItems.slice(0, 3).map((g) => (
               <div key={g.id} className="space-y-1">
                 <div className="flex justify-between gap-2 text-xs">
                   <span className="truncate">{g.title}</span>
@@ -361,17 +378,15 @@ export function ChatContextDrawer({
                 <ProgressLine value={g.progressPct ?? 0} label={g.title} />
               </div>
             ))}
-            {summary ? (
+            {money ? (
               <div className="flex items-center justify-between border-t border-cd-line pt-2 text-xs text-cd-muted">
                 <span>
-                  {summary.money.loanConfigured
-                    ? "Loan remaining"
-                    : "Month spend"}
+                  {money.loanConfigured ? "Loan remaining" : "Month spend"}
                 </span>
                 <span className="font-mono font-medium text-cd-text tabular-nums">
-                  {summary.money.loanConfigured
-                    ? formatINR(summary.money.loanRemainingRupees ?? 0)
-                    : formatINR(summary.money.monthlyExpensesRupees)}
+                  {money.loanConfigured
+                    ? formatINR(money.loanRemainingRupees ?? 0)
+                    : formatINR(money.monthlyExpensesRupees ?? 0)}
                 </span>
               </div>
             ) : null}

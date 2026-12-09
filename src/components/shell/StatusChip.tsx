@@ -28,10 +28,11 @@ export function StatusChip({ onNavigate }: { onNavigate?: () => void }) {
     refetchOnWindowFocus: false,
   });
 
-  const liveCount = data?.services.liveCount ?? 0;
-  const totalCount = data?.services.totalCount ?? 0;
-  const errorsToday = data?.services.errorsToday ?? 0;
-  const hasErrors = errorsToday > 0 || (data?.services.degradedCount ?? 0) > 0;
+  const liveCount = data?.services?.liveCount ?? 0;
+  const totalCount = data?.services?.totalCount ?? 0;
+  const errorsToday = data?.services?.errorsToday ?? 0;
+  const hasErrors = errorsToday > 0 || (data?.services?.degradedCount ?? 0) > 0;
+  const setupRemainingCount = data?.setup?.remainingCount ?? 0;
 
   let dotClass = "bg-cd-ok";
   let label = "Systems nominal";
@@ -67,9 +68,9 @@ export function StatusChip({ onNavigate }: { onNavigate?: () => void }) {
           {label}
         </span>
       </span>
-      {data && data.setup.remainingCount > 0 ? (
+      {setupRemainingCount > 0 ? (
         <span className="shrink-0 rounded-sm bg-cd-surface-2 px-1.5 py-0.5 font-mono text-3xs text-cd-text tabular-nums">
-          {data.setup.remainingCount}
+          {setupRemainingCount}
         </span>
       ) : null}
     </Link>

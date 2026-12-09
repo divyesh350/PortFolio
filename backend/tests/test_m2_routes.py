@@ -157,7 +157,28 @@ def test_admin_sse_chat_deterministic_greeting_and_state_summary() -> None:
 
     summary = client.get("/api/admin/state/summary")
     assert summary.status_code == 200
-    assert summary.json()["tasks"]["openCount"] == 0
+    payload = summary.json()
+    assert payload["tasks"]["openCount"] == 0
+    assert payload["tasks"]["open"] == []
+    assert payload["tasks"]["recentlyCompleted"] == []
+    assert payload["goals"] == {"total": 0, "activeCount": 0, "items": []}
+    assert payload["habits"] == {"total": 0, "doneToday": 0, "pendingToday": 0, "items": []}
+    assert "money" in payload and payload["money"]["loanConfigured"] is False
+    assert payload["schedules"] == {"total": 0, "activeCount": 0, "items": []}
+    assert payload["services"]["totalCount"] >= 2
+    assert payload["setup"]["remainingCount"] >= 1
+
+    light_summary = client.get("/api/admin/state/summary?includeHealth=false&includeSetup=false")
+    assert light_summary.status_code == 200
+    light_payload = light_summary.json()
+    assert light_payload["services"] == {
+        "liveCount": 0,
+        "totalCount": 0,
+        "degradedCount": 0,
+        "items": [],
+        "errorsToday": 0,
+    }
+    assert light_payload["setup"] == {"remainingCount": 0, "items": []}
 
     usage = client.get("/api/admin/usage/overview")
     assert usage.status_code == 200

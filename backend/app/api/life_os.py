@@ -56,6 +56,7 @@ from app.services.state_snapshot import (
     get_authoritative_state_snapshot,
     get_ist_today_date,
     get_state_summary,
+    get_ui_state_summary,
     invalidate_state_snapshot,
 )
 
@@ -125,10 +126,19 @@ async def get_state_snapshot_route(
 
 @router.get("/api/admin/state/summary")
 async def get_state_summary_route(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    request: Request,
+    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
+    includeHealth: str | None = Query(default=None),
+    includeSetup: str | None = Query(default=None),
 ) -> JSONResponse:
-    summary = await get_state_summary(db)
+    summary = await get_ui_state_summary(
+        db,
+        include_health=(includeHealth != "false"),
+        include_setup=(includeSetup != "false"),
+        redis_client=get_redis(request),
+        user_name=admin.name,
+    )
     return JSONResponse(content=summary, headers={"Cache-Control": "no-store"})
 
 
@@ -1139,7 +1149,7 @@ async def execute_quick_action(
         try:
             acquired = await redis_client.set(f"jarvis:idempotency:{idem_key}", "1", ex=60, nx=True)
             if not acquired:
-                return {"success": True, "deduplicated": True}
+                return {"ok": True, "success": True, "deduped": True, "deduplicated": True}
         except (RedisError, OSError):
             pass
 
@@ -1155,7 +1165,7 @@ async def execute_quick_action(
         await db.commit()
         await invalidate_state_snapshot(redis_client)
         background_tasks.add_task(enqueue_google_task_push, task.id)
-        return {"success": True, "mutatedDomains": ["tasks"]}
+        return {"ok": True, "success": True, "mutatedDomains": ["tasks"]}
 
     if kind in ("habit_mark", "habit_unmark"):
         habit_name = str(body.get("habitName") or "").strip()
@@ -1177,7 +1187,7 @@ async def execute_quick_action(
             existing.completed = completed
         await db.commit()
         await invalidate_state_snapshot(redis_client)
-        return {"success": True, "mutatedDomains": ["habits"]}
+        return {"ok": True, "success": True, "mutatedDomains": ["habits"]}
 
     if kind in ("proposal_approve", "proposal_reject"):
         prop_id = str(body.get("proposalId") or "")
@@ -1187,7 +1197,7 @@ async def execute_quick_action(
         if prop is None:
             raise HTTPException(status_code=404, detail="Proposal not found")
         if prop.status != "pending":
-            return {"success": True, "alreadyResolved": True}
+            return {"ok": True, "success": True, "alreadyResolved": True}
         prop.status = "approved" if kind == "proposal_approve" else "rejected"
         prop.resolvedAt = datetime.now(UTC)
         await db.commit()
@@ -1218,6 +1228,7 @@ async def execute_quick_action(
                     execution_result = {"ok": False, "error": str(exc)}
         await invalidate_state_snapshot(redis_client)
         return {
+            "ok": True,
             "success": True,
             "mutatedDomains": ["proposals"],
             **({"execution": execution_result} if execution_result is not None else {}),

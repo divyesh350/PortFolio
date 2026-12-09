@@ -298,18 +298,58 @@ export function TodayClient({
     );
   }
 
+  const openTasks = Array.isArray(summary.tasks?.open)
+    ? summary.tasks.open
+    : [];
+  const completedTasks = Array.isArray(summary.tasks?.recentlyCompleted)
+    ? summary.tasks.recentlyCompleted
+    : [];
+  const habitItems = Array.isArray(summary.habits?.items)
+    ? summary.habits.items
+    : [];
+  const goalItems = Array.isArray(summary.goals?.items)
+    ? summary.goals.items
+    : [];
+  const setupItems = Array.isArray(summary.setup?.items)
+    ? summary.setup.items
+    : [];
+  const openCount = summary.tasks?.openCount ?? openTasks.length;
+  const completedCount = summary.tasks?.completedCount ?? completedTasks.length;
+  const dueTodayCount = summary.tasks?.dueTodayCount ?? 0;
+  const overdueCount = summary.tasks?.overdueCount ?? 0;
+  const habitsTotal = summary.habits?.total ?? habitItems.length;
+  const habitsDoneToday = summary.habits?.doneToday ?? 0;
+  const habitsPendingToday = summary.habits?.pendingToday ?? 0;
+  const goalsTotal = summary.goals?.total ?? goalItems.length;
+  const goalsActiveCount = summary.goals?.activeCount ?? goalItems.length;
+  const setupRemainingCount =
+    summary.setup?.remainingCount ?? setupItems.length;
+  const money = summary.money ?? {
+    loanConfigured: false,
+    loanPrincipalRupees: null,
+    loanPaidRupees: 0,
+    loanRemainingRupees: null,
+    loanPercentPaid: null,
+    monthlyLoanTargetRupees: null,
+    monthlyIncomeTargetRupees: null,
+    monthlyLoggedIncomeRupees: 0,
+    monthlyExpensesRupees: 0,
+    monthlySavingsRupees: null,
+    familyMonthlyTargetRupees: null,
+  };
+
   const subtitleParts = [
-    `${summary.tasks.openCount} open task${summary.tasks.openCount === 1 ? "" : "s"}`,
-    summary.habits.total > 0
-      ? `${summary.habits.pendingToday} habit${summary.habits.pendingToday === 1 ? "" : "s"} remaining`
+    `${openCount} open task${openCount === 1 ? "" : "s"}`,
+    habitsTotal > 0
+      ? `${habitsPendingToday} habit${habitsPendingToday === 1 ? "" : "s"} remaining`
       : null,
-    summary.goals.activeCount > 0
-      ? `${summary.goals.activeCount} active goal${summary.goals.activeCount === 1 ? "" : "s"}`
+    goalsActiveCount > 0
+      ? `${goalsActiveCount} active goal${goalsActiveCount === 1 ? "" : "s"}`
       : null,
   ].filter(Boolean);
 
-  const topStreak = summary.habits.items.reduce(
-    (max, h) => Math.max(max, h.streak),
+  const topStreak = habitItems.reduce(
+    (max, h) => Math.max(max, h.streak ?? 0),
     0,
   );
 
@@ -317,62 +357,54 @@ export function TodayClient({
     {
       id: "tasks",
       label: "Open tasks",
-      value: summary.tasks.openCount,
+      value: openCount,
       sublabel:
-        summary.tasks.overdueCount > 0
-          ? `${summary.tasks.overdueCount} overdue`
-          : summary.tasks.dueTodayCount > 0
-            ? `${summary.tasks.dueTodayCount} due today`
-            : `${summary.tasks.completedCount} completed`,
-      tone: summary.tasks.overdueCount > 0 ? "signal" : "default",
+        overdueCount > 0
+          ? `${overdueCount} overdue`
+          : dueTodayCount > 0
+            ? `${dueTodayCount} due today`
+            : `${completedCount} completed`,
+      tone: overdueCount > 0 ? "signal" : "default",
       href: "/admin/workspace",
     },
     {
       id: "habits",
       label: "Habits today",
-      value:
-        summary.habits.total > 0
-          ? `${summary.habits.doneToday}/${summary.habits.total}`
-          : "0/0",
+      value: habitsTotal > 0 ? `${habitsDoneToday}/${habitsTotal}` : "0/0",
       sublabel:
-        summary.habits.total === 0
+        habitsTotal === 0
           ? "No habits set"
           : topStreak > 0
             ? `Best streak: ${topStreak}d`
             : "Ready to log",
-      tone:
-        summary.habits.total > 0 && summary.habits.pendingToday === 0
-          ? "ok"
-          : "default",
+      tone: habitsTotal > 0 && habitsPendingToday === 0 ? "ok" : "default",
       href: "/admin/habits",
     },
     {
       id: "goals",
       label: "Goals",
-      value: summary.goals.activeCount,
-      sublabel: summary.money.loanConfigured
-        ? `Loan ${summary.money.loanPercentPaid ?? 0}% paid`
-        : `${summary.goals.total} saved`,
+      value: goalsActiveCount,
+      sublabel: money.loanConfigured
+        ? `Loan ${money.loanPercentPaid ?? 0}% paid`
+        : `${goalsTotal} saved`,
       href: "/admin/goals",
     },
     {
       id: "money",
-      label: summary.money.loanConfigured ? "Loan left" : "Spend month",
-      value: summary.money.loanConfigured
-        ? formatINR(summary.money.loanRemainingRupees ?? 0)
-        : formatINR(summary.money.monthlyExpensesRupees),
-      sublabel: summary.money.loanConfigured
-        ? `${formatINR(summary.money.monthlyExpensesRupees)} spent this month`
-        : summary.money.monthlyIncomeTargetRupees !== null
-          ? `Target ${formatINR(summary.money.monthlyIncomeTargetRupees)}`
+      label: money.loanConfigured ? "Loan left" : "Spend month",
+      value: money.loanConfigured
+        ? formatINR(money.loanRemainingRupees ?? 0)
+        : formatINR(money.monthlyExpensesRupees ?? 0),
+      sublabel: money.loanConfigured
+        ? `${formatINR(money.monthlyExpensesRupees ?? 0)} spent this month`
+        : money.monthlyIncomeTargetRupees !== null
+          ? `Target ${formatINR(money.monthlyIncomeTargetRupees)}`
           : "View finance ledger",
       href: "/admin/finance",
     },
   ];
 
-  const openTasks = summary.tasks.open;
   const dueFilteredTasks = openTasks.filter((t) => t.isDueToday || t.isOverdue);
-  const completedTasks = summary.tasks.recentlyCompleted;
 
   return (
     <div className="space-y-6">
@@ -454,7 +486,7 @@ export function TodayClient({
               <div className="flex items-center gap-2">
                 <h2 className="text-compact font-medium text-cd-text">Tasks</h2>
                 <span className="font-mono text-2xs text-cd-faint tabular-nums">
-                  {summary.tasks.openCount} open
+                  {openCount} open
                 </span>
                 {isFetching ? (
                   <RefreshCw className="size-3 animate-spin text-cd-faint" />
@@ -584,7 +616,7 @@ export function TodayClient({
                   Habits
                 </h2>
                 <span className="font-mono text-2xs text-cd-faint tabular-nums">
-                  {summary.habits.doneToday}/{summary.habits.total} today
+                  {habitsDoneToday}/{habitsTotal} today
                 </span>
               </div>
               <Link
@@ -595,7 +627,7 @@ export function TodayClient({
               </Link>
             </div>
 
-            {summary.habits.items.length === 0 ? (
+            {habitItems.length === 0 ? (
               <div className="p-4">
                 <EmptyState
                   icon={<Flame className="size-4" />}
@@ -610,7 +642,7 @@ export function TodayClient({
               </div>
             ) : (
               <div className="divide-y divide-cd-line">
-                {summary.habits.items.map((habit) => (
+                {habitItems.map((habit) => (
                   <div
                     key={habit.name}
                     className="flex items-center justify-between gap-3 px-4 py-3"
@@ -654,7 +686,7 @@ export function TodayClient({
               </Link>
             </div>
 
-            {summary.goals.items.length === 0 ? (
+            {goalItems.length === 0 ? (
               <div className="p-4">
                 <EmptyState
                   title="No goals saved yet"
@@ -668,7 +700,7 @@ export function TodayClient({
               </div>
             ) : (
               <div className="divide-y divide-cd-line">
-                {summary.goals.items.slice(0, 5).map((goal) => (
+                {goalItems.slice(0, 5).map((goal) => (
                   <div key={goal.id} className="space-y-2 px-4 py-3.5">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="truncate text-compact font-medium text-cd-text">
@@ -701,18 +733,18 @@ export function TodayClient({
           </section>
 
           {/* Dynamic Finish Setup Card (renders ONLY when real DB blockers exist) */}
-          {summary.setup.remainingCount > 0 ? (
+          {setupRemainingCount > 0 ? (
             <section className="rounded-xl border border-cd-line bg-cd-surface">
               <div className="flex items-center justify-between gap-2 border-b border-cd-line px-4 py-3">
                 <h2 className="text-compact font-medium text-cd-text">
                   Finish setup
                 </h2>
                 <Badge tone="signal" className="font-mono tabular-nums">
-                  {summary.setup.remainingCount} remaining
+                  {setupRemainingCount} remaining
                 </Badge>
               </div>
               <div className="divide-y divide-cd-line">
-                {summary.setup.items.map((item) => (
+                {setupItems.map((item) => (
                   <div
                     key={item.id}
                     className="flex items-center justify-between gap-3 px-4 py-3"

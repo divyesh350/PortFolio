@@ -120,10 +120,12 @@ export function CommandChatV9({
   const { pushToast } = useToast();
   const nowMs = useMountedNowMs();
 
-  const [messages, setMessages] =
-    useState<ChatMessageRecord[]>(initialMessages);
-  const [proposals, setProposals] =
-    useState<JarvisProposalRecord[]>(initialProposals);
+  const [messages, setMessages] = useState<ChatMessageRecord[]>(
+    Array.isArray(initialMessages) ? initialMessages : [],
+  );
+  const [proposals, setProposals] = useState<JarvisProposalRecord[]>(
+    Array.isArray(initialProposals) ? initialProposals : [],
+  );
   const [inputText, setInputText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingReply, setStreamingReply] = useState("");
@@ -910,7 +912,7 @@ export function CommandChatV9({
                   return (
                     <article key={msg.id} className="space-y-2.5">
                       <div className="text-sm/relaxed text-cd-text">
-                        <AssistantMarkdown content={msg.content} />
+                        <AssistantMarkdown content={msg.content ?? ""} />
                       </div>
                       {msg.metadata?.places ? (
                         <PlacesResultsTable payload={msg.metadata.places} />
