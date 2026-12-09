@@ -3,10 +3,10 @@ File: life_os.py
 Description: Life OS, Money OS, StateSnapshot, and Quick Action API endpoints.
 
 Responsibilities:
-    - Serve `/api/admin/state/snapshot` and `/api/admin/state/summary`.
+    - Serve `/api/admin/state/snapshot` and canonical `StateSummaryPayload` on `/api/admin/state/summary`.
     - Provide CRUD for Areas, Goals (+ decompose), WorkspaceProjects, Tasks, Subtasks, Habits (+ log).
     - Provide Money OS snapshot, Budgets, Recurring Commitments (+ pay), and Finance Entries (+ void).
-    - Provide `/api/jarvis/actions/quick` for interactive Web/Telegram ActionChips.
+    - Provide `/api/jarvis/actions/quick` (`ok: true`) for interactive Web/Telegram ActionChips.
 
 Dependencies:
     - fastapi

@@ -8,8 +8,8 @@ Full specification: [docs/jarvis-v11-prd.md](../docs/jarvis-v11-prd.md). Root gu
 
 ## Responsibilities
 
-- **Auth, Security & Public Isolation (`app/core/`)**: HS256 JWT sessions (`portfolio_admin_session`), scrypt passwords, AES-256-GCM `ProviderSecret` vault, `job_runner_token` Bearer verification (`timingSafeEqual`), Redis sliding rate limits, secret/URI/OTP/live-URL redaction, shared Redis/settings/ARQ helpers (`core/utils.py`), and `<= 1 GB` database storage watchdog (`core/storage_guard.py`).
-- **Local PG17 + Neon Singapore DR (`app/db/`)**: Async SQLAlchemy 2.0 primary pool against `pgvector/pgvector:0.8.7-pg17` (768d HNSW + `pg_trgm`), `alembic` migrations (`0001_jarvis_v11_additive.py`), compressed `pg_dump` backups to Backblaze B2 (`14 daily + 4 weekly`), 6-hour core operational mirror sync to Neon Singapore, and automatic read/write failover (`DB_FAILOVER_MODE` or `>= 95%` storage breach).
+- **Auth, Security & Public Isolation (`app/core/`)**: HS256 JWT sessions (`portfolio_admin_session` with `{ sub, email, name, userId, role, onboardingComplete }`), scrypt passwords, AES-256-GCM `ProviderSecret` vault, `job_runner_token` Bearer verification (`timingSafeEqual`), Redis sliding rate limits, secret/URI/OTP/live-URL redaction, shared Redis/settings/ARQ helpers (`core/utils.py`), and `<= 1 GB` database storage watchdog (`core/storage_guard.py`).
+- **Local PG17 + Neon Singapore DR (`app/db/`)**: Async SQLAlchemy 2.0 primary pool against `pgvector/pgvector:0.8.7-pg17` (768d HNSW + `pg_trgm`), `alembic` migrations (`0001_jarvis_v11_additive.py`, `0002_jarvis_assistant_name.py`), compressed `pg_dump` backups to Backblaze B2 (`14` daily + `4` weekly), 6-hour core operational mirror sync to Neon Singapore, and automatic read/write failover (`DB_FAILOVER_MODE` or `>= 95%` storage breach).
 - **Multi-Provider Router & Quota Protection (`app/router/`)**: Proactive 85% TPM/RPM/RPD/TPD tracking in Redis hydrated from `LlmUsageLog`, balanced provider routing across Gemini, Groq, Mistral, OpenRouter, NVIDIA NIM, Cloudflare Workers AI, Kilo Code Gateway, and optional local CPU LLM (`--profile local-llm`), `WRITE_SAFE_MODELS` gating (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`), per-provider schema sanitization + `<= 2.2k` tool slicing, Redis/local cooldown circuit breakers, and semantic/dossier cache (`jarvis:hot:dossier:v1`).
 - **LangGraph Orchestration & Outbound Safety (`app/agents/`)**: `StateGraph` turn execution (`0ms` deterministic pre-router -> planner -> specialists), Google namespace routing, quick Obsidian idea capture, mutation receipt verification (`verify_mutation_receipts`), ID scrubbing, and rolled-up conversation summaries.
 - **Obsidian Shared-Volume Brain & Internal MCP (`app/obsidian/`, `app/rag/`)**: Real-time `watchdog` indexing over `/vault` with SHA-256 `ObsidianNoteIndex` deduplication, safe frontmatter + `[[wikilink]]` Markdown writing, Streamable HTTP/FastMCP tools (`obsidian_mcp`), hybrid vector + `pg_trgm` retrieval (`isPublic` firewall), Layer 1 `PersonaRule` detection, Layer 2 `02:30 IST` memory compaction (`>= 0.82`), and Layer 3 `03:00 IST` Master Dossier + SFT/DPO compilation (`training_compiler.py`).
@@ -24,7 +24,8 @@ backend/
 ├── alembic/
 │   ├── env.py
 │   └── versions/
-│       └── 0001_jarvis_v11_additive.py
+│       ├── 0001_jarvis_v11_additive.py
+│       └── 0002_jarvis_assistant_name.py
 ├── app/
 │   ├── main.py                        # FastAPI app, lifespan (DB, Redis, APScheduler, Vault Watcher)
 │   ├── api/                           # FastAPI routers + WebSocket endpoints preserving /api/* contracts
@@ -32,11 +33,11 @@ backend/
 │   │   ├── auth.py                    # /api/auth/{login,logout,me}
 │   │   ├── brain_jobs_browser.py      # Brain RAG, training vault, Obsidian sync, job scout, runner, B2, voice preview
 │   │   ├── candidate_browser.py       # CandidateApplyProfile, browser sessions, /ws/browser/{session_id} CDP WS
-│   │   ├── cms.py                     # Public portfolio/resume + admin CMS CRUD & Multimodal Resume Sync
-│   │   ├── google_workspace.py        # Google OAuth connect/callback/status & manual Google Tasks sync
+│   │   ├── cms.py                     # Public portfolio/resume + admin CMS CRUD, Multimodal Resume Sync & Drive import (/api/admin/resume/from-drive)
+│   │   ├── google_workspace.py        # Google OAuth connect/callback/status, Drive resume listing & manual Google Tasks sync
 │   │   ├── health.py                  # /api/health (Local PG17 / Neon DR + Redis probe)
 │   │   ├── jarvis.py                  # /api/public/ask, /api/jarvis/{chat,voice-turn,voices}, /api/telegram/webhook
-│   │   └── life_os.py                 # StateSnapshot, areas, goals, projects, tasks, subtasks, habits, finance, quick actions
+│   │   └── life_os.py                 # StateSnapshot, StateSummaryPayload UI parity (/api/admin/state/summary), Life OS, Money OS, quick actions (`ok: true`)
 │   ├── agents/
 │   │   ├── outbound_guards.py         # Mutation verification, ActionChips, internal ID scrubber
 │   │   └── workflow.py                # LangGraph StateGraph orchestration & deterministic fast paths
@@ -82,7 +83,7 @@ backend/
 │   │   ├── candidate_profile.py       # CandidateApplyProfile hydration, completeness scoring & Q&A interview
 │   │   ├── resume_service.py          # Multimodal Gemini PDF parser, CMS diff & transactional sync
 │   │   ├── secrets.py                 # DB > env ProviderSecret resolver + AES-256-GCM upserts
-│   │   └── state_snapshot.py          # Single-source StateSnapshot builder + jarvis:state:v1 cache
+│   │   └── state_snapshot.py          # Single-source StateSnapshot builder, jarvis:state:v1 cache & get_ui_state_summary() UI contract
 │   └── voice/
 │       ├── stt.py                     # Groq Whisper audio transcription
 │       └── tts_router.py              # Murf Falcon 2.1 + Edge-TTS quota-routed speech synthesis
@@ -121,7 +122,7 @@ uv run arq app.jobs.worker.WorkerSettings
 From the repository root, [verify-backend.sh](../scripts/verify-backend.sh) is the single source of truth used by both Husky pre-commit hooks and GitHub Actions CI:
 
 ```bash
-bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest
+bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest (35 tests)
 bash scripts/verify-backend.sh --fast        # Ruff format check + Ruff lint only
 bash scripts/verify-backend.sh --fix         # Auto-fix lint issues & format Python files
 ```
@@ -168,3 +169,4 @@ docker compose exec api python -m app.core.storage_guard enforce
 2. **Persistent Worker Connections (`jobs/worker.py`)**: Opening one decoded `Redis` client on ARQ startup (`on_worker_startup` / `on_worker_shutdown`) eliminates per-job connection handshakes across background tasks.
 3. **Strict Isolation & Outbound Guardrails**: `WRITE_SAFE_MODELS` restricts write/tool-calling turns; `gmail.send` scopes/actions are rejected; `CandidateApplyProfile` feeds deterministic ATS answers before falling back to an LLM; and `/api/public/ask` + `/api/resume` stay strictly isolated via `isPublic = true`.
 4. **Unified CI/Pre-commit Parity**: `.husky/pre-commit`, `.lintstagedrc.json`, and `.github/workflows/ci.yml` execute `scripts/verify-backend.sh` so strict Ruff rules (`E`, `F`, `I`, `UP`, `B`, `SIM`, `PIE`, `RUF`, `ASYNC`) and `pytest` always match local checks.
+5. **UI / API Contract Parity (`services/state_snapshot.py`, `api/life_os.py`)**: `get_ui_state_summary()` maps internal Life OS / Finance / Habits / Setup state directly onto the Next.js `StateSummaryPayload` contract (`dateLabel`, `istDateKey`, `greeting`, `salutation`, `goals`, `tasks`, `habits`, `money`, `schedules`, `services`, `setup`) for `/api/admin/state/summary`, while keeping `get_state_summary()` intact for Redis `StateSnapshot` and `/api/admin/life-os/finance`.

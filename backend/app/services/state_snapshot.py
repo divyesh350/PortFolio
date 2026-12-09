@@ -3,8 +3,9 @@ File: state_snapshot.py
 Description: Canonical JARVIS StateSnapshot, StateSummary, and pure loan/goal selectors.
 
 Responsibilities:
-    - Provide pure `compute_loan_state()` and `compute_derived_goal_progress()` matching v10.
+    - Provide pure `compute_loan_state()`, `compute_derived_goal_progress()`, and `compute_consecutive_habit_streak()` matching v10.
     - Build & cache `StateSnapshot` in local Redis (`jarvis:state:v1` + `jarvis:state:version:1`).
+    - Build canonical `StateSummaryPayload` via `get_ui_state_summary()` matching TypeScript `state-query-service.ts` 1:1.
     - Aggregate live Life OS tasks, habits, goals, finance ledger, and schedules for UI + LLM parity.
     - Render compact `render_authoritative_state_block()` (~100-150 tokens) for LangGraph prompts.
 
