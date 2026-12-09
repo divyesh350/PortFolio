@@ -202,7 +202,7 @@ async def get_secret_status_map(
                 "configured": True,
                 "source": "database",
                 "lastFour": row.lastFour,
-                "updatedAt": row.updatedAt.isoformat(),
+                "updatedAt": row.updatedAt.isoformat() if row.updatedAt else None,
             }
         elif env_set:
             env_val = os.getenv(env_name or "", "").strip()

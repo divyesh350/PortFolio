@@ -77,8 +77,9 @@ function findGoalNodeById(
 ): HydratedGoalNode | null {
   for (const node of nodes) {
     if (node.id === targetId) return node;
-    if (node.childGoals.length > 0) {
-      const found = findGoalNodeById(node.childGoals, targetId);
+    const children = node.childGoals ?? [];
+    if (children.length > 0) {
+      const found = findGoalNodeById(children, targetId);
       if (found) return found;
     }
   }
@@ -130,7 +131,10 @@ function GoalCardItem({
   onToggleExpand,
   onSelectGoal,
 }: GoalCardItemProps) {
-  const hasChildren = goal.childGoals.length > 0;
+  const childGoals = goal.childGoals ?? [];
+  const habits = goal.habits ?? [];
+  const projects = goal.projects ?? [];
+  const hasChildren = childGoals.length > 0;
   const isExpanded = expandedIds[goal.id] ?? true;
   const areaTheme = getAreaColorTheme(goal.area?.colorToken);
   const driftBadge = formatDriftBadge(goal.status, goal.driftDays);
@@ -214,11 +218,11 @@ function GoalCardItem({
                   Target: <span className="text-ink-soft">{targetLabel}</span>
                 </span>
               )}
-              {goal.habits.length > 0 && (
+              {habits.length > 0 && (
                 <span>
                   Habits:{" "}
                   <span className="text-ink-soft">
-                    {goal.habits.map((h) => h.name).join(" · ")}
+                    {habits.map((h) => h.name).join(" · ")}
                   </span>
                 </span>
               )}
@@ -262,9 +266,9 @@ function GoalCardItem({
       </div>
 
       {/* Linked WorkspaceProject chips */}
-      {goal.projects.length > 0 && (
+      {projects.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          {goal.projects.map((proj) => (
+          {projects.map((proj) => (
             <button
               key={proj.id}
               type="button"
@@ -287,7 +291,7 @@ function GoalCardItem({
       {/* Nested Child Goals */}
       {hasChildren && isExpanded && (
         <div className="space-y-2.5 border-l-2 border-line pl-3 sm:pl-4">
-          {goal.childGoals.map((child) => (
+          {childGoals.map((child) => (
             <GoalCardItem
               key={child.id}
               goal={child}

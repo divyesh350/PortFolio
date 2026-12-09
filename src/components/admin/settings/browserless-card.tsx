@@ -36,9 +36,11 @@ export function BrowserlessCard() {
       .then((json) => {
         if (controller.signal.aborted) return;
         setStatus(json);
-        setRegion(json.region);
-        setSessionMinutes(json.sessionMinutes);
-        setMonthlyUnitCap(json.monthlyUnitCap);
+        if (json.region) setRegion(json.region);
+        if (typeof json.sessionMinutes === "number")
+          setSessionMinutes(json.sessionMinutes);
+        if (typeof json.monthlyUnitCap === "number")
+          setMonthlyUnitCap(json.monthlyUnitCap);
       })
       .catch(() => {
         /* ignore aborted or unavailable settings fetch */
@@ -105,7 +107,7 @@ export function BrowserlessCard() {
     }
   }
 
-  const tokenHint = status?.status.token.lastFour
+  const tokenHint = status?.status?.token?.lastFour
     ? `${status.status.token.source} · •••• ${status.status.token.lastFour}`
     : "Not configured";
 

@@ -22,11 +22,14 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.session_manager import validate_safe_target_url
 from app.core.auth import require_admin, require_runner_or_admin
 from app.core.config import get_settings
 from app.core.security import AdminSessionPayload, encrypt_secret
@@ -348,17 +351,218 @@ async def list_jobs_pipeline(
     }
 
 
+DEFAULT_JOB_SCOUT_CONFIG: dict[str, Any] = {
+    "targetRoles": [
+        "Full Stack Engineer",
+        "AI Engineer",
+        "GenAI Engineer",
+        "Next.js Engineer",
+    ],
+    "locations": ["Bengaluru", "Remote India"],
+    "minMatchScore": 75,
+    "dailyMaxQueued": 8,
+}
+
+BANNED_AGGREGATOR_DOMAINS: tuple[str, ...] = (
+    "linkedin.com",
+    "naukri.com",
+    "instahyre.com",
+    "hirist.tech",
+    "apna.co",
+    "indeed.com",
+    "glassdoor.com",
+    "internshala.com",
+)
+
+
+def _validate_career_page_url(raw_url: str) -> tuple[bool, str | None]:
+    try:
+        safe_url = validate_safe_target_url(raw_url)
+    except HTTPException as exc:
+        return False, str(exc.detail)
+    host = (urlparse(safe_url).hostname or "").lower()
+    for banned in BANNED_AGGREGATOR_DOMAINS:
+        if host == banned or host.endswith(f".{banned}"):
+            return (
+                False,
+                f"Blocked job-board aggregator domain ({banned}); direct career page required.",
+            )
+    return True, None
+
+
+async def _get_job_funnel_metrics(db: AsyncSession) -> dict[str, Any]:
+    all_apps = (
+        (await db.execute(select(JobApplication).order_by(JobApplication.createdAt.desc())))
+        .scalars()
+        .all()
+    )
+    metrics: dict[str, int] = {
+        "total": len(all_apps),
+        "saved": 0,
+        "applied": 0,
+        "interview": 0,
+        "offer": 0,
+        "rejected": 0,
+        "queued": 0,
+        "approvedToApply": 0,
+        "appliedAuto": 0,
+        "needsAttention": 0,
+    }
+    for app in all_apps:
+        if app.status in ("saved", "applied", "interview", "offer", "rejected"):
+            metrics[app.status] += 1
+        if app.applyStatus == "queued":
+            metrics["queued"] += 1
+        elif app.applyStatus == "approved_to_apply":
+            metrics["approvedToApply"] += 1
+        elif app.applyStatus == "applied_auto":
+            metrics["appliedAuto"] += 1
+        elif app.applyStatus == "needs_attention":
+            metrics["needsAttention"] += 1
+
+    recent = [
+        {
+            "id": j.id,
+            "company": j.company,
+            "role": j.role,
+            "status": j.status,
+            "appliedAt": j.appliedAt.isoformat() if j.appliedAt else None,
+            "notes": j.notes,
+            "sourceUrl": j.sourceUrl,
+            "urlHash": j.urlHash,
+            "atsPlatform": j.atsPlatform,
+            "location": j.location,
+            "compensationText": j.compensationText,
+            "matchScore": j.matchScore,
+            "jdSummary": j.jdSummary,
+            "draftAnswersJson": j.draftAnswersJson,
+            "applyStatus": j.applyStatus,
+            "applyNotes": j.applyNotes,
+            "proofScreenshotBase64": None,
+            "proofB2Key": j.proofB2Key,
+            "submittedAt": j.submittedAt.isoformat() if j.submittedAt else None,
+            "createdAt": j.createdAt.isoformat(),
+            "updatedAt": j.updatedAt.isoformat(),
+        }
+        for j in all_apps[:25]
+    ]
+    return {"metrics": metrics, "recentApplications": recent}
+
+
+@router.get("/api/admin/jobs/scout")
+async def get_job_scout_state(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> JSONResponse:
+    settings = await get_jarvis_settings(db)
+    config = (
+        settings.jobScoutConfig
+        if settings is not None and isinstance(settings.jobScoutConfig, dict)
+        else DEFAULT_JOB_SCOUT_CONFIG
+    )
+    funnel = await _get_job_funnel_metrics(db)
+    return JSONResponse(
+        content={"config": config, "funnel": funnel},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/api/admin/jobs/scout")
 async def trigger_job_scout(
     body: dict[str, Any],
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
+) -> JSONResponse:
+    action = str(body.get("action") or "").strip()
+
+    if action == "update_config":
+        target_roles = [str(r).strip() for r in (body.get("targetRoles") or []) if str(r).strip()]
+        locations = [str(loc).strip() for loc in (body.get("locations") or []) if str(loc).strip()]
+        if not target_roles or not locations:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "targetRoles and locations must be non-empty."},
+            )
+        try:
+            min_score = max(30, min(99, int(body.get("minMatchScore", 75))))
+            daily_max = max(1, min(25, int(body.get("dailyMaxQueued", 8))))
+        except (TypeError, ValueError):
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid minMatchScore or dailyMaxQueued."},
+            )
+        settings = await get_jarvis_settings(db, create_if_missing=True)
+        assert settings is not None
+        settings.jobScoutConfig = {
+            "targetRoles": target_roles,
+            "locations": locations,
+            "minMatchScore": min_score,
+            "dailyMaxQueued": daily_max,
+        }
+        await db.commit()
+        return JSONResponse(content={"success": True, "config": settings.jobScoutConfig})
+
+    if action == "set_apply_status":
+        job_id = str(body.get("id") or "").strip()
+        apply_status = str(body.get("applyStatus") or "").strip()
+        if not job_id or apply_status not in {"manual", "queued", "approved_to_apply"}:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "Invalid id or applyStatus."},
+            )
+        job = (
+            await db.execute(select(JobApplication).where(JobApplication.id == job_id))
+        ).scalar_one_or_none()
+        if job is None:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "Job application not found."},
+            )
+        if apply_status == "approved_to_apply":
+            if not job.sourceUrl:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": (
+                            "A direct career page or ATS sourceUrl is required "
+                            "to approve for Local Runner."
+                        )
+                    },
+                )
+            allowed, reason = _validate_career_page_url(job.sourceUrl)
+            if not allowed:
+                return JSONResponse(
+                    status_code=400,
+                    content={"error": reason or "Blocked aggregator URL."},
+                )
+        job.applyStatus = apply_status
+        await db.commit()
+        funnel = await _get_job_funnel_metrics(db)
+        return JSONResponse(content={"success": True, "funnel": funnel})
+
+    if action == "run_scout":
+        funnel = await _get_job_funnel_metrics(db)
+        return JSONResponse(
+            content={
+                "success": True,
+                "queued": False,
+                "engine": "arq",
+                "scoutResult": {
+                    "queuedCount": 0,
+                    "rejectedPolicyCount": 0,
+                    "skippedDuplicateCount": 0,
+                },
+                "funnel": funnel,
+            }
+        )
+
     company = str(body.get("company") or "").strip()
     role = str(body.get("role") or "").strip()
     url = str(body.get("sourceUrl") or "").strip()
     if not company or not role:
-        return {"status": "queued", "message": "Job Scout run queued via ARQ."}
+        return JSONResponse(
+            content={"status": "queued", "message": "Job Scout run queued via ARQ."}
+        )
 
     url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24] if url else None
     job = JobApplication(
@@ -373,7 +577,7 @@ async def trigger_job_scout(
     db.add(job)
     await db.commit()
     await db.refresh(job)
-    return {"status": "created", "id": job.id}
+    return JSONResponse(content={"status": "created", "id": job.id})
 
 
 @router.get("/api/jarvis/jobs/runner/queue")

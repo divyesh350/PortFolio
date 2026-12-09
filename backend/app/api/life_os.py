@@ -51,6 +51,7 @@ from app.db.session import get_db_session
 from app.google_workspace.auth import GoogleAuthError
 from app.google_workspace.mcp_client import call_google_mcp_tool
 from app.google_workspace.tasks_sync import enqueue_google_task_delete, enqueue_google_task_push
+from app.services.life_os_goals import list_goals_tree
 from app.services.state_snapshot import (
     IST,
     get_authoritative_state_snapshot,
@@ -99,7 +100,8 @@ def _parse_iso_dt(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        dt = datetime.fromisoformat(value)
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
     except ValueError:
         return None
 
@@ -243,28 +245,11 @@ async def delete_area(
 async def list_goals(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    goals = (await db.execute(select(LifeGoal).order_by(LifeGoal.createdAt.desc()))).scalars().all()
-    return {
-        "goals": [
-            {
-                "id": g.id,
-                "title": g.title,
-                "kind": g.kind,
-                "target": g.target,
-                "current": g.current,
-                "unit": g.unit,
-                "note": g.note,
-                "horizon": g.horizon,
-                "goalType": g.goalType,
-                "status": g.status,
-                "targetDate": g.targetDate.isoformat() if g.targetDate else None,
-                "areaId": g.areaId,
-                "parentGoalId": g.parentGoalId,
-            }
-            for g in goals
-        ]
-    }
+    horizon: str | None = Query(default=None),
+    areaId: str | None = Query(default=None),
+) -> JSONResponse:
+    tree = await list_goals_tree(db, horizon=horizon, area_id=areaId)
+    return JSONResponse(content=tree, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/admin/life-os/goals", status_code=201)
@@ -375,7 +360,12 @@ async def decompose_goal(
         created_tasks.append(task)
     await db.commit()
     await invalidate_state_snapshot(get_redis(request))
-    return {"projectId": project.id, "taskCount": len(created_tasks)}
+    return {
+        "queued": True,
+        "summary": f"Created project '{project.title}' with {len(created_tasks)} task(s).",
+        "projectId": project.id,
+        "taskCount": len(created_tasks),
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -23,6 +23,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, select
@@ -61,7 +62,12 @@ from app.db.session import get_db_session
 from app.google_workspace.tasks_sync import sync_google_tasks_two_way
 from app.router.circuit_breaker import clear_cooldowns
 from app.services.b2_storage import resolve_b2_settings, test_b2_connection
-from app.services.secrets import delete_secret, get_secret_status_map, upsert_secret
+from app.services.secrets import (
+    delete_secret,
+    get_secret_status_map,
+    resolve_secret,
+    upsert_secret,
+)
 from app.services.state_snapshot import IST, invalidate_state_snapshot
 
 router = APIRouter(tags=["admin-ops"])
@@ -719,6 +725,415 @@ async def update_preferences_settings(
     await invalidate_state_snapshot(redis_client)
     await redis_delete(redis_client, "jarvis:hot:settings:v1")
     return {"success": True}
+
+
+def _ui_source(raw: str | None) -> str:
+    if raw == "database":
+        return "database"
+    if raw in ("env", "environment"):
+        return "env"
+    return "missing"
+
+
+async def _single_key_status(db: AsyncSession, key_name: str) -> dict[str, Any]:
+    statuses = await get_secret_status_map(db, [key_name])
+    st = statuses.get(key_name, {})
+    return {
+        "configured": bool(st.get("configured")),
+        "source": _ui_source(st.get("source")),
+        "lastFour": st.get("lastFour"),
+        "updatedAt": st.get("updatedAt"),
+    }
+
+
+async def _places_payload(db: AsyncSession) -> dict[str, Any]:
+    key_status = await _single_key_status(db, "google_places_api_key")
+    settings = await get_jarvis_settings(db)
+    mode = (
+        settings.placesAuthMode
+        if settings and settings.placesAuthMode in ("api_key", "oauth", "auto")
+        else "api_key"
+    )
+    return {
+        "key": {
+            "source": key_status["source"],
+            "lastFour": key_status["lastFour"],
+            "updatedAt": key_status["updatedAt"],
+        },
+        "placesAuthMode": mode,
+        "googleCloudProjectId": settings.googleCloudProjectId if settings else None,
+    }
+
+
+@router.get("/api/admin/settings/places")
+async def get_places_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    return await _places_payload(db)
+
+
+@router.post("/api/admin/settings/places")
+async def mutate_places_settings(
+    body: dict[str, Any],
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> JSONResponse:
+    action = str(body.get("action") or "").strip()
+    if action == "save_key":
+        api_key = str(body.get("apiKey") or "").strip()
+        if len(api_key) < 8:
+            return JSONResponse(status_code=400, content={"error": "Invalid Places API key."})
+        await upsert_secret(db, "google_places_api_key", api_key)
+        return JSONResponse(content=await _places_payload(db))
+
+    if action == "set_mode":
+        mode = str(body.get("placesAuthMode") or "").strip()
+        if mode not in ("api_key", "oauth", "auto"):
+            return JSONResponse(status_code=400, content={"error": "Invalid Places auth mode."})
+        settings = await get_jarvis_settings(db, create_if_missing=True)
+        assert settings is not None
+        settings.placesAuthMode = mode
+        if "googleCloudProjectId" in body:
+            proj = body.get("googleCloudProjectId")
+            settings.googleCloudProjectId = str(proj).strip()[:120] if proj else None
+        await db.commit()
+        await invalidate_state_snapshot(get_redis(request))
+        await redis_delete(get_redis(request), "jarvis:hot:settings:v1")
+        return JSONResponse(content=await _places_payload(db))
+
+    if action == "test":
+        override = str(body.get("apiKey") or "").strip()
+        api_key = override or (await resolve_secret(db, "google_places_api_key")) or ""
+        if not api_key:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "detail": "No Places API key configured."},
+            )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    "https://places.googleapis.com/v1/places/ChIJj61dQgK6j4AR4GeTYWZsKWw",
+                    headers={"X-Goog-Api-Key": api_key, "X-Goog-FieldMask": "id"},
+                )
+            if resp.status_code < 400:
+                return JSONResponse(content={"ok": True, "detail": "Places accepted the key."})
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "detail": f"Places returned HTTP {resp.status_code}."},
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
+
+    return JSONResponse(status_code=400, content={"error": "Invalid Places payload."})
+
+
+@router.delete("/api/admin/settings/places")
+async def delete_places_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    await delete_secret(db, "google_places_api_key")
+    return await _places_payload(db)
+
+
+async def _browserless_payload(db: AsyncSession) -> dict[str, Any]:
+    statuses = await get_secret_status_map(db, ["browserless_token", "browserless_proxy"])
+    tok = statuses["browserless_token"]
+    prx = statuses["browserless_proxy"]
+    settings = await get_jarvis_settings(db)
+    region = (
+        settings.browserlessRegion
+        if settings and settings.browserlessRegion in ("sfo", "lon", "ams")
+        else "lon"
+    )
+    return {
+        "status": {
+            "configured": bool(tok["configured"]),
+            "token": {
+                "source": _ui_source(tok["source"]),
+                "lastFour": tok["lastFour"],
+                "updatedAt": tok["updatedAt"],
+            },
+            "proxy": {
+                "source": _ui_source(prx["source"]),
+                "lastFour": prx["lastFour"],
+                "updatedAt": prx["updatedAt"],
+            },
+        },
+        "region": region,
+        "sessionMinutes": (
+            settings.browserSessionMinutes if settings and settings.browserSessionMinutes else 10
+        ),
+        "monthlyUnitCap": (
+            settings.browserMonthlyUnitCap if settings and settings.browserMonthlyUnitCap else 15000
+        ),
+    }
+
+
+@router.get("/api/admin/settings/browserless")
+async def get_browserless_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    return await _browserless_payload(db)
+
+
+@router.post("/api/admin/settings/browserless")
+async def mutate_browserless_settings(
+    body: dict[str, Any],
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> JSONResponse:
+    action = str(body.get("action") or "").strip()
+    if action == "save":
+        tok = str(body.get("token") or "").strip()
+        if tok:
+            if len(tok) < 8:
+                return JSONResponse(
+                    status_code=400, content={"error": "Invalid Browserless token."}
+                )
+            await upsert_secret(db, "browserless_token", tok)
+        prx = str(body.get("proxy") or "").strip()
+        if prx:
+            await upsert_secret(db, "browserless_proxy", prx)
+
+        settings = await get_jarvis_settings(db, create_if_missing=True)
+        assert settings is not None
+        region = body.get("region")
+        if region in ("sfo", "lon", "ams"):
+            settings.browserlessRegion = region
+        if body.get("sessionMinutes") is not None:
+            try:
+                settings.browserSessionMinutes = max(2, min(60, int(body["sessionMinutes"])))
+            except (TypeError, ValueError):
+                return JSONResponse(status_code=400, content={"error": "Invalid sessionMinutes."})
+        if body.get("monthlyUnitCap") is not None:
+            try:
+                settings.browserMonthlyUnitCap = max(
+                    100, min(1_000_000, int(body["monthlyUnitCap"]))
+                )
+            except (TypeError, ValueError):
+                return JSONResponse(status_code=400, content={"error": "Invalid monthlyUnitCap."})
+        await db.commit()
+        await invalidate_state_snapshot(get_redis(request))
+        await redis_delete(get_redis(request), "jarvis:hot:settings:v1")
+        return JSONResponse(content=await _browserless_payload(db))
+
+    if action == "test":
+        settings = await get_jarvis_settings(db)
+        region = body.get("region")
+        if region not in ("sfo", "lon", "ams"):
+            region = (
+                settings.browserlessRegion
+                if settings and settings.browserlessRegion in ("sfo", "lon", "ams")
+                else "lon"
+            )
+        override = str(body.get("token") or "").strip()
+        token = override or (await resolve_secret(db, "browserless_token")) or ""
+        if not token:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "detail": "No Browserless token configured."},
+            )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    f"https://production-{region}.browserless.io/pressure",
+                    params={"token": token},
+                )
+            if resp.status_code < 400:
+                return JSONResponse(
+                    content={"ok": True, "detail": f"Browserless ({region}) reachable."}
+                )
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "detail": f"Browserless returned HTTP {resp.status_code}."},
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
+
+    return JSONResponse(status_code=400, content={"error": "Invalid Browserless payload."})
+
+
+@router.delete("/api/admin/settings/browserless")
+async def delete_browserless_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    kind: str | None = Query(default=None),
+) -> dict[str, Any]:
+    target = "browserless_proxy" if kind == "proxy" else "browserless_token"
+    await delete_secret(db, target)
+    return await _browserless_payload(db)
+
+
+_BROWSER_PROVIDER_ENDPOINTS: dict[str, tuple[str, str]] = {
+    "kernel": ("kernel_api_key", "https://api.onkernel.com/browsers"),
+    "anchor": ("anchor_api_key", "https://api.anchorbrowser.io/v1/sessions"),
+}
+
+
+async def _handle_browser_provider_get(provider: str, db: AsyncSession) -> dict[str, Any]:
+    key_name, _ = _BROWSER_PROVIDER_ENDPOINTS[provider]
+    return {"status": await _single_key_status(db, key_name)}
+
+
+async def _handle_browser_provider_post(
+    provider: str,
+    body: dict[str, Any],
+    db: AsyncSession,
+) -> JSONResponse:
+    key_name, probe_url = _BROWSER_PROVIDER_ENDPOINTS[provider]
+    action = str(body.get("action") or "").strip()
+    if action == "save":
+        api_key = str(body.get("apiKey") or "").strip()
+        if len(api_key) < 8:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"Invalid {provider.title()} key payload."},
+            )
+        await upsert_secret(db, key_name, api_key)
+        return JSONResponse(content={"ok": True, "status": await _single_key_status(db, key_name)})
+
+    if action == "test":
+        override = str(body.get("apiKey") or "").strip()
+        api_key = override or (await resolve_secret(db, key_name)) or ""
+        if not api_key:
+            return JSONResponse(
+                status_code=400,
+                content={"ok": False, "detail": f"No {provider.title()} API key configured."},
+            )
+        headers = (
+            {"Authorization": f"Bearer {api_key}"}
+            if provider == "kernel"
+            else {"anchor-api-key": api_key}
+        )
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(probe_url, headers=headers)
+            if resp.status_code < 400:
+                return JSONResponse(
+                    content={"ok": True, "detail": f"{provider.title()} API reachable."}
+                )
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "detail": f"{provider.title()} returned HTTP {resp.status_code}.",
+                },
+            )
+        except httpx.HTTPError as exc:
+            return JSONResponse(status_code=400, content={"ok": False, "detail": str(exc)})
+
+    return JSONResponse(
+        status_code=400,
+        content={"error": f"Invalid {provider.title()} key payload."},
+    )
+
+
+@router.get("/api/admin/settings/kernel")
+async def get_kernel_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    return await _handle_browser_provider_get("kernel", db)
+
+
+@router.post("/api/admin/settings/kernel")
+async def mutate_kernel_settings(
+    body: dict[str, Any],
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> JSONResponse:
+    return await _handle_browser_provider_post("kernel", body, db)
+
+
+@router.delete("/api/admin/settings/kernel")
+async def delete_kernel_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    await delete_secret(db, "kernel_api_key")
+    return {"ok": True, "status": await _single_key_status(db, "kernel_api_key")}
+
+
+@router.get("/api/admin/settings/anchor")
+async def get_anchor_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    return await _handle_browser_provider_get("anchor", db)
+
+
+@router.post("/api/admin/settings/anchor")
+async def mutate_anchor_settings(
+    body: dict[str, Any],
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> JSONResponse:
+    return await _handle_browser_provider_post("anchor", body, db)
+
+
+@router.delete("/api/admin/settings/anchor")
+async def delete_anchor_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    await delete_secret(db, "anchor_api_key")
+    return {"ok": True, "status": await _single_key_status(db, "anchor_api_key")}
+
+
+@router.get("/api/admin/settings/runner-token")
+async def get_runner_token_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    st = await _single_key_status(db, "job_runner_token")
+    return {
+        "status": {
+            "source": st["source"],
+            "lastFour": st["lastFour"],
+            "updatedAt": st["updatedAt"],
+        }
+    }
+
+
+@router.post("/api/admin/settings/runner-token")
+async def rotate_runner_token_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    token = f"jvr_{secrets.token_urlsafe(24)}"
+    saved = await upsert_secret(db, "job_runner_token", token)
+    return {
+        "success": True,
+        "token": token,
+        "generatedToken": token,
+        "status": {
+            "source": "database",
+            "lastFour": saved["lastFour"],
+            "updatedAt": saved["updatedAt"],
+        },
+    }
+
+
+@router.delete("/api/admin/settings/runner-token")
+async def revoke_runner_token_settings(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    await delete_secret(db, "job_runner_token")
+    st = await _single_key_status(db, "job_runner_token")
+    return {
+        "success": True,
+        "status": {
+            "source": st["source"],
+            "lastFour": st["lastFour"],
+            "updatedAt": st["updatedAt"],
+        },
+    }
 
 
 @router.get("/api/admin/settings/{group}")

@@ -29,7 +29,7 @@ export function PlacesCard() {
       .then((json) => {
         if (controller.signal.aborted) return;
         setStatus(json);
-        setMode(json.placesAuthMode);
+        if (json.placesAuthMode) setMode(json.placesAuthMode);
         setProjectId(json.googleCloudProjectId || "");
       })
       .catch(() => {
@@ -110,7 +110,7 @@ export function PlacesCard() {
     }
   }
 
-  const hint = status?.key.lastFour
+  const hint = status?.key?.lastFour
     ? `${status.key.source} · •••• ${status.key.lastFour}`
     : "Not configured";
 
