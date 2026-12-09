@@ -16,21 +16,29 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Check,
   Clock,
   CornerDownLeft,
   ExternalLink,
   Loader2,
+  Monitor,
   PanelRight,
   PhoneCall,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
-import { BrowserSessionPanel } from "@/components/admin/browser/BrowserSessionPanel";
+import {
+  LiveBrowserDock,
+  type LiveBrowserSessionView,
+} from "@/components/admin/browser/LiveBrowserDock";
 import { PlacesResultsTable } from "@/components/admin/browser/PlacesResultsTable";
 import { ChatContextDrawer } from "@/components/admin/chat/ChatContextDrawer";
+import { ExecutionTraceAccordion } from "@/components/admin/chat/ExecutionTraceAccordion";
 import { AssistantMarkdown } from "@/components/admin/jarvis/assistant-markdown";
 import { LiveCallStage } from "@/components/admin/jarvis/live-call-drawer";
 import { MessageFeedbackControls } from "@/components/admin/jarvis/message-feedback-controls";
@@ -58,7 +66,11 @@ import {
   sanitizeActionChips,
   type ActionChip,
 } from "@/server/jarvis/formatters/outbound-formatter";
-import type { RouteTrace } from "@/server/jarvis/graph/state";
+import type {
+  ExecutionTracePayload,
+  ExecutionTraceStep,
+  RouteTrace,
+} from "@/server/jarvis/graph/state";
 import type {
   JarvisProposalRecord,
   MutatedDomain,
@@ -89,6 +101,19 @@ interface QuickChipUiState {
   error?: string;
 }
 
+interface ErrorDiagnosticPayload {
+  code: string;
+  title: string;
+  explanation: string;
+  remediationAction?: {
+    label: string;
+    type: "open_external" | "navigate" | "retry";
+    url?: string;
+    route?: string;
+    retryPrompt?: string;
+  };
+}
+
 const QUICK_PROMPTS = [
   "With complete details, with the task name, what and all we have.",
   "What tasks are due today?",
@@ -116,6 +141,7 @@ export function CommandChatV9({
   const activeAssistantName = resolveAssistantName(
     assistantNameProp ?? ctxAssistantName,
   );
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const nowMs = useMountedNowMs();
@@ -131,15 +157,25 @@ export function CommandChatV9({
   const [streamingReply, setStreamingReply] = useState("");
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [liveTools, setLiveTools] = useState<string[]>([]);
+  const [liveTraceSteps, setLiveTraceSteps] = useState<ExecutionTraceStep[]>(
+    [],
+  );
   const [telemetryByMsgId, setTelemetryByMsgId] = useState<
     Record<string, TurnTelemetryMeta>
+  >({});
+  const [diagnosticByMsgId, setDiagnosticByMsgId] = useState<
+    Record<string, ErrorDiagnosticPayload>
   >({});
   const [quickChipState, setQuickChipState] = useState<
     Record<string, QuickChipUiState>
   >({});
   const [busyProposalId, setBusyProposalId] = useState<string | null>(null);
   const [isLiveCallOpen, setIsLiveCallOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [rightPaneMode, setRightPaneMode] = useState<
+    "closed" | "context" | "browser"
+  >("closed");
+  const [activeBrowserSession, setActiveBrowserSession] =
+    useState<LiveBrowserSessionView | null>(null);
   const [isClearing, setIsClearing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showWelcomeBanner, setShowWelcomeBanner] = useState(welcomeMode);
@@ -149,11 +185,24 @@ export function CommandChatV9({
   const abortRef = useRef<AbortController | null>(null);
   const autoPromptDispatchedRef = useRef(false);
 
-  // Open Context panel cleanly on wide screens (xl >= 1280) after mount without SSR drift
+  // Open Context panel cleanly on wide screens (xl >= 1280) and hydrate active browser session
   useEffect(() => {
     if (window.innerWidth >= 1280) {
-      setContextOpen(true);
+      setRightPaneMode((prev) => (prev === "closed" ? "context" : prev));
     }
+    void fetch("/api/jarvis/browser/sessions?active=1", {
+      credentials: "include",
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { sessions?: LiveBrowserSessionView[] } | null) => {
+        const first = data?.sessions?.[0];
+        if (first) {
+          setActiveBrowserSession(first);
+          setRightPaneMode("browser");
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Strip `?welcome=1` cleanly from URL while preserving banner visibility
@@ -204,6 +253,7 @@ export function CommandChatV9({
       setStreamingReply("");
       setStreamingStatus("Routing...");
       setLiveTools([]);
+      setLiveTraceSteps([]);
 
       const userTempId = `user_${Date.now()}`;
       setMessages((prev) => [
@@ -220,6 +270,7 @@ export function CommandChatV9({
       const controller = new AbortController();
       abortRef.current = controller;
       const seenTools: string[] = [];
+      let localTraceSteps: ExecutionTraceStep[] = [];
       let doneReceived = false;
       let errorReceived = false;
       let streamedText = "";
@@ -289,6 +340,97 @@ export function CommandChatV9({
           try {
             data = JSON.parse(dataParts.join("\n")) as Record<string, unknown>;
           } catch {
+            return;
+          }
+
+          if (eventType === "step_start" && typeof data.stepId === "string") {
+            const step: ExecutionTraceStep = {
+              stepId: data.stepId,
+              phase:
+                typeof data.phase === "string"
+                  ? (data.phase as ExecutionTraceStep["phase"])
+                  : "thinking",
+              title:
+                typeof data.title === "string" ? data.title : "Processing...",
+              ...(typeof data.detail === "string"
+                ? { detail: data.detail }
+                : {}),
+              status: "running",
+              thinkingChunks: [],
+            };
+            localTraceSteps = [...localTraceSteps, step];
+            setLiveTraceSteps(localTraceSteps);
+            setStreamingStatus(step.title);
+            return;
+          }
+
+          if (
+            eventType === "thinking_delta" &&
+            typeof data.stepId === "string" &&
+            typeof data.summaryChunk === "string"
+          ) {
+            localTraceSteps = localTraceSteps.map((s) =>
+              s.stepId === data.stepId
+                ? {
+                    ...s,
+                    thinkingChunks: [
+                      ...(s.thinkingChunks ?? []),
+                      data.summaryChunk as string,
+                    ],
+                  }
+                : s,
+            );
+            setLiveTraceSteps(localTraceSteps);
+            return;
+          }
+
+          if (
+            eventType === "step_complete" &&
+            typeof data.stepId === "string"
+          ) {
+            localTraceSteps = localTraceSteps.map((s) =>
+              s.stepId === data.stepId
+                ? {
+                    ...s,
+                    status:
+                      data.status === "warning" || data.status === "error"
+                        ? data.status
+                        : "ok",
+                    ...(typeof data.latencyMs === "number"
+                      ? { latencyMs: data.latencyMs }
+                      : {}),
+                    ...(typeof data.summary === "string"
+                      ? { summary: data.summary }
+                      : {}),
+                  }
+                : s,
+            );
+            setLiveTraceSteps(localTraceSteps);
+            return;
+          }
+
+          if (eventType === "browser_session_event") {
+            const targetMode =
+              typeof data.targetMode === "string" ? data.targetMode : "docker";
+            if (targetMode !== "external") {
+              if (data.session && typeof data.session === "object") {
+                setActiveBrowserSession(data.session as LiveBrowserSessionView);
+                setRightPaneMode("browser");
+              } else if (typeof data.sessionId === "string") {
+                void fetch(`/api/jarvis/browser/sessions/${data.sessionId}`, {
+                  credentials: "include",
+                  cache: "no-store",
+                })
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((p: { session?: LiveBrowserSessionView } | null) => {
+                    if (p?.session) {
+                      setActiveBrowserSession(p.session);
+                      setRightPaneMode("browser");
+                    }
+                  })
+                  .catch(() => {});
+              }
+            }
             return;
           }
 
@@ -375,12 +517,37 @@ export function CommandChatV9({
               actionChips.push(buildRetryChip());
             }
 
+            const executionTrace: ExecutionTracePayload | undefined =
+              data.executionTrace && typeof data.executionTrace === "object"
+                ? (data.executionTrace as ExecutionTracePayload)
+                : localTraceSteps.length > 0
+                  ? {
+                      steps: localTraceSteps.map((s) =>
+                        s.status === "running" ? { ...s, status: "ok" } : s,
+                      ),
+                      totalLatencyMs:
+                        typeof data.latencyMs === "number"
+                          ? data.latencyMs
+                          : Math.round(performance.now() - turnStart),
+                      provider:
+                        typeof data.provider === "string"
+                          ? data.provider
+                          : undefined,
+                      model:
+                        typeof data.model === "string" ? data.model : undefined,
+                    }
+                  : undefined;
+
             const finalized: ChatMessageRecord = {
               id: assistantId,
               role: "assistant",
               content: reply,
               metadata:
-                hasQuestion || routeTrace || actionChips.length > 0 || places
+                hasQuestion ||
+                routeTrace ||
+                executionTrace ||
+                actionChips.length > 0 ||
+                places
                   ? {
                       ...(hasQuestion
                         ? {
@@ -392,6 +559,7 @@ export function CommandChatV9({
                           }
                         : {}),
                       ...(routeTrace ? { route: routeTrace } : {}),
+                      ...(executionTrace ? { executionTrace } : {}),
                       ...(actionChips.length > 0 ? { actionChips } : {}),
                       ...(places ? { places } : {}),
                     }
@@ -419,6 +587,7 @@ export function CommandChatV9({
             setStreamingReply("");
             setStreamingStatus(null);
             setLiveTools([]);
+            setLiveTraceSteps([]);
 
             if (Array.isArray(data.pendingProposals)) {
               setProposals(data.pendingProposals as JarvisProposalRecord[]);
@@ -446,16 +615,73 @@ export function CommandChatV9({
             return;
           }
 
+          if (eventType === "error_diagnostic") {
+            errorReceived = true;
+            const finalizedSteps = localTraceSteps.map((s) =>
+              s.status === "running" ? { ...s, status: "error" as const } : s,
+            );
+            setLiveTraceSteps([]);
+            setStreamingReply("");
+            setErrorMessage(null);
+
+            const diag: ErrorDiagnosticPayload = {
+              code:
+                typeof data.code === "string" ? data.code : "CHAT_TURN_FAILED",
+              title:
+                typeof data.title === "string"
+                  ? data.title
+                  : "Unable to Complete Request",
+              explanation:
+                typeof data.explanation === "string" && data.explanation.trim()
+                  ? data.explanation.trim()
+                  : `${activeAssistantName} encountered an issue completing this request.`,
+              ...(data.remediationAction &&
+              typeof data.remediationAction === "object"
+                ? {
+                    remediationAction:
+                      data.remediationAction as ErrorDiagnosticPayload["remediationAction"],
+                  }
+                : {}),
+            };
+
+            const diagMsgId = `assistant_diag_${Date.now()}`;
+            setDiagnosticByMsgId((prev) => ({ ...prev, [diagMsgId]: diag }));
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: diagMsgId,
+                role: "assistant",
+                content: "",
+                metadata:
+                  finalizedSteps.length > 0
+                    ? {
+                        executionTrace: {
+                          steps: finalizedSteps,
+                          totalLatencyMs: Math.round(
+                            performance.now() - turnStart,
+                          ),
+                        },
+                      }
+                    : null,
+                createdAt: new Date(),
+              },
+            ]);
+            return;
+          }
+
           if (eventType === "error") {
             errorReceived = true;
             const errMsg =
               typeof data.message === "string" && data.message.trim()
                 ? data.message.trim()
-                : `${activeAssistantName} encountered an error.`;
+                : typeof data.error === "string" && data.error.trim()
+                  ? data.error.trim()
+                  : `${activeAssistantName} encountered an error.`;
             const combined = streamedText.trim()
               ? `${streamedText.trim()}\n\n---\n\n${errMsg}`
               : errMsg;
             setStreamingReply("");
+            setLiveTraceSteps([]);
             setErrorMessage(null);
             appendFallbackAssistantMessage(
               combined,
@@ -547,7 +773,107 @@ export function CommandChatV9({
       await sendMessage(chip.retryPrompt);
       return;
     }
+    if (chip.kind === "open_route") {
+      if (chip.route.startsWith("/admin")) {
+        router.push(chip.route);
+      }
+      return;
+    }
     const key = `${messageId}:${slotChipId}`;
+    if (chip.kind === "browser_open_external") {
+      if (/^https?:\/\//i.test(chip.url)) {
+        window.open(chip.url, "_blank", "noopener,noreferrer");
+        setQuickChipState((prev) => ({
+          ...prev,
+          [key]: {
+            loading: false,
+            settled: chip,
+            statusLabel: `Opened ${chip.siteLabel ?? "in Browser"}`,
+          },
+        }));
+      }
+      return;
+    }
+    if (chip.kind === "browser_start_docker") {
+      setQuickChipState((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], loading: true, error: undefined },
+      }));
+      try {
+        const res = await fetch("/api/jarvis/browser/sessions", {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url: chip.url,
+            mode: chip.mode ?? "web_action",
+            sessionKind: "general",
+            goalPrompt: chip.objective ?? "",
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          session?: LiveBrowserSessionView;
+          error?: string;
+          errorDiagnostic?: ErrorDiagnosticPayload;
+        } | null;
+
+        if (!res.ok || !json?.session) {
+          const diag: ErrorDiagnosticPayload = json?.errorDiagnostic ?? {
+            code: "BROWSER_START_FAILED",
+            title: "Unable to Start Docker Browser",
+            explanation:
+              json?.error || "Docker browser session could not be started.",
+            remediationAction: {
+              label: "Open in My Browser",
+              type: "open_external",
+              url: chip.url,
+            },
+          };
+          const diagMsgId = `assistant_diag_${Date.now()}`;
+          setDiagnosticByMsgId((prev) => ({ ...prev, [diagMsgId]: diag }));
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: diagMsgId,
+              role: "assistant",
+              content: "",
+              metadata: null,
+              createdAt: new Date(),
+            },
+          ]);
+          setQuickChipState((prev) => ({
+            ...prev,
+            [key]: {
+              ...prev[key],
+              loading: false,
+              error: diag.title,
+            },
+          }));
+          return;
+        }
+
+        setActiveBrowserSession(json.session);
+        setRightPaneMode("browser");
+        setQuickChipState((prev) => ({
+          ...prev,
+          [key]: {
+            loading: false,
+            settled: chip,
+            statusLabel: "Live Browser Opened",
+          },
+        }));
+      } catch (err) {
+        setQuickChipState((prev) => ({
+          ...prev,
+          [key]: {
+            ...prev[key],
+            loading: false,
+            error: err instanceof Error ? err.message : "Failed",
+          },
+        }));
+      }
+      return;
+    }
     setQuickChipState((prev) => ({
       ...prev,
       [key]: { ...prev[key], loading: true, error: undefined },
@@ -767,12 +1093,34 @@ export function CommandChatV9({
               />
             ) : null}
 
+            {activeBrowserSession ? (
+              <Button
+                type="button"
+                size="sm"
+                variant={rightPaneMode === "browser" ? "default" : "ghost"}
+                onClick={() =>
+                  setRightPaneMode((v) =>
+                    v === "browser" ? "closed" : "browser",
+                  )
+                }
+                aria-expanded={rightPaneMode === "browser"}
+                aria-label="Toggle live browser dock"
+              >
+                <Monitor className="size-3.5" />
+                <span className="hidden sm:inline">Browser</span>
+              </Button>
+            ) : null}
+
             <Button
               type="button"
               size="sm"
-              variant={contextOpen ? "default" : "ghost"}
-              onClick={() => setContextOpen((v) => !v)}
-              aria-expanded={contextOpen}
+              variant={rightPaneMode === "context" ? "default" : "ghost"}
+              onClick={() =>
+                setRightPaneMode((v) =>
+                  v === "context" ? "closed" : "context",
+                )
+              }
+              aria-expanded={rightPaneMode === "context"}
               aria-label="Toggle workspace context drawer"
             >
               <PanelRight className="size-3.5" />
@@ -805,7 +1153,6 @@ export function CommandChatV9({
             {/* Centered 720px Scrollable Transcript */}
             <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
               <div className="mx-auto flex w-full max-w-thread flex-col gap-6">
-                <BrowserSessionPanel />
                 {showWelcomeBanner && messages.length > 0 ? (
                   <div className="space-y-3 rounded-xl border border-cd-line-strong bg-cd-surface p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -899,6 +1246,8 @@ export function CommandChatV9({
                   }
 
                   const route = msg.metadata?.route;
+                  const executionTrace = msg.metadata?.executionTrace;
+                  const diagnostic = diagnosticByMsgId[msg.id];
                   const chips = sanitizeActionChips(msg.metadata?.actionChips);
                   const question = msg.metadata?.question;
                   const isOpenQuestion =
@@ -911,9 +1260,90 @@ export function CommandChatV9({
 
                   return (
                     <article key={msg.id} className="space-y-2.5">
-                      <div className="text-sm/relaxed text-cd-text">
-                        <AssistantMarkdown content={msg.content ?? ""} />
-                      </div>
+                      {executionTrace?.steps &&
+                      executionTrace.steps.length > 0 ? (
+                        <ExecutionTraceAccordion
+                          steps={executionTrace.steps}
+                          totalLatencyMs={
+                            executionTrace.totalLatencyMs ?? meta?.latencyMs
+                          }
+                          specialist={executionTrace.specialist}
+                          model={executionTrace.model ?? meta?.model}
+                        />
+                      ) : null}
+
+                      {diagnostic ? (
+                        <div className="space-y-2.5 rounded-xl border border-cd-bad/40 bg-cd-surface-2 p-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-mono text-2xs font-medium text-cd-bad">
+                              <AlertTriangle className="size-3.5" />
+                              {diagnostic.title}
+                            </span>
+                            <Badge className="border-cd-line bg-cd-surface font-mono text-3xs text-cd-muted">
+                              {diagnostic.code}
+                            </Badge>
+                          </div>
+                          <p className="text-xs/relaxed text-cd-text">
+                            {diagnostic.explanation}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {diagnostic.remediationAction ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                onClick={() => {
+                                  const act = diagnostic.remediationAction!;
+                                  if (
+                                    act.type === "open_external" &&
+                                    act.url &&
+                                    /^https?:\/\//i.test(act.url)
+                                  ) {
+                                    window.open(
+                                      act.url,
+                                      "_blank",
+                                      "noopener,noreferrer",
+                                    );
+                                  } else if (
+                                    act.type === "navigate" &&
+                                    act.route?.startsWith("/admin")
+                                  ) {
+                                    router.push(act.route);
+                                  } else if (
+                                    act.type === "retry" &&
+                                    act.retryPrompt
+                                  ) {
+                                    void sendMessage(act.retryPrompt);
+                                  }
+                                }}
+                              >
+                                {diagnostic.remediationAction.type ===
+                                "open_external" ? (
+                                  <ExternalLink className="size-3.5" />
+                                ) : diagnostic.remediationAction.type ===
+                                  "retry" ? (
+                                  <RotateCcw className="size-3.5" />
+                                ) : null}
+                                {diagnostic.remediationAction.label}
+                              </Button>
+                            ) : null}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => router.push("/admin/settings")}
+                            >
+                              Check Browser Settings
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {msg.content ? (
+                        <div className="text-sm/relaxed text-cd-text">
+                          <AssistantMarkdown content={msg.content ?? ""} />
+                        </div>
+                      ) : null}
                       {msg.metadata?.places ? (
                         <PlacesResultsTable payload={msg.metadata.places} />
                       ) : null}
@@ -1007,14 +1437,18 @@ export function CommandChatV9({
 
                       {/* Collapsed Trace Disclosure + Feedback Controls */}
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <TraceDisclosure
-                          route={route}
-                          latencyMs={meta?.latencyMs}
-                          provider={meta?.provider}
-                          model={meta?.model}
-                          toolNames={meta?.toolNames}
-                        />
-                        {!msg.id.startsWith("voice_a_") ? (
+                        {!executionTrace?.steps?.length ? (
+                          <TraceDisclosure
+                            route={route}
+                            latencyMs={meta?.latencyMs}
+                            provider={meta?.provider}
+                            model={meta?.model}
+                            toolNames={meta?.toolNames}
+                          />
+                        ) : (
+                          <span />
+                        )}
+                        {!msg.id.startsWith("voice_a_") && msg.content ? (
                           <MessageFeedbackControls
                             messageId={msg.id}
                             routeAgentLabel={primaryAgentLabel}
@@ -1029,7 +1463,12 @@ export function CommandChatV9({
                 {/* Active SSE Streaming Preview */}
                 {isStreaming ? (
                   <div className="space-y-2">
-                    {liveTools.length > 0 ? (
+                    {liveTraceSteps.length > 0 ? (
+                      <ExecutionTraceAccordion
+                        steps={liveTraceSteps}
+                        isStreaming
+                      />
+                    ) : liveTools.length > 0 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {liveTools.map((t, idx) => (
                           <span
@@ -1203,10 +1642,20 @@ export function CommandChatV9({
         )}
       </div>
 
+      {/* Inline Split-Pane Live Browser Dock */}
+      <LiveBrowserDock
+        session={activeBrowserSession}
+        open={rightPaneMode === "browser"}
+        onOpen={() => setRightPaneMode("browser")}
+        onCollapse={() => setRightPaneMode("closed")}
+        onSwitchToContext={() => setRightPaneMode("context")}
+        onSessionUpdated={setActiveBrowserSession}
+      />
+
       {/* Collapsible Right Context Drawer */}
       <ChatContextDrawer
-        open={contextOpen}
-        onClose={() => setContextOpen(false)}
+        open={rightPaneMode === "context"}
+        onClose={() => setRightPaneMode("closed")}
         initialSummary={initialSummary}
         pendingProposals={proposals}
         onPromptSelect={(p) => {

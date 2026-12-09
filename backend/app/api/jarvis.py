@@ -31,7 +31,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.outbound_guards import format_outbound_message
@@ -41,6 +40,7 @@ from app.core.auth import (
     get_trusted_client_ip,
     require_admin,
 )
+from app.core.redaction import redact_secrets
 from app.core.security import AdminSessionPayload, verify_constant_time_secret
 from app.core.utils import get_jarvis_settings, get_redis
 from app.db.models.cms import Experience, Project, ResumeDocument, SkillGroup
@@ -247,6 +247,11 @@ async def stream_jarvis_chat(
             on_agent_start=lambda p: _emit("agent_start", p),
             on_agent_done=lambda p: _emit("agent_done", p),
             on_rag_retrieved=lambda p: _emit("rag_retrieved", p),
+            on_step_start=lambda p: _emit("step_start", p),
+            on_thinking_delta=lambda p: _emit("thinking_delta", p),
+            on_step_complete=lambda p: _emit("step_complete", p),
+            on_browser_session_event=lambda p: _emit("browser_session_event", p),
+            on_approval_required=lambda p: _emit("approval_required", p),
         )
 
         async def _run() -> None:
@@ -271,17 +276,40 @@ async def stream_jarvis_chat(
                         "createdProposals": result.created_proposals,
                         "actionChips": result.action_chips,
                         "mutatedDomains": result.mutated_domains,
+                        "executionTrace": result.execution_trace,
+                        "provider": result.execution_trace.get("provider"),
+                        "model": result.execution_trace.get("model"),
+                        "latencyMs": result.execution_trace.get("totalLatencyMs"),
                     },
                 )
-            except (RuntimeError, ValueError, httpx.HTTPError, SQLAlchemyError) as exc:
-                await _emit("error", {"error": str(exc)})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                safe_msg = redact_secrets(str(exc)).strip()[:240] or "Unexpected execution error."
+                await _emit(
+                    "error_diagnostic",
+                    {
+                        "code": "CHAT_TURN_FAILED",
+                        "title": "Unable to Complete Request",
+                        "explanation": safe_msg,
+                        "remediationAction": {
+                            "label": "Retry",
+                            "type": "retry",
+                            "retryPrompt": payload.message[:500],
+                        },
+                    },
+                )
             finally:
                 await queue.put(None)
 
         runner = asyncio.create_task(_run())
         try:
             while True:
-                item = await queue.get()
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                except TimeoutError:
+                    yield ": ping\n\n"
+                    continue
                 if item is None:
                     break
                 yield item

@@ -39,8 +39,19 @@ from app.agents.outbound_guards import (
     format_outbound_message,
     verify_mutation_receipts,
 )
-from app.browser.provider_router import BrowserRouterError
-from app.browser.session_manager import create_browser_session, send_session_command
+from app.browser.intent_router import classify_browser_intent
+from app.browser.provider_router import (
+    BrowserPreflightError,
+    BrowserRouterError,
+    preflight_browser_launch,
+)
+from app.browser.session_manager import (
+    create_browser_session,
+    ensure_submit_proposal,
+    send_browser_act_command,
+    send_session_command,
+    validate_safe_target_url_async,
+)
 from app.core.config import get_settings
 from app.core.redaction import redact_secrets
 from app.core.utils import (
@@ -50,7 +61,9 @@ from app.core.utils import (
     redis_get_str,
     resolve_assistant_name,
 )
+from app.db.models.base import new_id
 from app.db.models.jarvis import (
+    BrowserSession,
     JarvisMessage,
     JarvisProposal,
     PersonaConfig,
@@ -127,6 +140,11 @@ class TurnExecutionHooks:
     on_agent_start: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     on_agent_done: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     on_rag_retrieved: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_step_start: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_thinking_delta: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_step_complete: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_browser_session_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_approval_required: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)
@@ -140,6 +158,7 @@ class TurnResult:
     mutated_domains: list[str] = field(default_factory=list)
     created_proposals: list[dict[str, Any]] = field(default_factory=list)
     executed_tools: list[dict[str, Any]] = field(default_factory=list)
+    execution_trace: dict[str, Any] = field(default_factory=dict)
 
 
 _OPS_TOOLS: list[dict[str, Any]] = [
@@ -290,6 +309,76 @@ _OBSIDIAN_TOOLS: list[dict[str, Any]] = [
 ]
 
 _BROWSER_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "open_external_url",
+            "description": "Open a URL in the user's own browser/app (best for Spotify/DRM/audio).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "label": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["url", "label"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "start_live_browser_session",
+            "description": "Start a live Docker/Cloud Chromium session visible inside /admin/chat.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "objective": {"type": "string"},
+                    "sessionKind": {
+                        "type": "string",
+                        "enum": ["general", "research", "job_apply"],
+                    },
+                },
+                "required": ["url", "objective"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_act",
+            "description": "Execute a bounded Playwright step on an active live browser session.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {"type": "string"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["click", "fill", "press", "scroll", "wait", "extract_text"],
+                    },
+                    "targetDescription": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["sessionId", "action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "request_browser_approval",
+            "description": "Pause browser automation for user approval before submit/login/payment.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sessionId": {"type": "string"},
+                    "actionSummary": {"type": "string"},
+                },
+                "required": ["sessionId", "actionSummary"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -606,18 +695,175 @@ async def _execute_tool(
         )
         return {"ok": True, "isWrite": False, "hits": hits}, mutated, proposals
 
-    if name == "browser_start_session":
-        url = str(args.get("url") or "").strip()
-        mode = str(args.get("mode") or "web_research").strip()
-        goal = str(args.get("goalPrompt") or "")
+    if name == "open_external_url":
+        raw_url = str(args.get("url") or "").strip()
+        label = str(args.get("label") or "Open in My Browser").strip()[:40]
         try:
+            safe_url = await validate_safe_target_url_async(raw_url)
+        except ValueError as exc:
+            return {"ok": False, "isWrite": False, "error": str(exc)}, mutated, proposals
+        chip = {
+            "id": f"browser_open_external:{hashlib.sha256(safe_url.encode('utf-8')).hexdigest()[:10]}",
+            "kind": "browser_open_external",
+            "label": f"↗ {label}",
+            "url": safe_url,
+            "siteLabel": label,
+        }
+        return (
+            {
+                "ok": True,
+                "isWrite": False,
+                "url": safe_url,
+                "actionChips": [chip],
+                "browserEvents": [
+                    {
+                        "sessionId": f"ext_{new_id()[:8]}",
+                        "status": "external_ready",
+                        "url": safe_url,
+                        "stepTitle": f"Prepared external launch for {label}",
+                        "targetMode": "external",
+                    }
+                ],
+            },
+            mutated,
+            proposals,
+        )
+
+    if name in ("start_live_browser_session", "browser_start_session"):
+        url = str(args.get("url") or "").strip()
+        session_kind = str(args.get("sessionKind") or "").strip() or None
+        mode = str(
+            args.get("mode") or ("job_apply" if session_kind == "job_apply" else "web_action")
+        ).strip()
+        goal = str(args.get("goalPrompt") or args.get("objective") or "")
+        try:
+            await preflight_browser_launch(db, redis_client, url=url)
             started = await create_browser_session(
-                db, redis_client, url=url, mode=mode, goal_prompt=goal
+                db,
+                redis_client,
+                url=url,
+                mode=mode,
+                session_kind=session_kind,
+                goal_prompt=goal,
             )
             mutated.append("browser")
-            return {"ok": True, "isWrite": True, **started}, mutated, proposals
+            sess = started.get("session", {})
+            provider_used = str(sess.get("providerUsed") or "local_indian_ip")
+            target_mode = "docker" if provider_used == "local_indian_ip" else "cloud"
+            return (
+                {
+                    "ok": True,
+                    "isWrite": True,
+                    **started,
+                    "browserEvents": [
+                        {
+                            "sessionId": sess.get("id"),
+                            "status": sess.get("status", "queued"),
+                            "url": sess.get("targetUrl") or url,
+                            "stepTitle": f"Opened live browser session on {sess.get('site', 'web')}",
+                            "targetMode": target_mode,
+                            "session": sess,
+                        }
+                    ],
+                },
+                mutated,
+                proposals,
+            )
+        except BrowserPreflightError as exc:
+            return (
+                {
+                    "ok": False,
+                    "isWrite": False,
+                    "error": exc.explanation,
+                    "errorDiagnostic": exc.to_diagnostic(),
+                },
+                mutated,
+                proposals,
+            )
         except (ValueError, BrowserRouterError) as exc:
             return {"ok": False, "isWrite": False, "error": str(exc)}, mutated, proposals
+
+    if name == "browser_act":
+        sid = str(args.get("sessionId") or "").strip()
+        act = str(args.get("action") or "extract_text").strip()
+        target_desc = str(args.get("targetDescription") or "").strip()
+        val = str(args.get("value") or "")
+        act_res = await send_browser_act_command(
+            db,
+            redis_client,
+            sid,
+            action=act,
+            target_description=target_desc,
+            value=val,
+        )
+        return (
+            {
+                "isWrite": act in ("click", "fill", "press"),
+                **act_res,
+                "browserEvents": [
+                    {
+                        "sessionId": sid,
+                        "status": "running"
+                        if act_res.get("ok")
+                        else str(act_res.get("status") or "error"),
+                        "url": str(act_res.get("url") or ""),
+                        "stepTitle": f"{act}: {target_desc or 'page'}",
+                        "targetMode": "docker",
+                    }
+                ],
+            },
+            mutated,
+            proposals,
+        )
+
+    if name == "request_browser_approval":
+        sid = str(args.get("sessionId") or "").strip()
+        summary = str(args.get("actionSummary") or "Confirm browser action").strip()
+        row = (
+            await db.execute(select(BrowserSession).where(BrowserSession.id == sid))
+        ).scalar_one_or_none()
+        if row is None:
+            return (
+                {"ok": False, "isWrite": False, "error": "BrowserSession not found."},
+                mutated,
+                proposals,
+            )
+        prop = await ensure_submit_proposal(db, redis_client, row, action_description=summary)
+        mutated.extend(["browser", "proposals"])
+        proposals.append(
+            {"id": prop.id, "kind": prop.kind, "summary": prop.summary, "status": prop.status}
+        )
+        return (
+            {
+                "ok": True,
+                "isWrite": True,
+                "proposalId": prop.id,
+                "browserEvents": [
+                    {
+                        "sessionId": sid,
+                        "status": "review",
+                        "url": row.targetUrl or row.sourceUrl or "",
+                        "stepTitle": f"Waiting for approval: {summary[:80]}",
+                        "targetMode": "docker",
+                    }
+                ],
+                "approvalEvents": [
+                    {
+                        "approvalId": prop.id,
+                        "kind": prop.kind,
+                        "title": "Browser Action Approval",
+                        "description": prop.summary,
+                        "payloadPreview": prop.payload,
+                        "actions": [
+                            {"id": "approve", "label": "Approve", "style": "primary"},
+                            {"id": "reject", "label": "Reject", "style": "outline"},
+                        ],
+                    }
+                ],
+            },
+            mutated,
+            proposals,
+        )
 
     if name == "browser_control_session":
         sid = str(args.get("sessionId") or "").strip()
@@ -700,12 +946,80 @@ async def run_jarvis_turn(
     )
 
     snapshot = await get_authoritative_state_snapshot(db, redis_client)
+    browser_launch_default = (
+        getattr(settings, "browserLaunchDefault", None) if settings else None
+    ) or "ask"
+    turn_t0 = time.perf_counter()
+    trace_steps: list[dict[str, Any]] = []
+    trace_model_info: dict[str, Any] = {}
+
+    async def _step_start(phase: str, title: str, detail: str | None = None) -> str:
+        step_id = f"step_{len(trace_steps) + 1}"
+        entry: dict[str, Any] = {
+            "stepId": step_id,
+            "phase": phase,
+            "title": title,
+            "status": "running",
+            "thinkingChunks": [],
+        }
+        if detail:
+            entry["detail"] = detail
+        trace_steps.append(entry)
+        if hooks and hooks.on_step_start:
+            payload = {"stepId": step_id, "phase": phase, "title": title}
+            if detail:
+                payload["detail"] = detail
+            await hooks.on_step_start(payload)
+        return step_id
+
+    async def _thinking_delta(step_id: str, summary_chunk: str) -> None:
+        clean_chunk = redact_secrets(summary_chunk).strip()
+        if not clean_chunk:
+            return
+        for entry in trace_steps:
+            if entry["stepId"] == step_id:
+                entry["thinkingChunks"].append(clean_chunk)
+                break
+        if hooks and hooks.on_thinking_delta:
+            await hooks.on_thinking_delta({"stepId": step_id, "summaryChunk": clean_chunk})
+
+    async def _step_complete(
+        step_id: str,
+        status: str,
+        start_perf: float,
+        summary: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        latency_ms = max(1, int((time.perf_counter() - start_perf) * 1000))
+        for entry in trace_steps:
+            if entry["stepId"] == step_id:
+                entry["status"] = status
+                entry["latencyMs"] = latency_ms
+                if summary:
+                    entry["summary"] = summary
+                if metadata:
+                    entry["metadata"] = metadata
+                break
+        if hooks and hooks.on_step_complete:
+            payload: dict[str, Any] = {
+                "stepId": step_id,
+                "status": status,
+                "latencyMs": latency_ms,
+            }
+            if summary:
+                payload["summary"] = summary
+            if metadata:
+                payload["metadata"] = metadata
+            await hooks.on_step_complete(payload)
 
     async def pre_router_node(state: GraphTurnState) -> GraphTurnState:
         text = state["user_input"]
         snap = state["snapshot"]
+        t_intent = time.perf_counter()
+        intent_step = await _step_start("thinking", f"Understood intent: {text[:72]}")
 
         if _GREETING_RE.match(text):
+            await _step_complete(intent_step, "ok", t_intent, "Matched fast greeting path")
             tasks_open = snap.get("tasks", {}).get("openCount", 0)
             habits = snap.get("habits", {})
             reply = (
@@ -785,6 +1099,7 @@ async def run_jarvis_turn(
             }
 
         if _STATE_QUERY_RE.search(text):
+            await _step_complete(intent_step, "ok", t_intent, "Matched live state query")
             block = render_authoritative_state_block(snap)
             chips = [
                 *build_task_action_chips(snap.get("tasks", {}).get("open") or []),
@@ -797,21 +1112,109 @@ async def run_jarvis_turn(
                 "action_chips": chips,
             }
 
+        browser_decision = classify_browser_intent(
+            text, browser_launch_default=browser_launch_default
+        )
+        if (
+            browser_decision.action in ("ask_disambiguation", "open_external")
+            and browser_decision.target_url
+        ):
+            await _thinking_delta(
+                intent_step,
+                f"Detected {browser_decision.site_label} browser request ({browser_decision.action}).",
+            )
+            await _step_complete(intent_step, "ok", t_intent, browser_decision.reason)
+            t_pref = time.perf_counter()
+            pref_step = await _step_start(
+                "routing",
+                f"Checked browser preferences: {browser_launch_default.title()} Mode active",
+            )
+            url_hash = hashlib.sha256(browser_decision.target_url.encode("utf-8")).hexdigest()[:10]
+            ext_chip = {
+                "id": f"browser_open_external:{url_hash}",
+                "kind": "browser_open_external",
+                "label": f"↗ Open in My Browser / {browser_decision.site_label}",
+                "url": browser_decision.target_url,
+                "siteLabel": browser_decision.site_label,
+            }
+            if browser_decision.action == "ask_disambiguation":
+                docker_chip = {
+                    "id": f"browser_start_docker:{url_hash}",
+                    "kind": "browser_start_docker",
+                    "label": "🖥 Open in Docker Browser (Live View)",
+                    "url": browser_decision.target_url,
+                    "objective": browser_decision.objective,
+                    "mode": "web_action",
+                }
+                await _step_complete(
+                    pref_step,
+                    "ok",
+                    t_pref,
+                    f"Prepared launch options (Native App/Tab vs. Docker Browser) for {browser_decision.site_label}",
+                )
+                return {
+                    "route_mode": "deterministic",
+                    "specialist": "browser",
+                    "reply": (
+                        f"Where should I open **{browser_decision.site_label}**?\n\n"
+                        f"{browser_decision.reason}"
+                    ),
+                    "action_chips": [ext_chip, docker_chip],
+                }
+            if hooks and hooks.on_browser_session_event:
+                await hooks.on_browser_session_event(
+                    {
+                        "sessionId": f"ext_{url_hash}",
+                        "status": "external_ready",
+                        "url": browser_decision.target_url,
+                        "stepTitle": f"Open {browser_decision.site_label} in your browser",
+                        "targetMode": "external",
+                    }
+                )
+            await _step_complete(
+                pref_step,
+                "ok",
+                t_pref,
+                f"Ready to launch {browser_decision.site_label} externally",
+            )
+            return {
+                "route_mode": "deterministic",
+                "specialist": "browser",
+                "reply": (
+                    f"Ready to open **{browser_decision.site_label}** in your browser: "
+                    f"[{browser_decision.target_url}]({browser_decision.target_url})"
+                ),
+                "action_chips": [ext_chip],
+            }
+
         spec = _classify_specialist(text, state.get("voice_mode", False))
+        await _thinking_delta(intent_step, f"Routing to {spec.title()}Agent.")
+        await _step_complete(intent_step, "ok", t_intent, f"Selected {spec} specialist")
         return {"route_mode": "llm", "specialist": spec}
 
     async def specialist_node(state: GraphTurnState) -> GraphTurnState:
         spec = state.get("specialist") or "strategy"
+        t_route = time.perf_counter()
+        route_step = await _step_start("routing", f"Activating {spec.title()}Agent")
         if hooks and hooks.on_plan_created:
             await hooks.on_plan_created({"agents": [spec], "mode": "auto"})
         if hooks and hooks.on_agent_start:
             await hooks.on_agent_start({"agent": spec})
+        await _step_complete(route_step, "ok", t_route, f"{spec.title()}Agent ready")
 
         rag_chunks = []
         if spec != "voice":
+            t_rag = time.perf_counter()
+            rag_step = await _step_start("memory", "Searching memory & Obsidian vault")
             rag_chunks = await hybrid_retrieve(db, state["user_input"], top_k=4, public_only=False)
             if hooks and hooks.on_rag_retrieved:
                 await hooks.on_rag_retrieved({"count": len(rag_chunks)})
+            await _step_complete(
+                rag_step,
+                "ok",
+                t_rag,
+                f"Retrieved {len(rag_chunks)} relevant memory chunks",
+            )
 
         rag_text = "\n".join(f"- [{c.source_type}] {c.content[:400]}" for c in rag_chunks)
         dossier_block = ""
@@ -889,6 +1292,9 @@ async def run_jarvis_turn(
         created_props: list[dict[str, Any]] = []
         collected_chips: list[dict[str, str]] = []
 
+        max_tool_rounds = 6 if has_browser_intent else 1
+        t_llm = time.perf_counter()
+        llm_step = await _step_start("thinking", f"Planning response with {spec.title()}Agent")
         completion = await run_routed_completion(
             db=db,
             redis_client=redis_client,
@@ -898,8 +1304,19 @@ async def run_jarvis_turn(
             require_write_safe=require_write,
             surface=state.get("channel", "web"),
         )
+        trace_model_info["provider"] = completion.provider
+        trace_model_info["model"] = completion.model
+        await _step_complete(
+            llm_step,
+            "ok",
+            t_llm,
+            f"Completed planning via {completion.model}",
+            {"provider": completion.provider, "model": completion.model},
+        )
 
-        if completion.tool_calls:
+        round_idx = 0
+        while completion.tool_calls and round_idx < max_tool_rounds:
+            round_idx += 1
             messages.append(
                 {
                     "role": "assistant",
@@ -917,6 +1334,14 @@ async def run_jarvis_turn(
                 if hooks and hooks.on_tool_start:
                     await hooks.on_tool_start(t_name)
                 t0 = time.perf_counter()
+                phase_name = (
+                    "browser"
+                    if t_name.startswith(
+                        ("browser_", "start_live_browser", "open_external", "request_browser")
+                    )
+                    else "tool"
+                )
+                t_step = await _step_start(phase_name, f"Running {t_name}")
                 res_obj, m_domains, c_props = await _execute_tool(
                     db, redis_client, t_name, t_args, state.get("channel", "web")
                 )
@@ -924,6 +1349,20 @@ async def run_jarvis_turn(
                 ok = bool(res_obj.get("ok"))
                 if hooks and hooks.on_tool_done:
                     await hooks.on_tool_done(t_name, elapsed, ok)
+                if hooks and hooks.on_browser_session_event:
+                    for b_ev in res_obj.get("browserEvents") or []:
+                        if isinstance(b_ev, dict):
+                            await hooks.on_browser_session_event(b_ev)
+                if hooks and hooks.on_approval_required:
+                    for a_ev in res_obj.get("approvalEvents") or []:
+                        if isinstance(a_ev, dict):
+                            await hooks.on_approval_required(a_ev)
+                await _step_complete(
+                    t_step,
+                    "ok" if ok else "warning",
+                    t0,
+                    str(res_obj.get("error") or f"{t_name} completed"),
+                )
                 executed_tools.append({"name": t_name, **res_obj})
                 mutated.extend(m_domains)
                 created_props.extend(c_props)
@@ -937,13 +1376,21 @@ async def run_jarvis_turn(
                         "content": json.dumps(res_obj),
                     }
                 )
+            t_synth = time.perf_counter()
+            synth_step = await _step_start("synthesis", "Synthesizing response")
             completion = await run_routed_completion(
                 db=db,
                 redis_client=redis_client,
                 profile=spec,
                 messages=messages,
+                tools=tools if round_idx < max_tool_rounds else None,
                 require_write_safe=require_write,
                 surface=state.get("channel", "web"),
+            )
+            trace_model_info["provider"] = completion.provider
+            trace_model_info["model"] = completion.model
+            await _step_complete(
+                synth_step, "ok", t_synth, f"Generated reply via {completion.model}"
             )
 
         guarded_reply, _ = verify_mutation_receipts(completion.text, executed_tools)
@@ -993,6 +1440,13 @@ async def run_jarvis_turn(
     if hooks and hooks.on_token and reply_text:
         await hooks.on_token(reply_text)
 
+    execution_trace: dict[str, Any] = {
+        "steps": trace_steps,
+        "totalLatencyMs": max(1, int((time.perf_counter() - turn_t0) * 1000)),
+        "specialist": str(final_state.get("specialist") or "ops"),
+        **trace_model_info,
+    }
+
     user_msg = JarvisMessage(role="user", content=clean_input, metadataJson={"channel": channel})
     assistant_msg = JarvisMessage(
         role="assistant",
@@ -1001,6 +1455,7 @@ async def run_jarvis_turn(
             "channel": channel,
             "specialist": final_state.get("specialist"),
             "actionChips": final_state.get("action_chips") or [],
+            "executionTrace": execution_trace,
         },
     )
     db.add(user_msg)
@@ -1022,4 +1477,5 @@ async def run_jarvis_turn(
         mutated_domains=list(final_state.get("mutated_domains") or []),
         created_proposals=list(final_state.get("created_proposals") or []),
         executed_tools=list(final_state.get("executed_tools") or []),
+        execution_trace=execution_trace,
     )

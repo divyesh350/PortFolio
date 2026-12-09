@@ -21,11 +21,13 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from redis.asyncio import Redis
 from sqlalchemy import func, select
@@ -42,6 +44,8 @@ from app.services.secrets import resolve_secret
 MAX_LOCAL_RAM_PERCENT = 80.0
 MAX_LOCAL_CONCURRENT_SESSIONS = 1
 CLOUD_BUDGET_CUTOFF_RATIO = 0.85
+WORKER_HEARTBEAT_KEY = "jarvis:worker:heartbeat"
+PREFLIGHT_TIMEOUT_SECONDS = 0.5
 
 CLOUD_FALLBACK_ORDER: tuple[str, ...] = ("kernel", "anchor", "browserless")
 
@@ -54,6 +58,37 @@ PROVIDER_SECRET_MAP: dict[str, str] = {
 
 class BrowserRouterError(RuntimeError):
     """Raised when no browser execution provider can safely run."""
+
+
+class BrowserPreflightError(RuntimeError):
+    """Structured diagnostic error raised during browser launch pre-flight checks."""
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        title: str,
+        explanation: str,
+        status_code: int = 503,
+        remediation_action: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(explanation)
+        self.code = code
+        self.title = title
+        self.explanation = explanation
+        self.status_code = status_code
+        self.remediation_action = remediation_action
+
+    def to_diagnostic(self) -> dict[str, Any]:
+        """Serialize diagnostic payload compatible with `error_diagnostic` SSE & JSON."""
+        payload: dict[str, Any] = {
+            "code": self.code,
+            "title": self.title,
+            "explanation": self.explanation,
+        }
+        if self.remediation_action is not None:
+            payload["remediationAction"] = self.remediation_action
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +257,108 @@ async def select_browser_provider(
     raise BrowserRouterError(
         "No healthy browser runtime available (local RAM/concurrency cap reached and cloud providers unavailable or over 85% budget)."
     )
+
+
+async def preflight_browser_launch(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    url: str,
+    site: str | None = None,
+    requested_provider: str | None = None,
+) -> BrowserRouteDecision:
+    """Run <=500ms SSRF, kill-switch, concurrency, and worker-heartbeat pre-flight checks."""
+    from app.browser.session_manager import validate_safe_target_url_async
+
+    try:
+        safe_url = await validate_safe_target_url_async(url)
+    except ValueError as exc:
+        raise BrowserPreflightError(
+            code="BROWSER_SSRF_BLOCKED",
+            title="Blocked Unsafe Browser Target",
+            explanation=str(exc),
+            status_code=400,
+            remediation_action={
+                "label": "Check Browser Settings",
+                "type": "navigate",
+                "route": "/admin/settings",
+            },
+        ) from exc
+
+    resolved_site = (site or urlparse(safe_url).hostname or "web").lower()
+
+    settings = await get_jarvis_settings(db)
+    if settings and settings.browserKillSwitch:
+        raise BrowserPreflightError(
+            code="BROWSER_KILL_SWITCH_ACTIVE",
+            title="Browser Automation Paused",
+            explanation="The browser automation kill switch is enabled in Browser Settings.",
+            status_code=409,
+            remediation_action={
+                "label": "Open in My Browser",
+                "type": "open_external",
+                "url": safe_url,
+            },
+        )
+
+    try:
+        decision = await select_browser_provider(
+            db,
+            redis_client,
+            site=resolved_site,
+            requested_provider=requested_provider,
+        )
+    except BrowserRouterError as exc:
+        raise BrowserPreflightError(
+            code="BROWSER_CONCURRENCY_LIMIT",
+            title="Browser Worker Busy",
+            explanation=str(exc),
+            status_code=409,
+            remediation_action={
+                "label": "Open in My Browser",
+                "type": "open_external",
+                "url": safe_url,
+            },
+        ) from exc
+
+    if decision.provider == "local_indian_ip" and redis_client is not None:
+        try:
+            hb = await asyncio.wait_for(
+                redis_get_str(redis_client, WORKER_HEARTBEAT_KEY),
+                timeout=PREFLIGHT_TIMEOUT_SECONDS,
+            )
+        except TimeoutError:
+            hb = None
+
+        if not hb:
+            # Check if a cloud fallback provider is available before failing
+            try:
+                cloud_decision = await select_browser_provider(
+                    db,
+                    redis_client,
+                    site=resolved_site,
+                    requested_provider=requested_provider,
+                    exclude_providers={"local_indian_ip"},
+                )
+                return cloud_decision
+            except BrowserRouterError:
+                raise BrowserPreflightError(
+                    code="BROWSER_WORKER_OFFLINE",
+                    title="Docker Browser Worker Offline",
+                    explanation=(
+                        "Your Docker browser worker isn't responding right now and no cloud "
+                        "browser fallback key is configured. Open this link directly in your own "
+                        "browser instead or check Browser Settings."
+                    ),
+                    status_code=503,
+                    remediation_action={
+                        "label": "Open in My Browser",
+                        "type": "open_external",
+                        "url": safe_url,
+                    },
+                ) from None
+
+    return decision
 
 
 async def list_v11_provider_statuses(

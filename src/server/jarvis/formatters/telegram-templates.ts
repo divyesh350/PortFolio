@@ -136,6 +136,11 @@ function actionChipToTelegramButton(
         ? { text, callback_data: data }
         : null;
     }
+    case "browser_open_external":
+      return chip.url ? { text, url: chip.url } : null;
+    case "browser_start_docker":
+    case "open_route":
+      return null;
   }
 }
 

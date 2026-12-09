@@ -117,6 +117,29 @@ export interface SynthesizerTraceInfo {
   outputTokens?: number;
 }
 
+export type ExecutionTracePhase =
+  "thinking" | "routing" | "memory" | "tool" | "browser" | "synthesis";
+
+export interface ExecutionTraceStep {
+  stepId: string;
+  phase: ExecutionTracePhase;
+  title: string;
+  detail?: string;
+  status: "running" | "ok" | "warning" | "error";
+  latencyMs?: number;
+  summary?: string;
+  thinkingChunks?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface ExecutionTracePayload {
+  steps: ExecutionTraceStep[];
+  totalLatencyMs?: number;
+  specialist?: string;
+  provider?: string;
+  model?: string;
+}
+
 export interface RouteTrace {
   mode: "auto";
   channel: JarvisChannel;

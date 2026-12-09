@@ -38,12 +38,18 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.browser.provider_router import BrowserRouterError, list_v11_provider_statuses
+from app.browser.provider_router import (
+    BrowserPreflightError,
+    BrowserRouterError,
+    list_v11_provider_statuses,
+    preflight_browser_launch,
+)
 from app.browser.session_manager import (
     browser_frames_channel,
     browser_latest_frame_key,
@@ -211,7 +217,8 @@ async def list_v11_browser_sessions(
 class StartBrowserSessionPayload(BaseModel):
     url: str = Field(min_length=4, max_length=2000)
     site: str | None = None
-    mode: str = "web_research"
+    mode: str = "web_action"
+    sessionKind: str | None = "general"
     goalPrompt: str = ""
     jobApplicationId: str | None = None
     requestedProvider: str | None = None
@@ -223,20 +230,45 @@ async def start_v11_browser_session(
     request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
+) -> JSONResponse:
+    redis_client = get_redis(request)
     try:
-        return await create_browser_session(
+        await preflight_browser_launch(
             db,
-            get_redis(request),
+            redis_client,
+            url=payload.url,
+            site=payload.site,
+            requested_provider=payload.requestedProvider,
+        )
+        created = await create_browser_session(
+            db,
+            redis_client,
             url=payload.url,
             site=payload.site,
             mode=payload.mode,
+            session_kind=payload.sessionKind,
             goal_prompt=payload.goalPrompt,
             job_application_id=payload.jobApplicationId,
             requested_provider=payload.requestedProvider,
         )
+        return JSONResponse(status_code=201, content=created)
+    except BrowserPreflightError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": exc.explanation, "errorDiagnostic": exc.to_diagnostic()},
+        )
     except (ValueError, BrowserRouterError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": str(exc),
+                "errorDiagnostic": {
+                    "code": "BROWSER_LAUNCH_REJECTED",
+                    "title": "Unable to Start Browser Session",
+                    "explanation": str(exc),
+                },
+            },
+        )
 
 
 @router.get("/api/jarvis/browser/sessions/{session_id}")

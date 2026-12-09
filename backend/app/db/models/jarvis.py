@@ -282,6 +282,9 @@ class JarvisSettings(Base):
     browserProviderStrategy: Mapped[str] = mapped_column(
         "browserProviderStrategy", String, default="smart", nullable=False
     )
+    browserLaunchDefault: Mapped[str] = mapped_column(
+        "browserLaunchDefault", String, default="ask", nullable=False
+    )
     placesAuthMode: Mapped[str | None] = mapped_column("placesAuthMode", String, default="api_key")
     googleCloudProjectId: Mapped[str | None] = mapped_column(
         "googleCloudProjectId", String, nullable=True
@@ -304,7 +307,11 @@ class BrowserSession(Base):
     providerUsed: Mapped[str | None] = mapped_column("provider_used", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
     sourceUrl: Mapped[str | None] = mapped_column("sourceUrl", String, nullable=True)
+    targetUrl: Mapped[str | None] = mapped_column("targetUrl", String, nullable=True)
     mode: Mapped[str | None] = mapped_column(String, nullable=True)
+    sessionKind: Mapped[str] = mapped_column(
+        "sessionKind", String, default="general", nullable=False
+    )
     obsidianNotePath: Mapped[str | None] = mapped_column(
         "obsidian_note_path", String, nullable=True
     )

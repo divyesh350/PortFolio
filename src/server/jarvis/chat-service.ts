@@ -112,6 +112,7 @@ export interface ChatQuestionMetadata {
 export interface ChatMessageMetadata {
   question?: ChatQuestionMetadata;
   route?: RouteTrace;
+  executionTrace?: import("./graph/state").ExecutionTracePayload;
   actionChips?: ActionChip[];
   places?: import("./places/places-service").PlacesSearchPayload;
 }

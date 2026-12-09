@@ -547,12 +547,39 @@ export interface RetryTurnActionChip {
   retryPrompt: string;
 }
 
+export interface BrowserOpenExternalActionChip {
+  id: string;
+  kind: "browser_open_external";
+  label: string;
+  url: string;
+  siteLabel?: string;
+}
+
+export interface BrowserStartDockerActionChip {
+  id: string;
+  kind: "browser_start_docker";
+  label: string;
+  url: string;
+  objective?: string;
+  mode?: string;
+}
+
+export interface OpenRouteActionChip {
+  id: string;
+  kind: "open_route";
+  label: string;
+  route: string;
+}
+
 export type ActionChip =
   | TaskActionChip
   | HabitActionChip
   | ProposalActionChip
   | GmailDraftActionChip
-  | RetryTurnActionChip;
+  | RetryTurnActionChip
+  | BrowserOpenExternalActionChip
+  | BrowserStartDockerActionChip
+  | OpenRouteActionChip;
 
 /**
  * Returns today's calendar date in `Asia/Kolkata` formatted as `YYYY-MM-DD`.
@@ -806,6 +833,48 @@ export function sanitizeActionChips(raw: unknown): ActionChip[] {
         kind,
         label,
         retryPrompt: stripInternalIds(obj.retryPrompt).trim().slice(0, 500),
+      });
+    } else if (
+      kind === "browser_open_external" &&
+      typeof obj.url === "string" &&
+      /^https?:\/\//i.test(obj.url.trim())
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        url: obj.url.trim().slice(0, 2000),
+        ...(typeof obj.siteLabel === "string"
+          ? { siteLabel: stripInternalIds(obj.siteLabel).slice(0, 40) }
+          : {}),
+      });
+    } else if (
+      kind === "browser_start_docker" &&
+      typeof obj.url === "string" &&
+      /^https?:\/\//i.test(obj.url.trim())
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        url: obj.url.trim().slice(0, 2000),
+        ...(typeof obj.objective === "string"
+          ? { objective: stripInternalIds(obj.objective).slice(0, 400) }
+          : {}),
+        ...(typeof obj.mode === "string"
+          ? { mode: obj.mode.slice(0, 32) }
+          : {}),
+      });
+    } else if (
+      kind === "open_route" &&
+      typeof obj.route === "string" &&
+      obj.route.trim().startsWith("/admin")
+    ) {
+      valid.push({
+        id,
+        kind,
+        label,
+        route: obj.route.trim().slice(0, 120),
       });
     }
   }

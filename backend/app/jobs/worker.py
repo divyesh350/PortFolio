@@ -19,17 +19,31 @@ Created: 2026-12-07
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.local_runner import execute_local_browser_session
+from app.browser.provider_router import WORKER_HEARTBEAT_KEY
+from app.browser.session_manager import (
+    append_step_log,
+    browser_latest_frame_key,
+    browser_lock_key,
+)
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
+from app.core.utils import redis_delete, redis_set_str
+from app.db.models.jarvis import BrowserSession
 from app.db.neon_sync import run_nightly_b2_backup, sync_core_tables_to_neon
 from app.db.session import get_db_manager
 from app.google_workspace.tasks_sync import (
@@ -43,15 +57,78 @@ from app.rag.memory_compactor import run_memory_compactor
 from app.rag.training_compiler import run_training_compiler
 
 
+async def cleanup_orphaned_local_sessions(
+    db: AsyncSession,
+    redis_client: Redis | None,
+) -> int:
+    """Mark in-flight local Docker sessions orphaned by a worker restart as failed."""
+    rows = (
+        (
+            await db.execute(
+                select(BrowserSession).where(
+                    BrowserSession.providerUsed == "local_indian_ip",
+                    BrowserSession.status.in_(
+                        ["queued", "running", "paused", "takeover", "review"]
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return 0
+    now = datetime.now(UTC)
+    for row in rows:
+        row.status = "failed"
+        row.errorKind = "worker_restarted"
+        row.stage = "orphan_cleanup"
+        row.endedAt = now
+        append_step_log(row, "Cleaned up orphaned session after worker restart")
+        await redis_delete(
+            redis_client,
+            browser_lock_key(row.id),
+            browser_latest_frame_key(row.id),
+        )
+    await db.commit()
+    return len(rows)
+
+
+async def _heartbeat_loop(redis_client: Redis) -> None:
+    """Publish worker liveness heartbeat every 10s (30s TTL) until cancelled."""
+    while True:
+        payload = json.dumps({"ts": datetime.now(UTC).isoformat(), "status": "alive"})
+        await redis_set_str(redis_client, WORKER_HEARTBEAT_KEY, payload, ex=30)
+        await asyncio.sleep(10)
+
+
 async def on_worker_startup(ctx: dict[str, Any]) -> None:
-    """Open one persistent decoded Redis client shared across all ARQ jobs."""
-    ctx["redis"] = Redis.from_url(get_settings().redis_url, decode_responses=True)
+    """Open persistent Redis client, reap orphaned browser sessions, and start heartbeat."""
+    redis_client = Redis.from_url(get_settings().redis_url, decode_responses=True)
+    ctx["redis"] = redis_client
+    with contextlib.suppress(RedisError, SQLAlchemyError, OSError):
+        maker = get_db_manager().get_active_session_maker()
+        async with maker() as session:
+            await cleanup_orphaned_local_sessions(session, redis_client)
+    await redis_set_str(
+        redis_client,
+        WORKER_HEARTBEAT_KEY,
+        json.dumps({"ts": datetime.now(UTC).isoformat(), "status": "alive"}),
+        ex=30,
+    )
+    ctx["heartbeat_task"] = asyncio.create_task(_heartbeat_loop(redis_client))
 
 
 async def on_worker_shutdown(ctx: dict[str, Any]) -> None:
-    """Close shared ARQ worker Redis client cleanly."""
+    """Stop heartbeat task, clear heartbeat key, and close shared ARQ Redis client."""
+    hb_task = ctx.pop("heartbeat_task", None)
+    if hb_task is not None:
+        hb_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await hb_task
     redis_client = ctx.pop("redis", None)
     if redis_client is not None:
+        await redis_delete(redis_client, WORKER_HEARTBEAT_KEY)
         await redis_client.aclose()
 
 

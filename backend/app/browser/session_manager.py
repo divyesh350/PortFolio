@@ -22,9 +22,13 @@ Created: 2026-12-07
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import ipaddress
 import json
+import socket
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -36,7 +40,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.provider_router import select_browser_provider
 from app.core.config import get_settings
-from app.core.utils import enqueue_arq_job, redis_delete
+from app.core.utils import (
+    enqueue_arq_job,
+    redis_delete,
+    redis_get_str,
+    redis_set_str,
+)
+from app.db.models.base import new_id
 from app.db.models.jarvis import BrowserSession, JarvisProposal
 from app.obsidian import vault_service
 from app.obsidian.vault_watcher import sync_note_file
@@ -44,6 +54,34 @@ from app.services.b2_storage import resolve_b2_settings, upload_b2_bytes
 from app.services.state_snapshot import invalidate_state_snapshot
 
 ALLOWED_SESSION_MODES = frozenset({"job_apply", "web_research", "web_action"})
+ALLOWED_SESSION_KINDS = frozenset({"general", "research", "job_apply", "login_capture"})
+TERMINAL_SESSION_STATUSES = frozenset(
+    {"stopped", "failed", "completed", "submitted", "idle_expired", "cancelled"}
+)
+BROWSER_LOCK_TTL_SECONDS = 600
+_SSRF_DNS_CACHE_TTL_SECONDS = 60.0
+_SSRF_DNS_CACHE: dict[str, tuple[float, bool]] = {}
+
+_BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "ip6-localhost",
+        "0.0.0.0",
+        "169.254.169.254",
+        "metadata.google.internal",
+        "api",
+        "postgres",
+        "redis",
+        "obsidian",
+        "caddy",
+        "web",
+        "worker",
+        "cloudflared",
+        "local-llm",
+        "migrate",
+        "migrate-backend",
+    }
+)
 
 
 def browser_frames_channel(session_id: str) -> str:
@@ -58,8 +96,50 @@ def browser_ctrl_channel(session_id: str) -> str:
     return f"jarvis:browser:ctrl:{session_id}"
 
 
+def browser_lock_key(session_id: str) -> str:
+    return f"jarvis:browser:lock:{session_id}"
+
+
+def browser_ack_channel(cmd_id: str) -> str:
+    return f"jarvis:browser:ack:{cmd_id}"
+
+
+def clear_ssrf_dns_cache() -> None:
+    """Clear the in-memory SSRF async DNS decision cache."""
+    _SSRF_DNS_CACHE.clear()
+
+
+def _is_non_public_ip(raw_ip: str) -> bool:
+    """Return True if raw_ip parses as an IP that is not globally routable."""
+    try:
+        ip_obj = ipaddress.ip_address(raw_ip.strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        return _is_non_public_ip(str(ip_obj.ipv4_mapped))
+    return bool(
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def _check_static_host_block(hostname: str) -> bool:
+    norm = hostname.strip().lower().rstrip(".")
+    if (
+        not norm
+        or norm in _BLOCKED_HOSTNAMES
+        or norm.endswith((".local", ".internal", ".localhost"))
+    ):
+        return True
+    return _is_non_public_ip(norm)
+
+
 def validate_safe_target_url(raw_url: str) -> str:
-    """Block SSRF private/loopback/metadata hosts, non-HTTP(S) schemes, and embedded creds."""
+    """Block SSRF private/loopback/metadata/Docker hosts, non-HTTP(S) schemes, and creds."""
     cleaned = (raw_url or "").strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in ("http", "https"):
@@ -67,27 +147,68 @@ def validate_safe_target_url(raw_url: str) -> str:
     if parsed.username or parsed.password:
         raise ValueError("Embedded credentials in URLs are forbidden.")
     hostname = (parsed.hostname or "").strip().lower()
-    if (
-        not hostname
-        or hostname in ("localhost", "ip6-localhost")
-        or hostname.endswith((".local", ".internal"))
-    ):
-        raise ValueError(f'Blocked internal/loopback hostname "{hostname}".')
-    try:
-        ip_obj = ipaddress.ip_address(hostname.strip("[]"))
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
-            raise ValueError(f'Blocked non-public IP address "{hostname}".')
-    except ValueError as exc:
-        if "Blocked non-public IP address" in str(exc):
-            raise
+    if _check_static_host_block(hostname):
+        raise ValueError(f'Blocked internal/non-public host "{hostname}".')
     return cleaned
+
+
+async def is_blocked_host_or_ip(hostname: str) -> bool:
+    """Asynchronously verify hostname & resolved IPs are public (60s in-memory cache)."""
+    norm = hostname.strip().lower().rstrip(".")
+    if _check_static_host_block(norm):
+        return True
+
+    now = time.monotonic()
+    cached = _SSRF_DNS_CACHE.get(norm)
+    if cached is not None and (now - cached[0]) < _SSRF_DNS_CACHE_TTL_SECONDS:
+        return cached[1]
+
+    loop = asyncio.get_running_loop()
+    blocked = False
+    try:
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(norm, None, type=socket.SOCK_STREAM),
+            timeout=1.5,
+        )
+        for info in infos:
+            sockaddr = info[4]
+            if isinstance(sockaddr, tuple) and sockaddr:
+                ip_str = str(sockaddr[0])
+                if _is_non_public_ip(ip_str):
+                    blocked = True
+                    break
+    except (OSError, TimeoutError):
+        blocked = False
+
+    if len(_SSRF_DNS_CACHE) >= 1024:
+        _SSRF_DNS_CACHE.clear()
+    _SSRF_DNS_CACHE[norm] = (now, blocked)
+    return blocked
+
+
+async def validate_safe_target_url_async(raw_url: str) -> str:
+    """Validate URL syntax + async DNS resolution against SSRF targets."""
+    cleaned = validate_safe_target_url(raw_url)
+    hostname = (urlparse(cleaned).hostname or "").strip().lower()
+    if await is_blocked_host_or_ip(hostname):
+        raise ValueError(f'Blocked internal/non-public DNS target "{hostname}".')
+    return cleaned
+
+
+async def acquire_browser_lock(
+    redis_client: Redis | None,
+    session_id: str,
+    reason: str,
+    *,
+    ttl: int = BROWSER_LOCK_TTL_SECONDS,
+) -> None:
+    """Acquire or refresh the Take Over / Pause mutex in Redis."""
+    await redis_set_str(redis_client, browser_lock_key(session_id), reason, ex=ttl)
+
+
+async def release_browser_lock(redis_client: Redis | None, session_id: str) -> None:
+    """Release the Take Over / Pause mutex in Redis."""
+    await redis_delete(redis_client, browser_lock_key(session_id))
 
 
 async def enqueue_browser_session_job(session_id: str) -> None:
@@ -130,13 +251,20 @@ async def create_browser_session(
     url: str,
     site: str | None = None,
     mode: str = "web_research",
+    session_kind: str | None = None,
     goal_prompt: str = "",
     job_application_id: str | None = None,
     requested_provider: str | None = None,
 ) -> dict[str, Any]:
     """Create a `BrowserSession` row, select runtime via router, and queue ARQ execution."""
-    safe_url = validate_safe_target_url(url)
+    safe_url = await validate_safe_target_url_async(url)
     norm_mode = mode if mode in ALLOWED_SESSION_MODES else "web_research"
+    derived_kind = (
+        "job_apply"
+        if norm_mode == "job_apply"
+        else ("research" if norm_mode == "web_research" else "general")
+    )
+    resolved_kind = session_kind if session_kind in ALLOWED_SESSION_KINDS else derived_kind
     resolved_site = (site or urlparse(safe_url).hostname or "web").lower()
 
     decision = await select_browser_provider(
@@ -149,7 +277,7 @@ async def create_browser_session(
     step_log = [
         {
             "at": datetime.now(UTC).isoformat(),
-            "message": f"Queued on {decision.provider} ({norm_mode}): {safe_url}",
+            "message": f"Queued on {decision.provider} ({resolved_kind}): {safe_url}",
         }
     ]
     session_row = BrowserSession(
@@ -158,7 +286,9 @@ async def create_browser_session(
         executionMode=decision.execution_mode,
         site=resolved_site,
         sourceUrl=safe_url,
+        targetUrl=safe_url,
         mode=norm_mode,
+        sessionKind=resolved_kind,
         jobApplicationId=job_application_id,
         status="queued",
         stage="initializing",
@@ -183,6 +313,7 @@ async def create_browser_session(
 
 def serialize_browser_session(s: BrowserSession) -> dict[str, Any]:
     """Serialize `BrowserSession` cleanly for REST & WebSocket consumers."""
+    target_url = getattr(s, "targetUrl", None) or s.sourceUrl
     return {
         "id": s.id,
         "provider": s.provider,
@@ -190,7 +321,9 @@ def serialize_browser_session(s: BrowserSession) -> dict[str, Any]:
         "executionMode": s.executionMode,
         "site": s.site,
         "sourceUrl": s.sourceUrl,
+        "targetUrl": target_url,
         "mode": s.mode or "web_research",
+        "sessionKind": getattr(s, "sessionKind", None) or "general",
         "obsidianNotePath": s.obsidianNotePath,
         "status": s.status,
         "stage": s.stage,
@@ -330,19 +463,23 @@ async def send_session_command(
     if norm_action == "pause":
         session_row.status = "paused"
         append_step_log(session_row, "Paused AI loop")
+        await acquire_browser_lock(redis_client, session_id, "paused")
     elif norm_action == "resume":
         session_row.status = "running"
         append_step_log(session_row, "Resumed AI loop")
+        await release_browser_lock(redis_client, session_id)
     elif norm_action == "takeover":
         session_row.status = "takeover"
         session_row.stage = "manual_control"
         append_step_log(session_row, "User took direct interactive control")
+        await acquire_browser_lock(redis_client, session_id, "takeover")
     elif norm_action in ("human_done", "assist_done"):
         session_row.status = "submitted" if norm_action == "assist_done" else "review"
         session_row.stage = "completed" if norm_action == "assist_done" else "human_done"
         if norm_action == "assist_done":
             session_row.endedAt = datetime.now(UTC)
         append_step_log(session_row, f"Human signaled {norm_action}")
+        await release_browser_lock(redis_client, session_id)
     elif norm_action in ("submit", "approve_submit"):
         if not session_row.submitProposalId:
             raise ValueError("Submit stays locked until review proposal exists.")
@@ -357,6 +494,7 @@ async def send_session_command(
         session_row.status = "running"
         session_row.stage = "submitting_approved"
         append_step_log(session_row, "Approved final action submit")
+        await release_browser_lock(redis_client, session_id)
     elif norm_action == "save_to_obsidian":
         saved = await save_session_proof_and_obsidian(
             db, redis_client, session_row, summary=summary
@@ -371,9 +509,11 @@ async def send_session_command(
         session_row.stage = "killed"
         session_row.endedAt = datetime.now(UTC)
         append_step_log(session_row, "Session stopped by user")
+        await release_browser_lock(redis_client, session_id)
         await redis_delete(redis_client, browser_latest_frame_key(session_id))
     elif norm_action == "input":
-        pass
+        if session_row.status == "takeover":
+            await acquire_browser_lock(redis_client, session_id, "takeover")
     else:
         raise ValueError(f'Unsupported browser session command "{action}".')
 
@@ -405,3 +545,120 @@ async def send_session_command(
             pass
 
     return {"ok": True, "session": serialize_browser_session(session_row)}
+
+
+async def send_browser_act_command(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    session_id: str,
+    *,
+    action: str,
+    target_description: str = "",
+    value: str = "",
+    timeout_seconds: float = 15.0,
+) -> dict[str, Any]:
+    """Dispatch one bounded `browser_act` command to `local_runner.py` and await ack."""
+    session_row = (
+        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None:
+        return {
+            "ok": False,
+            "errorCode": "BROWSER_SESSION_NOT_FOUND",
+            "error": "Session not found.",
+        }
+
+    if session_row.status in TERMINAL_SESSION_STATUSES:
+        return {
+            "ok": False,
+            "errorCode": "BROWSER_SESSION_ENDED",
+            "error": f"Browser session already ended ({session_row.status}).",
+        }
+
+    lock_val = await redis_get_str(redis_client, browser_lock_key(session_id))
+    if lock_val or session_row.status in ("takeover", "paused"):
+        return {
+            "ok": False,
+            "blockedByUserControl": True,
+            "status": lock_val or session_row.status,
+            "message": "Session is currently paused or under user Take Over control.",
+        }
+
+    if redis_client is None or not hasattr(redis_client, "pubsub"):
+        return {
+            "ok": False,
+            "errorCode": "BROWSER_BRIDGE_UNAVAILABLE",
+            "error": "Redis control bridge is unavailable for interactive browser commands.",
+        }
+
+    cmd_id = new_id()
+    ack_chan = browser_ack_channel(cmd_id)
+    ctrl_chan = browser_ctrl_channel(session_id)
+    pubsub = redis_client.pubsub()
+    await pubsub.subscribe(ack_chan, ctrl_chan)
+
+    try:
+        payload = {
+            "action": "browser_act",
+            "cmdId": cmd_id,
+            "act": action.strip().lower(),
+            "target": target_description.strip()[:500],
+            "value": value[:1000],
+        }
+        await redis_client.publish(ctrl_chan, json.dumps(payload))
+
+        deadline = time.monotonic() + max(0.02, float(timeout_seconds))
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return {
+                    "ok": False,
+                    "errorCode": "BROWSER_COMMAND_TIMEOUT",
+                    "error": f"Browser action timed out after {timeout_seconds:g}s.",
+                }
+            msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=remaining)
+            if msg is None:
+                return {
+                    "ok": False,
+                    "errorCode": "BROWSER_COMMAND_TIMEOUT",
+                    "error": f"Browser action timed out after {timeout_seconds:g}s.",
+                }
+            if msg.get("type") != "message":
+                continue
+            channel = msg.get("channel")
+            if isinstance(channel, bytes):
+                channel = channel.decode("utf-8", errors="ignore")
+            raw_data = msg.get("data")
+            if isinstance(raw_data, bytes):
+                raw_data = raw_data.decode("utf-8", errors="ignore")
+            try:
+                parsed = json.loads(str(raw_data or "{}"))
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(parsed, dict):
+                continue
+
+            if channel == ctrl_chan:
+                ctrl_act = str(parsed.get("action") or "").lower()
+                if ctrl_act in ("kill", "stop"):
+                    return {
+                        "ok": False,
+                        "errorCode": "BROWSER_SESSION_KILLED",
+                        "error": "Browser session was stopped by user.",
+                    }
+                if ctrl_act in ("takeover", "pause"):
+                    return {
+                        "ok": False,
+                        "blockedByUserControl": True,
+                        "status": ctrl_act,
+                        "message": "Session interrupted by user Take Over / Pause.",
+                    }
+                continue
+
+            if channel == ack_chan or "ok" in parsed:
+                return parsed
+    finally:
+        with contextlib.suppress(RedisError, OSError):
+            await pubsub.unsubscribe(ack_chan, ctrl_chan)
+            if hasattr(pubsub, "aclose"):
+                await pubsub.aclose()

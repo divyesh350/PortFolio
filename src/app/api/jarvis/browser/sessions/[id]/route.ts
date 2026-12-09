@@ -8,6 +8,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { requireAdminSession } from "@/server/auth/session";
 import { approveProposal } from "@/server/jarvis/proposal-repository";
 import { enqueueSessionCommand } from "@/server/jarvis/browser/session-service";
@@ -46,6 +47,25 @@ export async function POST(
     );
   }
   try {
+    const fastApiBase = getFastApiBaseUrl();
+    if (fastApiBase) {
+      const token = req.cookies.get("portfolio_admin_session")?.value;
+      const upstream = await fetch(
+        `${fastApiBase}/api/jarvis/browser/sessions/${encodeURIComponent(id)}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { cookie: `portfolio_admin_session=${token}` } : {}),
+          },
+          body: JSON.stringify(parsed.data),
+          cache: "no-store",
+        },
+      );
+      const data = await upstream.json().catch(() => ({}));
+      return NextResponse.json(data, { status: upstream.status });
+    }
+
     const action =
       parsed.data.action === "approve_submit"
         ? "submit"

@@ -15,16 +15,50 @@ TEST_SECRET = "0123456789abcdef0123456789abcdef"
 
 
 class PubSubDouble:
-    """Minimal in-memory Redis pub/sub test double backed by an asyncio Queue."""
+    """In-memory Redis pub/sub test double backed by an asyncio Queue."""
 
-    def __init__(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        queue: asyncio.Queue[dict[str, Any]],
+        channels: dict[str, list[asyncio.Queue[dict[str, Any]]]] | None = None,
+    ) -> None:
         self._queue = queue
+        self._channels = channels if channels is not None else {}
+        self._subscribed: set[str] = set()
 
-    async def subscribe(self, channel: str) -> None:
-        return None
+    async def subscribe(self, *channels: str) -> None:
+        for channel in channels:
+            subs = self._channels.setdefault(channel, [])
+            if self._queue not in subs:
+                subs.append(self._queue)
+            self._subscribed.add(channel)
 
-    async def unsubscribe(self, channel: str) -> None:
-        return None
+    async def unsubscribe(self, *channels: str) -> None:
+        targets = channels or tuple(self._subscribed)
+        for channel in targets:
+            subs = self._channels.get(channel, [])
+            if self._queue in subs:
+                subs.remove(self._queue)
+            self._subscribed.discard(channel)
+
+    async def aclose(self) -> None:
+        await self.unsubscribe()
+
+    async def close(self) -> None:
+        await self.unsubscribe()
+
+    async def get_message(
+        self,
+        *,
+        ignore_subscribe_messages: bool = True,
+        timeout: float | None = None,  # noqa: ASYNC109
+    ) -> dict[str, Any] | None:
+        if timeout is None:
+            return await self._queue.get()
+        try:
+            return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+        except TimeoutError:
+            return None
 
     async def listen(self) -> AsyncIterator[dict[str, Any]]:
         while True:
@@ -41,6 +75,7 @@ class FakeRedis:
         self.sets: dict[str, set[str]] = {}
         self.channels: dict[str, list[asyncio.Queue[dict[str, Any]]]] = {}
         self.published: list[tuple[str, str]] = []
+        self.publish_event = asyncio.Event()
 
     async def ping(self) -> bool:
         if not self._alive:
@@ -88,13 +123,14 @@ class FakeRedis:
 
     async def publish(self, channel: str, message: str) -> int:
         self.published.append((channel, message))
+        self.publish_event.set()
         subs = self.channels.get(channel, [])
         for q in subs:
-            await q.put({"type": "message", "data": message})
+            await q.put({"type": "message", "channel": channel, "data": message})
         return len(subs)
 
     def pubsub(self) -> PubSubDouble:
-        return PubSubDouble(asyncio.Queue())
+        return PubSubDouble(asyncio.Queue(), self.channels)
 
 
 class FakeResult:

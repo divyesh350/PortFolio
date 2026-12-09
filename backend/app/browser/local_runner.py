@@ -29,23 +29,33 @@ import contextlib
 import json
 import logging
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.session_manager import (
     append_step_log,
+    browser_ack_channel,
     browser_ctrl_channel,
+    browser_frames_channel,
+    browser_latest_frame_key,
+    browser_lock_key,
     ensure_submit_proposal,
+    is_blocked_host_or_ip,
     publish_screencast_frame,
+    release_browser_lock,
     save_session_proof_and_obsidian,
+    validate_safe_target_url,
 )
 from app.core.config import get_settings
 from app.core.security import decrypt_secret
+from app.core.utils import redis_delete, redis_get_str
 from app.db.models.jarvis import BrowserSession, SessionVaultEntry
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
@@ -55,6 +65,116 @@ from app.services.candidate_profile import (
 logger = logging.getLogger(__name__)
 
 MIN_FRAME_INTERVAL_SEC = 0.25  # Caps CDP screencast to <= 4 FPS for CPU & tunnel efficiency
+IDLE_REAPER_TIMEOUT_SEC = 600.0
+
+
+class IdleReaperTracker:
+    """Rolling inactivity tracker for 10-minute idle browser session reaping."""
+
+    def __init__(
+        self,
+        *,
+        timeout_seconds: float = IDLE_REAPER_TIMEOUT_SEC,
+        now_fn: Callable[[], float] | None = None,
+    ) -> None:
+        self._timeout = max(1.0, float(timeout_seconds))
+        self._now_fn = now_fn or time.monotonic
+        self._last_activity = self._now_fn()
+
+    def touch(self, now: float | None = None) -> None:
+        """Record interactive user or AI activity."""
+        self._last_activity = self._now_fn() if now is None else now
+
+    def is_expired(self, now: float | None = None) -> bool:
+        """Return True once inactivity meets or exceeds the configured timeout."""
+        current = self._now_fn() if now is None else now
+        return (current - self._last_activity) >= self._timeout
+
+
+async def ssrf_route_guard(route: Any) -> None:
+    """Playwright `page.route` SSRF interceptor blocking local/RFC1918/Docker targets."""
+    raw_url = str(getattr(getattr(route, "request", None), "url", "") or "")
+    try:
+        cleaned = validate_safe_target_url(raw_url)
+    except ValueError:
+        await route.abort("blockedbyclient")
+        return
+    hostname = (urlparse(cleaned).hostname or "").strip().lower()
+    if await is_blocked_host_or_ip(hostname):
+        await route.abort("blockedbyclient")
+        return
+    await route.continue_()
+
+
+async def _find_target_locator(page: Any, target: str) -> Any | None:
+    clean = (target or "").strip()
+    if not clean:
+        return None
+    if clean.startswith(("#", ".", "[")) or ">" in clean or "=" in clean:
+        loc = page.locator(clean).first
+        if await loc.count() > 0:
+            return loc
+    candidates = [
+        page.get_by_role("button", name=clean),
+        page.get_by_role("link", name=clean),
+        page.get_by_role("searchbox", name=clean),
+        page.get_by_role("textbox", name=clean),
+        page.get_by_label(clean),
+        page.get_by_placeholder(clean),
+        page.get_by_text(clean),
+    ]
+    for cand in candidates:
+        with contextlib.suppress(Exception):
+            if await cand.count() > 0:
+                return cand.first
+    return None
+
+
+async def execute_page_action(
+    page: Any,
+    *,
+    action: str,
+    target: str = "",
+    value: str = "",
+) -> dict[str, Any]:
+    """Execute one bounded deterministic Playwright action without worker-side LLM calls."""
+    act = action.strip().lower()
+    if act == "click":
+        loc = await _find_target_locator(page, target)
+        if loc is None:
+            return {"ok": False, "error": f'Could not locate clickable target "{target}".'}
+        await loc.click(timeout=8000)
+    elif act == "fill":
+        loc = await _find_target_locator(page, target)
+        if loc is None:
+            return {"ok": False, "error": f'Could not locate input field "{target}".'}
+        await loc.fill(value, timeout=8000)
+    elif act == "press":
+        await page.keyboard.press((value or target or "Enter")[:40])
+    elif act == "scroll":
+        delta_y = -600 if "up" in f"{target} {value}".lower() else 600
+        await page.mouse.wheel(0, delta_y)
+    elif act == "wait":
+        try:
+            delay = min(5.0, max(0.2, float(value or target or "1.0")))
+        except ValueError:
+            delay = 1.0
+        await asyncio.sleep(delay)
+    elif act == "extract_text":
+        pass
+    else:
+        return {"ok": False, "error": f'Unsupported browser action "{action}".'}
+
+    title = await page.title()
+    body_text = ""
+    with contextlib.suppress(Exception):
+        body_text = await page.inner_text("body")
+    return {
+        "ok": True,
+        "url": str(page.url),
+        "title": str(title),
+        "textExcerpt": str(body_text)[:1500],
+    }
 
 
 class ScreencastThrottle:
@@ -134,7 +254,7 @@ async def execute_local_browser_session(
     redis_client: Redis | None,
     session_id: str,
     *,
-    max_duration_sec: int = 300,
+    max_duration_sec: int = 600,
 ) -> dict[str, Any]:
     """Run one Playwright Chromium local Indian-IP session with live CDP screencast."""
     try:
@@ -146,6 +266,7 @@ async def execute_local_browser_session(
         if session_row is not None:
             session_row.status = "failed"
             session_row.errorKind = "playwright_not_installed"
+            session_row.endedAt = datetime.now(UTC)
             append_step_log(
                 session_row, "Playwright Chromium binary is not installed in this container."
             )
@@ -158,12 +279,37 @@ async def execute_local_browser_session(
     if session_row is None:
         return {"ok": False, "error": "BrowserSession not found"}
 
+    # Enforce 1-concurrent-session cap inside worker to protect container RAM
+    other_active = (
+        await db.execute(
+            select(func.count(BrowserSession.id)).where(
+                BrowserSession.id != session_id,
+                BrowserSession.providerUsed == "local_indian_ip",
+                BrowserSession.status.in_(["running", "paused", "takeover", "review"]),
+            )
+        )
+    ).scalar_one() or 0
+    if int(other_active) >= 1:
+        session_row.status = "failed"
+        session_row.errorKind = "concurrency_limit"
+        session_row.stage = "rejected"
+        session_row.endedAt = datetime.now(UTC)
+        append_step_log(session_row, "Rejected: 1 concurrent local Docker browser cap active")
+        await db.commit()
+        return {"ok": False, "error": "Another local Docker browser session is already active."}
+
     session_row.status = "running"
     session_row.stage = "launching_chromium"
-    append_step_log(session_row, f"Launching local Indian-IP Chromium for {session_row.sourceUrl}")
+    target_url = (
+        getattr(session_row, "targetUrl", None) or session_row.sourceUrl or "https://example.com"
+    )
+    append_step_log(session_row, f"Launching local Indian-IP Chromium for {target_url}")
     await db.commit()
 
     throttle = ScreencastThrottle()
+    idle_tracker = IdleReaperTracker(
+        timeout_seconds=min(float(max_duration_sec), IDLE_REAPER_TIMEOUT_SEC)
+    )
     stop_event = asyncio.Event()
     submit_approved_event = asyncio.Event()
     latest_frame_bytes: bytes | None = None
@@ -171,6 +317,7 @@ async def execute_local_browser_session(
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         context = await browser.new_context(viewport={"width": 1280, "height": 720})
+        await context.route("**/*", ssrf_route_guard)
         cookies = await load_vault_cookies_for_site(db, session_row.site)
         if cookies:
             await context.add_cookies(cookies)  # type: ignore[arg-type]
@@ -183,7 +330,8 @@ async def execute_local_browser_session(
             frame_id = params.get("sessionId")
             data_b64 = str(params.get("data") or "")
             if frame_id is not None:
-                await cdp.send("Page.screencastFrameAck", {"sessionId": frame_id})
+                with contextlib.suppress(Exception):
+                    await cdp.send("Page.screencastFrameAck", {"sessionId": frame_id})
             if data_b64 and throttle.should_emit():
                 with contextlib.suppress(ValueError):
                     latest_frame_bytes = base64.b64decode(data_b64)
@@ -207,6 +355,23 @@ async def execute_local_browser_session(
             },
         )
 
+        async def _publish_status_snapshot() -> None:
+            if redis_client is None:
+                return
+            with contextlib.suppress(RedisError, OSError):
+                await redis_client.publish(
+                    browser_frames_channel(session_id),
+                    json.dumps(
+                        {
+                            "type": "status",
+                            "sessionId": session_id,
+                            "status": session_row.status,
+                            "stage": session_row.stage,
+                            "stepLogJson": session_row.stepLogJson,
+                        }
+                    ),
+                )
+
         async def _control_listener() -> None:
             if redis_client is None:
                 return
@@ -222,41 +387,94 @@ async def execute_local_browser_session(
                         cmd = json.loads(str(raw_msg.get("data") or "{}"))
                     except json.JSONDecodeError:
                         continue
-                    act = str(cmd.get("action") or "")
+                    if not isinstance(cmd, dict):
+                        continue
+                    act = str(cmd.get("action") or "").lower()
                     if act in ("submit", "approve_submit"):
+                        idle_tracker.touch()
                         submit_approved_event.set()
                     elif act in ("kill", "stop"):
                         stop_event.set()
                         break
+                    elif act in ("pause", "takeover", "resume", "human_done"):
+                        idle_tracker.touch()
                     elif act == "input" and isinstance(cmd.get("input"), dict):
+                        idle_tracker.touch()
                         await forward_takeover_input(page, cmd["input"])
+                    elif act == "browser_act":
+                        cmd_id = str(cmd.get("cmdId") or "").strip()
+                        lock_val = await redis_get_str(redis_client, browser_lock_key(session_id))
+                        await db.refresh(session_row)
+                        if lock_val or session_row.status in ("takeover", "paused"):
+                            ack_res: dict[str, Any] = {
+                                "ok": False,
+                                "blockedByUserControl": True,
+                                "status": lock_val or session_row.status,
+                                "message": "Session is under user Take Over or Pause control.",
+                            }
+                        else:
+                            idle_tracker.touch()
+                            sub_act = str(cmd.get("act") or "extract_text")
+                            sub_target = str(cmd.get("target") or "")
+                            sub_value = str(cmd.get("value") or "")
+                            ack_res = await execute_page_action(
+                                page, action=sub_act, target=sub_target, value=sub_value
+                            )
+                            append_step_log(
+                                session_row,
+                                f"{sub_act} ({sub_target or 'page'}): {'ok' if ack_res.get('ok') else ack_res.get('error', 'failed')}",
+                            )
+                            session_row.sourceUrl = str(page.url)
+                            session_row.targetUrl = str(page.url)
+                            session_row.stage = "interactive"
+                            await db.commit()
+                            await _publish_status_snapshot()
+                        if cmd_id:
+                            with contextlib.suppress(RedisError, OSError):
+                                await redis_client.publish(
+                                    browser_ack_channel(cmd_id), json.dumps(ack_res)
+                                )
             except (RedisError, asyncio.CancelledError, OSError):
                 pass
             finally:
-                await pubsub.unsubscribe(browser_ctrl_channel(session_id))
+                with contextlib.suppress(RedisError, OSError):
+                    await pubsub.unsubscribe(browser_ctrl_channel(session_id))
+                    if hasattr(pubsub, "aclose"):
+                        await pubsub.aclose()
+
+        async def _idle_watchdog() -> None:
+            while not stop_event.is_set():
+                await asyncio.sleep(5.0)
+                if idle_tracker.is_expired():
+                    session_row.status = "idle_expired"
+                    session_row.stage = "idle_timeout"
+                    session_row.endedAt = datetime.now(UTC)
+                    append_step_log(session_row, "Closed automatically after 10 minutes idle")
+                    with contextlib.suppress(Exception):
+                        await db.commit()
+                    await _publish_status_snapshot()
+                    stop_event.set()
+                    break
 
         ctrl_task = asyncio.create_task(_control_listener())
+        idle_task = asyncio.create_task(_idle_watchdog())
         try:
-            target_url = session_row.sourceUrl or "https://example.com"
             await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
             title = await page.title()
-            append_step_log(session_row, f"Opened {target_url} ({title[:80]})")
+            session_row.sourceUrl = str(page.url)
+            session_row.targetUrl = str(page.url)
+            append_step_log(session_row, f"Opened {page.url} ({title[:80]})")
+            await db.commit()
+            await _publish_status_snapshot()
 
-            if session_row.mode == "web_research":
-                body_text = await page.inner_text("body")
-                latest_frame_bytes = await page.screenshot(type="jpeg", quality=60)
-                await save_session_proof_and_obsidian(
-                    db,
-                    redis_client,
-                    session_row,
-                    topic=title or f"Research {session_row.site}",
-                    summary=f"Extracted research from {target_url}:\n\n{body_text[:2500]}",
-                    screenshot_bytes=latest_frame_bytes,
-                )
-                session_row.status = "completed"
-                session_row.stage = "completed"
-                session_row.endedAt = datetime.now(UTC)
+            session_kind = getattr(session_row, "sessionKind", None) or "general"
+            is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"
+
+            if not is_job_apply:
+                session_row.stage = "ready"
                 await db.commit()
+                await _publish_status_snapshot()
+                await stop_event.wait()
             else:
                 profile = await get_or_create_candidate_profile(db)
                 inputs = await page.query_selector_all("input, textarea")
@@ -329,8 +547,18 @@ async def execute_local_browser_session(
         finally:
             stop_event.set()
             ctrl_task.cancel()
-            await cdp.send("Page.stopScreencast")
-            await context.close()
-            await browser.close()
+            idle_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await ctrl_task
+            with contextlib.suppress(asyncio.CancelledError):
+                await idle_task
+            with contextlib.suppress(Exception):
+                await cdp.send("Page.stopScreencast")
+            with contextlib.suppress(Exception):
+                await context.close()
+            with contextlib.suppress(Exception):
+                await browser.close()
+            await release_browser_lock(redis_client, session_id)
+            await redis_delete(redis_client, browser_latest_frame_key(session_id))
 
     return {"ok": True, "sessionId": session_id, "status": session_row.status}

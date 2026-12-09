@@ -520,6 +520,7 @@ model JarvisSettings {
   browserMonthlyUnitCap Int?     @default(15000)
   browserKillSwitch     Boolean  @default(false)
   browserProviderStrategy String @default("smart")
+  browserLaunchDefault    String @default("ask")
   placesAuthMode        String?  @default("api_key")
   googleCloudProjectId  String?
   userId                String?  @unique
@@ -536,7 +537,9 @@ model BrowserSession {
   providerUsed      String?   @map("provider_used")
   site              String
   sourceUrl         String?
+  targetUrl         String?
   mode              String?
+  sessionKind       String    @default("general")
   obsidianNotePath  String?   @map("obsidian_note_path")
   executionMode     String?   @default("cdp")
   externalSessionId String?
