@@ -45,10 +45,16 @@ function nextPublicMessageId(prefix: "u" | "a"): string {
 
 export function RecruiterAiWidget({
   hasResume = false,
+  defaultOpen = false,
+  showPoweredByBadge = false,
+  tenantSlug,
 }: {
   hasResume?: boolean;
+  defaultOpen?: boolean;
+  showPoweredByBadge?: boolean;
+  tenantSlug?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
@@ -234,6 +240,20 @@ export function RecruiterAiWidget({
                 </a>
               </div>
             </div>
+            {showPoweredByBadge && (
+              <div
+                data-tenant-slug={tenantSlug ?? "default"}
+                className="flex items-center justify-between border-t border-line pt-2 font-sans text-3xs text-mute"
+              >
+                <span>Grounded on public portfolio facts only</span>
+                <a
+                  href="/admin/login"
+                  className="font-semibold tracking-wide text-ink-soft no-underline hover:text-ink"
+                >
+                  Powered by JARVIS OS ↗
+                </a>
+              </div>
+            )}
           </form>
         </section>
       )}

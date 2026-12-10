@@ -277,3 +277,68 @@ async def create_checkout_session(
             }
 
     raise ValueError("provider must be 'stripe' or 'razorpay'")
+
+
+async def get_saas_founder_metrics(db: AsyncSession) -> dict[str, Any]:
+    """Aggregate SaaS MRR, tier breakdown, browser quota, and onboarding funnel metrics."""
+    from app.db.models.jarvis import OnboardingDraft
+
+    tenants = (await db.execute(select(Tenant))).scalars().all()
+    drafts = (await db.execute(select(OnboardingDraft))).scalars().all()
+
+    tier_counts = {"starter": 0, "pro": 0, "ultra": 0}
+    active_paid = 0
+    total_browser_mins = 0
+    funnel = {
+        "stage_1_keys": 0,
+        "stage_2_prefs": 0,
+        "stage_3_resume": 0,
+        "stage_4_jobs": 0,
+        "stage_5_life": 0,
+        "completed": 0,
+    }
+
+    for t in tenants:
+        tier = (t.planTier or "starter").lower()
+        if tier in tier_counts:
+            tier_counts[tier] += 1
+        if t.billingStatus == "active" and tier in ("pro", "ultra"):
+            active_paid += 1
+        total_browser_mins += int(t.browserMinutesUsed or 0)
+
+        stage = int(t.onboardingStage or 1)
+        if stage >= 1:
+            funnel["stage_1_keys"] += 1
+        if stage >= 2:
+            funnel["stage_2_prefs"] += 1
+        if stage >= 3:
+            funnel["stage_3_resume"] += 1
+        if stage >= 4:
+            funnel["stage_4_jobs"] += 1
+        if stage >= 5:
+            funnel["stage_5_life"] += 1
+        if t.onboardingCompletedAt is not None:
+            funnel["completed"] += 1
+
+    voice_copilot_used = sum(
+        1
+        for d in drafts
+        if isinstance(d.lifeSetupJson, dict) and bool(d.lifeSetupJson.get("voiceCopilotUsed"))
+    )
+
+    mrr_usd = (tier_counts["pro"] * 19) + (tier_counts["ultra"] * 49)
+    mrr_inr = (tier_counts["pro"] * 999) + (tier_counts["ultra"] * 2999)
+    total_tenants = len(tenants)
+    conversion_pct = round((active_paid / total_tenants) * 100, 1) if total_tenants > 0 else 0.0
+
+    return {
+        "totalTenants": total_tenants,
+        "activePaidTenants": active_paid,
+        "paidConversionPct": conversion_pct,
+        "mrrUsd": mrr_usd,
+        "mrrInr": mrr_inr,
+        "tierBreakdown": tier_counts,
+        "totalBrowserMinutesUsed": total_browser_mins,
+        "onboardingFunnel": funnel,
+        "voiceCopilotUsed": voice_copilot_used,
+    }

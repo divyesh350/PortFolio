@@ -28,6 +28,7 @@ from app.db.session import get_db_session
 from app.services.billing import (
     apply_billing_event,
     create_checkout_session,
+    get_saas_founder_metrics,
     verify_razorpay_signature,
     verify_stripe_signature,
 )
@@ -128,3 +129,12 @@ async def post_billing_webhook(
         event_type=event_type,
         payload=parsed,
     )
+
+
+@router.get("/api/admin/saas-metrics")
+async def get_admin_saas_metrics(
+    _admin: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return founder SaaS MRR, tier breakdown, and onboarding funnel analytics."""
+    return await get_saas_founder_metrics(db)

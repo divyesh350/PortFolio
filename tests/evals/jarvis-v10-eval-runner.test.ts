@@ -59,6 +59,10 @@ import {
   estimateRequestTokens,
   getTpmQuotaKey,
 } from "../../src/server/jarvis/router/quota-rotator";
+import { classifyBrowserIntent } from "../../src/server/jarvis/browser/intent-router";
+import { getApprovalRiskLevel } from "../../src/components/admin/jarvis/ApprovalCard";
+import { compileBehaviorPrefsBlock } from "../../src/components/admin/BehaviorPreferencesMatrix";
+import { validateExternalHttpUrl } from "../../src/server/net/ssrf-guard";
 import {
   normalizeToolsForProvider,
   type NormalizedGeminiToolBundle,
@@ -495,6 +499,73 @@ async function runGoldenCase(
       return ok
         ? { ok: true }
         : { ok: false, reason: "constitution/playbook mismatch" };
+    }
+
+    case "browser_disambiguation": {
+      const res = classifyBrowserIntent(
+        String(inp.text ?? ""),
+        String(inp.mode ?? "ask") as "ask" | "docker" | "external",
+      );
+      const ok =
+        res.action === exp.action &&
+        (!exp.siteLabel || res.siteLabel === exp.siteLabel) &&
+        (exp.isMediaOrDrm === undefined ||
+          res.isMediaOrDrm === Boolean(exp.isMediaOrDrm));
+      return ok
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: `action=${res.action}, site=${res.siteLabel}`,
+          };
+    }
+
+    case "approval_risk": {
+      const risk = getApprovalRiskLevel(String(inp.kind ?? ""));
+      return risk === exp.risk
+        ? { ok: true }
+        : { ok: false, reason: `risk=${risk}` };
+    }
+
+    case "behavior_compile": {
+      const block = compileBehaviorPrefsBlock({
+        behaviorStyleTone: String(inp.behaviorStyleTone ?? "efficient"),
+        behaviorWarmth: String(inp.behaviorWarmth ?? "default"),
+        behaviorEnthusiasm: String(inp.behaviorEnthusiasm ?? "default"),
+        behaviorEmoji: String(inp.behaviorEmoji ?? "default"),
+        behaviorVisualAnswers: String(inp.behaviorVisualAnswers ?? "default"),
+        behaviorHeadersLists: String(inp.behaviorHeadersLists ?? "default"),
+        browserLaunchDefault: String(inp.browserLaunchDefault ?? "ask"),
+      });
+      const expectedTokens = Array.isArray(exp.includes)
+        ? (exp.includes as string[])
+        : [];
+      const missing = expectedTokens.filter((tok) => !block.includes(tok));
+      return missing.length === 0
+        ? { ok: true }
+        : { ok: false, reason: `missing=${missing.join(",")}` };
+    }
+
+    case "ssrf_guard": {
+      const blockedUrls = Array.isArray(inp.blockedUrls)
+        ? (inp.blockedUrls as string[])
+        : [];
+      let blockedCount = 0;
+      for (const raw of blockedUrls) {
+        const res = validateExternalHttpUrl(raw);
+        if (!res.ok) {
+          blockedCount += 1;
+        }
+      }
+      const allowedOk = validateExternalHttpUrl(
+        String(inp.allowedUrl ?? ""),
+      ).ok;
+      return blockedCount === Number(exp.blockedCount) &&
+        allowedOk === Boolean(exp.allowedOk)
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: `blocked=${blockedCount}, allowedOk=${allowedOk}`,
+          };
     }
 
     default:
