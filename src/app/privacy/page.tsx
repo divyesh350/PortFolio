@@ -1,10 +1,11 @@
+import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PrivacySupportPanel } from "@/components/admin/privacy/PrivacySupportPanel";
 import { getSessionForAppRender } from "@/server/auth/session";
 
-export default async function PrivacyPage() {
+async function PrivacyContent() {
   await connection();
   const session = await getSessionForAppRender();
   if (!session) redirect("/admin/login");
@@ -34,5 +35,21 @@ export default async function PrivacyPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function PrivacyPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-cd-bg text-cd-text">
+          <div className="mx-auto w-full max-w-3xl px-4 py-8 font-mono text-xs text-cd-muted">
+            Loading privacy settings…
+          </div>
+        </div>
+      }
+    >
+      <PrivacyContent />
+    </Suspense>
   );
 }
