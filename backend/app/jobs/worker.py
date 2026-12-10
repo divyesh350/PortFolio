@@ -55,6 +55,12 @@ from app.google_workspace.tasks_sync import (
 from app.obsidian.vault_watcher import scan_and_sync_vault
 from app.rag.memory_compactor import run_memory_compactor
 from app.rag.training_compiler import run_training_compiler
+from app.services.telegram_mt import (
+    claim_pairing_code,
+    handle_owner_telegram_command,
+    resolve_tenant_for_chat,
+    unlink_telegram,
+)
 
 
 async def cleanup_orphaned_local_sessions(
@@ -265,6 +271,53 @@ async def task_run_local_browser_session(ctx: dict[str, Any], session_id: str) -
     return await _run_db_job(ctx, lambda db, r: execute_local_browser_session(db, r, session_id))
 
 
+async def tg_update_job(
+    ctx: dict[str, Any],
+    chat_id: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Process a queued official-bot Telegram update under per-chat lock and tenant RLS."""
+    redis_client: Redis | None = ctx.get("redis")
+    msg = payload.get("message") or {}
+    text = str(msg.get("text") or "").strip()
+    from_user = msg.get("from") or {}
+    tg_user_id = str(from_user.get("id") or "")
+    username = str(from_user.get("username") or "")
+    display_name = str(from_user.get("first_name") or "")
+
+    async def _run(db: AsyncSession, r: Redis | None) -> dict[str, Any]:
+        if text.startswith(("/hq", "/users", "/errors")):
+            reply = await handle_owner_telegram_command(db, chat_id=chat_id, text=text)
+            await db.commit()
+            return {"handled": "owner_cmd", "reply": reply}
+
+        if text.startswith("/unlink"):
+            ok = await unlink_telegram(db, r, chat_id=chat_id)
+            await db.commit()
+            return {"handled": "unlink", "ok": ok}
+
+        if text.startswith("/start ") or (len(text) == 10 and text.isalnum()):
+            code = text.split(" ", 1)[1] if text.startswith("/start ") else text
+            ok, message, _ = await claim_pairing_code(
+                db,
+                r,
+                raw_code=code,
+                chat_id=chat_id,
+                telegram_user_id=tg_user_id,
+                username=username,
+                display_name=display_name,
+            )
+            await db.commit()
+            return {"handled": "pair_claim", "ok": ok, "reply": message}
+
+        link = await resolve_tenant_for_chat(db, r, chat_id)
+        if link is None:
+            return {"handled": "unlinked"}
+        return {"handled": "tenant_turn", "tenantId": link.tenantId}
+
+    return await _run_db_job(ctx, lambda db, r: _run(db, redis_client or r))
+
+
 class WorkerSettings:
     """ARQ WorkerSettings invoked via `arq app.jobs.worker.WorkerSettings`."""
 
@@ -281,6 +334,7 @@ class WorkerSettings:
         task_push_google_task,
         task_delete_google_task,
         task_run_local_browser_session,
+        tg_update_job,
     ]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 4

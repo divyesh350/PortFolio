@@ -28,10 +28,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import (
+    OWNER_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
+    TENANT_SESSION_COOKIE_NAME,
     AdminSessionPayload,
+    OwnerSessionPayload,
     verify_bearer_secret,
+    verify_owner_token,
     verify_session_token,
+    verify_tenant_token,
 )
 from app.core.utils import set_current_tenant_id
 from app.db.session import get_db_session
@@ -96,28 +101,100 @@ async def check_distributed_rate_limit(
     return new_count <= limit, max(0, limit - new_count)
 
 
+async def _is_sid_revoked(request: Request, sid: str) -> bool:
+    """Check Redis `revoked:sid:{sid}` deny-list for instant session revocation."""
+    if not sid:
+        return False
+    redis_client = getattr(request.app.state, "redis", None)
+    if redis_client is None:
+        return False
+    try:
+        return bool(await redis_client.get(f"revoked:sid:{sid}"))
+    except (RedisError, OSError):
+        return False
+
+
 async def get_current_admin(request: Request) -> AdminSessionPayload | None:
-    """Return decoded AdminSessionPayload from `portfolio_admin_session` cookie, or None."""
+    """Return decoded tenant/admin payload from `__Host-jv_t` or legacy `portfolio_admin_session`."""
+    settings = get_settings()
+    tenant_token = request.cookies.get(TENANT_SESSION_COOKIE_NAME)
+    if tenant_token:
+        tenant_key = (settings.tenant_jwt_key or settings.auth_secret).strip()
+        if tenant_key:
+            session = verify_tenant_token(tenant_token, tenant_key)
+            if session is not None and not await _is_sid_revoked(request, session.sid):
+                set_current_tenant_id(session.tenant_id)
+                return session
+
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         return None
-    secret = get_settings().auth_secret or None
+    secret = settings.auth_secret or None
     session = verify_session_token(token, secret_override=secret)
-    if session is not None:
+    if session is not None and not await _is_sid_revoked(request, session.sid):
         set_current_tenant_id(session.tenant_id)
-    return session
+        return session
+    return None
 
 
 async def require_admin(
     session: Annotated[AdminSessionPayload | None, Depends(get_current_admin)],
 ) -> AdminSessionPayload:
-    """FastAPI dependency enforcing authenticated admin session (HTTP 401 otherwise)."""
+    """FastAPI dependency enforcing authenticated tenant/admin session (HTTP 401 otherwise)."""
     if session is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized",
         )
     return session
+
+
+require_tenant = require_admin
+
+
+async def get_current_owner(request: Request) -> OwnerSessionPayload | None:
+    """Return decoded OwnerSessionPayload from `__Host-jv_o` signed with OWNER_JWT_KEY."""
+    token = request.cookies.get(OWNER_SESSION_COOKIE_NAME)
+    if not token:
+        return None
+    settings = get_settings()
+    owner_key = settings.owner_jwt_key.strip()
+    if not owner_key:
+        return None
+    owner = verify_owner_token(token, owner_key)
+    if owner is None:
+        return None
+    if await _is_sid_revoked(request, owner.sid):
+        return None
+    if settings.cf_access_aud.strip():
+        cf_jwt = request.headers.get("cf-access-jwt-assertion", "").strip()
+        if not cf_jwt:
+            return None
+    return owner
+
+
+async def require_owner(
+    owner: Annotated[OwnerSessionPayload | None, Depends(get_current_owner)],
+) -> OwnerSessionPayload:
+    """FastAPI dependency enforcing isolated Owner HQ session (HTTP 401 otherwise)."""
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized",
+        )
+    return owner
+
+
+async def require_owner_stepup(
+    owner: Annotated[OwnerSessionPayload, Depends(require_owner)],
+) -> OwnerSessionPayload:
+    """Enforce WebAuthn passkey step-up (`webauthn` in `amr`) for sensitive HQ mutations."""
+    if "webauthn" not in owner.amr:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Passkey step-up required",
+        )
+    return owner
 
 
 async def require_runner_or_admin(

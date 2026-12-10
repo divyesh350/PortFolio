@@ -79,6 +79,17 @@ class Settings(BaseSettings):
     razorpay_key_secret: str = Field(default="", alias="RAZORPAY_KEY_SECRET")
     razorpay_webhook_secret: str = Field(default="", alias="RAZORPAY_WEBHOOK_SECRET")
 
+    # v13 Three-Plane Hostnames, Key Separation & Cloudflare Access
+    public_host: str = Field(default="divyesh.mezudion.com", alias="PUBLIC_HOST")
+    app_host: str = Field(default="jarvis.mezudion.com", alias="APP_HOST")
+    hq_host: str = Field(default="hq.mezudion.com", alias="HQ_HOST")
+    tenant_jwt_key: str = Field(default="", alias="TENANT_JWT_KEY")
+    owner_jwt_key: str = Field(default="", alias="OWNER_JWT_KEY")
+    tenant_hkdf_root: str = Field(default="", alias="TENANT_HKDF_ROOT")
+    platform_kek: str = Field(default="", alias="PLATFORM_KEK")
+    cf_access_team_domain: str = Field(default="", alias="CF_ACCESS_TEAM_DOMAIN")
+    cf_access_aud: str = Field(default="", alias="CF_ACCESS_AUD")
+
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""
         return to_asyncpg_url(self.database_url)

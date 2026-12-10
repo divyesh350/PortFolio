@@ -23,15 +23,18 @@ from zoneinfo import ZoneInfo
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.core.utils import redis_get_str, redis_set_str
+from app.core.utils import get_current_tenant_id, redis_get_str, redis_set_str
 
 _LOCAL_COOLDOWNS: dict[str, float] = {}
 _LA_TZ = ZoneInfo("America/Los_Angeles")
 
 
-def get_cooldown_key(provider: str, model: str) -> str:
-    """Build Redis cooldown key matching v10 format."""
-    return f"jarvis:cooldown:{provider}:{model}"
+def get_cooldown_key(provider: str, model: str, tenant_id: str | None = None) -> str:
+    """Build tenant-namespaced Redis cooldown key (`t:{tid}:cooldown:{provider}:{model}`)."""
+    tid = (tenant_id if tenant_id is not None else get_current_tenant_id()).strip() or "default"
+    if tid == "default" and tenant_id is None:
+        return f"jarvis:cooldown:{provider}:{model}"
+    return f"t:{tid}:cooldown:{provider}:{model}"
 
 
 def seconds_until_la_midnight(now: datetime | None = None) -> int:
@@ -100,6 +103,7 @@ async def clear_cooldowns(redis_client: Redis | None, keys: list[str] | None = N
         if redis_client is not None:
             with contextlib.suppress(RedisError, OSError):
                 found = [k async for k in redis_client.scan_iter("jarvis:cooldown:*", count=200)]
+                found.extend([k async for k in redis_client.scan_iter("t:*:cooldown:*", count=200)])
                 if found:
                     cleared += int(await redis_client.delete(*found))
     return cleared

@@ -1,41 +1,77 @@
 import { jwtVerify } from "jose";
 import { NextResponse, type NextRequest } from "next/server";
 
-const SESSION_COOKIE = "portfolio_admin_session";
+const LEGACY_SESSION_COOKIE = "portfolio_admin_session";
+export const TENANT_SESSION_COOKIE = "__Host-jv_t";
+export const OWNER_SESSION_COOKIE = "__Host-jv_o";
 
-function getAuthSecret(): Uint8Array | null {
-  const secret = process.env.AUTH_SECRET;
+type Plane = "public" | "app" | "hq" | "local";
 
-  if (!secret || secret.length < 32) {
+function getConfiguredHosts() {
+  return {
+    publicHost: (
+      process.env.PUBLIC_HOST || "divyesh.mezudion.com"
+    ).toLowerCase(),
+    appHost: (process.env.APP_HOST || "jarvis.mezudion.com").toLowerCase(),
+    hqHost: (process.env.HQ_HOST || "hq.mezudion.com").toLowerCase(),
+  };
+}
+
+function resolvePlane(request: NextRequest): Plane {
+  const rawHost =
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    request.nextUrl.hostname ||
+    "";
+  const host = (rawHost.split(":")[0] ?? "").trim().toLowerCase();
+  const { publicHost, appHost, hqHost } = getConfiguredHosts();
+
+  if (host === hqHost) return "hq";
+  if (host === appHost) return "app";
+  if (host === publicHost) return "public";
+  return "local";
+}
+
+function encodeSecret(raw: string | undefined): Uint8Array | null {
+  if (!raw || raw.length < 32) {
     return null;
   }
+  return new TextEncoder().encode(raw);
+}
 
-  return new TextEncoder().encode(secret);
+function getTenantSecret(): Uint8Array | null {
+  return (
+    encodeSecret(process.env.TENANT_JWT_KEY) ||
+    encodeSecret(process.env.AUTH_SECRET)
+  );
+}
+
+function getOwnerSecret(): Uint8Array | null {
+  return (
+    encodeSecret(process.env.OWNER_JWT_KEY) ||
+    encodeSecret(process.env.AUTH_SECRET)
+  );
 }
 
 interface ProxySessionState {
   authenticated: boolean;
   onboardingComplete?: boolean;
+  role?: string;
 }
 
-async function getProxySessionState(
-  request: NextRequest,
+async function verifyCookieToken(
+  token: string | undefined,
+  secret: Uint8Array | null,
+  expectedAud?: "tenant" | "owner",
 ): Promise<ProxySessionState> {
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
-
-  if (!token) {
-    return { authenticated: false };
-  }
-
-  const secret = getAuthSecret();
-
-  if (!secret) {
+  if (!token || !secret) {
     return { authenticated: false };
   }
 
   try {
     const { payload } = await jwtVerify(token, secret, {
-      algorithms: ["HS256"],
+      algorithms: ["HS256", "EdDSA"],
+      ...(expectedAud ? { audience: expectedAud } : {}),
     });
     if (
       payload.role === "waitlist" ||
@@ -48,14 +84,117 @@ async function getProxySessionState(
       typeof payload.onboardingComplete === "boolean"
         ? payload.onboardingComplete
         : undefined;
-    return { authenticated: true, onboardingComplete };
+    const role = typeof payload.role === "string" ? payload.role : undefined;
+    return { authenticated: true, onboardingComplete, role };
   } catch {
     return { authenticated: false };
   }
 }
 
+async function getProxySessionState(
+  request: NextRequest,
+  plane: Plane,
+): Promise<ProxySessionState> {
+  if (plane === "hq") {
+    const ownerToken = request.cookies.get(OWNER_SESSION_COOKIE)?.value;
+    if (ownerToken) {
+      return verifyCookieToken(ownerToken, getOwnerSecret(), "owner");
+    }
+    // 14-day migration shim: honor legacy cookie only if explicitly signed with AUTH_SECRET
+    const legacy = request.cookies.get(LEGACY_SESSION_COOKIE)?.value;
+    return verifyCookieToken(legacy, encodeSecret(process.env.AUTH_SECRET));
+  }
+
+  if (plane === "app") {
+    const tenantToken = request.cookies.get(TENANT_SESSION_COOKIE)?.value;
+    if (tenantToken) {
+      return verifyCookieToken(tenantToken, getTenantSecret(), "tenant");
+    }
+    const legacy = request.cookies.get(LEGACY_SESSION_COOKIE)?.value;
+    return verifyCookieToken(legacy, encodeSecret(process.env.AUTH_SECRET));
+  }
+
+  // Local dev / test fallback
+  const tenantToken = request.cookies.get(TENANT_SESSION_COOKIE)?.value;
+  if (tenantToken) {
+    return verifyCookieToken(tenantToken, getTenantSecret(), "tenant");
+  }
+  const ownerToken = request.cookies.get(OWNER_SESSION_COOKIE)?.value;
+  if (ownerToken) {
+    return verifyCookieToken(ownerToken, getOwnerSecret(), "owner");
+  }
+  const legacyToken = request.cookies.get(LEGACY_SESSION_COOKIE)?.value;
+  return verifyCookieToken(legacyToken, encodeSecret(process.env.AUTH_SECRET));
+}
+
+const APP_ONLY_PREFIXES = [
+  "/login",
+  "/onboarding",
+  "/today",
+  "/chat",
+  "/workspace",
+  "/brain",
+  "/automations",
+  "/connections",
+  "/keys",
+  "/billing",
+  "/profile",
+  "/privacy",
+  "/api/jarvis",
+];
+
+const HQ_ONLY_PREFIXES = [
+  "/hq",
+  "/overview",
+  "/tenants",
+  "/fleet",
+  "/telegram",
+  "/flags",
+  "/audit",
+  "/portfolio",
+  "/plans",
+  "/confirm",
+  "/api/owner",
+  "/obsidian",
+];
+
+function matchesAnyPrefix(pathname: string, prefixes: string[]): boolean {
+  return prefixes.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
+  const plane = resolvePlane(request);
+
+  // Strict origin isolation (returns 404, not 403, on wrong host)
+  if (plane === "public") {
+    if (
+      matchesAnyPrefix(pathname, APP_ONLY_PREFIXES) ||
+      matchesAnyPrefix(pathname, HQ_ONLY_PREFIXES) ||
+      pathname.startsWith("/admin") ||
+      pathname.startsWith("/api/admin")
+    ) {
+      return new NextResponse(null, { status: 404 });
+    }
+    return NextResponse.next();
+  }
+
+  if (plane === "app") {
+    if (matchesAnyPrefix(pathname, HQ_ONLY_PREFIXES)) {
+      return new NextResponse(null, { status: 404 });
+    }
+  }
+
+  if (plane === "hq") {
+    if (
+      matchesAnyPrefix(pathname, APP_ONLY_PREFIXES) ||
+      pathname.startsWith("/u/")
+    ) {
+      return new NextResponse(null, { status: 404 });
+    }
+  }
 
   if (
     pathname.startsWith("/api/auth/google/") ||
@@ -64,8 +203,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const { authenticated, onboardingComplete } =
-    await getProxySessionState(request);
+  const { authenticated, onboardingComplete } = await getProxySessionState(
+    request,
+    plane,
+  );
 
   if (pathname.startsWith("/obsidian")) {
     if (!authenticated) {
@@ -75,7 +216,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (pathname.startsWith("/admin/login")) {
+  if (pathname.startsWith("/admin/login") || pathname === "/login") {
     if (authenticated) {
       if (onboardingComplete === false) {
         return NextResponse.redirect(new URL("/admin/onboarding", request.url));
@@ -109,7 +250,11 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (pathname.startsWith("/api/admin") || pathname.startsWith("/api/jarvis")) {
+  if (
+    pathname.startsWith("/api/admin") ||
+    pathname.startsWith("/api/jarvis") ||
+    pathname.startsWith("/api/owner")
+  ) {
     const isPublicAuthRoute =
       pathname === "/api/admin/auth/login" ||
       pathname.startsWith("/api/admin/auth/login");
@@ -131,7 +276,31 @@ export const config = {
     "/admin/:path*",
     "/api/admin/:path*",
     "/api/jarvis/:path*",
+    "/api/owner/:path*",
     "/obsidian",
     "/obsidian/:path*",
+    "/hq/:path*",
+    "/overview",
+    "/tenants/:path*",
+    "/fleet",
+    "/telegram",
+    "/flags",
+    "/audit",
+    "/portfolio",
+    "/plans",
+    "/confirm/:path*",
+    "/login",
+    "/onboarding",
+    "/today",
+    "/chat",
+    "/workspace/:path*",
+    "/brain/:path*",
+    "/automations/:path*",
+    "/connections/:path*",
+    "/keys",
+    "/preferences",
+    "/billing",
+    "/profile",
+    "/privacy",
   ],
 };

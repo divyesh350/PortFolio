@@ -33,7 +33,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 SESSION_COOKIE_NAME = "portfolio_admin_session"
+TENANT_SESSION_COOKIE_NAME = "__Host-jv_t"
+OWNER_SESSION_COOKIE_NAME = "__Host-jv_o"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7  # 7 days
+OWNER_SESSION_MAX_AGE_SECONDS = 60 * 60 * 8  # 8 hours absolute
 SCRYPT_N = 16384
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -59,6 +62,20 @@ class AdminSessionPayload:
     email: str
     name: str
     tenant_id: str = "default"
+    sid: str = ""
+    role: str = "user"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerSessionPayload:
+    """Decoded claims from `__Host-jv_o` Owner HQ JWT."""
+
+    sub: str
+    email: str
+    name: str
+    sid: str
+    role: str = "owner"
+    amr: tuple[str, ...] = ()
 
 
 def _resolve_auth_secret(secret_override: str | None = None) -> str:
@@ -240,7 +257,132 @@ def verify_session_token(
         return None
     raw_tid = decoded.get("tenantId")
     tenant_id = raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else "default"
-    return AdminSessionPayload(sub=sub, email=email, name=name, tenant_id=tenant_id)
+    sid = decoded.get("sid") if isinstance(decoded.get("sid"), str) else ""
+    role = decoded.get("role") if isinstance(decoded.get("role"), str) else "user"
+    return AdminSessionPayload(
+        sub=sub,
+        email=email,
+        name=name,
+        tenant_id=tenant_id,
+        sid=sid,
+        role=role,
+    )
+
+
+def create_tenant_token(
+    payload: AdminSessionPayload,
+    tenant_key: str,
+) -> str:
+    """Issue v13 tenant JWT (`aud: tenant`) signed with TENANT_JWT_KEY."""
+    secret = _resolve_auth_secret(tenant_key)
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "sub": payload.sub,
+        "email": payload.email,
+        "name": payload.name,
+        "tenantId": payload.tenant_id or "default",
+        "sid": payload.sid,
+        "role": payload.role or "user",
+        "aud": "tenant",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=SESSION_MAX_AGE_SECONDS)).timestamp()),
+    }
+    return jwt.encode(claims, secret, algorithm="HS256")
+
+
+def verify_tenant_token(
+    token: str,
+    tenant_key: str,
+) -> AdminSessionPayload | None:
+    """Verify v13 tenant JWT (`aud: tenant`) using TENANT_JWT_KEY."""
+    if not token:
+        return None
+    try:
+        secret = _resolve_auth_secret(tenant_key)
+        decoded = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            audience="tenant",
+        )
+    except (jwt.PyJWTError, ValueError):
+        return None
+
+    sub = decoded.get("sub")
+    email = decoded.get("email")
+    name = decoded.get("name")
+    if not all(isinstance(v, str) and v for v in (sub, email, name)):
+        return None
+    raw_tid = decoded.get("tenantId")
+    tenant_id = raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else "default"
+    sid = decoded.get("sid") if isinstance(decoded.get("sid"), str) else ""
+    role = decoded.get("role") if isinstance(decoded.get("role"), str) else "user"
+    return AdminSessionPayload(
+        sub=sub,
+        email=email,
+        name=name,
+        tenant_id=tenant_id,
+        sid=sid,
+        role=role,
+    )
+
+
+def create_owner_token(
+    payload: OwnerSessionPayload,
+    owner_key: str,
+) -> str:
+    """Issue v13 owner JWT (`aud: owner`, 8h absolute TTL) signed with OWNER_JWT_KEY."""
+    secret = _resolve_auth_secret(owner_key)
+    now = datetime.now(UTC)
+    claims: dict[str, Any] = {
+        "sub": payload.sub,
+        "email": payload.email,
+        "name": payload.name,
+        "sid": payload.sid,
+        "role": "owner",
+        "aud": "owner",
+        "amr": list(payload.amr),
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=OWNER_SESSION_MAX_AGE_SECONDS)).timestamp()),
+    }
+    return jwt.encode(claims, secret, algorithm="HS256")
+
+
+def verify_owner_token(
+    token: str,
+    owner_key: str,
+) -> OwnerSessionPayload | None:
+    """Verify v13 owner JWT (`aud: owner`) using OWNER_JWT_KEY."""
+    if not token:
+        return None
+    try:
+        secret = _resolve_auth_secret(owner_key)
+        decoded = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            audience="owner",
+        )
+    except (jwt.PyJWTError, ValueError):
+        return None
+
+    sub = decoded.get("sub")
+    email = decoded.get("email")
+    name = decoded.get("name")
+    sid = decoded.get("sid")
+    role = decoded.get("role")
+    if role != "owner" or not all(isinstance(v, str) and v for v in (sub, email, name, sid)):
+        return None
+    raw_amr = decoded.get("amr")
+    amr = tuple(str(x) for x in raw_amr) if isinstance(raw_amr, list) else ()
+    return OwnerSessionPayload(
+        sub=sub,
+        email=email,
+        name=name,
+        sid=sid,
+        role="owner",
+        amr=amr,
+    )
 
 
 def verify_constant_time_secret(provided: str | None, expected: str | None) -> bool:

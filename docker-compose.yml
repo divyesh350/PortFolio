@@ -22,11 +22,12 @@ services:
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     networks:
-      - jarvis_internal
+      - edge
     logging: *default-logging
     depends_on:
       - web
       - api
+      - owner_api
       - obsidian
 
   migrate:
@@ -49,7 +50,7 @@ services:
       - ./prisma:/app/prisma:ro
       - ./prisma.config.ts:/app/prisma.config.ts:ro
     networks:
-      - jarvis_internal
+      - data
     logging: *default-logging
     depends_on:
       postgres:
@@ -71,7 +72,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
       DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
     networks:
-      - jarvis_internal
+      - data
     logging: *default-logging
     depends_on:
       postgres:
@@ -95,14 +96,24 @@ services:
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
+      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
+      APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
+      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
       FASTAPI_INTERNAL_URL: http://api:8000
+      OWNER_API_INTERNAL_URL: http://owner_api:8001
+      SAAS_MODE: ${SAAS_MODE:-false}
       DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
       AUTH_SECRET: ${AUTH_SECRET}
+      TENANT_JWT_KEY: ${TENANT_JWT_KEY:-}
+      OWNER_JWT_KEY: ${OWNER_JWT_KEY:-}
     networks:
-      - jarvis_internal
+      - edge
+      - data
     logging: *default-logging
     depends_on:
       api:
+        condition: service_healthy
+      owner_api:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
@@ -125,16 +136,66 @@ services:
       REDIS_URL: redis://redis:6379/0
       OBSIDIAN_VAULT_PATH: /vault
       DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
+      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
+      APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
+      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
+      TENANT_JWT_KEY: ${TENANT_JWT_KEY:-}
+      TENANT_HKDF_ROOT: ${TENANT_HKDF_ROOT:-}
     volumes:
       - ./data/obsidian-vault:/vault
     networks:
-      - jarvis_internal
+      - edge
+      - data
     logging: *default-logging
     healthcheck:
       test:
         [
           "CMD-SHELL",
           'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8000/api/health'', timeout=3)"',
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate-backend:
+        condition: service_completed_successfully
+
+  owner_api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jarvis-owner-api
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 192m
+    cpu_shares: 512
+    command:
+      ["uvicorn", "app.owner_main:app", "--host", "0.0.0.0", "--port", "8001"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      REDIS_URL: redis://redis:6379/0
+      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
+      OWNER_JWT_KEY: ${OWNER_JWT_KEY:-}
+      PLATFORM_KEK: ${PLATFORM_KEK:-}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+    networks:
+      - edge
+      - data
+    logging: *default-logging
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8001/api/owner/health'', timeout=3)"',
         ]
       interval: 15s
       timeout: 5s
@@ -174,7 +235,8 @@ services:
       - ./data/obsidian-vault:/vault
       - jarvis_browser_profiles:/app/browser-profiles
     networks:
-      - jarvis_internal
+      - data
+      - browser
     logging: *default-logging
     depends_on:
       postgres:
@@ -209,7 +271,7 @@ services:
     volumes:
       - jarvis_pg_data:/var/lib/postgresql/data
     networks:
-      - jarvis_internal
+      - data
     logging: *default-logging
     healthcheck:
       test:
@@ -239,7 +301,7 @@ services:
     volumes:
       - jarvis_redis_data:/data
     networks:
-      - jarvis_internal
+      - data
     logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -269,7 +331,7 @@ services:
       - jarvis_obsidian_config:/config
       - ./data/obsidian-vault:/config/vault
     networks:
-      - jarvis_internal
+      - edge
     logging: *default-logging
 
 volumes:
@@ -279,5 +341,9 @@ volumes:
   jarvis_browser_profiles:
 
 networks:
-  jarvis_internal:
+  edge:
+    driver: bridge
+  data:
+    driver: bridge
+  browser:
     driver: bridge

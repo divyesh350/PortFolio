@@ -1,19 +1,55 @@
-# Internal Caddy reverse proxy for JARVIS v11.
-# Host cloudflared.service (mezudion-services) routes *.mezudion.com to loopback :3300; Caddy listens there only.
+# Internal Caddy reverse proxy for JARVIS v13 (Three-Plane Isolation).
+# Host cloudflared.service routes *.mezudion.com to loopback :3300; Caddy listens there only.
+# Hostnames are config-driven via PUBLIC_HOST, APP_HOST, HQ_HOST.
 
 {
 	auto_https off
 	admin off
 }
 
-:80 {
+(security_headers) {
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
 	}
+}
 
-	# Next.js Google SSO, waitlist & onboarding routes (handled by Next.js App Router, not FastAPI)
+# Plane 1: Public Portfolio, SaaS Marketing & /u/[slug] (cookie-less)
+http://{$PUBLIC_HOST:divyesh.mezudion.com} {
+	import security_headers
+
+	handle /api/owner/* {
+		respond 404
+	}
+
+	handle /api/public/* {
+		reverse_proxy api:8000
+	}
+
+	handle /api/resume {
+		reverse_proxy api:8000
+	}
+
+	handle /api/health {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Plane 2: Tenant SaaS App (jarvis.mezudion.com)
+http://{$APP_HOST:jarvis.mezudion.com} {
+	import security_headers
+
+	# Owner API is never routable from the tenant origin
+	handle /api/owner/* {
+		respond 404
+	}
+
+	# Next.js Google SSO, waitlist & onboarding routes
 	handle /api/auth/google/* {
 		reverse_proxy web:3000
 	}
@@ -26,7 +62,7 @@
 		reverse_proxy web:3000
 	}
 
-	# FastAPI backend routes (REST, SSE streaming, Telegram webhook, Health)
+	# FastAPI tenant API & webhooks
 	handle /api/* {
 		reverse_proxy api:8000 {
 			flush_interval -1
@@ -38,7 +74,26 @@
 		reverse_proxy api:8000
 	}
 
-	# Dockerized Obsidian desktop via Selkies (gated by JARVIS session forward_auth)
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Plane 3: Owner HQ (hq.mezudion.com, gated behind Cloudflare Access)
+http://{$HQ_HOST:hq.mezudion.com} {
+	import security_headers
+
+	handle /api/owner/* {
+		reverse_proxy owner_api:8001 {
+			flush_interval -1
+		}
+	}
+
+	handle /api/auth/google/* {
+		reverse_proxy web:3000
+	}
+
+	# Dockerized Obsidian desktop via Selkies (gated by Cloudflare Access + JARVIS session)
 	handle /obsidian {
 		redir /obsidian/ 302
 	}
@@ -51,7 +106,55 @@
 		reverse_proxy http://obsidian:3000
 	}
 
-	# Next.js 16 thin frontend (public portfolio + /admin/** Command Deck)
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Localhost / loopback fallback for dev & container healthchecks
+:80 {
+	import security_headers
+
+	handle /api/auth/google/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/auth/waitlist/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/admin/onboarding/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/owner/* {
+		reverse_proxy owner_api:8001 {
+			flush_interval -1
+		}
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle /ws/* {
+		reverse_proxy api:8000
+	}
+
+	handle /obsidian {
+		redir /obsidian/ 302
+	}
+
+	handle /obsidian/* {
+		forward_auth api:8000 {
+			uri /api/auth/obsidian-check
+			copy_headers X-Admin-User
+		}
+		reverse_proxy http://obsidian:3000
+	}
+
 	handle {
 		reverse_proxy web:3000
 	}
