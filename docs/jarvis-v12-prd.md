@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Project JARVIS v12 — Commercial SaaS & Autonomous Life/Career OS
 
-> **Status:** Target Specification (Phased Roadmap M1–M5). Builds directly on [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md) and [jarvis-v11-prd.md](./jarvis-v11-prd.md). See also [jarvis-system-design.md](./jarvis-system-design.md) and [jarvis-prd.md](./jarvis-prd.md).
+> **Status:** Implemented (Milestones M1–M5 Complete; `pnpm test`, `pnpm test:evals`, `pnpm build`, and `scripts/verify-backend.sh --check` verified). Builds directly on [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md) and [jarvis-v11-prd.md](./jarvis-v11-prd.md). See also [jarvis-system-design.md](./jarvis-system-design.md) and [jarvis-prd.md](./jarvis-prd.md).
 
 | Field                 | Specification                                                                                                                                                                                                                                                                                                                                       |
 | :-------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

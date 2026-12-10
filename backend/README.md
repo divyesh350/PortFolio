@@ -1,10 +1,10 @@
-# JARVIS v11 FastAPI Backend (`backend/`)
+# JARVIS v12 FastAPI Backend (`backend/`)
 
 ## Overview
 
-Unified, self-hosted Python backend for **Divyesh Portfolio + Project JARVIS v11** running on an isolated Docker bridge network (`jarvis-api` + `jarvis-worker` behind internal Caddy and outbound Cloudflare Tunnel `https://divyesh.mezudion.com`). Consolidates authentication, portfolio CMS, Life OS, Money OS, LangGraph multi-agent orchestration, multi-provider LLM quota routing, Obsidian Second Brain watchdog + MCP server, Google Workspace MCP + bidirectional Google Tasks sync, Candidate Apply Profile, local Indian-IP Playwright CDP browser automation, Backblaze B2 backups, Neon Singapore disaster-recovery mirroring, and `<= 1 GB` Postgres storage protection into a single persistent async runtime without serverless timeout limits.
+Unified Python backend for **Divyesh Portfolio + Project JARVIS v12** running on an isolated Docker bridge network (`jarvis-api` + `jarvis-worker` behind internal Caddy and outbound Cloudflare Tunnel `https://divyesh.mezudion.com`). Supports both single-owner self-hosted mode (`SAAS_MODE=false`) and multi-tenant commercial SaaS (`SAAS_MODE=true` with PostgreSQL `FORCE ROW LEVEL SECURITY`, per-tenant HKDF-SHA256 envelope encryption, `t:{tenantId}:` Redis / `/vault/tenants/{tenantId}` / `tenants/{tenantId}/` B2 namespace isolation, Stripe + Razorpay billing, and Starter/Pro/Ultra entitlements). Consolidates authentication, portfolio CMS, Life OS, Money OS, Universal Approval Engine, 5-stage Onboarding, LangGraph Glass-Box orchestration, multi-provider LLM quota routing, Obsidian Second Brain watchdog + MCP server, Google Workspace MCP + bidirectional Google Tasks sync, Candidate Apply Profile, local Indian-IP Playwright CDP browser automation, Backblaze B2 backups, Neon Singapore disaster-recovery mirroring, and `<= 1 GB` Postgres storage protection into a single persistent async runtime without serverless timeout limits.
 
-Full specification: [docs/jarvis-v11-prd.md](../docs/jarvis-v11-prd.md). Root guide: [README.md](../README.md). Cloudflare Zero Trust setup: [infra/cloudflare/setup.md](../infra/cloudflare/setup.md).
+Full specifications: [docs/jarvis-v12-prd.md](../docs/jarvis-v12-prd.md) and [docs/jarvis-v11-prd.md](../docs/jarvis-v11-prd.md). Root guide: [README.md](../README.md). Cloudflare Zero Trust setup: [infra/cloudflare/setup.md](../infra/cloudflare/setup.md).
 
 ## Responsibilities
 
@@ -25,19 +25,24 @@ backend/
 │   ├── env.py
 │   └── versions/
 │       ├── 0001_jarvis_v11_additive.py
-│       └── 0002_jarvis_assistant_name.py
+│       ├── 0002_jarvis_assistant_name.py
+│       ├── 0003_jarvis_v12_m1_browser_glassbox.py
+│       ├── 0004_jarvis_v12_m3_onboarding_preferences.py
+│       └── 0005_jarvis_v12_m4_multitenant_rls.py
 ├── app/
 │   ├── main.py                        # FastAPI app, lifespan (DB, Redis, APScheduler, Vault Watcher)
 │   ├── api/                           # FastAPI routers + WebSocket endpoints preserving /api/* contracts
 │   │   ├── admin_ops.py               # Usage hub, schedules, notifications, feedback, failures, reset, settings
 │   │   ├── auth.py                    # /api/auth/{login,logout,me}
+│   │   ├── billing.py                 # /api/billing/{status,checkout,webhook} & /api/admin/saas-metrics
 │   │   ├── brain_jobs_browser.py      # Brain RAG, training vault, Obsidian sync, job scout, runner, B2, voice preview
 │   │   ├── candidate_browser.py       # CandidateApplyProfile, browser sessions, /ws/browser/{session_id} CDP WS
 │   │   ├── cms.py                     # Public portfolio/resume + admin CMS CRUD, Multimodal Resume Sync & Drive import (/api/admin/resume/from-drive)
 │   │   ├── google_workspace.py        # Google OAuth connect/callback/status, Drive resume listing & manual Google Tasks sync
 │   │   ├── health.py                  # /api/health (Local PG17 / Neon DR + Redis probe)
 │   │   ├── jarvis.py                  # /api/public/ask, /api/jarvis/{chat,voice-turn,voices}, /api/telegram/webhook
-│   │   └── life_os.py                 # StateSnapshot, StateSummaryPayload UI parity (/api/admin/state/summary), Life OS, Money OS, quick actions (`ok: true`)
+│   │   ├── life_os.py                 # StateSnapshot, StateSummaryPayload UI parity, Life/Money OS, /api/jarvis/approvals/*
+│   │   └── onboarding.py              # 5-stage SaaS onboarding draft, live key verify, voice extract, atomic commit & behavior prefs
 │   ├── agents/
 │   │   ├── outbound_guards.py         # Mutation verification, ActionChips, internal ID scrubber
 │   │   └── workflow.py                # LangGraph StateGraph orchestration & deterministic fast paths
