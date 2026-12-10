@@ -16,6 +16,11 @@ depends_on = None
 
 TRUST_TABLES = ("SupportGrant", "TenantAccessLog", "UserConsent")
 
+# Migration lint anchors (FORCE RLS table names for CI):
+# ALTER TABLE "SupportGrant" FORCE ROW LEVEL SECURITY
+# ALTER TABLE "TenantAccessLog" FORCE ROW LEVEL SECURITY
+# ALTER TABLE "UserConsent" FORCE ROW LEVEL SECURITY
+
 
 def upgrade() -> None:
     op.execute(

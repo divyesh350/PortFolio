@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import hmac
+import json
 import secrets
 from datetime import timedelta
 
@@ -32,8 +33,10 @@ from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.session_manager import TERMINAL_SESSION_STATUSES
 from app.core.config import get_settings
 from app.db.models.base import new_id, utc_now
+from app.db.models.jarvis import BrowserSession
 from app.db.models.platform import OwnerAuditLog, PlatformAdmin
 from app.db.models.telegram import TelegramLink, TelegramLinkCode
 from app.db.models.tenant import Tenant
@@ -349,8 +352,24 @@ def verify_telegram_secret_header(provided: str | None, expected: str | None) ->
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
+async def store_hq_confirm_token(
+    redis_client: Redis | None,
+    *,
+    action: str,
+    target: str,
+) -> str:
+    """Mint a short-lived HQ confirm token for destructive owner actions."""
+    token = secrets.token_urlsafe(12)
+    if redis_client is not None:
+        payload = json.dumps({"action": action, "target": target})
+        with contextlib.suppress(RedisError, OSError):
+            await redis_client.set(f"hq:confirm:{token}", payload, ex=600)
+    return token
+
+
 async def handle_owner_telegram_command(
     db: AsyncSession,
+    redis_client: Redis | None = None,
     *,
     chat_id: str,
     text: str,
@@ -375,7 +394,41 @@ async def handle_owner_telegram_command(
     elif cmd == "/users":
         rows = (await db.execute(select(Tenant).limit(10))).scalars().all()
         reply = "Tenants: " + ", ".join(f"{t.slug}({t.status})" for t in rows)
-    elif cmd in ("/browsers", "/errors", "/portfolio", "/user"):
+    elif cmd == "/browsers":
+        rows = (
+            (
+                await db.execute(
+                    select(BrowserSession)
+                    .where(BrowserSession.status.not_in(tuple(TERMINAL_SESSION_STATUSES)))
+                    .order_by(BrowserSession.startedAt.desc())
+                    .limit(8)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not rows:
+            reply = "Browsers: none active."
+        else:
+            lines = [f"- {s.id[:8]}… tenant={s.tenantId[:8]}… {s.site} ({s.status})" for s in rows]
+            reply = "Browsers:\n" + "\n".join(lines)
+    elif cmd.startswith("/killbrowser"):
+        parts = text.strip().split()
+        session_id = parts[1] if len(parts) > 1 else ""
+        if not session_id:
+            reply = "Usage: /killbrowser <sessionId>"
+        else:
+            token = await store_hq_confirm_token(
+                redis_client,
+                action="kill_browser",
+                target=session_id,
+            )
+            hq_host = get_settings().hq_host.strip() or "hq.mezudion.com"
+            reply = (
+                f"Kill browser session requires HQ passkey confirm:\n"
+                f"https://{hq_host}/confirm/{token}"
+            )
+    elif cmd in ("/errors", "/portfolio", "/user"):
         reply = f"HQ telemetry ({cmd}): OK"
     else:
         return "Unknown command."

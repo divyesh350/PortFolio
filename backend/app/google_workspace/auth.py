@@ -39,9 +39,26 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.utils import get_jarvis_settings, redis_delete, redis_get_str, redis_set_str
+from app.core.utils import (
+    get_current_tenant_id,
+    get_jarvis_settings,
+    redis_delete,
+    redis_get_str,
+    redis_set_str,
+)
 from app.db.models.jarvis import ProviderSecret
 from app.services.secrets import resolve_secret, upsert_secret
+
+
+def google_reauth_needed_key(tenant_id: str) -> str:
+    """Redis flag when Google refresh token is invalid (`invalid_grant`)."""
+    return f"t:{tenant_id}:google_reauth_needed"
+
+
+def google_reauth_notify_key(tenant_id: str) -> str:
+    """Dedupe Telegram reconnect notifications per tenant."""
+    return f"t:{tenant_id}:google_reauth_notified"
+
 
 GOOGLE_SECRET_KINDS: tuple[str, ...] = (
     "google_client_id",
@@ -214,7 +231,10 @@ async def resolve_google_oauth_credentials(
     )
 
 
-async def get_google_workspace_status(db: AsyncSession) -> dict[str, Any]:
+async def get_google_workspace_status(
+    db: AsyncSession,
+    redis_client: Redis | None = None,
+) -> dict[str, Any]:
     """Return non-secret Google Workspace connection metadata matching UI contract."""
     rows = (
         (
@@ -249,6 +269,10 @@ async def get_google_workspace_status(db: AsyncSession) -> dict[str, Any]:
     has_refresh_token = sources["google_refresh_token"] != "missing"
 
     settings = await get_jarvis_settings(db)
+    tid = get_current_tenant_id().strip() or "default"
+    reauth_needed = False
+    if redis_client is not None:
+        reauth_needed = bool(await redis_get_str(redis_client, google_reauth_needed_key(tid)))
 
     return {
         "connected": has_client_id and has_client_secret and has_refresh_token,
@@ -261,6 +285,8 @@ async def get_google_workspace_status(db: AsyncSession) -> dict[str, Any]:
         "clientIdLastFour": client_id_last_four,
         "scopes": list(GOOGLE_WORKSPACE_ALLOWED_SCOPES),
         "sources": sources,
+        "googleReauthNeeded": reauth_needed,
+        "reconnectPath": "/admin/settings",
     }
 
 
@@ -388,6 +414,49 @@ async def exchange_google_code_for_tokens(
             await client.aclose()
 
 
+async def _notify_google_reauth_telegram(
+    db: AsyncSession,
+    redis_client: Redis,
+    tenant_id: str,
+) -> None:
+    """Send a one-time Telegram reconnect hint when Google refresh fails."""
+    if await redis_get_str(redis_client, google_reauth_notify_key(tenant_id)):
+        return
+    await redis_set_str(redis_client, google_reauth_notify_key(tenant_id), "1", ex=86400 * 7)
+
+    from app.db.models.telegram import TelegramLink
+
+    link = (
+        await db.execute(
+            select(TelegramLink).where(
+                TelegramLink.tenantId == tenant_id,
+                TelegramLink.status == "active",
+            )
+        )
+    ).scalar_one_or_none()
+    if link is None:
+        return
+
+    token = await resolve_secret(db, "telegram_bot_token")
+    if not token:
+        token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        return
+
+    message = (
+        "Google Workspace needs reconnect (sign-in expired). "
+        "Open JARVIS Settings → Google and sign in again."
+    )
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": link.chatId, "text": message[:4000]},
+            )
+    except httpx.HTTPError:
+        return
+
+
 async def get_google_access_token(
     db: AsyncSession,
     redis_client: Redis | None = None,
@@ -434,10 +503,25 @@ async def get_google_access_token(
                 or data.get("error")
                 or f"Failed to refresh Google access token (HTTP {res.status_code})."
             )
+            if err_code == "invalid_grant" and redis_client is not None:
+                tid = get_current_tenant_id().strip() or "default"
+                was_set = await redis_get_str(redis_client, google_reauth_needed_key(tid))
+                await redis_set_str(
+                    redis_client,
+                    google_reauth_needed_key(tid),
+                    "1",
+                    ex=86400 * 14,
+                )
+                if not was_set:
+                    await _notify_google_reauth_telegram(db, redis_client, tid)
             raise GoogleAuthError(str(msg), code=err_code)
 
         access_token = str(data["access_token"]).strip()
         await _cache_access_token(access_token, redis_client)
+        tid = get_current_tenant_id().strip() or "default"
+        if redis_client is not None:
+            await redis_delete(redis_client, google_reauth_needed_key(tid))
+            await redis_delete(redis_client, google_reauth_notify_key(tid))
         return access_token
     finally:
         if owns_client:

@@ -81,6 +81,21 @@ async def public_ask(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> JSONResponse:
     ip = get_trusted_client_ip(request)
+    redis_client = getattr(request.app.state, "redis", None)
+    from app.services.abuse_rules import check_public_recruiter_slug_allowed
+
+    slug_allowed, _slug_remaining = await check_public_recruiter_slug_allowed(
+        redis_client,
+        slug="portfolio",
+        daily_cap=500,
+    )
+    if not slug_allowed:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Daily public recruiter quota reached for this profile."},
+            headers={"X-RateLimit-Remaining": "0"},
+        )
+
     allowed, remaining = await check_distributed_rate_limit(
         request,
         f"public_ask:{ip}",

@@ -19,6 +19,7 @@ Created: 2026-12-10
 from __future__ import annotations
 
 import contextlib
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -27,10 +28,13 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.session_manager import TERMINAL_SESSION_STATUSES, send_session_command
 from app.core.auth import get_trusted_client_ip, require_owner, require_owner_stepup
 from app.core.security import OwnerSessionPayload
+from app.core.utils import set_current_tenant_id
 from app.db.models.base import new_id
 from app.db.models.billing_v13 import Plan, PlanVersion, Subscription
+from app.db.models.jarvis import BrowserSession
 from app.db.models.platform import (
     FeatureFlag,
     OwnerAuditLog,
@@ -46,6 +50,11 @@ from app.services.platform_ops import (
     append_owner_audit_log,
     encrypt_platform_secret,
     verify_audit_chain_rows,
+)
+from app.services.trust_ops import (
+    append_tenant_access_log,
+    build_support_view,
+    get_active_grant,
 )
 
 router = APIRouter(prefix="/api/owner", tags=["owner-hq"])
@@ -573,3 +582,113 @@ async def publish_plan_version(
         "version": pv.version,
         "planVersionId": pv.id,
     }
+
+
+@router.get("/tenants/{tenant_id}/support")
+async def tenant_support_view(
+    tenant_id: str,
+    request: Request,
+    owner: Annotated[OwnerSessionPayload, Depends(require_owner)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return redacted diagnostics when the tenant has an active SupportGrant."""
+    tenant = (await db.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    grant = await get_active_grant(db, tenant_id)
+    if grant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No active support grant",
+        )
+
+    view = await build_support_view(db, tenant_id=tenant_id, scope=grant.scope)
+    await append_tenant_access_log(
+        db,
+        tenant_id=tenant_id,
+        actor=owner.email,
+        action="support.view",
+        grant_id=grant.id,
+    )
+    await append_owner_audit_log(
+        db,
+        actor=owner.email,
+        action="support.view",
+        target=tenant_id,
+        ip=get_trusted_client_ip(request),
+        ua=request.headers.get("user-agent", ""),
+        details_json={"grantId": grant.id, "scope": grant.scope},
+    )
+    await db.commit()
+    return {"grantId": grant.id, "scope": grant.scope, "view": view}
+
+
+@router.get("/fleet")
+async def list_fleet_sessions(
+    _owner: Annotated[OwnerSessionPayload, Depends(require_owner)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Content-free cross-tenant browser session telemetry for Owner HQ."""
+    rows = (
+        (
+            await db.execute(
+                select(BrowserSession)
+                .where(BrowserSession.status.not_in(tuple(TERMINAL_SESSION_STATUSES)))
+                .order_by(BrowserSession.startedAt.desc())
+                .limit(100)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    now = datetime.now(UTC)
+    sessions = []
+    for row in rows:
+        age_sec = int((now - row.startedAt).total_seconds()) if row.startedAt else 0
+        sessions.append(
+            {
+                "id": row.id,
+                "tenantId": row.tenantId,
+                "site": row.site,
+                "status": row.status,
+                "provider": row.provider,
+                "startedAt": row.startedAt.isoformat() if row.startedAt else "",
+                "ageSeconds": age_sec,
+            }
+        )
+    return {"sessions": sessions, "count": len(sessions)}
+
+
+@router.post("/fleet/sessions/{session_id}/kill")
+async def kill_fleet_session(
+    session_id: str,
+    request: Request,
+    owner: Annotated[OwnerSessionPayload, Depends(require_owner_stepup)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Kill a browser session from Owner HQ (passkey step-up required)."""
+    session_row = (
+        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    redis_client = getattr(request.app.state, "redis", None)
+    set_current_tenant_id(session_row.tenantId)
+    try:
+        result = await send_session_command(db, redis_client, session_id, "kill")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    await append_owner_audit_log(
+        db,
+        actor=owner.email,
+        action="fleet.kill_session",
+        target=session_id,
+        ip=get_trusted_client_ip(request),
+        ua=request.headers.get("user-agent", ""),
+        details_json={"tenantId": session_row.tenantId, "site": session_row.site},
+    )
+    await db.commit()
+    return {"ok": True, "sessionId": session_id, "result": result}

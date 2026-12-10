@@ -153,6 +153,27 @@ async def sync_note_file(
         .values(isActive=False)
     )
 
+    from app.db.models.platform import TenantHealth
+    from app.services.abuse_rules import check_embedding_ingest_allowed
+    from app.services.plans_ledger import get_entitlements
+
+    health = (
+        await db.execute(select(TenantHealth).where(TenantHealth.tenantId == tid))
+    ).scalar_one_or_none()
+    entitlements = await get_entitlements(db, redis_client, tid)
+    embed_gate = await check_embedding_ingest_allowed(
+        redis_client,
+        tenant_id=tid,
+        vector_chunks=int(health.vectorChunks if health else 0),
+        entitlements=entitlements,
+    )
+    if not embed_gate.allowed:
+        return {
+            "status": "blocked",
+            "relative_path": norm_rel,
+            "reason": embed_gate.code,
+        }
+
     inserted = 0
     for idx, chunk_text in enumerate(chunks):
         vec = await generate_gemini_embedding(db, f"{parsed.title}\n{chunk_text}")

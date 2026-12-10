@@ -79,6 +79,7 @@ from app.google_workspace.mcp_client import (
 from app.google_workspace.tasks_sync import enqueue_google_task_push, sync_google_tasks_two_way
 from app.obsidian import vault_service
 from app.obsidian.vault_watcher import sync_note_file
+from app.rag.gmail_training_guard import turn_used_gmail_tools
 from app.rag.hybrid_retriever import hybrid_retrieve
 from app.rag.rule_detector import detect_and_persist_rule
 from app.router.model_factory import run_routed_completion
@@ -1471,21 +1472,29 @@ async def run_jarvis_turn(
     }
 
     is_voice = bool(voice_mode or channel == "voice")
+    executed = list(final_state.get("executed_tools") or [])
+    gmail_untrusted = turn_used_gmail_tools(executed)
+    user_meta: dict[str, Any] = {"channel": channel, **({"viaVoice": True} if is_voice else {})}
+    assistant_meta: dict[str, Any] = {
+        "channel": channel,
+        **({"viaVoice": True} if is_voice else {}),
+        "specialist": final_state.get("specialist"),
+        "actionChips": final_state.get("action_chips") or [],
+        "executionTrace": execution_trace,
+    }
+    if gmail_untrusted:
+        user_meta["untrustedSources"] = ["gmail"]
+        assistant_meta["untrustedSources"] = ["gmail"]
+
     user_msg = JarvisMessage(
         role="user",
         content=clean_input,
-        metadataJson={"channel": channel, **({"viaVoice": True} if is_voice else {})},
+        metadataJson=user_meta,
     )
     assistant_msg = JarvisMessage(
         role="assistant",
         content=reply_text,
-        metadataJson={
-            "channel": channel,
-            **({"viaVoice": True} if is_voice else {}),
-            "specialist": final_state.get("specialist"),
-            "actionChips": final_state.get("action_chips") or [],
-            "executionTrace": execution_trace,
-        },
+        metadataJson=assistant_meta,
     )
     db.add(user_msg)
     db.add(assistant_msg)

@@ -286,8 +286,15 @@ async def tg_update_job(
     display_name = str(from_user.get("first_name") or "")
 
     async def _run(db: AsyncSession, r: Redis | None) -> dict[str, Any]:
-        if text.startswith(("/hq", "/users", "/errors")):
-            reply = await handle_owner_telegram_command(db, chat_id=chat_id, text=text)
+        if text.startswith(
+            ("/hq", "/users", "/errors", "/browsers", "/killbrowser", "/portfolio", "/user")
+        ):
+            reply = await handle_owner_telegram_command(
+                db,
+                r,
+                chat_id=chat_id,
+                text=text,
+            )
             await db.commit()
             return {"handled": "owner_cmd", "reply": reply}
 

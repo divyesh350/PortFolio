@@ -93,6 +93,30 @@ export interface TrainingFeedbackSample {
   assistantReply: string;
 }
 
+function metadataMarksGmail(metadata: unknown): boolean {
+  if (!metadata || typeof metadata !== "object") return false;
+  const sources =
+    (metadata as { untrustedSources?: string[] }).untrustedSources ?? [];
+  return sources.map((entry) => entry.toLowerCase()).includes("gmail");
+}
+
+export function isGmailDerivedTrainingRow(
+  metadata: unknown,
+  content?: string,
+): boolean {
+  if (metadataMarksGmail(metadata)) return true;
+  if (content && content.length > 200) {
+    const lower = content.toLowerCase();
+    if (
+      lower.includes("subject:") &&
+      (lower.includes("from:") || lower.includes("inbox"))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface TrainingSourcesPayload {
   nextVersion: number;
   paused: boolean;
@@ -264,6 +288,7 @@ export async function gatherTrainingSources(): Promise<TrainingSourcesPayload> {
           id: true,
           role: true,
           content: true,
+          metadata: true,
         },
       })
       .catch(() => []),
@@ -308,6 +333,11 @@ export async function gatherTrainingSources(): Promise<TrainingSourcesPayload> {
     if (idx === undefined) continue;
     const assistantMsg = recentMessages[idx];
     if (!assistantMsg?.content?.trim()) continue;
+    if (
+      isGmailDerivedTrainingRow(assistantMsg.metadata, assistantMsg.content)
+    ) {
+      continue;
+    }
 
     let userPrompt = "";
     for (let cursor = idx - 1; cursor >= 0; cursor--) {
@@ -317,6 +347,11 @@ export async function gatherTrainingSources(): Promise<TrainingSourcesPayload> {
       }
     }
     if (!userPrompt.trim()) continue;
+    const userMeta =
+      recentMessages[idx - 1]?.role === "user"
+        ? recentMessages[idx - 1]?.metadata
+        : undefined;
+    if (isGmailDerivedTrainingRow(userMeta, userPrompt)) continue;
 
     feedbackSamples.push({
       feedbackId: fb.id,

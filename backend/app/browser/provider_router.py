@@ -358,6 +358,45 @@ async def preflight_browser_launch(
                     },
                 ) from None
 
+    from app.core.utils import get_current_tenant_id
+    from app.db.models.platform import TenantUsageDaily
+    from app.db.models.tenant import Tenant
+    from app.services.abuse_rules import check_browser_launch_allowed
+    from app.services.plans_ledger import get_entitlements
+
+    tid = get_current_tenant_id().strip()
+    if tid and tid != "default":
+        entitlements = await get_entitlements(db, redis_client, tid)
+        usage_row = (
+            await db.execute(
+                select(TenantUsageDaily)
+                .where(TenantUsageDaily.tenantId == tid)
+                .order_by(TenantUsageDaily.day.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        minutes_today = int(usage_row.browserMinutes if usage_row else 0)
+        tenant_row = (await db.execute(select(Tenant).where(Tenant.id == tid))).scalar_one_or_none()
+        if usage_row is None and tenant_row is not None:
+            minutes_today = int(tenant_row.browserMinutesUsed or 0)
+        abuse = await check_browser_launch_allowed(
+            redis_client,
+            tenant_id=tid,
+            entitlements=entitlements,
+            minutes_used_today=minutes_today,
+        )
+        if not abuse.allowed:
+            raise BrowserPreflightError(
+                code="BROWSER_ABUSE_THROTTLE",
+                title="Browser Usage Paused",
+                explanation=abuse.message,
+                status_code=429,
+                remediation_action={
+                    "label": "Open in My Browser",
+                    "type": "open_external",
+                    "url": safe_url,
+                },
+            )
     return decision
 
 

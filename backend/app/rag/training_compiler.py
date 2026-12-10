@@ -46,6 +46,7 @@ from app.db.models.jarvis import (
     TurnFailure,
 )
 from app.db.models.v11 import ObsidianNoteIndex
+from app.rag.gmail_training_guard import filter_gmail_jarvis_messages, is_gmail_derived
 from app.router.semantic_cache import set_hot_dossier
 from app.services.b2_storage import resolve_b2_settings, upload_b2_bytes
 
@@ -101,8 +102,9 @@ async def run_training_compiler(
         .scalars()
         .all()
     )
-    failure_rows = (
-        (
+    failure_rows = [
+        row
+        for row in (
             await db.execute(
                 select(TurnFailure)
                 .where(TurnFailure.correction.is_not(None))
@@ -112,7 +114,11 @@ async def run_training_compiler(
         )
         .scalars()
         .all()
-    )
+        if not is_gmail_derived(
+            None,
+            content=f"{row.userInput or ''}\n{row.assistantReply or ''}",
+        )
+    ]
     indexed_notes = (
         (
             await db.execute(
@@ -225,11 +231,17 @@ async def run_training_compiler(
             .scalars()
             .all()
         )
-        msg_map = {m.id: m for m in msgs}
+        msg_map = {m.id: m for m in filter_gmail_jarvis_messages(list(msgs))}
 
     for fb in feedback_rows:
         if fb.rating < 0 and fb.correction:
             rejected_msg = msg_map.get(fb.messageId)
+            rejected_meta = getattr(rejected_msg, "metadataJson", None)
+            if rejected_msg and is_gmail_derived(
+                rejected_meta if isinstance(rejected_meta, dict) else None,
+                content=getattr(rejected_msg, "content", "")[:600],
+            ):
+                continue
             dpo_lines.append(
                 json.dumps(
                     {
