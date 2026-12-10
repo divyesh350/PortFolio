@@ -119,9 +119,33 @@ def upgrade() -> None:
         ON CONFLICT ("key") DO NOTHING;
 
         INSERT INTO "PlanVersion" ("id", "planId", "version", "priceInrPaise", "priceUsdCents", "limitsJson") VALUES
-            ('pv_starter_1', 'plan_starter', 1, 0, 0, '{"docker_browser":false,"max_concurrent_browsers":0,"browser_minutes_cap":0,"vector_chunks":2000,"managed_credits":40,"telegram_voice_seconds":0,"public_recruiter_ai_daily":0}'::jsonb),
-            ('pv_pro_1', 'plan_pro', 1, 99900, 1200, '{"docker_browser":true,"max_concurrent_browsers":1,"browser_minutes_cap":900,"vector_chunks":10000,"managed_credits":200,"telegram_voice_seconds":120,"public_recruiter_ai_daily":50}'::jsonb),
-            ('pv_ultra_1', 'plan_ultra', 1, 299900, 4900, '{"docker_browser":true,"max_concurrent_browsers":2,"browser_minutes_cap":1800,"vector_chunks":30000,"managed_credits":2000,"telegram_voice_seconds":600,"public_recruiter_ai_daily":500}'::jsonb)
+            ('pv_starter_1', 'plan_starter', 1, 0, 0, jsonb_build_object(
+                'docker_browser', false,
+                'max_concurrent_browsers', 0,
+                'browser_minutes_cap', 0,
+                'vector_chunks', 2000,
+                'managed_credits', 40,
+                'telegram_voice_seconds', 0,
+                'public_recruiter_ai_daily', 0
+            )),
+            ('pv_pro_1', 'plan_pro', 1, 99900, 1200, jsonb_build_object(
+                'docker_browser', true,
+                'max_concurrent_browsers', 1,
+                'browser_minutes_cap', 900,
+                'vector_chunks', 10000,
+                'managed_credits', 200,
+                'telegram_voice_seconds', 120,
+                'public_recruiter_ai_daily', 50
+            )),
+            ('pv_ultra_1', 'plan_ultra', 1, 299900, 4900, jsonb_build_object(
+                'docker_browser', true,
+                'max_concurrent_browsers', 2,
+                'browser_minutes_cap', 1800,
+                'vector_chunks', 30000,
+                'managed_credits', 2000,
+                'telegram_voice_seconds', 600,
+                'public_recruiter_ai_daily', 500
+            ))
         ON CONFLICT ("planId", "version") DO NOTHING;
 
         GRANT SELECT, INSERT, UPDATE ON "Subscription" TO jarvis_app;
