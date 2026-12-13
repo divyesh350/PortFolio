@@ -1,0 +1,9 @@
+{
+  "id": "jarvis-command-deck",
+  "name": "JARVIS Command Deck",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Monochrome JARVIS sidebar: voice, chat SSE, skills, and vault actions.",
+  "author": "Divyesh Bakaraniya",
+  "isDesktopOnly": false
+}

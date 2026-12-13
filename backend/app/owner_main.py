@@ -29,6 +29,7 @@ from app.core.config import get_settings
 from app.db.session import get_db_manager
 from app.owner.artifacts import router as owner_artifacts_router
 from app.owner.command_center import router as owner_command_center_router
+from app.owner.terminal import router as owner_terminal_router
 
 
 @asynccontextmanager
@@ -63,3 +64,4 @@ async def owner_health() -> dict[str, str]:
 app.include_router(owner_hq_router)
 app.include_router(owner_command_center_router)
 app.include_router(owner_artifacts_router)
+app.include_router(owner_terminal_router)

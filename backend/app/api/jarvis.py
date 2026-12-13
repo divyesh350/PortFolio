@@ -268,6 +268,7 @@ async def stream_jarvis_chat(
             on_step_complete=lambda p: _emit("step_complete", p),
             on_browser_session_event=lambda p: _emit("browser_session_event", p),
             on_approval_required=lambda p: _emit("approval_required", p),
+            on_ui_command=lambda p: _emit("ui_command", p),
         )
 
         async def _run() -> None:

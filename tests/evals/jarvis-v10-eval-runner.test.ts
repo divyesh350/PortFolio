@@ -39,6 +39,10 @@ import {
   preRouteTurn,
   resolveFollowUpWithContext,
 } from "../../src/server/jarvis/graph/planner";
+import {
+  matchesTier1BriefIntent,
+  shouldBailTier1FastRead,
+} from "../../src/server/jarvis/router/tier1-fast-read";
 import type { JarvisChannel } from "../../src/server/jarvis/graph/state";
 import {
   buildScopedAgentTools,
@@ -208,6 +212,27 @@ async function runGoldenCase(
           return {
             ok: false,
             reason: `expected preRouteAgent=${exp.preRouteAgent}, got ${agent}`,
+          };
+        }
+      }
+      return { ok: true };
+    }
+
+    case "tier1_fast_read": {
+      const text = String(inp.text ?? "");
+      const bail = shouldBailTier1FastRead(text);
+      if (typeof exp.bail === "boolean" && bail !== exp.bail) {
+        return {
+          ok: false,
+          reason: `expected bail=${exp.bail}, got ${bail}`,
+        };
+      }
+      if (typeof exp.matchesBrief === "boolean") {
+        const hit = matchesTier1BriefIntent(text);
+        if (hit !== exp.matchesBrief) {
+          return {
+            ok: false,
+            reason: `expected matchesBrief=${exp.matchesBrief}, got ${hit}`,
           };
         }
       }

@@ -58,6 +58,17 @@ class JarvisSkill(Base):
         "lastRunAt", DateTime(timezone=True), nullable=True
     )
     lastRunStatus: Mapped[str | None] = mapped_column("lastRunStatus", String, nullable=True)
+    lifecycleStage: Mapped[str] = mapped_column(
+        "lifecycleStage", String, default="testing", nullable=False
+    )
+    testSuccessCount: Mapped[int] = mapped_column(
+        "testSuccessCount", Integer, default=0, nullable=False
+    )
+    testFixCount: Mapped[int] = mapped_column("testFixCount", Integer, default=0, nullable=False)
+    lastTestedAt: Mapped[datetime | None] = mapped_column(
+        "lastTestedAt", DateTime(timezone=True), nullable=True
+    )
+    discoveredFrom: Mapped[str | None] = mapped_column("discoveredFrom", String, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

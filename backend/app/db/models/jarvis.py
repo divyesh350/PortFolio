@@ -357,6 +357,21 @@ class JarvisSettings(Base):
     vaultRouterEnabled: Mapped[bool] = mapped_column(
         "vaultRouterEnabled", Boolean, default=True, nullable=False
     )
+    voiceEngineMode: Mapped[str] = mapped_column(
+        "voiceEngineMode", String, default="classic", nullable=False
+    )
+    liveVoiceStandbySec: Mapped[int] = mapped_column(
+        "liveVoiceStandbySec", Integer, default=25, nullable=False
+    )
+    runtimePreset: Mapped[str] = mapped_column(
+        "runtimePreset", String, default="auto", nullable=False
+    )
+    wikiAutoCompileEnabled: Mapped[bool] = mapped_column(
+        "wikiAutoCompileEnabled", Boolean, default=True, nullable=False
+    )
+    tier1FastReadsEnabled: Mapped[bool] = mapped_column(
+        "tier1FastReadsEnabled", Boolean, default=True, nullable=False
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

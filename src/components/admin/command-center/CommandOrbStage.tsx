@@ -3,6 +3,8 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ArtifactsRing } from "./ArtifactsRing";
+import type { OrbJob } from "@/hooks/use-job-orb-stream";
+import { OrbJobNodes } from "./OrbJobNodes";
 import type { ArtifactCard } from "./types";
 
 const ParticleGlobe = dynamic(
@@ -23,6 +25,8 @@ interface CommandOrbStageProps {
   artifactFilter: string;
   artifactTypeFilter: string;
   onSelectArtifact: (a: ArtifactCard) => void;
+  orbJobs?: OrbJob[];
+  globeVisualState?: "idle" | "listening" | "thinking" | "speaking" | "alert";
 }
 
 export function CommandOrbStage({
@@ -30,11 +34,17 @@ export function CommandOrbStage({
   artifactFilter,
   artifactTypeFilter,
   onSelectArtifact,
+  orbJobs = [],
+  globeVisualState = "idle",
 }: CommandOrbStageProps) {
   return (
     <div className="flex h-full flex-col items-center gap-4">
       <div className="relative aspect-square w-full max-w-sm">
-        <div className="absolute inset-4 rounded-full border border-line" />
+        <OrbJobNodes jobs={orbJobs} />
+        <div
+          className="absolute inset-4 rounded-full border border-line"
+          data-globe-state={globeVisualState}
+        />
         <Link
           href="/admin/brain"
           className="absolute inset-8 block overflow-hidden rounded-full"

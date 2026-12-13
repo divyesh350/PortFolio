@@ -608,6 +608,11 @@ model JarvisSettings {
   dashboardTimezonesJson  Json     @default("[\"Asia/Kolkata\",\"UTC\",\"America/Los_Angeles\"]")
   pinnedMicroAppsJson     Json     @default("[]")
   vaultRouterEnabled      Boolean  @default(true)
+  voiceEngineMode         String   @default("classic") // "classic" | "gemini_live" | "local_kokoro"
+  liveVoiceStandbySec     Int      @default(25)
+  runtimePreset           String   @default("auto") // "auto" | "fast" | "deep" | "code"
+  wikiAutoCompileEnabled  Boolean  @default(true)
+  tier1FastReadsEnabled   Boolean  @default(true)
   userId                  String?  @unique
   user                    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt               DateTime @default(now())
@@ -633,6 +638,11 @@ model JarvisSkill {
   isSystemTemplate   Boolean  @default(false)
   lastRunAt          DateTime?
   lastRunStatus      String?
+  lifecycleStage     String   @default("testing") // "draft" | "testing" | "proven" | "automated"
+  testSuccessCount   Int      @default(0)
+  testFixCount       Int      @default(0)
+  lastTestedAt       DateTime?
+  discoveredFrom     String? // "manual" | "voice_dump" | "log_miner" | "template"
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -687,6 +697,64 @@ model JarvisArtifact {
 
   @@index([tenantId, isArchived, createdAt(sort: Desc)])
   @@index([tenantId, isPinnedApp])
+}
+
+model JarvisApiToken {
+  id          String    @id @default(cuid())
+  tenantId    String
+  name        String
+  tokenPrefix String
+  tokenHash   String    @unique
+  scopesJson  Json      @default("[\"chat:rw\",\"skills:run\",\"artifacts:read\",\"voice:live\"]")
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([tenantId, revokedAt])
+}
+
+model WikiSourceSync {
+  id             String    @id @default(cuid())
+  tenantId       String
+  rawVaultPath   String
+  contentSha256  String
+  targetWikiPath String?
+  status         String    @default("pending")
+  lastError      String?
+  compiledAt     DateTime?
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([tenantId, rawVaultPath])
+  @@index([tenantId, status])
+}
+
+model LiveVoiceSession {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  provider            String
+  ttsEngine           String
+  activeDurationSec   Int       @default(0)
+  standbyDurationSec  Int       @default(0)
+  inputAudioTokens    Int       @default(0)
+  outputAudioTokens   Int       @default(0)
+  estimatedCostMicros Int       @default(0)
+  uiCommandsCount     Int       @default(0)
+  toolDelegations     Int       @default(0)
+  startedAt           DateTime  @default(now())
+  endedAt             DateTime?
+
+  @@index([tenantId, startedAt(sort: Desc)])
+}
+
+model OwnerTerminalSession {
+  id             String    @id @default(cuid())
+  tmuxName       String    @unique
+  preset         String
+  status         String    @default("active")
+  lastActivityAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  closedAt       DateTime?
 }
 
 model OwnerDashboardConfig {

@@ -16,7 +16,10 @@ import "react-resizable/css/styles.css";
 import { TodayClient } from "@/components/admin/today/TodayClient";
 import { DEFAULT_COMMAND_CENTER_LAYOUT } from "@/server/jarvis/v13/command-center-layout";
 import { ArtifactViewerModal } from "./ArtifactViewerModal";
+import { ActiveJobsDock } from "./ActiveJobsDock";
+import { CommandCenterUiBusProvider } from "./CommandCenterUiBus";
 import { CommandOrbStage } from "./CommandOrbStage";
+import { RuntimeModePill } from "./RuntimeModePill";
 import type { ArtifactCard, CommandCenterProps } from "./types";
 import { CalendarClockWidget } from "./widgets/CalendarClockWidget";
 import { InboxTriageWidget } from "./widgets/InboxTriageWidget";
@@ -29,7 +32,9 @@ import { BrowserFleetWidget } from "./widgets/owner/BrowserFleetWidget";
 import { OwnerSkillsDeckWidget } from "./widgets/owner/OwnerSkillsDeckWidget";
 import { PlatformPulseWidget } from "./widgets/owner/PlatformPulseWidget";
 import { TenantFunnelWidget } from "./widgets/owner/TenantFunnelWidget";
+import { OwnerTerminalDrawer } from "./owner/OwnerTerminalDrawer";
 import { DEFAULT_OWNER_HQ_LAYOUT } from "@/server/jarvis/v14/owner-hq-layout";
+import { useJobOrbStream } from "@/hooks/use-job-orb-stream";
 
 export function AgenticCommandCenter({
   initial,
@@ -53,6 +58,7 @@ export function AgenticCommandCenter({
   );
   const [showLegacyToday, setShowLegacyToday] = useState(false);
   const [vaultEditorOpen, setVaultEditorOpen] = useState(false);
+  const [runtimePreset, setRuntimePreset] = useState("auto");
   const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1200);
@@ -85,6 +91,15 @@ export function AgenticCommandCenter({
   );
 
   const activePlane = plane;
+  const orbJobs = useJobOrbStream(activePlane !== "owner_hq");
+
+  const openArtifactById = useCallback(
+    (artifactId: string) => {
+      const hit = initial.artifacts.find((a) => a.id === artifactId);
+      if (hit) setSelectedArtifact(hit);
+    },
+    [initial.artifacts],
+  );
 
   const saveLayout = useCallback(async () => {
     const body =
@@ -154,6 +169,8 @@ export function AgenticCommandCenter({
           artifactFilter={artifactFilter}
           artifactTypeFilter={artifactType}
           onSelectArtifact={setSelectedArtifact}
+          orbJobs={orbJobs}
+          globeVisualState={orbJobs.length ? "thinking" : "idle"}
         />
       ),
       inbox_triage: (
@@ -174,7 +191,7 @@ export function AgenticCommandCenter({
       ),
       routines_board: <RoutinesBoardWidget routines={initial.routines} />,
     };
-  }, [initial, artifactFilter, artifactType, activePlane]);
+  }, [initial, artifactFilter, artifactType, activePlane, orbJobs]);
 
   if (!mounted) {
     return (
@@ -183,138 +200,152 @@ export function AgenticCommandCenter({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <header className="flex h-12 items-center justify-between border-b border-line px-2">
-        <div className="flex items-center gap-2 text-xs tracking-wide text-ink uppercase">
-          <span className="size-2 rounded-full bg-ink" />
-          {activePlane === "owner_hq" ? "SaaS HQ" : "JARVIS OS"}
-          {plane !== "tenant" ? (
-            <span className="flex gap-1 font-mono text-2xs normal-case">
-              <button
-                type="button"
-                className={
-                  activePlane === "owner_hq"
-                    ? "border-b border-ink text-ink"
-                    : "text-ink-soft"
-                }
-                onClick={() => router.push("/hq?mode=hq")}
-              >
-                SaaS HQ
-              </button>
-              <button
-                type="button"
-                className={
-                  activePlane === "owner_personal"
-                    ? "border-b border-ink text-ink"
-                    : "text-ink-soft"
-                }
-                onClick={() => router.push("/hq?mode=personal")}
-              >
-                My OS
-              </button>
-            </span>
-          ) : null}
+    <CommandCenterUiBusProvider onOpenArtifact={openArtifactById}>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 pb-10">
+        <header className="flex h-12 items-center justify-between border-b border-line px-2">
+          <div className="flex items-center gap-2 text-xs tracking-wide text-ink uppercase">
+            <span className="size-2 rounded-full bg-ink" />
+            {activePlane === "owner_hq" ? "SaaS HQ" : "JARVIS OS"}
+            {plane !== "tenant" ? (
+              <span className="flex gap-1 font-mono text-2xs normal-case">
+                <button
+                  type="button"
+                  className={
+                    activePlane === "owner_hq"
+                      ? "border-b border-ink text-ink"
+                      : "text-ink-soft"
+                  }
+                  onClick={() => router.push("/hq?mode=hq")}
+                >
+                  SaaS HQ
+                </button>
+                <button
+                  type="button"
+                  className={
+                    activePlane === "owner_personal"
+                      ? "border-b border-ink text-ink"
+                      : "text-ink-soft"
+                  }
+                  onClick={() => router.push("/hq?mode=personal")}
+                >
+                  My OS
+                </button>
+              </span>
+            ) : null}
+          </div>
+          <div className="hidden flex-col items-center gap-1 md:flex">
+            <RuntimeModePill
+              value={runtimePreset}
+              onChange={setRuntimePreset}
+              allowCode={activePlane !== "tenant"}
+            />
+            <input
+              type="search"
+              placeholder="Filter artifacts…"
+              className="max-w-xs rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-ink"
+              value={artifactFilter}
+              onChange={(e) => setArtifactFilter(e.target.value)}
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
+              onClick={() => setShowLegacyToday((v) => !v)}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
+              onClick={() => (editable ? void saveLayout() : setEditable(true))}
+            >
+              {editable ? "Save layout" : "Edit layout"}
+            </button>
+            <button
+              type="button"
+              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
+              onClick={resetLayout}
+            >
+              Reset
+            </button>
+            <Link
+              href={chatHref}
+              className="rounded-sm border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
+            >
+              Open chat
+            </Link>
+            {activePlane === "owner_hq" ? <OwnerTerminalDrawer /> : null}
+          </div>
+        </header>
+
+        {showLegacyToday && initial.todayPulse ? (
+          <TodayClient
+            initialSummary={initial.todayPulse}
+            initialError={null}
+          />
+        ) : null}
+
+        <div className="flex flex-wrap gap-2 px-1">
+          {artifactPills.map((pill) => (
+            <button
+              key={pill}
+              type="button"
+              className={`rounded-sm border px-2 py-1 text-3xs tracking-wide uppercase ${
+                artifactType === pill
+                  ? "border-ink text-ink"
+                  : "border-line text-ink-soft"
+              }`}
+              onClick={() => setArtifactType(pill)}
+            >
+              {pill}
+            </button>
+          ))}
         </div>
-        <input
-          type="search"
-          placeholder="Filter artifacts…"
-          className="hidden max-w-xs rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-ink md:block"
-          value={artifactFilter}
-          onChange={(e) => setArtifactFilter(e.target.value)}
+
+        <div ref={containerRef} className="min-h-0 flex-1">
+          {isMobile ? (
+            <MobileAccordionStack layouts={layouts} widgetMap={widgetMap} />
+          ) : (
+            <ResponsiveGridLayout
+              width={width}
+              breakpoints={{ lg: 1280, md: 1024, sm: 640 }}
+              cols={{ lg: 12, md: 12, sm: 12 }}
+              rowHeight={28}
+              margin={[8, 8] as [number, number]}
+              layouts={gridLayouts}
+              onLayoutChange={onLayoutChange}
+              dragConfig={{ enabled: editable }}
+              resizeConfig={{ enabled: editable }}
+            >
+              {((layouts.lg as Array<{ i: string }>) ?? []).map((item) => (
+                <div
+                  key={item.i}
+                  className="overflow-hidden rounded-sm border border-line bg-surface p-3"
+                >
+                  {widgetMap[item.i as keyof typeof widgetMap]}
+                </div>
+              ))}
+            </ResponsiveGridLayout>
+          )}
+        </div>
+
+        <ArtifactViewerModal
+          artifact={selectedArtifact}
+          onClose={() => setSelectedArtifact(null)}
+          previewBase={
+            activePlane === "owner_hq"
+              ? "/api/owner/artifacts"
+              : "/api/jarvis/artifacts"
+          }
         />
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
-            onClick={() => setShowLegacyToday((v) => !v)}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
-            onClick={() => (editable ? void saveLayout() : setEditable(true))}
-          >
-            {editable ? "Save layout" : "Edit layout"}
-          </button>
-          <button
-            type="button"
-            className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
-            onClick={resetLayout}
-          >
-            Reset
-          </button>
-          <Link
-            href={chatHref}
-            className="rounded-sm border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
-          >
-            Open chat
-          </Link>
-        </div>
-      </header>
-
-      {showLegacyToday && initial.todayPulse ? (
-        <TodayClient initialSummary={initial.todayPulse} initialError={null} />
-      ) : null}
-
-      <div className="flex flex-wrap gap-2 px-1">
-        {artifactPills.map((pill) => (
-          <button
-            key={pill}
-            type="button"
-            className={`rounded-sm border px-2 py-1 text-3xs tracking-wide uppercase ${
-              artifactType === pill
-                ? "border-ink text-ink"
-                : "border-line text-ink-soft"
-            }`}
-            onClick={() => setArtifactType(pill)}
-          >
-            {pill}
-          </button>
-        ))}
+        <VaultSkillEditorDrawer
+          open={vaultEditorOpen}
+          onClose={() => setVaultEditorOpen(false)}
+        />
+        <ActiveJobsDock jobs={orbJobs} onSelectArtifact={openArtifactById} />
       </div>
-
-      <div ref={containerRef} className="min-h-0 flex-1">
-        {isMobile ? (
-          <MobileAccordionStack layouts={layouts} widgetMap={widgetMap} />
-        ) : (
-          <ResponsiveGridLayout
-            width={width}
-            breakpoints={{ lg: 1280, md: 1024, sm: 640 }}
-            cols={{ lg: 12, md: 12, sm: 12 }}
-            rowHeight={28}
-            margin={[8, 8] as [number, number]}
-            layouts={gridLayouts}
-            onLayoutChange={onLayoutChange}
-            dragConfig={{ enabled: editable }}
-            resizeConfig={{ enabled: editable }}
-          >
-            {((layouts.lg as Array<{ i: string }>) ?? []).map((item) => (
-              <div
-                key={item.i}
-                className="overflow-hidden rounded-sm border border-line bg-surface p-3"
-              >
-                {widgetMap[item.i as keyof typeof widgetMap]}
-              </div>
-            ))}
-          </ResponsiveGridLayout>
-        )}
-      </div>
-
-      <ArtifactViewerModal
-        artifact={selectedArtifact}
-        onClose={() => setSelectedArtifact(null)}
-        previewBase={
-          activePlane === "owner_hq"
-            ? "/api/owner/artifacts"
-            : "/api/jarvis/artifacts"
-        }
-      />
-      <VaultSkillEditorDrawer
-        open={vaultEditorOpen}
-        onClose={() => setVaultEditorOpen(false)}
-      />
-    </div>
+    </CommandCenterUiBusProvider>
   );
 }
 

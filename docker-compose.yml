@@ -334,6 +334,26 @@ services:
       - edge
     logging: *default-logging
 
+  jarvis-agent-sandbox:
+    image: debian:bookworm-slim
+    container_name: jarvis-agent-sandbox
+    restart: unless-stopped
+    user: "1000:1000"
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_limit: 2g
+    cpus: 2
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    command: ["sleep", "infinity"]
+    volumes:
+      - ./data/obsidian-vault:/vault:ro
+      - ./data/agent-workspace:/workspace
+    networks:
+      - edge
+    logging: *default-logging
+
 volumes:
   jarvis_pg_data:
   jarvis_redis_data:

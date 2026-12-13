@@ -24,6 +24,7 @@ from app.core.utils import (
 from app.db.models.skills_artifacts import JarvisSkill, JarvisSkillRun
 from app.router.model_factory import run_routed_completion
 from app.services.artifact_service import create_artifact
+from app.services.job_orb_events import publish_job_event
 from app.skills.path_jail import resolve_jailed_path
 
 EmitFn = Callable[[str, Any], Awaitable[None]]
@@ -122,6 +123,19 @@ async def stream_skill_run(
     db.add(run)
     await db.flush()
 
+    await publish_job_event(
+        redis_client,
+        tid,
+        {
+            "jobId": run.id,
+            "name": skill.name,
+            "slug": slug,
+            "status": "running",
+            "kind": "skill",
+            "startedAt": int(datetime.now(UTC).timestamp()),
+        },
+    )
+
     try:
         await emit(
             "step_start", {"stepId": step_id, "phase": "thinking", "title": f"Running /{slug}"}
@@ -194,6 +208,18 @@ async def stream_skill_run(
                 "latencyMs": latency,
             },
         )
+        await publish_job_event(
+            redis_client,
+            tid,
+            {
+                "jobId": run.id,
+                "name": skill.name,
+                "slug": slug,
+                "status": "completed",
+                "kind": "skill",
+                "artifactId": artifact.id,
+            },
+        )
     except Exception as exc:
         await db.rollback()
         run.status = "failed"
@@ -202,6 +228,17 @@ async def stream_skill_run(
         skill.lastRunStatus = "failed"
         await db.commit()
         await emit("error_diagnostic", {"message": str(exc)[:500], "code": "skill_failed"})
+        await publish_job_event(
+            redis_client,
+            tid,
+            {
+                "jobId": run.id,
+                "name": skill.name,
+                "slug": slug,
+                "status": "failed",
+                "kind": "skill",
+            },
+        )
     finally:
         await release_skill_lock(tid, slug, lock, redis_client=redis_client)
 

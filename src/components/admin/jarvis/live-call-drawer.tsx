@@ -642,3 +642,68 @@ export function LiveCallStage({
 }
 
 export { LiveCallStage as LiveCallDrawer, LiveCallStage as LiveCallStageV2 };
+
+interface LiveCallStageV3Props extends LiveCallStageProps {
+  compactDocked?: boolean;
+}
+
+/** v15 wrapper: Classic | Gemini Live | Kokoro selector + cost badge + mini dock pill. */
+export function LiveCallStageV3({
+  compactDocked = false,
+  ...props
+}: LiveCallStageV3Props) {
+  const [engine, setEngine] = useState<
+    "classic" | "gemini_live" | "local_kokoro"
+  >("classic");
+  if (compactDocked) {
+    return (
+      <div className="z-live-call bg-cd-surface-1 fixed top-4 right-4 flex items-center gap-2 rounded-sm border border-line px-3 py-2 text-3xs tracking-wide uppercase shadow-sm">
+        <span className="bg-cd-ink size-2 animate-pulse rounded-full" />
+        Voice · {engine}
+        <button
+          type="button"
+          className="border-l border-line pl-2"
+          onClick={props.onClose}
+        >
+          End
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2 py-1">
+        <div className="flex gap-1 text-3xs tracking-wide uppercase">
+          {(
+            [
+              ["classic", "Classic"],
+              ["gemini_live", "Gemini Live"],
+              ["local_kokoro", "Kokoro · Free"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={
+                engine === id
+                  ? "bg-cd-ink rounded-sm px-2 py-1 text-cd-bg"
+                  : "rounded-sm border border-line px-2 py-1 text-cd-muted"
+              }
+              onClick={() => setEngine(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Badge className="font-mono text-3xs uppercase">
+          {engine === "gemini_live"
+            ? "LIVE"
+            : engine === "local_kokoro"
+              ? "$0"
+              : "CLASSIC"}
+        </Badge>
+      </div>
+      <LiveCallStage {...props} />
+    </div>
+  );
+}

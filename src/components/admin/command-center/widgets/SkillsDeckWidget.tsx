@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { SkillDiscoveryModal } from "../SkillDiscoveryModal";
 import type { SkillCard } from "../types";
 import { WidgetShell } from "./MicroAppsWidget";
 
@@ -15,6 +16,7 @@ const EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 
 export function SkillsDeckWidget({ skills }: { skills: SkillCard[] }) {
   const [log, setLog] = useState<string>("");
+  const [discoverOpen, setDiscoverOpen] = useState(false);
 
   async function runSkill(skill: SkillCard, model: string, effort: string) {
     setLog(`Running /${skill.slug}…`);
@@ -48,6 +50,17 @@ export function SkillsDeckWidget({ skills }: { skills: SkillCard[] }) {
 
   return (
     <WidgetShell title="Skills Deck">
+      <button
+        type="button"
+        className="mb-3 w-full rounded-sm border border-line px-2 py-1 text-3xs tracking-wide uppercase"
+        onClick={() => setDiscoverOpen(true)}
+      >
+        ✦ Discover Skills
+      </button>
+      <SkillDiscoveryModal
+        open={discoverOpen}
+        onClose={() => setDiscoverOpen(false)}
+      />
       <div className="space-y-3">
         {skills.map((skill) => (
           <SkillRunCard key={skill.slug} skill={skill} onRun={runSkill} />

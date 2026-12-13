@@ -2,18 +2,19 @@
 
 Canonical reading order for agents and operators (newest first).
 
-| Document                                                                                                                                      | Purpose                                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)                                                                                | **Shipped** dual-plane ARMS Command Center (tenant + HQ personal/SaaS HQ) |
-| [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md)                                                                                | **Shipped** tenant `/admin` ARMS (skills, artifacts, routers)             |
-| [JARVIS v13 — Three-Plane …](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md) | **Shipped** host isolation, `owner_api`, Telegram MT                      |
-| [jarvis-system-design.md](./jarvis-system-design.md)                                                                                          | End-to-end architecture **v1–v14** (§19–§20 for v13/v14)                  |
-| [jarvis-v12-prd.md](./jarvis-v12-prd.md)                                                                                                      | Glass-Box, Live Browser, onboarding, SaaS billing (M1–M5)                 |
-| [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)                                                      | Google SSO + waitlist                                                     |
-| [jarvis-v11-prd.md](./jarvis-v11-prd.md)                                                                                                      | Self-hosted Docker stack (M1–M6)                                          |
-| [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md)                                                                                      | Hybrid browser agent & Places                                             |
-| [jarvis-v8-prd.md](./jarvis-v8-prd.md) … [jarvis-v5-prd.md](./jarvis-v5-prd.md)                                                               | Earlier Life OS / Brain / Job Scout eras                                  |
-| [jarvis-prd.md](./jarvis-prd.md)                                                                                                              | Baseline isolation & routing rules                                        |
+| Document                                                                                                                                      | Purpose                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md)                                                                              | **Target** flagship OS: voice, Tier-1 reads, wiki, Obsidian plugin, HQ terminal |
+| [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)                                                                                | **Shipped** dual-plane ARMS Command Center (tenant + HQ personal/SaaS HQ)       |
+| [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md)                                                                                | **Shipped** tenant `/admin` ARMS (skills, artifacts, routers)                   |
+| [JARVIS v13 — Three-Plane …](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md) | **Shipped** host isolation, `owner_api`, Telegram MT                            |
+| [jarvis-system-design.md](./jarvis-system-design.md)                                                                                          | End-to-end architecture **v1–v14** (§19–§20 for v13/v14)                        |
+| [jarvis-v12-prd.md](./jarvis-v12-prd.md)                                                                                                      | Glass-Box, Live Browser, onboarding, SaaS billing (M1–M5)                       |
+| [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)                                                      | Google SSO + waitlist                                                           |
+| [jarvis-v11-prd.md](./jarvis-v11-prd.md)                                                                                                      | Self-hosted Docker stack (M1–M6)                                                |
+| [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md)                                                                                      | Hybrid browser agent & Places                                                   |
+| [jarvis-v8-prd.md](./jarvis-v8-prd.md) … [jarvis-v5-prd.md](./jarvis-v5-prd.md)                                                               | Earlier Life OS / Brain / Job Scout eras                                        |
+| [jarvis-prd.md](./jarvis-prd.md)                                                                                                              | Baseline isolation & routing rules                                              |
 
 ## Repo guides
 
@@ -28,4 +29,4 @@ Canonical reading order for agents and operators (newest first).
 
 ## Migrations (additive chain)
 
-Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` must stay aligned. Current head: **`0011_jarvis_v14_agentic_os`** (after `0010_jarvis_v13_agentic_os`).
+Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` must stay aligned. Current head: **`0012_jarvis_v15_flagship_os`** (after `0011_jarvis_v14_agentic_os`).

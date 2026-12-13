@@ -87,6 +87,12 @@ from app.db.models.v11 import (
     LlmUsageDailySummary,
     ObsidianNoteIndex,
 )
+from app.db.models.v15_flagship import (
+    JarvisApiToken,
+    LiveVoiceSession,
+    OwnerTerminalSession,
+    WikiSourceSync,
+)
 
 __all__ = [
     "AdminUser",
@@ -107,6 +113,7 @@ __all__ = [
     "HabitDefinition",
     "HabitLog",
     "Invite",
+    "JarvisApiToken",
     "JarvisArtifact",
     "JarvisMessage",
     "JarvisNotification",
@@ -119,6 +126,7 @@ __all__ = [
     "KnowledgeEmbedding",
     "LifeArea",
     "LifeGoal",
+    "LiveVoiceSession",
     "LlmUsageDailySummary",
     "LlmUsageLog",
     "ObsidianNoteIndex",
@@ -127,6 +135,7 @@ __all__ = [
     "OwnerDashboardConfig",
     "OwnerOpsArtifact",
     "OwnerOpsSkill",
+    "OwnerTerminalSession",
     "PersonaConfig",
     "PersonaRule",
     "Plan",
@@ -163,5 +172,6 @@ __all__ = [
     "TurnFailure",
     "UserConsent",
     "VoiceTwin",
+    "WikiSourceSync",
     "WorkspaceProject",
 ]

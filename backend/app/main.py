@@ -51,6 +51,7 @@ from app.api.onboarding import router as onboarding_router
 from app.api.privacy import router as privacy_router
 from app.api.skills import router as skills_router
 from app.api.telegram_mt import router as telegram_mt_router
+from app.api.v15_flagship import router as v15_flagship_router
 from app.api.vault_routers import router as vault_routers_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
@@ -203,6 +204,7 @@ def create_app() -> FastAPI:
     application.include_router(cms_router)
     application.include_router(life_os_router)
     application.include_router(jarvis_router)
+    application.include_router(v15_flagship_router)
     application.include_router(command_center_router)
     application.include_router(artifacts_router)
     application.include_router(skills_router)

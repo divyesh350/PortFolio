@@ -131,6 +131,7 @@ class GraphTurnState(TypedDict, total=False):
     executed_tools: list[dict[str, Any]]
     mutated_domains: list[str]
     created_proposals: list[dict[str, Any]]
+    ui_commands: list[dict[str, Any]]
 
 
 @dataclass(slots=True)
@@ -149,6 +150,7 @@ class TurnExecutionHooks:
     on_step_complete: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     on_browser_session_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     on_approval_required: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    on_ui_command: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)
@@ -163,6 +165,7 @@ class TurnResult:
     created_proposals: list[dict[str, Any]] = field(default_factory=list)
     executed_tools: list[dict[str, Any]] = field(default_factory=list)
     execution_trace: dict[str, Any] = field(default_factory=dict)
+    ui_commands: list[dict[str, Any]] = field(default_factory=list)
 
 
 _OPS_TOOLS: list[dict[str, Any]] = [
@@ -1096,6 +1099,21 @@ async def run_jarvis_turn(
                     "mutated_domains": list(res.get("mutatedDomains") or ["proposals"]),
                 }
 
+        from app.core.utils import get_current_tenant_id
+        from app.router.tier1_fast_read import try_tier1_fast_read
+
+        tier1_enabled = bool(getattr(settings, "tier1FastReadsEnabled", True))
+        tier1 = await try_tier1_fast_read(
+            tenant_id=get_current_tenant_id(),
+            user_text=text,
+            redis_client=redis_client,
+            snapshot=snap,
+            tier1_enabled=tier1_enabled,
+        )
+        if tier1:
+            await _step_complete(intent_step, "ok", t_intent, "Tier-1 fast read (0 LLM)")
+            return tier1.as_graph_state()
+
         capture_match = _QUICK_CAPTURE_RE.match(text)
         if capture_match:
             kind_kw, body_text = capture_match.group(1).lower(), capture_match.group(2).strip()
@@ -1474,8 +1492,14 @@ async def run_jarvis_turn(
             "executed_tools": [],
             "mutated_domains": [],
             "created_proposals": [],
+            "ui_commands": [],
         }
     )
+
+    ui_commands = list(final_state.get("ui_commands") or [])
+    if hooks and hooks.on_ui_command:
+        for cmd in ui_commands:
+            await hooks.on_ui_command(cmd)
 
     reply_text = format_outbound_message(str(final_state.get("reply") or ""), voice_mode=voice_mode)
     if hooks and hooks.on_token and reply_text:
@@ -1533,4 +1557,5 @@ async def run_jarvis_turn(
         created_proposals=list(final_state.get("created_proposals") or []),
         executed_tools=list(final_state.get("executed_tools") or []),
         execution_trace=execution_trace,
+        ui_commands=ui_commands,
     )
