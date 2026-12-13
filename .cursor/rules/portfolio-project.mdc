@@ -1,5 +1,5 @@
 ---
-description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v14 three-plane stack
+description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v15 three-plane stack
 alwaysApply: true
 ---
 
@@ -25,7 +25,7 @@ alwaysApply: true
 ## Stack & Safety Rules
 
 - Frontend: Next.js 16 App Router (standalone output for Docker), React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`), Three.js, GSAP + ScrollTrigger + Lenis on `/` only.
-- Unified Backend (`backend/`): Python 3.12+, FastAPI, LangGraph, official `mcp` Python SDK (`obsidian_mcp` + Google `/mcp/v1self`), SQLAlchemy 2.0 async + Alembic, APScheduler + ARQ, Redis 7, Local PG17 (`pgvector/pgvector:0.8.7-pg17`) + Neon Singapore DR mirror/failover.
+- Unified Backend (`backend/`): Python 3.12+, FastAPI, LangGraph, official `mcp` Python SDK (`obsidian_mcp` + Google `/mcp/v1self`), SQLAlchemy 2.0 async + Alembic (head **`0012_jarvis_v15_flagship_os`**), APScheduler + ARQ, Redis 7, Local PG17 (`pgvector/pgvector:0.8.7-pg17`) + Neon Singapore DR mirror/failover. v15: `tier1_fast_read`, `v15_flagship` API, wiki compiler, HQ terminal on `owner_api`; Obsidian plugin source in `packages/jarvis-obsidian-plugin/`.
 - Docker & Zero Trust (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `3001` on `0.0.0.0`, never grant `obsidian` container privileged mode or Docker socket access. Cloudflare Access on tenant `APP_HOST` (`/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`) and HQ `HQ_HOST` (`/hq*`, `/api/owner*`, `/obsidian*`). `/api/owner/*` must 404 on public + tenant origins.
 - Memory Split & Guardrails: Operational/transactional truth stays in Postgres (`JarvisTask`, Finance, Goals, Habits, `CandidateApplyProfile`, `StateSnapshot`); narrative notes live in shared `/vault` Markdown indexed via `ObsidianNoteIndex` (`sha256` dedupe). `gmail.send` and autonomous final submits are forbidden without explicit `JarvisProposal` / `ActionChip` confirmation. Live CDP/cloud browser URLs and 24h Session Vault cookies stay in Redis / encrypted DB vault and never leak into logs or Telegram.
 - AI Routing: `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`) gate all tool-calling turns; `quota_rotator` enforces 85% TPM/RPM/RPD/TPD rotation and balancing across Gemini, Groq, Mistral, OpenRouter, NVIDIA NIM, Cloudflare Workers AI, Kilo Code Gateway, and optional local CPU LLM. Embeddings stay locked to 768d `gemini-embedding-2`.

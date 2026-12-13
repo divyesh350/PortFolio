@@ -1,6 +1,6 @@
 # JARVIS v13 — Three-Plane SaaS, Owner HQ & Multi-Tenant Telegram
 
-_PRD + System Design • Baseline: JARVIS v12 (M1–M5) • **Status: Shipped** (planes 1–3, `owner_api`, Telegram MT, migrations `0006`–`0010`) • **Successor:** [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md) (dual-plane Command Center on `/hq` + personal bridge)_
+_PRD + System Design • Baseline: JARVIS v12 (M1–M5) • **Status: Shipped** (planes 1–3, `owner_api`, Telegram MT, migrations `0006`–`0010`) • **Successors:** [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md) (dual-plane Command Center), [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md) (flagship voice/HUD/wiki)_
 
 ---
 

@@ -1,17 +1,17 @@
-# JARVIS v14 FastAPI Backend (`backend/`)
+# JARVIS v15 FastAPI Backend (`backend/`)
 
 ## Overview
 
-Unified Python backend for **Divyesh Portfolio + Project JARVIS v14** on an isolated Docker bridge (`api:8000`, `owner_api:8001`, `jarvis-worker`) behind internal Caddy and Cloudflare Tunnel. Two FastAPI processes share Postgres/Redis but split trust boundaries:
+Unified Python backend for **Divyesh Portfolio + Project JARVIS v15** on an isolated Docker bridge (`api:8000`, `owner_api:8001`, `jarvis-worker`) behind internal Caddy and Cloudflare Tunnel. Two FastAPI processes share Postgres/Redis but split trust boundaries:
 
 | Process              | Port   | Consumers                        | Notes                                                                                  |
 | -------------------- | ------ | -------------------------------- | -------------------------------------------------------------------------------------- |
 | `app.main:app`       | `8000` | `jarvis.mezudion.com`, local dev | Tenant RLS (`jarvis_app` role), `/api/jarvis/*`, chat, browser, billing                |
 | `app.owner_main:app` | `8001` | `hq.mezudion.com` only           | Owner HQ (`jarvis_owner_ops`), `/api/owner/*`, personal bridge `/api/owner/personal/*` |
 
-Supports self-hosted owner mode (`SAAS_MODE=false`) and multi-tenant SaaS (`FORCE RLS`, HKDF encryption, Starter/Pro/Ultra + **ARMS entitlements** in `app/services/arms_entitlements.py`). **v13/v14 ARMS:** `JarvisSkill`, `JarvisSkillRun`, `JarvisArtifact` (tenant); `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerDashboardConfig` (owner-only, revoked from `jarvis_app`). Alembic head: **`0011_jarvis_v14_agentic_os`**.
+Supports self-hosted owner mode (`SAAS_MODE=false`) and multi-tenant SaaS (`FORCE RLS`, HKDF encryption, Starter/Pro/Ultra + **ARMS entitlements** in `app/services/arms_entitlements.py`). **v13/v14 ARMS:** `JarvisSkill`, `JarvisSkillRun`, `JarvisArtifact` (tenant); `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerDashboardConfig` (owner-only, revoked from `jarvis_app`). **v15:** `JarvisApiToken`, `WikiSourceSync`, `LiveVoiceSession` (tenant RLS); `OwnerTerminalSession` (owner-only, revoked from `jarvis_app`). Alembic head: **`0012_jarvis_v15_flagship_os`**.
 
-Full specifications: [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-v13-agentic-os-prd.md](../docs/jarvis-v13-agentic-os-prd.md), [docs/jarvis-v12-prd.md](../docs/jarvis-v12-prd.md). Root: [README.md](../README.md).
+Full specifications: [docs/jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-v13-agentic-os-prd.md](../docs/jarvis-v13-agentic-os-prd.md). Root: [README.md](../README.md).
 
 ## Responsibilities
 
@@ -38,13 +38,16 @@ backend/
 │       ├── 0005_jarvis_v12_m4_multitenant_rls.py
 │       ├── 0006_platform_plane.py … 0009_support_telemetry.py
 │       ├── 0010_jarvis_v13_agentic_os.py
-│       └── 0011_jarvis_v14_agentic_os.py
+│       ├── 0011_jarvis_v14_agentic_os.py
+│       └── 0012_jarvis_v15_flagship_os.py
 ├── app/
 │   ├── main.py                        # Tenant FastAPI (api:8000)
 │   ├── owner_main.py                  # Owner HQ FastAPI (owner_api:8001)
-│   ├── api/                           # Tenant routers: jarvis, life_os, cms, command_center.py, skills.py, …
-│   ├── owner/                         # Owner command center, ops skills, artifact preview (v14)
-│   ├── skills/                        # Vault-backed SKILL.md registry + headless runner (v13+)
+│   ├── api/                           # Tenant routers: jarvis, life_os, v15_flagship.py, command_center, skills, …
+│   ├── owner/                         # Owner command center, terminal sessions, ops skills (v14–v15)
+│   ├── router/tier1_fast_read.py      # v15 zero-LLM fast read pre-router
+│   ├── skills/                        # Registry, headless runner, discovery miner (v13–v15)
+│   ├── obsidian/wiki_compiler.py      # v15 10-Raw → 20-Wiki incremental compiler
 │   ├── command_center/                # Default layouts + shared hydration (v14)
 │   ├── agents/
 │   │   ├── outbound_guards.py         # Mutation verification, ActionChips, internal ID scrubber
@@ -130,7 +133,7 @@ uv run arq app.jobs.worker.WorkerSettings
 From the repository root, [verify-backend.sh](../scripts/verify-backend.sh) is the single source of truth used by both Husky pre-commit hooks and GitHub Actions CI:
 
 ```bash
-bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest (86 tests)
+bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest (~91 tests)
 bash scripts/verify-backend.sh --fast        # Ruff format check + Ruff lint only
 bash scripts/verify-backend.sh --fix         # Auto-fix lint issues & format Python files
 ```
@@ -155,6 +158,18 @@ uv lock --check
 | `m1_nightly_b2_backup`        | `30 3 * * *` (`03:30 IST`) | APScheduler / ARQ | Compressed `pg_dump` -> Backblaze B2 (`14` daily + `4` weekly retained) |
 | `m1_neon_mirror_sync`         | `10 0,6,12,18 * * *`       | APScheduler / ARQ | Incremental mirror upsert of core tables to Neon Singapore DR           |
 | `m5_google_tasks_sync`        | Every `5 minutes`          | APScheduler / ARQ | Bidirectional Google Tasks REST <-> `JarvisTask` LWW sync               |
+
+### v15 tenant & owner HTTP surfaces (additive)
+
+| Area            | Tenant (`api:8000`)                                                                  | Owner HQ (`owner_api:8001`)                                                            |
+| --------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Tier-1 / HUD    | LangGraph `tier1_fast_read.py`, chat SSE `ui_command`, `GET /api/jarvis/jobs/stream` | —                                                                                      |
+| Voice           | `app/api/v15_flagship.py` — live token/tool/sync proxies                             | —                                                                                      |
+| Skills & wiki   | `POST /api/jarvis/skills/discover`, wiki compile triggers, `WikiSourceSync`          | —                                                                                      |
+| Tokens & plugin | `JarvisApiToken` CRUD, `GET /api/jarvis/obsidian-plugin/download`                    | —                                                                                      |
+| Terminal        | —                                                                                    | `app/owner/terminal.py` sessions; PTY in `jarvis-agent-sandbox` (`docker-compose.yml`) |
+
+Wiki incremental compile (`app/obsidian/wiki_compiler.py`) is invoked on demand from the API; wire a nightly `02:45 IST` ARQ job when scheduling is enabled in your deployment.
 
 ## Operational CLIs (Inside Docker `api` Container)
 

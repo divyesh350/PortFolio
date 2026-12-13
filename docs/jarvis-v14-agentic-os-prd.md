@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Project JARVIS v14
 
-> **Status:** **Shipped** on the v13 three-plane + tenant ARMS baseline (Dec 2026). Apply migrations `0011_jarvis_v14_agentic_os` + Prisma `20261214000000_jarvis_v14_agentic_os` before production.
+> **Status:** **Shipped** on the v13 three-plane + tenant ARMS baseline (Dec 2026). Apply migrations `0011_jarvis_v14_agentic_os` + Prisma `20261214000000_jarvis_v14_agentic_os` before production. **Successor:** [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md).
 
 **Dual-Plane Agentic OS Command Center, Radial Artifacts Ring, Headless Skills Deck & Router-First Second Brain (ARMS Upgrade)**
 

@@ -8,9 +8,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# Agent context: Divyesh Portfolio & JARVIS v14
+# Agent context: Divyesh Portfolio & JARVIS v15
 
-Interactive 3D portfolio, Admin CMS, and **three-plane** multi-tenant SaaS / sovereign self-hosted JARVIS operator (v12–v14) rebuilt from `docs/Divyesh Bakaraniya – Full-Stack & AI Engineer.html`. Canonical specs: [docs/jarvis-v14-agentic-os-prd.md](./docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-system-design.md](./docs/jarvis-system-design.md), full index [docs/DOCUMENTATION-INDEX.md](./docs/DOCUMENTATION-INDEX.md).
+Interactive 3D portfolio, Admin CMS, and **three-plane** multi-tenant SaaS / sovereign self-hosted JARVIS operator (v12–v15) rebuilt from `docs/Divyesh Bakaraniya – Full-Stack & AI Engineer.html`. Canonical specs: [docs/jarvis-v15-flagship-os-prd.md](./docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-v14-agentic-os-prd.md](./docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-system-design.md](./docs/jarvis-system-design.md), full index [docs/DOCUMENTATION-INDEX.md](./docs/DOCUMENTATION-INDEX.md).
 
 ## What this repo is
 
@@ -38,12 +38,12 @@ pnpm lint                                # ESLint (--max-warnings=0)
 pnpm typecheck                           # root tsconfig check
 pnpm --dir scripts/job-runner exec tsc --noEmit
 pnpm format:check                        # Prettier check
-pnpm test                                # 391 JARVIS + security unit tests (incl. v14)
-pnpm test:evals                          # Golden evals S1-S10 + S11 ARMS
+pnpm test                                # ~398 JARVIS + security unit tests (incl. v15)
+pnpm test:evals                          # Golden evals S1-S12 (incl. v15 flagship)
 pnpm test:e2e                            # JARVIS Playwright E2E suite
 
 # Python FastAPI Backend & Unified CI/Pre-commit Verifier
-bash scripts/verify-backend.sh --check   # Ruff format + Ruff lint + Pytest (86 tests)
+bash scripts/verify-backend.sh --check   # Ruff format + Ruff lint + Pytest (~91 tests)
 bash scripts/verify-backend.sh --fast    # Ruff format + Ruff lint only
 bash scripts/verify-backend.sh --fix     # Ruff auto-fix + format backend Python files
 (cd backend && uv lock --check)          # Check backend/uv.lock parity
@@ -65,6 +65,7 @@ pnpm extract:model                       # Regenerate Iron Man GLB from docs HTM
 - **Zero Binary Blobs in Postgres (`<= 1 GB` cap):** Binaries (`resumes/`, `brain-docs/`, `job-proofs/`, `db-backups/`) belong in Backblaze B2 (`fileBytes` / `proofScreenshotBase64` stay `null` in PG17).
 - **AI, Google & Browser Guardrails:** Restrict tool-calling turns to `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`); separate `AI_USAGE_SURFACES` (`chat`, `embedding`, `transcription`) from infra calls; block `gmail.send` and autonomous final submits without `JarvisProposal` approval; keep live browser URLs/vault cookies out of logs, Postgres, and Telegram; keep Scout discovery blocked on job boards (`LinkedIn` stays assist-only); preserve 1:1 public UX from the reference HTML.
 - **v14 dual-plane:** Never import `src/components/admin/command-center/widgets/owner/*` into tenant-only bundles. Owner HQ layout persists to `OwnerDashboardConfig.ownerHqLayoutJson`; tenant/personal layouts use `JarvisSettings.commandCenterLayoutJson`. Artifact HTML previews must omit iframe `allow-same-origin`.
+- **v15 flagship:** Tier-1 fast reads and `ui_command` are allowlisted and read-only at the pre-router. `@xterm/xterm` and HQ terminal routes load only on `hq` plane. Obsidian plugin lives in `packages/jarvis-obsidian-plugin/` (excluded from Next bundles). Kokoro/`kokoro-js` only inside `src/workers/kokoro-tts.worker.ts`.
 - Read `.cursor/rules/portfolio-project.mdc` and `neon-vercel-deploy.mdc` before infra or schema changes. Schema changes require aligned `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and Prisma migration SQL.
 
 ## Reference fidelity checklist

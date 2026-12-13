@@ -1,6 +1,6 @@
 # J.A.R.V.I.S. — Complete End-to-End System Design & Technical Specification
 
-> **Scope:** Authoritative architectural specification for **Project JARVIS (v1–v14)** — Next.js 16 + dual FastAPI (`api:8000`, `owner_api:8001`) portfolio, tenant SaaS app, and Owner HQ. Covers v12 Glass-Box SSE + `LiveBrowserDock`, Approvals + `LiveCallStageV2`, onboarding, multi-tenant RLS + billing, **v13 three-plane host isolation**, **v14 dual-plane ARMS Command Center** (`AgenticCommandCenter`, Skills/Artifacts, `JARVIS.md` routers), LangGraph, quota rotation (`WRITE_SAFE_MODELS`), Obsidian `/vault`, B2, Neon DR, and public Recruiter AI. Newest PRDs: [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), [Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md). v12: [jarvis-v12-prd.md](./jarvis-v12-prd.md).
+> **Scope:** Authoritative architectural specification for **Project JARVIS (v1–v15)** — Next.js 16 + dual FastAPI (`api:8000`, `owner_api:8001`) portfolio, tenant SaaS app, and Owner HQ. Covers v12 Glass-Box SSE + `LiveBrowserDock`, Approvals + `LiveCallStageV2`, onboarding, multi-tenant RLS + billing, **v13 three-plane host isolation**, **v14 dual-plane ARMS Command Center**, and **v15 flagship** (Tier-1 fast reads, `ui_command`, Gemini Live + Kokoro voice, skill mining, living wiki, Obsidian plugin, HQ sandbox terminal). Newest PRD: [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md); prior: [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), [Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md).
 
 ---
 
@@ -38,6 +38,7 @@
 17. [JARVIS v12 Commercial SaaS, Glass-Box & Live Browser OS (M1–M5)](#18-jarvis-v12-commercial-saas-glass-box--live-browser-os-m1m5)
 18. [JARVIS v13 Three-Plane Isolation, Owner HQ & Multi-Tenant Telegram](#19-jarvis-v13-three-plane-isolation-owner-hq--multi-tenant-telegram)
 19. [JARVIS v14 Dual-Plane ARMS Command Center](#20-jarvis-v14-dual-plane-arms-command-center)
+20. [JARVIS v15 Flagship Agentic OS](#21-jarvis-v15-flagship-agentic-os)
 
 ---
 
@@ -977,3 +978,16 @@ Spec: [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md). Migration:
 | Owner SaaS HQ   | `/hq?mode=hq`, `GET /api/owner/command-center`, `app/owner/*`                       | Platform pulse, browser fleet, tenant funnel, owner ops skills; artifacts in `OwnerOpsArtifact`.                                             |
 | Entitlements    | `app/services/arms_entitlements.py`                                                 | Skill count, effort caps, scheduled skills, artifact bytes, pinned micro-apps by Starter/Pro/Ultra.                                          |
 | Security        | `ArtifactViewerModal.tsx`, `preview_security_headers()`                             | iframe `sandbox="allow-scripts allow-forms"` **without** `allow-same-origin`; CSP `default-src 'none'` on preview routes.                    |
+
+## 21. JARVIS v15 Flagship Agentic OS
+
+Spec: [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md). Migration: **`0012_jarvis_v15_flagship_os.py`** + Prisma `20261215000000_jarvis_v15_flagship_os`.
+
+| Subsystem           | Key paths                                                                                                                                 | Behavior                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Tier-1 fast reads   | `app/router/tier1_fast_read.py`, LangGraph `pre_router_node`                                                                              | 0-LLM Redis/StateSnapshot reads after approval gate; bail-out on analytics, mutations, multi-clause turns. |
+| HUD `ui_command`    | `CommandCenterUiBus.tsx`, SSE `ui_command`, `ui_command_allowlist.py`                                                                     | Allowlisted open artifact / route / schedule while voice stays live.                                       |
+| Job orbs            | `job_orb_events.py`, `GET /api/jarvis/jobs/stream`, `OrbJobNodes.tsx`, `ActiveJobsDock.tsx`                                               | Pub/sub lifecycle for skills, browser, miners; max four orb nodes.                                         |
+| Voice v15           | `app/api/v15_flagship.py` (`live-token`, `live-tool`, `live-sync`), `LiveCallStageV3`, `use-gemini-live-voice.ts`, `kokoro-tts.worker.ts` | Classic default; opt-in Gemini Live ephemeral tokens; local Kokoro worker isolated from SSR bundles.       |
+| Skill mining & wiki | `app/skills/miner.py`, `app/obsidian/wiki_compiler.py`, `SkillDiscoveryModal.tsx`                                                         | Log miner + graduation fields on `JarvisSkill`; incremental `10-Raw/` → `20-Wiki/` + `AGENTS.md`.          |
+| Power-user doors    | `JarvisApiToken`, `packages/jarvis-obsidian-plugin/`, `app/owner/terminal.py`, `OwnerTerminalDrawer.tsx`, `jarvis-agent-sandbox`          | `jvp_…` PATs; HQ-only `@xterm/xterm` + `OwnerTerminalSession` (tenant role revoked).                       |

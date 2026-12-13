@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Project JARVIS v15
 
-> **Status:** **In implementation** on the shipped v14 dual-plane ARMS baseline (Dec 2026). Apply migrations **`0012_jarvis_v15_flagship_os`** + Prisma `20261215000000_jarvis_v15_flagship_os` before production.
+> **Status:** **Shipped** on the v14 dual-plane ARMS baseline (Dec 2026). Apply migrations **`0012_jarvis_v15_flagship_os`** + Prisma `20261215000000_jarvis_v15_flagship_os` before production.
 
 **Flagship Agentic OS — Full-Duplex Free-Tier Realtime Voice, Voice-Driven HUD Control, Zero-LLM Tier-1 Fast Paths, Autonomous Skill Mining, Karpathy Living Wiki, Native Obsidian Plugin & Owner Sandboxed Terminal**
 

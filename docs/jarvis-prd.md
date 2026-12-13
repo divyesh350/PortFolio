@@ -1,6 +1,6 @@
-# JARVIS Status PRD (Baseline + v4 through v14)
+# JARVIS Status PRD (Baseline + v4 through v15)
 
-Current implementation score, credential boundaries, LLM routing order, observability/safety guarantees, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. Production is **v14** on top of shipped **v13** (three-plane hosts + tenant ARMS) and **v12** (Glass-Box, billing, onboarding): see [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), and [JARVIS v13 Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md). Historical stack: **v11** ([jarvis-v11-prd.md](./jarvis-v11-prd.md)), **v11.1** ([jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)), **v12** ([jarvis-v12-prd.md](./jarvis-v12-prd.md)). Full index: [DOCUMENTATION-INDEX.md](./DOCUMENTATION-INDEX.md), architecture [jarvis-system-design.md](./jarvis-system-design.md), backend [backend/README.md](../backend/README.md).
+Current implementation score, credential boundaries, LLM routing order, observability/safety guarantees, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. Production is **v15** on top of shipped **v14** (dual-plane ARMS), **v13** (three-plane hosts + tenant ARMS), and **v12** (Glass-Box, billing, onboarding): see [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md), [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), and [JARVIS v13 Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md). Historical stack: **v11** ([jarvis-v11-prd.md](./jarvis-v11-prd.md)), **v11.1** ([jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)), **v12** ([jarvis-v12-prd.md](./jarvis-v12-prd.md)). Full index: [DOCUMENTATION-INDEX.md](./DOCUMENTATION-INDEX.md), architecture [jarvis-system-design.md](./jarvis-system-design.md), backend [backend/README.md](../backend/README.md).
 
 ## Score against the brief
 
@@ -125,6 +125,16 @@ See [jarvis-v12-prd.md](./jarvis-v12-prd.md) and [jarvis-system-design.md §18](
 - **M3 — Compulsory 5-Stage Onboarding & Behavior Matrix:** Persistent `OnboardingDraft`, live-verified BYOK/Browser keys, 7-row `BehaviorPreferencesMatrix`, Resume PDF/Drive hydration, Job Profile readiness, Life OS blueprint commit, and Live Voice Co-Pilot.
 - **M4 — Multi-Tenant SaaS Isolation & Billing:** `Tenant` model, composite `(tenantId, ...)` unique constraints + PostgreSQL `FORCE ROW LEVEL SECURITY` (`0005_jarvis_v12_m4_multitenant_rls.py`), per-tenant HKDF-SHA256 encryption, `t:{tenantId}:` Redis / `/vault/tenants/{tenantId}` / `tenants/{tenantId}/` B2 namespaces, Starter/Pro/Ultra entitlements & metering, and Stripe + Razorpay checkout/raw-body HMAC webhooks.
 - **M5 — Launch Polish, Founder Analytics & Eval Gate:** `/admin/saas-metrics` MRR & onboarding funnel dashboard, public `/u/[username]` Recruiter AI share pages (`"Powered by JARVIS OS"`), and `S10` v12 golden evals (`pnpm test:evals` >= 95% gate).
+
+## JARVIS v15 Flagship Agentic OS (shipped)
+
+See [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md) and [jarvis-system-design.md §21](./jarvis-system-design.md#21-jarvis-v15-flagship-agentic-os). Migration **`0012_jarvis_v15_flagship_os`** + Prisma `20261215000000_jarvis_v15_flagship_os`.
+
+- **M1 — Tier-1 HUD:** `tier1_fast_read.py`, `ui_command` SSE, job orb stream, runtime mode pill (`JarvisSettings.runtimePreset`).
+- **M2 — Voice:** Gemini Live ephemeral tokens (`/api/jarvis/voice/*`), `LiveCallStageV3`, Kokoro Web Worker (Classic remains default).
+- **M3 — Skills & wiki:** log/voice skill miner, graduation on `JarvisSkill`, incremental wiki compiler (`WikiSourceSync`, vault `10-Raw/` → `20-Wiki/`).
+- **M4 — Front doors:** `JarvisApiToken` (`jvp_…`), Obsidian plugin ZIP, HQ sandbox terminal (`OwnerTerminalSession`, `jarvis-agent-sandbox`).
+- **M5 — Gates:** `tests/jarvis-v15-flagship-os.test.ts`, `backend/tests/test_v15_flagship_os.py`, golden **S12** evals.
 
 ## Route order — Manual mode only
 

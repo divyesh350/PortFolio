@@ -8,7 +8,7 @@ This guide configures **three public hostnames** (see `PUBLIC_HOST`, `APP_HOST`,
 | 2 Tenant app | `jarvis.mezudion.com`  | `/admin`, `/api/jarvis/*`, tenant onboarding — **no** `/api/owner/*` |
 | 3 Owner HQ   | `hq.mezudion.com`      | `/hq`, `/api/owner/*` → `owner_api:8001`, `/obsidian/*`              |
 
-v14 Command Center: tenants at **`/admin`**; owner at **`/hq?mode=hq`** (SaaS HQ) and **`/hq?mode=personal`** (personal OS via owner personal bridge). Spec: [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md).
+v14+ Command Center: tenants at **`/admin`**; owner at **`/hq?mode=hq`** (SaaS HQ) and **`/hq?mode=personal`** (personal OS via owner personal bridge). v15 adds HQ-only sandbox terminal (`/api/owner/terminal/*`). Specs: [docs/jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md).
 
 ## 1. Ubuntu Host Preparation
 

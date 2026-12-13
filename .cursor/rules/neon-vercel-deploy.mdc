@@ -6,11 +6,11 @@ alwaysApply: false
 
 # PostgreSQL (Local PG17 + Neon DR) & Deployment
 
-## JARVIS v14 primary + DR architecture (v11 baseline unchanged)
+## JARVIS v15 primary + DR architecture (v11 baseline unchanged)
 
 - **Primary Database (Docker Ubuntu):** Local `pgvector/pgvector:0.8.7-pg17` container (`jarvis-postgres`) running on `jarvis_internal` network, guarded strictly at `<= 1 GB` by `backend/app/core/storage_guard.py` (`70%` warning, `85%` aggressive rollup/prune + Telegram alert, `95%` shed telemetry + Neon DR failover).
 - **Warm Backup & Failover (Neon Singapore `aws-ap-southeast-1`):** `backend/app/db/neon_sync.py` mirrors core operational tables (`AdminUser`, CMS, `ProviderSecret`, `JarvisSettings`, `CandidateApplyProfile`, Life OS, Finance, `JobApplication`, `Persona*`) every 6 hours via `NEON_BACKUP_URL` and exports compressed nightly `pg_dump` archives (`14 daily + 4 weekly`) to Backblaze B2 (`03:30 IST`).
-- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change. Current Alembic head: **`0011_jarvis_v14_agentic_os`** (after `0010_jarvis_v13_agentic_os`). Owner-only tables (`OwnerDashboardConfig`, `OwnerOpsSkill`, `OwnerOpsArtifact`) are revoked from `jarvis_app` — see [jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md).
+- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change. Current Alembic head: **`0012_jarvis_v15_flagship_os`** (after `0011_jarvis_v14_agentic_os`). Owner-only tables (`OwnerDashboardConfig`, `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerTerminalSession`) are revoked from `jarvis_app` — see [jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md).
 - **Dev Only DB:** `docker compose -f docker-compose.dev.yml up -d` starts a standalone local PG17 instance on port `5432` for MacBook development.
 
 ## Vercel / Neon Serverless Mode (Fallback / Split)
