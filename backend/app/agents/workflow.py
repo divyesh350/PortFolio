@@ -48,6 +48,7 @@ from app.browser.provider_router import (
 from app.browser.session_manager import (
     create_browser_session,
     ensure_submit_proposal,
+    get_active_browser_session,
     send_browser_act_command,
     send_session_command,
     validate_safe_target_url_async,
@@ -362,10 +363,24 @@ _BROWSER_TOOLS: list[dict[str, Any]] = [
                     "sessionId": {"type": "string"},
                     "action": {
                         "type": "string",
-                        "enum": ["click", "fill", "press", "scroll", "wait", "extract_text"],
+                        "enum": [
+                            "navigate",
+                            "back",
+                            "snapshot",
+                            "click",
+                            "fill",
+                            "press",
+                            "scroll",
+                            "wait",
+                            "extract_text",
+                        ],
                     },
-                    "targetDescription": {"type": "string"},
-                    "value": {"type": "string"},
+                    "targetDescription": {
+                        "type": "string",
+                        "description": "Element ref like e12 from the latest snapshot, or a label.",
+                    },
+                    "value": {"type": "string", "description": "URL for navigate, text for fill."},
+                    "submit": {"type": "boolean", "description": "Press Enter after fill."},
                 },
                 "required": ["sessionId", "action"],
             },
@@ -478,6 +493,35 @@ def _detect_google_namespaces(user_input: str) -> list[str]:
     ):
         selected.append("google_contacts")
     return selected[:3]
+
+
+def _browser_step_title(act: str, target: str, value: str, res: dict[str, Any]) -> str:
+    """Human-readable glass-box title for one browser action."""
+    if act == "navigate":
+        return f"Navigating to {value or target}"
+    if act == "snapshot":
+        return f"Scanning {len(res.get('interactiveElements') or [])} interactive elements"
+    if act == "back":
+        return "Going back"
+    suffix = " -> loaded new page" if res.get("urlChanged") else ""
+    return f"{act.title()} {target or 'page'}{suffix}"
+
+
+def _active_session_prompt(active: dict[str, Any] | None) -> str:
+    if not active:
+        return ""
+    return (
+        "\n\n[ACTIVE BROWSER SESSION]\n"
+        f"sessionId={active.get('id')} status={active.get('status')} "
+        f"url={active.get('currentUrl')}\n"
+        "Reuse this session: call browser_act with this sessionId. Never start a second "
+        "browser. Protocol: Observe (browser_act snapshot) -> Plan -> Act using exact refs "
+        "(targetDescription='e12') -> Verify urlChanged/currentUrl/interactiveElements. "
+        "Dismiss cookie banners by clicking the dismiss ref, then retry. Use fill with "
+        "submit=true for searches. Never claim success unless the tool returned ok:true and "
+        "the verified URL/title/DOM confirms it. Call request_browser_approval before any "
+        "login, checkout, form submit or account change."
+    )
 
 
 def _detect_browser_intent(user_input: str) -> bool:
@@ -810,10 +854,11 @@ async def _execute_tool(
             action=act,
             target_description=target_desc,
             value=val,
+            submit=bool(args.get("submit")),
         )
         return (
             {
-                "isWrite": act in ("click", "fill", "press"),
+                "isWrite": act in ("click", "fill", "press", "navigate"),
                 **act_res,
                 "browserEvents": [
                     {
@@ -821,8 +866,8 @@ async def _execute_tool(
                         "status": "running"
                         if act_res.get("ok")
                         else str(act_res.get("status") or "error"),
-                        "url": str(act_res.get("url") or ""),
-                        "stepTitle": f"{act}: {target_desc or 'page'}",
+                        "url": str(act_res.get("currentUrl") or act_res.get("url") or ""),
+                        "stepTitle": _browser_step_title(act, target_desc, val, act_res),
                         "targetMode": "docker",
                     }
                 ],
@@ -972,6 +1017,7 @@ async def run_jarvis_turn(
     browser_launch_default = (
         getattr(settings, "browserLaunchDefault", None) if settings else None
     ) or "ask"
+    active_browser_box: dict[str, Any] = {"session": None}
     turn_t0 = time.perf_counter()
     trace_steps: list[dict[str, Any]] = []
     trace_model_info: dict[str, Any] = {}
@@ -1154,6 +1200,28 @@ async def run_jarvis_turn(
                 "action_chips": chips,
             }
 
+        from app.browser.intent_router import is_browser_follow_up
+
+        active_browser_box["session"] = await get_active_browser_session(
+            db, get_current_tenant_id(), redis_client
+        )
+        active_sess = active_browser_box["session"]
+        if active_sess and is_browser_follow_up(text):
+            if active_sess.get("status") in ("paused", "takeover"):
+                await _step_complete(intent_step, "ok", t_intent, "Browser session paused")
+                return {
+                    "route_mode": "deterministic",
+                    "specialist": "browser",
+                    "reply": (
+                        "Your browser session is currently paused / in Take Over mode. "
+                        "Click Resume AI in the Browser Dock to let me continue controlling it."
+                    ),
+                }
+            await _step_complete(
+                intent_step, "ok", t_intent, "Follow-up routed to the open browser session"
+            )
+            return {"route_mode": "llm", "specialist": "research"}
+
         browser_decision = classify_browser_intent(
             text, browser_launch_default=browser_launch_default
         )
@@ -1227,6 +1295,16 @@ async def run_jarvis_turn(
                     f"[{browser_decision.target_url}]({browser_decision.target_url})"
                 ),
                 "action_chips": [ext_chip],
+                "ui_commands": [
+                    {
+                        "commandId": f"uic_ext_{url_hash}",
+                        "action": "open_external_url",
+                        "url": browser_decision.target_url,
+                        "label": f"Open {browser_decision.site_label}",
+                    }
+                ]
+                if browser_decision.target_url.startswith("https://")
+                else [],
             }
 
         spec = _classify_specialist(text, state.get("voice_mode", False))
@@ -1313,7 +1391,10 @@ async def run_jarvis_turn(
             {"role": "user", "content": state["user_input"]},
         ]
 
-        has_browser_intent = _detect_browser_intent(state["user_input"])
+        active_session = active_browser_box.get("session")
+        has_browser_intent = bool(active_session) or _detect_browser_intent(state["user_input"])
+        if active_session:
+            messages[0]["content"] += _active_session_prompt(active_session)
         require_write = spec in ("ops", "finance")
         google_namespaces = _detect_google_namespaces(state["user_input"])
         google_catalog = (
@@ -1351,7 +1432,7 @@ async def run_jarvis_turn(
         created_props: list[dict[str, Any]] = []
         collected_chips: list[dict[str, str]] = []
 
-        max_tool_rounds = 6 if has_browser_intent else 1
+        max_tool_rounds = 8 if has_browser_intent else 1
         t_llm = time.perf_counter()
         llm_step = await _step_start("thinking", f"Planning response with {spec.title()}Agent")
         completion = await run_routed_completion(

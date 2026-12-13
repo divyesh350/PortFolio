@@ -16,6 +16,8 @@ export interface SkillCard {
   defaultModel: string;
   defaultEffort: string;
   lastRunStatus?: string | null;
+  lifecycleStage?: string;
+  testSuccessCount?: number;
 }
 
 export interface RoutineCard {
@@ -27,6 +29,9 @@ export interface RoutineCard {
   skillEffort?: string | null;
   isPaused: boolean;
   lastRunStatus?: string | null;
+  engine?: string;
+  source?: "system" | "user";
+  nextInMinutes?: number;
 }
 
 export type CommandCenterPlane = "tenant" | "owner_personal" | "owner_hq";
@@ -44,6 +49,7 @@ export interface CommandCenterProps {
     skills?: SkillCard[];
     ownerSkills?: SkillCard[];
     routines: RoutineCard[];
+    calendarAgenda?: Array<{ id?: string; title?: string; start?: string }>;
     inboxTriage?: Array<Record<string, unknown>>;
     todayPulse?: StateSummaryPayload;
     platformPulse?: Record<string, unknown>;

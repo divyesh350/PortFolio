@@ -33,12 +33,12 @@ def _make_auth_client(app: Any, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def test_browser_intent_router_spotify_disambiguation_and_overrides() -> None:
     from app.browser.intent_router import classify_browser_intent
 
-    # 1. Ambiguous media/Spotify command in default "ask" mode -> Smart Disambiguation
+    # 1. v15.1 Tier 1: play requests open the exact deep link natively
     dec = classify_browser_intent(
         "open the browser then open spotify and play lofi music",
         browser_launch_default="ask",
     )
-    assert dec.action == "ask_disambiguation"
+    assert dec.action == "open_external"
     assert dec.is_media_or_drm is True
     assert dec.site_label == "Spotify"
     assert dec.target_url is not None
@@ -510,7 +510,6 @@ async def test_sse_chat_spotify_glassbox_trace_and_error_diagnostic(
     done_payload = next(payload for name, payload in events if name == "done")
     chip_kinds = {c["kind"] for c in done_payload["actionChips"]}
     assert "browser_open_external" in chip_kinds
-    assert "browser_start_docker" in chip_kinds
     assert len(done_payload["executionTrace"]["steps"]) >= 2
     assert saved_messages[-1].metadataJson is not None
     assert "executionTrace" in saved_messages[-1].metadataJson

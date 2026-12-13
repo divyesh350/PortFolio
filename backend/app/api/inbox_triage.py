@@ -53,6 +53,14 @@ async def refresh_inbox_triage(
 ) -> dict[str, Any]:
     """Accept client-computed triage (from Gmail read APIs) and cache redacted summaries."""
     tid = get_current_tenant_id()
+    if payload.threads is None:
+        cached = await redis_get_str(get_redis(request), triage_key(tid))
+        if cached:
+            try:
+                return json.loads(cached)
+            except json.JSONDecodeError:
+                pass
+        return {"items": []}
     items: list[dict[str, Any]] = []
     for row in (payload.threads or [])[:5]:
         items.append(

@@ -112,6 +112,40 @@ _MEDIA_QUERY_RE = re.compile(
 )
 
 
+_MEDIA_PLAY_RE = re.compile(r"\b(?:play|listen\s+to|watch|stream)\b", re.IGNORECASE)
+
+_FOLLOW_UP_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:go\s+to|navigate(?:\s+to)?|search\s+for|click|open\s+the\s+"
+    r"(?:first|second|third|top|\d+(?:st|nd|rd|th))|scroll|go\s+back|back\b|fill|type|enter|"
+    r"press|what(?:'s|\s+is)\s+on\s+(?:this|the)\s+page|summari[sz]e\s+(?:this|the)\s+page|"
+    r"open\s+(?:the\s+)?(?:top|first|second)\s+(?:story|link|result))",
+    re.IGNORECASE,
+)
+
+
+def build_media_search_url(service: str, query: str) -> str | None:
+    """Return the exact search URL for Spotify/YouTube (None for other services)."""
+    clean = (query or "").strip()
+    if not clean:
+        return None
+    key = service.strip().lower()
+    if key == "spotify":
+        return f"https://open.spotify.com/search/{quote(clean)}"
+    if key == "youtube":
+        return f"https://www.youtube.com/results?search_query={quote_plus(clean)}"
+    return None
+
+
+def is_browser_follow_up(user_input: str) -> bool:
+    """True when the prompt looks like a follow-up command for an already-open session."""
+    text = (user_input or "").strip()
+    if not text:
+        return False
+    if _MEDIA_PLAY_RE.search(text) and not _DOCKER_OVERRIDE_RE.search(text):
+        return False  # media playback routes to Tier 1 native open
+    return bool(_FOLLOW_UP_RE.search(text) or _URL_RE.search(text))
+
+
 @dataclass(frozen=True, slots=True)
 class BrowserIntentDecision:
     """Structured routing output for a browser-related user prompt."""
@@ -256,6 +290,21 @@ def classify_browser_intent(
             reason=f"Browser preference is set to external native browser for {site_label}.",
             is_media_or_drm=is_media_or_drm,
             session_kind=session_kind,
+            objective=text[:400],
+        )
+
+    # Tier 1: play requests open the exact deep link natively (real audio + Widevine DRM).
+    if is_media_or_drm and _MEDIA_PLAY_RE.search(text):
+        return BrowserIntentDecision(
+            action="open_external",
+            target_url=target_url,
+            site_label=site_label,
+            reason=(
+                f"Opened {site_label} in your own browser/app for real speaker audio, "
+                "Widevine DRM and your logged-in account; Docker Chromium is muted."
+            ),
+            is_media_or_drm=True,
+            session_kind="general",
             objective=text[:400],
         )
 

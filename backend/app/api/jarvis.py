@@ -53,6 +53,7 @@ from app.router.model_factory import run_routed_completion
 from app.services.approval_engine import decide_approval
 from app.services.secrets import resolve_secret
 from app.services.state_snapshot import get_ist_today_date, invalidate_state_snapshot
+from app.services.ui_command_allowlist import sanitize_ui_command
 from app.voice.stt import transcribe_audio_with_groq
 from app.voice.tts_router import list_available_voices, synthesize_speech_mp3
 
@@ -253,6 +254,11 @@ async def stream_jarvis_chat(
         async def _emit(event: str, data: Any) -> None:
             await queue.put(_sse_event(event, data))
 
+        async def _emit_ui_command(p: dict[str, Any]) -> None:
+            clean = sanitize_ui_command(p)
+            if clean is not None:
+                await _emit("ui_command", clean)
+
         hooks = TurnExecutionHooks(
             on_token=lambda d: _emit("token", {"delta": d}),
             on_tool_start=lambda name: _emit("tool_start", {"name": name}),
@@ -268,7 +274,7 @@ async def stream_jarvis_chat(
             on_step_complete=lambda p: _emit("step_complete", p),
             on_browser_session_event=lambda p: _emit("browser_session_event", p),
             on_approval_required=lambda p: _emit("approval_required", p),
-            on_ui_command=lambda p: _emit("ui_command", p),
+            on_ui_command=_emit_ui_command,
         )
 
         async def _run() -> None:

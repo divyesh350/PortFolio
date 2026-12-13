@@ -26,6 +26,7 @@ import {
   Loader2,
   Monitor,
   PanelRight,
+  Mic,
   PhoneCall,
   RotateCcw,
   Trash2,
@@ -129,6 +130,14 @@ const WELCOME_STARTERS = [
   "Check my connected Google Workspace status.",
   "Help me plan today's deep work block.",
 ] as const;
+
+interface SpeechRecognitionLike {
+  lang: string;
+  onresult:
+    | ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void)
+    | null;
+  start: () => void;
+}
 
 export function CommandChatV9({
   initialMessages,
@@ -257,6 +266,35 @@ export function CommandChatV9({
       [invalidateState],
     ),
   );
+
+  const startDictation = useCallback(() => {
+    const Ctor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => SpeechRecognitionLike;
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+        }
+      ).SpeechRecognition ??
+      (
+        window as unknown as {
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+        }
+      ).webkitSpeechRecognition;
+    if (!Ctor) {
+      pushToast({
+        title: "Dictation unavailable in this browser",
+        tone: "bad",
+      });
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = "en-IN";
+    rec.onresult = (ev) => {
+      const text = ev.results?.[0]?.[0]?.transcript ?? "";
+      if (text) setInputText((prev) => `${prev} ${text}`.trim());
+    };
+    rec.start();
+  }, [pushToast]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
@@ -422,6 +460,21 @@ export function CommandChatV9({
                 : s,
             );
             setLiveTraceSteps(localTraceSteps);
+            return;
+          }
+
+          if (eventType === "ui_command") {
+            if (
+              data.action === "open_external_url" &&
+              typeof data.url === "string" &&
+              data.url.startsWith("https://")
+            ) {
+              window.open(data.url, "_blank", "noopener,noreferrer");
+              pushToast({
+                title: "Opened in your browser",
+                description: String(data.label ?? data.url),
+              });
+            }
             return;
           }
 
@@ -765,7 +818,7 @@ export function CommandChatV9({
         setLiveTools([]);
       }
     },
-    [activeAssistantName, invalidateState, isStreaming],
+    [activeAssistantName, invalidateState, isStreaming, pushToast],
   );
 
   // Auto-submit `?prompt=...` once when navigated from Today's inline command bar
@@ -799,6 +852,10 @@ export function CommandChatV9({
     if (chip.kind === "browser_open_external") {
       if (/^https?:\/\//i.test(chip.url)) {
         window.open(chip.url, "_blank", "noopener,noreferrer");
+        pushToast({
+          title: "Opened in your browser",
+          description: chip.siteLabel ?? chip.url,
+        });
         setQuickChipState((prev) => ({
           ...prev,
           [key]: {
@@ -1593,11 +1650,11 @@ export function CommandChatV9({
                 <div className="flex items-center justify-between gap-2 pt-0.5">
                   <button
                     type="button"
-                    onClick={() => setIsLiveCallOpen(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-cd-muted transition-colors hover:bg-cd-surface-2 hover:text-cd-text"
+                    aria-label="Dictate message"
+                    onClick={startDictation}
+                    className="inline-flex cursor-pointer items-center rounded-lg p-1.5 text-cd-muted transition-colors hover:bg-cd-surface-2 hover:text-cd-text"
                   >
-                    <PhoneCall className="size-3.5" />
-                    <span>Live call</span>
+                    <Mic className="size-3.5" />
                   </button>
 
                   <div className="flex items-center gap-2">

@@ -1,39 +1,57 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { CalendarClock } from "lucide-react";
+import { LiveClockStrip } from "../LiveClockStrip";
 import { WidgetShell } from "./MicroAppsWidget";
 
-export function CalendarClockWidget({ zones }: { zones: string[] }) {
-  const [now, setNow] = useState(() => new Date());
+export interface AgendaEvent {
+  id?: string;
+  title?: string;
+  start?: string;
+}
 
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+function countdown(start?: string) {
+  if (!start) return "";
+  const mins = Math.round((new Date(start).getTime() - Date.now()) / 60000);
+  if (mins < 0) return "now";
+  if (mins < 60) return `in ${mins}m`;
+  return `in ${Math.floor(mins / 60)}h ${mins % 60}m`;
+}
 
+export function CalendarClockWidget({
+  zones,
+  agenda = [],
+}: {
+  zones: string[];
+  agenda?: AgendaEvent[];
+}) {
   return (
-    <WidgetShell title="Clocks & Agenda">
-      <ul className="space-y-2 font-mono text-sm text-ink tabular-nums">
-        {zones.slice(0, 4).map((zone) => (
-          <li
-            key={zone}
-            className="flex justify-between border-b border-line pb-1"
+    <WidgetShell title="Clocks & Agenda" icon={CalendarClock}>
+      <LiveClockStrip zones={zones} />
+      <div className="mt-3 border-t border-line pt-2">
+        {agenda.length === 0 ? (
+          <a
+            href="/admin/settings"
+            className="inline-block rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
           >
-            <span className="text-ink-soft">{zone.split("/").pop()}</span>
-            <span>
-              {now.toLocaleTimeString("en-IN", {
-                timeZone: zone,
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-              })}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-4 text-xs text-ink-soft">
-        Connect Google Calendar in Settings for live agenda.
-      </p>
+            Connect Google Calendar
+          </a>
+        ) : (
+          <ul className="space-y-1.5">
+            {agenda.slice(0, 3).map((ev, i) => (
+              <li
+                key={ev.id ?? i}
+                className="flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="truncate text-ink">{ev.title}</span>
+                <span className="shrink-0 rounded-sm border border-line px-1.5 py-0.5 font-mono text-3xs tabular-nums">
+                  {countdown(ev.start)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </WidgetShell>
   );
 }

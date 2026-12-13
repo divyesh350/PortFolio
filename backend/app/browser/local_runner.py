@@ -28,6 +28,7 @@ import base64
 import contextlib
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -110,6 +111,11 @@ async def _find_target_locator(page: Any, target: str) -> Any | None:
     clean = (target or "").strip()
     if not clean:
         return None
+    if REF_PATTERN.match(clean):
+        ref_loc = page.locator(f'[data-jarvis-ref="{clean}"]').first
+        with contextlib.suppress(Exception):
+            if await ref_loc.count() > 0:
+                return ref_loc
     if clean.startswith(("#", ".", "[")) or ">" in clean or "=" in clean:
         loc = page.locator(clean).first
         if await loc.count() > 0:
@@ -130,25 +136,100 @@ async def _find_target_locator(page: Any, target: str) -> Any | None:
     return None
 
 
+REF_PATTERN = re.compile(r"^e\d{1,3}$")
+MAX_SNAPSHOT_ELEMENTS = 80
+
+_SNAPSHOT_JS = """
+(max) => {
+  document.querySelectorAll('[data-jarvis-ref]').forEach((n) => n.removeAttribute('data-jarvis-ref'));
+  const sel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],' +
+    '[role="textbox"],[role="searchbox"],[role="tab"],[contenteditable="true"]';
+  const vh = window.innerHeight || 720;
+  const out = [];
+  for (const el of document.querySelectorAll(sel)) {
+    if (out.length >= max) break;
+    if (el.disabled || el.type === 'hidden') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || r.bottom < -vh || r.top > vh * 2) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility === 'hidden' || st.display === 'none') continue;
+    const idx = out.length + 1;
+    el.setAttribute('data-jarvis-ref', 'e' + idx);
+    const role = el.getAttribute('role') || (el.tagName === 'A' ? 'link' :
+      el.tagName === 'BUTTON' ? 'button' : el.tagName === 'SELECT' ? 'select' :
+      el.tagName === 'TEXTAREA' ? 'textbox' :
+      el.type === 'search' ? 'searchbox' : el.tagName === 'INPUT' ? 'textbox' : 'element');
+    const name = (el.getAttribute('aria-label') || el.innerText || el.placeholder ||
+      el.getAttribute('title') || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+    let line = '[e' + idx + '] ' + role + ' "' + name + '"';
+    if (el.tagName === 'A') line += ' href="' + (el.getAttribute('href') || '').slice(0, 100) + '"';
+    else if ('value' in el && el.tagName !== 'BUTTON') line += ' value="' + String(el.value || '').slice(0, 40) + '"';
+    out.push(line);
+  }
+  return out;
+}
+"""
+
+
+async def capture_interactive_snapshot(page: Any) -> list[str]:
+    """Stamp up to 80 visible interactive elements with data-jarvis-ref and describe them."""
+    try:
+        lines = await page.evaluate(_SNAPSHOT_JS, MAX_SNAPSHOT_ELEMENTS)
+    except Exception:
+        return []
+    return [str(x) for x in lines] if isinstance(lines, list) else []
+
+
+async def _click_with_retry(loc: Any) -> None:
+    try:
+        await loc.scroll_into_view_if_needed(timeout=3000)
+        await loc.click(timeout=6000)
+    except Exception:
+        await loc.click(timeout=4000, force=True)
+
+
 async def execute_page_action(
     page: Any,
     *,
     action: str,
     target: str = "",
     value: str = "",
+    submit: bool = False,
 ) -> dict[str, Any]:
     """Execute one bounded deterministic Playwright action without worker-side LLM calls."""
     act = action.strip().lower()
-    if act == "click":
+    previous_url = str(page.url)
+    if act == "navigate":
+        raw = (value or target or "").strip()
+        try:
+            safe_url = validate_safe_target_url(raw)
+        except ValueError as exc:
+            return {"ok": False, "action": act, "error": f"Blocked or invalid URL: {exc}"}
+        if await is_blocked_host_or_ip((urlparse(safe_url).hostname or "").lower()):
+            return {"ok": False, "action": act, "error": "Blocked private or internal host."}
+        await page.goto(safe_url, wait_until="domcontentloaded", timeout=15000)
+        with contextlib.suppress(Exception):
+            await page.wait_for_load_state("networkidle", timeout=1500)
+    elif act == "back":
+        await page.go_back(wait_until="domcontentloaded", timeout=10000)
+    elif act == "snapshot":
+        pass
+    elif act == "click":
         loc = await _find_target_locator(page, target)
         if loc is None:
             return {"ok": False, "error": f'Could not locate clickable target "{target}".'}
-        await loc.click(timeout=8000)
+        await _click_with_retry(loc)
+        with contextlib.suppress(Exception):
+            await page.wait_for_load_state("domcontentloaded", timeout=2500)
     elif act == "fill":
         loc = await _find_target_locator(page, target)
         if loc is None:
             return {"ok": False, "error": f'Could not locate input field "{target}".'}
         await loc.fill(value, timeout=8000)
+        if submit:
+            await loc.press("Enter")
+            with contextlib.suppress(Exception):
+                await page.wait_for_load_state("domcontentloaded", timeout=5000)
     elif act == "press":
         await page.keyboard.press((value or target or "Enter")[:40])
     elif act == "scroll":
@@ -169,11 +250,18 @@ async def execute_page_action(
     body_text = ""
     with contextlib.suppress(Exception):
         body_text = await page.inner_text("body")
+    elements = await capture_interactive_snapshot(page)
+    current_url = str(page.url)
     return {
         "ok": True,
-        "url": str(page.url),
+        "action": act,
+        "url": current_url,
+        "previousUrl": previous_url,
+        "currentUrl": current_url,
+        "urlChanged": current_url != previous_url,
         "title": str(title),
         "textExcerpt": str(body_text)[:1500],
+        "interactiveElements": elements,
     }
 
 
@@ -427,9 +515,16 @@ async def execute_local_browser_session(
                             sub_act = str(cmd.get("act") or "extract_text")
                             sub_target = str(cmd.get("target") or "")
                             sub_value = str(cmd.get("value") or "")
-                            ack_res = await execute_page_action(
-                                page, action=sub_act, target=sub_target, value=sub_value
-                            )
+                            try:
+                                ack_res = await execute_page_action(
+                                    page,
+                                    action=sub_act,
+                                    target=sub_target,
+                                    value=sub_value,
+                                    submit=bool(cmd.get("submit")),
+                                )
+                            except Exception as exc:
+                                ack_res = {"ok": False, "error": str(exc)[:300]}
                             append_step_log(
                                 session_row,
                                 f"{sub_act} ({sub_target or 'page'}): {'ok' if ack_res.get('ok') else ack_res.get('error', 'failed')}",

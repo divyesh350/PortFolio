@@ -10,10 +10,8 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ResponsiveGridLayout, type Layout } from "react-grid-layout/react";
-import "react-grid-layout/css/styles.css";
-import "react-resizable/css/styles.css";
-import { TodayClient } from "@/components/admin/today/TodayClient";
+import dynamic from "next/dynamic";
+import { Mic } from "lucide-react";
 import { DEFAULT_COMMAND_CENTER_LAYOUT } from "@/server/jarvis/v13/command-center-layout";
 import { ArtifactViewerModal } from "./ArtifactViewerModal";
 import { ActiveJobsDock } from "./ActiveJobsDock";
@@ -34,7 +32,16 @@ import { PlatformPulseWidget } from "./widgets/owner/PlatformPulseWidget";
 import { TenantFunnelWidget } from "./widgets/owner/TenantFunnelWidget";
 import { OwnerTerminalDrawer } from "./owner/OwnerTerminalDrawer";
 import { DEFAULT_OWNER_HQ_LAYOUT } from "@/server/jarvis/v14/owner-hq-layout";
-import { useJobOrbStream } from "@/hooks/use-job-orb-stream";
+import { useJobOrbStream, type OrbJob } from "@/hooks/use-job-orb-stream";
+
+const EditableGrid = dynamic(() => import("./EditableGrid"), { ssr: false });
+
+interface LayoutItem {
+  i: string;
+  x: number;
+  y: number;
+  w: number;
+}
 
 export function AgenticCommandCenter({
   initial,
@@ -51,12 +58,9 @@ export function AgenticCommandCenter({
   const [layouts, setLayouts] = useState<Record<string, unknown>>(
     initial.layout,
   );
-  const [artifactFilter, setArtifactFilter] = useState("");
-  const [artifactType, setArtifactType] = useState("All");
   const [selectedArtifact, setSelectedArtifact] = useState<ArtifactCard | null>(
     null,
   );
-  const [showLegacyToday, setShowLegacyToday] = useState(false);
   const [vaultEditorOpen, setVaultEditorOpen] = useState(false);
   const [runtimePreset, setRuntimePreset] = useState("auto");
   const router = useRouter();
@@ -73,20 +77,11 @@ export function AgenticCommandCenter({
     return () => ro.disconnect();
   }, [mounted]);
 
-  const onLayoutChange = useCallback(
-    (current: Layout) => {
-      if (!editable) return;
-      setLayouts((prev) => ({ ...prev, lg: [...current] }));
-    },
-    [editable],
-  );
-
-  const gridLayouts = useMemo(
-    () => ({
-      lg: (layouts.lg as Layout) ?? [],
-      md: (layouts.md as Layout) ?? [],
-      sm: (layouts.sm as Layout) ?? [],
-    }),
+  const viewItems = useMemo(
+    () =>
+      [...((layouts.lg as LayoutItem[] | undefined) ?? [])].sort(
+        (a, b) => a.y - b.y || a.x - b.x,
+      ),
     [layouts],
   );
 
@@ -131,10 +126,13 @@ export function AgenticCommandCenter({
 
   const isMobile = width < 1024;
 
-  const artifactPills =
-    activePlane === "owner_hq"
-      ? ["All", "Fleet", "Storage", "MRR", "Audit", "Report"]
-      : ["All", "HTML", "Report", "Prep Kit", "Dossier", "Vault"];
+  const onSelectJob = useCallback(
+    (job: OrbJob) => {
+      if (job.artifactId) openArtifactById(job.artifactId);
+      else if (job.sessionId || job.kind === "browser") router.push(chatHref);
+    },
+    [openArtifactById, router, chatHref],
+  );
 
   const widgetMap = useMemo(() => {
     const fleet =
@@ -148,6 +146,7 @@ export function AgenticCommandCenter({
     return {
       micro_apps: (
         <MicroAppsWidget
+          includeOwnerTiles={activePlane === "owner_personal"}
           onOpenVaultEditor={
             activePlane === "tenant"
               ? () => setVaultEditorOpen(true)
@@ -156,7 +155,10 @@ export function AgenticCommandCenter({
         />
       ),
       calendar_clocks: (
-        <CalendarClockWidget zones={initial.dashboardTimezones ?? []} />
+        <CalendarClockWidget
+          zones={initial.dashboardTimezones ?? []}
+          agenda={initial.calendarAgenda ?? []}
+        />
       ),
       tenant_funnel: (
         <TenantFunnelWidget
@@ -166,9 +168,10 @@ export function AgenticCommandCenter({
       command_orb: (
         <CommandOrbStage
           artifacts={initial.artifacts}
-          artifactFilter={artifactFilter}
-          artifactTypeFilter={artifactType}
           onSelectArtifact={setSelectedArtifact}
+          onSelectJob={onSelectJob}
+          hqMode={activePlane === "owner_hq"}
+          chatHref={chatHref}
           orbJobs={orbJobs}
           globeVisualState={orbJobs.length ? "thinking" : "idle"}
         />
@@ -176,6 +179,11 @@ export function AgenticCommandCenter({
       inbox_triage: (
         <InboxTriageWidget
           items={(initial.inboxTriage ?? []) as Array<Record<string, string>>}
+          refreshEndpoint={
+            activePlane === "owner_personal"
+              ? "/api/owner/personal/inbox/triage/refresh"
+              : "/api/jarvis/inbox/triage/refresh"
+          }
         />
       ),
       browser_fleet: <BrowserFleetWidget fleet={fleet} />,
@@ -191,7 +199,7 @@ export function AgenticCommandCenter({
       ),
       routines_board: <RoutinesBoardWidget routines={initial.routines} />,
     };
-  }, [initial, artifactFilter, artifactType, activePlane, orbJobs]);
+  }, [initial, activePlane, orbJobs, onSelectJob, chatHref]);
 
   if (!mounted) {
     return (
@@ -233,28 +241,21 @@ export function AgenticCommandCenter({
               </span>
             ) : null}
           </div>
-          <div className="hidden flex-col items-center gap-1 md:flex">
+          <div className="hidden shrink-0 items-center md:flex">
             <RuntimeModePill
               value={runtimePreset}
               onChange={setRuntimePreset}
               allowCode={activePlane !== "tenant"}
             />
-            <input
-              type="search"
-              placeholder="Filter artifacts…"
-              className="max-w-xs rounded-sm border border-line bg-bg px-2 py-1 font-mono text-xs text-ink"
-              value={artifactFilter}
-              onChange={(e) => setArtifactFilter(e.target.value)}
-            />
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
-              onClick={() => setShowLegacyToday((v) => !v)}
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <Link
+              href={chatHref}
+              className="flex items-center gap-1 rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
             >
-              Today
-            </button>
+              <Mic className="size-3" /> Live Voice
+            </Link>
+            {activePlane === "owner_hq" ? <OwnerTerminalDrawer /> : null}
             <button
               type="button"
               className="rounded-sm border border-line px-2 py-1 font-mono text-xs text-ink-soft hover:text-ink"
@@ -273,60 +274,36 @@ export function AgenticCommandCenter({
               href={chatHref}
               className="rounded-sm border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
             >
-              Open chat
+              Full Chat ↗
             </Link>
-            {activePlane === "owner_hq" ? <OwnerTerminalDrawer /> : null}
           </div>
         </header>
-
-        {showLegacyToday && initial.todayPulse ? (
-          <TodayClient
-            initialSummary={initial.todayPulse}
-            initialError={null}
-          />
-        ) : null}
-
-        <div className="flex flex-wrap gap-2 px-1">
-          {artifactPills.map((pill) => (
-            <button
-              key={pill}
-              type="button"
-              className={`rounded-sm border px-2 py-1 text-3xs tracking-wide uppercase ${
-                artifactType === pill
-                  ? "border-ink text-ink"
-                  : "border-line text-ink-soft"
-              }`}
-              onClick={() => setArtifactType(pill)}
-            >
-              {pill}
-            </button>
-          ))}
-        </div>
 
         <div ref={containerRef} className="min-h-0 flex-1">
           {isMobile ? (
             <MobileAccordionStack layouts={layouts} widgetMap={widgetMap} />
-          ) : (
-            <ResponsiveGridLayout
+          ) : editable ? (
+            <EditableGrid
               width={width}
-              breakpoints={{ lg: 1280, md: 1024, sm: 640 }}
-              cols={{ lg: 12, md: 12, sm: 12 }}
-              rowHeight={28}
-              margin={[8, 8] as [number, number]}
-              layouts={gridLayouts}
-              onLayoutChange={onLayoutChange}
-              dragConfig={{ enabled: editable }}
-              resizeConfig={{ enabled: editable }}
-            >
-              {((layouts.lg as Array<{ i: string }>) ?? []).map((item) => (
-                <div
+              layouts={layouts}
+              onLayoutsChange={setLayouts}
+              widgetMap={widgetMap}
+            />
+          ) : (
+            <div className="grid grid-cols-12 gap-4">
+              {viewItems.map((item) => (
+                <section
                   key={item.i}
-                  className="overflow-hidden rounded-sm border border-line bg-surface p-3"
+                  id={`widget-${item.i}`}
+                  style={{
+                    gridColumn: `span ${item.i === "command_orb" ? 6 : Math.min(12, Math.max(3, item.w))}`,
+                  }}
+                  className="min-w-0 rounded-sm border border-line bg-surface p-4 backdrop-blur-md"
                 >
                   {widgetMap[item.i as keyof typeof widgetMap]}
-                </div>
+                </section>
               ))}
-            </ResponsiveGridLayout>
+            </div>
           )}
         </div>
 

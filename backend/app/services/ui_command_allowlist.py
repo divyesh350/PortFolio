@@ -11,6 +11,7 @@ ALLOWED_ACTIONS = frozenset(
         "open_briefing",
         "open_schedule",
         "open_browser_dock",
+        "open_external_url",
         "open_route",
         "focus_widget",
         "close_modal",
@@ -27,6 +28,16 @@ def sanitize_ui_command(payload: dict[str, Any], *, hq_mode: bool = False) -> di
     action = str(payload.get("action") or "").strip()
     if action not in ALLOWED_ACTIONS:
         return None
+    if action == "open_external_url":
+        url = str(payload.get("url") or "").strip()
+        if not url.startswith("https://") or len(url) > 2000:
+            return None
+        return {
+            "commandId": str(payload.get("commandId") or "uic_unknown"),
+            "action": action,
+            "label": str(payload.get("label") or "Open link")[:120],
+            "url": url,
+        }
     route = payload.get("route")
     if route is not None:
         route_s = str(route)

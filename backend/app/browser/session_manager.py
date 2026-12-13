@@ -106,6 +106,58 @@ def browser_ack_channel(cmd_id: str) -> str:
     return f"jarvis:browser:ack:{cmd_id}"
 
 
+ACTIVE_SESSION_STATUSES = ("running", "paused", "takeover", "review")
+ALLOWED_BROWSER_ACTS = frozenset(
+    {
+        "navigate",
+        "back",
+        "snapshot",
+        "click",
+        "fill",
+        "press",
+        "scroll",
+        "wait",
+        "extract_text",
+    }
+)
+
+
+def browser_active_cache_key(tenant_id: str) -> str:
+    return f"t:{tenant_id}:jarvis:browser:active"
+
+
+async def get_active_browser_session(
+    db: AsyncSession,
+    tenant_id: str,
+    redis_client: Redis | None = None,
+) -> dict[str, Any] | None:
+    """Return the tenant's most recent live BrowserSession summary (or None)."""
+    row = (
+        await db.execute(
+            select(BrowserSession)
+            .where(
+                BrowserSession.tenantId == tenant_id,
+                BrowserSession.status.in_(ACTIVE_SESSION_STATUSES),
+            )
+            .order_by(BrowserSession.updatedAt.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    key = browser_active_cache_key(tenant_id)
+    if row is None:
+        await redis_delete(redis_client, key)
+        return None
+    summary = {
+        "id": row.id,
+        "status": row.status,
+        "currentUrl": getattr(row, "targetUrl", None) or row.sourceUrl or "",
+        "pageTitle": "",
+        "sessionKind": getattr(row, "sessionKind", None) or "general",
+    }
+    await redis_set_str(redis_client, key, json.dumps(summary), ex=60)
+    return summary
+
+
 def clear_ssrf_dns_cache() -> None:
     """Clear the in-memory SSRF async DNS decision cache."""
     _SSRF_DNS_CACHE.clear()
@@ -564,9 +616,20 @@ async def send_browser_act_command(
     action: str,
     target_description: str = "",
     value: str = "",
+    submit: bool = False,
     timeout_seconds: float = 15.0,
 ) -> dict[str, Any]:
     """Dispatch one bounded `browser_act` command to `local_runner.py` and await ack."""
+    if action.strip().lower() not in ALLOWED_BROWSER_ACTS:
+        return {
+            "ok": False,
+            "errorCode": "BROWSER_ACTION_UNSUPPORTED",
+            "error": f'Unsupported browser action "{action}".',
+        }
+    if action.strip().lower() == "navigate":
+        with contextlib.suppress(ValueError):
+            value = validate_safe_target_url(value or target_description)
+        timeout_seconds = max(timeout_seconds, 20.0)
     session_row = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
     ).scalar_one_or_none()
@@ -613,6 +676,7 @@ async def send_browser_act_command(
             "act": action.strip().lower(),
             "target": target_description.strip()[:500],
             "value": value[:1000],
+            "submit": bool(submit),
         }
         await redis_client.publish(ctrl_chan, json.dumps(payload))
 

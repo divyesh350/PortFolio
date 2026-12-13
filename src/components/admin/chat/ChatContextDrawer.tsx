@@ -394,7 +394,7 @@ export function ChatContextDrawer({
         </section>
 
         {/* Quick context prompt helper */}
-        {onPromptSelect ? (
+        {onPromptSelect && process.env.NODE_ENV === "development" ? (
           <section className="space-y-1.5 border-t border-cd-line pt-3">
             <p className="font-mono text-3xs tracking-label text-cd-faint uppercase">
               Verify via StateQuery
