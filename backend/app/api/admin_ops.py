@@ -39,6 +39,7 @@ from app.core.storage_guard import (
     get_database_size_bytes,
 )
 from app.core.utils import (
+    get_current_tenant_id,
     get_jarvis_settings,
     get_redis,
     redis_delete,
@@ -329,6 +330,16 @@ async def run_or_create_schedule(
 ) -> dict[str, Any]:
     action = str(body.get("action") or "run_now")
     if action == "run_now":
+        window_id = body.get("windowId")
+        if window_id:
+            from app.skills.schedule_dispatch import dispatch_schedule_window_skill
+
+            res = await dispatch_schedule_window_skill(
+                db, window_id=str(window_id), engine="manual"
+            )
+            await db.commit()
+            return {"success": res.get("ok", False), **res}
+
         job_key = str(body.get("jobKey") or "m1_storage_guard_daily")
         if job_key == "m1_storage_guard_daily":
             res = await check_and_enforce_storage_budget(enforce=True)
@@ -354,6 +365,13 @@ async def run_or_create_schedule(
         return {"success": True, "summary": summary}
 
     if action == "create_window":
+        skill_slug = body.get("skillSlug")
+        if skill_slug:
+            from app.services.arms_entitlements import check_scheduled_skill_cap
+
+            gate = await check_scheduled_skill_cap(db, get_current_tenant_id())
+            if not gate.allowed:
+                raise HTTPException(status_code=402, detail=gate.reason)
         win = ScheduleWindow(
             name=str(body.get("name") or "Custom Window"),
             kind=str(body.get("kind") or "briefing"),
@@ -362,6 +380,8 @@ async def run_or_create_schedule(
             endTime=body.get("endTime"),
             voiceBriefing=bool(body.get("voiceBriefing", False)),
             rationale=body.get("rationale"),
+            skillSlug=str(skill_slug).strip() if skill_slug else None,
+            skillEffort=str(body.get("skillEffort")).strip() if body.get("skillEffort") else None,
         )
         db.add(win)
         await db.commit()

@@ -3,8 +3,8 @@
 import type { StateSummaryPayload } from "@/server/jarvis/state-query-service";
 import { WidgetShell } from "./MicroAppsWidget";
 
-export function TodayPulseWidget({ pulse }: { pulse: StateSummaryPayload }) {
-  const tasks = pulse.tasks?.open?.slice(0, 3) ?? [];
+export function TodayPulseWidget({ pulse }: { pulse?: StateSummaryPayload }) {
+  const tasks = pulse?.tasks?.open?.slice(0, 3) ?? [];
 
   return (
     <WidgetShell title="Today Pulse">
@@ -24,11 +24,11 @@ export function TodayPulseWidget({ pulse }: { pulse: StateSummaryPayload }) {
             Habits
           </p>
           <p className="font-mono text-xs tabular-nums">
-            {pulse.habits.doneToday}/{pulse.habits.total} logged
+            {pulse?.habits?.doneToday ?? 0}/{pulse?.habits?.total ?? 0} logged
           </p>
         </section>
         <section className="font-mono text-xs text-ink-soft tabular-nums">
-          Setup items: {pulse.setup?.remainingCount ?? 0}
+          Setup items: {pulse?.setup?.remainingCount ?? 0}
         </section>
       </div>
     </WidgetShell>

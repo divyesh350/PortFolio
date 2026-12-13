@@ -6,11 +6,11 @@ alwaysApply: false
 
 # PostgreSQL (Local PG17 + Neon DR) & Deployment
 
-## JARVIS v11 Primary + DR Architecture
+## JARVIS v14 primary + DR architecture (v11 baseline unchanged)
 
 - **Primary Database (Docker Ubuntu):** Local `pgvector/pgvector:0.8.7-pg17` container (`jarvis-postgres`) running on `jarvis_internal` network, guarded strictly at `<= 1 GB` by `backend/app/core/storage_guard.py` (`70%` warning, `85%` aggressive rollup/prune + Telegram alert, `95%` shed telemetry + Neon DR failover).
 - **Warm Backup & Failover (Neon Singapore `aws-ap-southeast-1`):** `backend/app/db/neon_sync.py` mirrors core operational tables (`AdminUser`, CMS, `ProviderSecret`, `JarvisSettings`, `CandidateApplyProfile`, Life OS, Finance, `JobApplication`, `Persona*`) every 6 hours via `NEON_BACKUP_URL` and exports compressed nightly `pg_dump` archives (`14 daily + 4 weekly`) to Backblaze B2 (`03:30 IST`).
-- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change.
+- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change. Current Alembic head: **`0011_jarvis_v14_agentic_os`** (after `0010_jarvis_v13_agentic_os`). Owner-only tables (`OwnerDashboardConfig`, `OwnerOpsSkill`, `OwnerOpsArtifact`) are revoked from `jarvis_app` — see [jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md).
 - **Dev Only DB:** `docker compose -f docker-compose.dev.yml up -d` starts a standalone local PG17 instance on port `5432` for MacBook development.
 
 ## Vercel / Neon Serverless Mode (Fallback / Split)
@@ -22,11 +22,13 @@ alwaysApply: false
 | `DIRECT_DATABASE_URL` | Optional alias of unpooled URL |
 | `NEON_BACKUP_URL` | Direct Neon Singapore URL used by FastAPI v11 DR sync, initial `import-neon`, and failover |
 | `AUTH_SECRET` | Min 32 chars; HS256 JWT signing & AES-256-GCM secret key derivation |
-| `NEXT_PUBLIC_APP_URL` | Canonical public site URL (`https://divyesh.mezudion.com`) |
+| `PUBLIC_HOST` / `APP_HOST` / `HQ_HOST` | Three-plane hostnames (portfolio, tenant app, Owner HQ) |
+| `NEXT_PUBLIC_APP_URL` | Canonical **tenant** app URL (`https://jarvis.mezudion.com` in production) |
+| `OWNER_API_INTERNAL_URL` | Docker bridge to `owner_api:8001` (HQ personal bridge) |
 | `ADMIN_*` | Only for initial `pnpm db:seed` — never commit real passwords |
 
 ## Build & Pooling
 
-- **Docker Stack:** `docker compose up -d --build` builds `web` (`infra/web/Dockerfile` standalone Next.js with `FASTAPI_INTERNAL_URL=http://api:8000`) and `api`/`worker` (`backend/Dockerfile`).
+- **Docker Stack:** `docker compose up -d --build` builds `web` (`FASTAPI_INTERNAL_URL=http://api:8000`, `OWNER_API_INTERNAL_URL=http://owner_api:8001`), `api`, `owner_api`, and `worker` (`backend/Dockerfile`).
 - **Vercel Build (`vercel.json`):** Runs `node scripts/vercel-build.mjs`: `prisma generate` -> `prisma migrate deploy` -> idempotent `prisma/seed-deploy.ts` -> `next build`. Set `SKIP_DB_DEPLOY=1` to skip migrate/seed on UI-only previews.
 - `src/server/db/pg-pool.ts` enables TLS for `neon.tech` URLs and lowers pool size on serverless functions; `backend/app/db/session.py` manages primary asyncpg + automatic Neon DR engine switching.

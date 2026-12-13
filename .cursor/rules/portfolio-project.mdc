@@ -1,5 +1,5 @@
 ---
-description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v11 + Docker/Cloudflare stack
+description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v14 three-plane stack
 alwaysApply: true
 ---
 
@@ -8,10 +8,11 @@ alwaysApply: true
 ## Product split
 
 - Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there. Public endpoints serving `/` (`GET /api/resume`, `POST /api/public/ask`) strictly enforce the `isPublic = true` + published CMS firewall with zero access to private JARVIS data.
-- Admin panel lives in `src/app/admin` — no portfolio Three.js canvas, no Lenis, no portfolio motion shell (Note: `/admin/brain` uses interactive `d3-force`).
+- **Three planes:** Public portfolio `src/app/(portfolio)` on `PUBLIC_HOST` only (unchanged). Tenant SaaS `src/app/admin` + `/api/jarvis/*` on `APP_HOST`. Owner HQ `src/app/hq`, `/obsidian/*`, `/api/owner/*` on `HQ_HOST` via `owner_api:8001`. Personal OS on HQ uses `/api/owner/personal/*` bridge — never expose tenant `api:8000` cookies on HQ.
+- Admin / tenant UI: `src/app/admin` — no portfolio Three.js on `/admin/**` (Note: `/admin/brain` uses `d3-force`).
 - Personal identity copy is static in `src/config/personal-info.ts` + `PersonalInfoProvider`. Do not store name/tagline in the database.
 - Heavy binaries (resumes, Brain uploads, runner proofs, training exports, compressed `pg_dump` snapshots) are stored in private Backblaze B2 (`backend/app/services/b2_storage.py`, `backend/app/db/neon_sync.py`, `src/server/jarvis/storage/`). Zero binary blobs belong in v11 Local PG17 (`<= 1 GB` cap enforced by `backend/app/core/storage_guard.py`).
-- When `FASTAPI_INTERNAL_URL` is configured (self-hosted Docker Compose / `https://divyesh.mezudion.com`), Caddy routes `/api/*` and `/ws/*` to FastAPI (`backend/`) and `/obsidian/*` to Obsidian; Next.js Server Components and route bridges use `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`) and `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`).
+- When `FASTAPI_INTERNAL_URL` is configured, Caddy routes tenant `/api/*` and `/ws/*` to `api:8000` and HQ `/api/owner/*` to `owner_api:8001`. Next.js uses `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`), `fetchOwnerApiJson()` (`src/lib/owner-api-bridge.ts`), and `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`).
 - `/api/inngest` stays strictly outside `src/proxy.ts` admin cookie matching for legacy/Vercel serverless fallback verification.
 - **Bundle & Runtime Isolation:** Never import `@browserbasehq/stagehand` or `playwright` into `src/app/` or `src/server/`; MacBook Stagehand runner lives in `scripts/job-runner/`, and self-hosted Indian-IP Playwright Chromium lives in `backend/` (`jarvis-worker` container).
 
@@ -25,7 +26,7 @@ alwaysApply: true
 
 - Frontend: Next.js 16 App Router (standalone output for Docker), React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`), Three.js, GSAP + ScrollTrigger + Lenis on `/` only.
 - Unified Backend (`backend/`): Python 3.12+, FastAPI, LangGraph, official `mcp` Python SDK (`obsidian_mcp` + Google `/mcp/v1self`), SQLAlchemy 2.0 async + Alembic, APScheduler + ARQ, Redis 7, Local PG17 (`pgvector/pgvector:0.8.7-pg17`) + Neon Singapore DR mirror/failover.
-- Docker & Zero Trust (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `3001` on `0.0.0.0`, never grant `obsidian` container privileged mode or Docker socket access, and require Cloudflare Access Zero Trust on `/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`, and `/obsidian*`.
+- Docker & Zero Trust (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `3001` on `0.0.0.0`, never grant `obsidian` container privileged mode or Docker socket access. Cloudflare Access on tenant `APP_HOST` (`/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`) and HQ `HQ_HOST` (`/hq*`, `/api/owner*`, `/obsidian*`). `/api/owner/*` must 404 on public + tenant origins.
 - Memory Split & Guardrails: Operational/transactional truth stays in Postgres (`JarvisTask`, Finance, Goals, Habits, `CandidateApplyProfile`, `StateSnapshot`); narrative notes live in shared `/vault` Markdown indexed via `ObsidianNoteIndex` (`sha256` dedupe). `gmail.send` and autonomous final submits are forbidden without explicit `JarvisProposal` / `ActionChip` confirmation. Live CDP/cloud browser URLs and 24h Session Vault cookies stay in Redis / encrypted DB vault and never leak into logs or Telegram.
 - AI Routing: `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`) gate all tool-calling turns; `quota_rotator` enforces 85% TPM/RPM/RPD/TPD rotation and balancing across Gemini, Groq, Mistral, OpenRouter, NVIDIA NIM, Cloudflare Workers AI, Kilo Code Gateway, and optional local CPU LLM. Embeddings stay locked to 768d `gemini-embedding-2`.
 - Pre-commit & CI: `.husky/pre-commit`, `.lintstagedrc.json`, `scripts/verify-backend.sh`, and `.github/workflows/ci.yml` enforce Ruff (`E,F,I,UP,B,SIM,PIE,RUF,ASYNC`), `pytest`, ESLint (`--max-warnings=0`), Prettier, TypeScript checks, and `docker compose config`.

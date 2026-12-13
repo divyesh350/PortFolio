@@ -1,10 +1,17 @@
-# JARVIS v12 FastAPI Backend (`backend/`)
+# JARVIS v14 FastAPI Backend (`backend/`)
 
 ## Overview
 
-Unified Python backend for **Divyesh Portfolio + Project JARVIS v12** running on an isolated Docker bridge network (`jarvis-api` + `jarvis-worker` behind internal Caddy and outbound Cloudflare Tunnel `https://divyesh.mezudion.com`). Supports both single-owner self-hosted mode (`SAAS_MODE=false`) and multi-tenant commercial SaaS (`SAAS_MODE=true` with PostgreSQL `FORCE ROW LEVEL SECURITY`, per-tenant HKDF-SHA256 envelope encryption, `t:{tenantId}:` Redis / `/vault/tenants/{tenantId}` / `tenants/{tenantId}/` B2 namespace isolation, Stripe + Razorpay billing, and Starter/Pro/Ultra entitlements). Consolidates authentication, portfolio CMS, Life OS, Money OS, Universal Approval Engine, 5-stage Onboarding, LangGraph Glass-Box orchestration, multi-provider LLM quota routing, Obsidian Second Brain watchdog + MCP server, Google Workspace MCP + bidirectional Google Tasks sync, Candidate Apply Profile, local Indian-IP Playwright CDP browser automation, Backblaze B2 backups, Neon Singapore disaster-recovery mirroring, and `<= 1 GB` Postgres storage protection into a single persistent async runtime without serverless timeout limits.
+Unified Python backend for **Divyesh Portfolio + Project JARVIS v14** on an isolated Docker bridge (`api:8000`, `owner_api:8001`, `jarvis-worker`) behind internal Caddy and Cloudflare Tunnel. Two FastAPI processes share Postgres/Redis but split trust boundaries:
 
-Full specifications: [docs/jarvis-v12-prd.md](../docs/jarvis-v12-prd.md) and [docs/jarvis-v11-prd.md](../docs/jarvis-v11-prd.md). Root guide: [README.md](../README.md). Cloudflare Zero Trust setup: [infra/cloudflare/setup.md](../infra/cloudflare/setup.md).
+| Process              | Port   | Consumers                        | Notes                                                                                  |
+| -------------------- | ------ | -------------------------------- | -------------------------------------------------------------------------------------- |
+| `app.main:app`       | `8000` | `jarvis.mezudion.com`, local dev | Tenant RLS (`jarvis_app` role), `/api/jarvis/*`, chat, browser, billing                |
+| `app.owner_main:app` | `8001` | `hq.mezudion.com` only           | Owner HQ (`jarvis_owner_ops`), `/api/owner/*`, personal bridge `/api/owner/personal/*` |
+
+Supports self-hosted owner mode (`SAAS_MODE=false`) and multi-tenant SaaS (`FORCE RLS`, HKDF encryption, Starter/Pro/Ultra + **ARMS entitlements** in `app/services/arms_entitlements.py`). **v13/v14 ARMS:** `JarvisSkill`, `JarvisSkillRun`, `JarvisArtifact` (tenant); `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerDashboardConfig` (owner-only, revoked from `jarvis_app`). Alembic head: **`0011_jarvis_v14_agentic_os`**.
+
+Full specifications: [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-v13-agentic-os-prd.md](../docs/jarvis-v13-agentic-os-prd.md), [docs/jarvis-v12-prd.md](../docs/jarvis-v12-prd.md). Root: [README.md](../README.md).
 
 ## Responsibilities
 
@@ -28,21 +35,17 @@ backend/
 │       ├── 0002_jarvis_assistant_name.py
 │       ├── 0003_jarvis_v12_m1_browser_glassbox.py
 │       ├── 0004_jarvis_v12_m3_onboarding_preferences.py
-│       └── 0005_jarvis_v12_m4_multitenant_rls.py
+│       ├── 0005_jarvis_v12_m4_multitenant_rls.py
+│       ├── 0006_platform_plane.py … 0009_support_telemetry.py
+│       ├── 0010_jarvis_v13_agentic_os.py
+│       └── 0011_jarvis_v14_agentic_os.py
 ├── app/
-│   ├── main.py                        # FastAPI app, lifespan (DB, Redis, APScheduler, Vault Watcher)
-│   ├── api/                           # FastAPI routers + WebSocket endpoints preserving /api/* contracts
-│   │   ├── admin_ops.py               # Usage hub, schedules, notifications, feedback, failures, reset, settings
-│   │   ├── auth.py                    # /api/auth/{login,logout,me}
-│   │   ├── billing.py                 # /api/billing/{status,checkout,webhook} & /api/admin/saas-metrics
-│   │   ├── brain_jobs_browser.py      # Brain RAG, training vault, Obsidian sync, job scout, runner, B2, voice preview
-│   │   ├── candidate_browser.py       # CandidateApplyProfile, browser sessions, /ws/browser/{session_id} CDP WS
-│   │   ├── cms.py                     # Public portfolio/resume + admin CMS CRUD, Multimodal Resume Sync & Drive import (/api/admin/resume/from-drive)
-│   │   ├── google_workspace.py        # Google OAuth connect/callback/status, Drive resume listing & manual Google Tasks sync
-│   │   ├── health.py                  # /api/health (Local PG17 / Neon DR + Redis probe)
-│   │   ├── jarvis.py                  # /api/public/ask, /api/jarvis/{chat,voice-turn,voices}, /api/telegram/webhook
-│   │   ├── life_os.py                 # StateSnapshot, StateSummaryPayload UI parity, Life/Money OS, /api/jarvis/approvals/*
-│   │   └── onboarding.py              # 5-stage SaaS onboarding draft, live key verify, voice extract, atomic commit & behavior prefs
+│   ├── main.py                        # Tenant FastAPI (api:8000)
+│   ├── owner_main.py                  # Owner HQ FastAPI (owner_api:8001)
+│   ├── api/                           # Tenant routers: jarvis, life_os, cms, command_center.py, skills.py, …
+│   ├── owner/                         # Owner command center, ops skills, artifact preview (v14)
+│   ├── skills/                        # Vault-backed SKILL.md registry + headless runner (v13+)
+│   ├── command_center/                # Default layouts + shared hydration (v14)
 │   ├── agents/
 │   │   ├── outbound_guards.py         # Mutation verification, ActionChips, internal ID scrubber
 │   │   └── workflow.py                # LangGraph StateGraph orchestration & deterministic fast paths
@@ -127,7 +130,7 @@ uv run arq app.jobs.worker.WorkerSettings
 From the repository root, [verify-backend.sh](../scripts/verify-backend.sh) is the single source of truth used by both Husky pre-commit hooks and GitHub Actions CI:
 
 ```bash
-bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest (35 tests)
+bash scripts/verify-backend.sh --check       # Ruff format check + Ruff lint + Pytest (86 tests)
 bash scripts/verify-backend.sh --fast        # Ruff format check + Ruff lint only
 bash scripts/verify-backend.sh --fix         # Auto-fix lint issues & format Python files
 ```

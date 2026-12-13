@@ -50,11 +50,11 @@ STARTER_SKILLS: tuple[dict[str, Any], ...] = (
         "body": "# Inbox Triage\n\nSummarize top unread threads; never send mail autonomously.\n",
     },
     {
-        "slug": "workspace-cleanup",
-        "name": "Workspace Cleanup",
-        "description": "Report stale sessions, caches, and duplicate embedding clusters.",
+        "slug": "vault-cleanup",
+        "name": "Vault Cleanup",
+        "description": "Tenant-scoped vault hygiene and duplicate embedding clusters.",
         "category": "ops",
-        "body": "# Workspace Cleanup\n\nProduce a health report without destructive deletes.\n",
+        "body": "# Vault Cleanup\n\nProduce a health report without destructive deletes.\n",
     },
     {
         "slug": "connector-scout",

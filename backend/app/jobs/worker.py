@@ -42,7 +42,7 @@ from app.browser.session_manager import (
 )
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
-from app.core.utils import redis_delete, redis_set_str
+from app.core.utils import enqueue_arq_job, redis_delete, redis_set_str, set_current_tenant_id
 from app.db.models.jarvis import BrowserSession
 from app.db.neon_sync import run_nightly_b2_backup, sync_core_tables_to_neon
 from app.db.session import get_db_manager
@@ -271,6 +271,54 @@ async def task_run_local_browser_session(ctx: dict[str, Any], session_id: str) -
     return await _run_db_job(ctx, lambda db, r: execute_local_browser_session(db, r, session_id))
 
 
+async def task_telegram_skill_run(
+    ctx: dict[str, Any],
+    tenant_id: str,
+    slug: str,
+    effort: str,
+    chat_id: str,
+) -> dict[str, Any]:
+    """Run a tenant skill from Telegram and return a sanitized summary line."""
+
+    async def _run(db: AsyncSession, r: Redis | None) -> dict[str, Any]:
+        from app.skills.runner import stream_skill_run
+
+        set_current_tenant_id(tenant_id)
+        events: list[str] = []
+
+        async def emit(event: str, data: object) -> None:
+            if event == "done" and isinstance(data, dict):
+                events.append(json.dumps(data))
+
+        await stream_skill_run(
+            db,
+            slug=slug,
+            model_override=None,
+            effort_level=effort,
+            trigger_source="telegram",
+            input_params=None,
+            emit=emit,
+            redis_client=r,
+        )
+        from app.services.telegram_skills import artifact_deep_link
+
+        artifact_id = None
+        if events:
+            try:
+                artifact_id = json.loads(events[-1]).get("artifactId")
+            except json.JSONDecodeError:
+                artifact_id = None
+        link = (
+            artifact_deep_link(tenant_id=tenant_id, artifact_id=artifact_id) if artifact_id else ""
+        )
+        reply = f"Skill /{slug} finished."
+        if link:
+            reply += f"\n{link}"
+        return {"reply": reply, "chatId": chat_id}
+
+    return await _run_db_job(ctx, lambda db, r: _run(db, r))
+
+
 async def tg_update_job(
     ctx: dict[str, Any],
     chat_id: str,
@@ -317,9 +365,43 @@ async def tg_update_job(
             await db.commit()
             return {"handled": "pair_claim", "ok": ok, "reply": message}
 
+        if text.startswith("/hq skill"):
+            reply = await handle_owner_telegram_command(
+                db, r, chat_id=chat_id, text=text.replace("/hq", "", 1).strip()
+            )
+            await db.commit()
+            return {"handled": "owner_skill_cmd", "reply": reply}
+
         link = await resolve_tenant_for_chat(db, r, chat_id)
         if link is None:
             return {"handled": "unlinked"}
+
+        from app.services.telegram_skills import format_skill_list
+
+        if text.strip() == "/skills":
+            reply = await format_skill_list(db, link.tenantId)
+            return {"handled": "skills_list", "reply": reply, "tenantId": link.tenantId}
+
+        if text.startswith("/skill"):
+            parts = text.strip().split()
+            slug = parts[1] if len(parts) > 1 else ""
+            effort = parts[2] if len(parts) > 2 else "medium"
+            if not slug:
+                return {"handled": "skill_usage", "reply": "Usage: /skill <slug> [low|med|high]"}
+            await enqueue_arq_job(
+                "task_telegram_skill_run",
+                link.tenantId,
+                slug,
+                effort,
+                chat_id,
+            )
+            return {
+                "handled": "skill_queued",
+                "tenantId": link.tenantId,
+                "slug": slug,
+                "reply": f"Running /{slug} ({effort})…",
+            }
+
         return {"handled": "tenant_turn", "tenantId": link.tenantId}
 
     return await _run_db_job(ctx, lambda db, r: _run(db, redis_client or r))
@@ -342,6 +424,7 @@ class WorkerSettings:
         task_delete_google_task,
         task_run_local_browser_session,
         tg_update_job,
+        task_telegram_skill_run,
     ]
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 4

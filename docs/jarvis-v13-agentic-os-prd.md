@@ -1,6 +1,6 @@
 # Product Requirements Document (PRD): Project JARVIS v13 — Agentic OS Command Center, Radial Artifacts Ring, Headless Skills Deck & Router-First Second Brain (ARMS Upgrade)
 
-> **Status:** Specification (implementation in progress on shipped JARVIS v12 M1–M5 baseline).  
+> **Status:** **Shipped** for tenant plane (`/admin`, `api:8000`). Dual-plane HQ modes and owner-only tables are specified in **[jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)** (v14).  
 > **Implementation directive:** Save as `docs/jarvis-v13-agentic-os-prd.md`. Build strictly on top of the shipped JARVIS v12 codebase ([jarvis-v12-prd.md](./jarvis-v12-prd.md), [jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)). Preserve all existing v1–v12 features (Glass-Box SSE, LiveBrowserDock, Universal Approvals, LiveCallStageV2, 5-Stage Onboarding, `SAAS_MODE` PostgreSQL `FORCE ROW LEVEL SECURITY`, Obsidian `/vault`, Backblaze B2, and strictly monochrome `cd-*` Command Deck styling). Implement sequentially across Milestones **M1 → M4**.
 
 | Field                    | Specification                                                                                                                                                                                                                                                                                             |

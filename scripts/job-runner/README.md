@@ -2,6 +2,8 @@
 
 Two isolated programs live in this package. Neither is imported by `src/app` or `src/server`, and the folder is excluded from the root `tsconfig.json`.
 
+Set `PORTFOLIO_APP_URL` to the **tenant app host** (`APP_HOST`, e.g. `https://jarvis.mezudion.com`) so Bearer routes hit `api:8000` (`/api/jarvis/jobs/runner/*`, `/api/jarvis/browser/worker/*`). Do not use the public portfolio or Owner HQ hostname for runner traffic.
+
 - **`pnpm jarvis:apply`** — MacBook Stagehand (`@browserbasehq/stagehand` `^4.4.0`) for direct company career pages. It still refuses LinkedIn, Naukri, Apna, Indeed, Glassdoor, and Internshala.
 - **`pnpm jarvis:worker`** — always-on Browserless, Anchor, or VM Chromium worker (`playwright-core` `1.49.1`) for an approved v9.1/v10 browser session (`Kernel` runs remotely via `remote_exec` on Inngest `jarvis/browser.apply`). See [docs/jarvis-v9.1-addendum-a.md](../../docs/jarvis-v9.1-addendum-a.md).
 
@@ -52,25 +54,25 @@ pnpm --dir scripts/job-runner install --ignore-workspace
 
 ```bash
 # Optional dry-run first (populates fields + uploads PDF + pauses right before Submit)
-PORTFOLIO_APP_URL="https://divyesh.mezudion.com" \
+PORTFOLIO_APP_URL="https://jarvis.mezudion.com" \
 JOB_RUNNER_TOKEN="jvr_..." \
 pnpm jarvis:apply -- --dry-run
 
 # Standard execution against approved queue
-PORTFOLIO_APP_URL="https://divyesh.mezudion.com" \
+PORTFOLIO_APP_URL="https://jarvis.mezudion.com" \
 JOB_RUNNER_TOKEN="jvr_..." \
 pnpm jarvis:apply
 ```
 
 ### Environment Variables
 
-| Variable                  | Required | Description                                                                                         |
-| ------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| `JOB_RUNNER_TOKEN`        | Yes      | `jvr_...` token generated on `/admin/settings` (`ProviderSecret` key `job_runner_token`)            |
-| `PORTFOLIO_APP_URL`       | Yes      | Canonical site origin (falls back to `NEXT_PUBLIC_SITE_URL` or `http://localhost:3000`)             |
-| `GEMINI_API_KEY`          | Yes      | Local Gemini API key used by Stagehand for `extract()` and `act()` form understanding               |
-| `STAGEHAND_CHROME_PATH`   | Optional | Chrome executable path (defaults to `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`) |
-| `STAGEHAND_USER_DATA_DIR` | Optional | Chrome profile directory to reuse local ATS session state                                           |
+| Variable                  | Required | Description                                                                                                    |
+| ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
+| `JOB_RUNNER_TOKEN`        | Yes      | `jvr_...` token generated on `/admin/settings` (`ProviderSecret` key `job_runner_token`)                       |
+| `PORTFOLIO_APP_URL`       | Yes      | Tenant `APP_HOST` origin for `/api/jarvis/*` (falls back to `NEXT_PUBLIC_SITE_URL` or `http://localhost:3000`) |
+| `GEMINI_API_KEY`          | Yes      | Local Gemini API key used by Stagehand for `extract()` and `act()` form understanding                          |
+| `STAGEHAND_CHROME_PATH`   | Optional | Chrome executable path (defaults to `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`)            |
+| `STAGEHAND_USER_DATA_DIR` | Optional | Chrome profile directory to reuse local ATS session state                                                      |
 
 ## Ubuntu VM browser worker
 

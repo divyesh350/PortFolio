@@ -428,6 +428,19 @@ async def handle_owner_telegram_command(
                 f"Kill browser session requires HQ passkey confirm:\n"
                 f"https://{hq_host}/confirm/{token}"
             )
+    elif cmd.startswith("/skill"):
+        from app.core.utils import redis_get_str
+        from app.owner.skills_runner import owner_skill_lock_key
+
+        parts = text.strip().split()
+        slug = parts[1] if len(parts) > 1 else ""
+        if not slug:
+            reply = "Usage: /hq skill <slug>"
+        elif await redis_get_str(redis_client, owner_skill_lock_key(slug)):
+            reply = f"Owner skill {slug} is already running."
+        else:
+            hq_host = get_settings().hq_host.strip() or "hq.mezudion.com"
+            reply = f"Owner skill queued: /{slug}\nOpen https://{hq_host}/hq?mode=hq"
     elif cmd in ("/errors", "/portfolio", "/user"):
         reply = f"HQ telemetry ({cmd}): OK"
     else:

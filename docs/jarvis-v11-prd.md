@@ -2,7 +2,7 @@
 
 **Sovereign Self-Hosted AI OS: FastAPI Migration, Dockerized Ubuntu + Obsidian Stack, Cloudflare Zero Trust (`divyesh.mezudion.com`), Local Postgres (`<= 1 GB` Budget) + Neon DR, Complete Google MCP + Two-Way Tasks, Smart Multi-Provider Router, Candidate Apply Profile & Inline Live-View Browser Agent**
 
-> **Status:** Implemented Baseline (Milestones M1–M6 + DRY/CI hardening shipped across `backend/`, `infra/`, and `src/`). Prior architecture & PRDs: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md), [jarvis-v8-prd.md](./jarvis-v8-prd.md), [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md). Backend module reference: [backend/README.md](../backend/README.md).
+> **Status:** Implemented Baseline (M1–M6). **Current production** adds v12–v14 ([jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [DOCUMENTATION-INDEX.md](./DOCUMENTATION-INDEX.md)). Prior: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md). Backend: [backend/README.md](../backend/README.md).
 
 | Field                    | Specification                                                                                                                                                                 |
 | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

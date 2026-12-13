@@ -677,6 +677,7 @@ model JarvisArtifact {
   tagsJson     Json     @default("[]")
   summary      String?
   contentText  String?
+  sizeBytes    Int      @default(0)
   b2ObjectKey  String?
   obsidianPath String?
   isPinnedApp  Boolean  @default(false)
@@ -686,6 +687,44 @@ model JarvisArtifact {
 
   @@index([tenantId, isArchived, createdAt(sort: Desc)])
   @@index([tenantId, isPinnedApp])
+}
+
+model OwnerDashboardConfig {
+  id                String   @id @default("singleton")
+  ownerHqLayoutJson Json?
+  pinnedOpsAppsJson Json     @default("[]")
+  updatedAt         DateTime @updatedAt
+}
+
+model OwnerOpsSkill {
+  id              String    @id @default(cuid())
+  slug            String    @unique
+  name            String
+  description     String
+  vaultPath       String
+  defaultModel    String    @default("auto")
+  defaultEffort   String    @default("medium")
+  outputKind      String    @default("markdown")
+  isPinnedToDeck  Boolean   @default(true)
+  lastRunAt       DateTime?
+  lastRunStatus   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}
+
+model OwnerOpsArtifact {
+  id          String   @id @default(cuid())
+  title       String
+  kind        String
+  sourceSlug  String?
+  summary     String?
+  contentText String?
+  b2ObjectKey String?
+  isPinnedApp Boolean  @default(false)
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([isArchived, createdAt(sort: Desc)])
 }
 
 model BrowserSession {

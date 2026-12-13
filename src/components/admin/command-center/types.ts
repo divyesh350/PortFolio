@@ -29,15 +29,26 @@ export interface RoutineCard {
   lastRunStatus?: string | null;
 }
 
+export type CommandCenterPlane = "tenant" | "owner_personal" | "owner_hq";
+
 export interface CommandCenterProps {
+  plane?: CommandCenterPlane;
+  layoutEndpoint?: string;
+  chatHref?: string;
   initial: {
+    plane?: CommandCenterPlane;
     layout: typeof DEFAULT_COMMAND_CENTER_LAYOUT;
-    dashboardTimezones: string[];
-    pinnedMicroApps: Array<Record<string, unknown>>;
+    dashboardTimezones?: string[];
+    pinnedMicroApps?: Array<Record<string, unknown>>;
     artifacts: ArtifactCard[];
-    skills: SkillCard[];
+    skills?: SkillCard[];
+    ownerSkills?: SkillCard[];
     routines: RoutineCard[];
-    inboxTriage: Array<Record<string, unknown>>;
-    todayPulse: StateSummaryPayload;
+    inboxTriage?: Array<Record<string, unknown>>;
+    todayPulse?: StateSummaryPayload;
+    platformPulse?: Record<string, unknown>;
+    browserFleet?: Array<Record<string, string>>;
+    tenantFunnel?: Record<string, unknown>;
+    entitlements?: Record<string, unknown>;
   };
 }

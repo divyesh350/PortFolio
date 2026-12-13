@@ -1,6 +1,14 @@
-# Cloudflare Tunnel & Zero Trust Access Setup (Milestone M1)
+# Cloudflare Tunnel & Zero Trust Access Setup (Three-Plane v13+)
 
-This guide configures `https://divyesh.mezudion.com` with zero open inbound ports on the Ubuntu server.
+This guide configures **three public hostnames** (see `PUBLIC_HOST`, `APP_HOST`, `HQ_HOST` in `.env`) with zero open inbound ports on the Ubuntu server. Caddy (`infra/caddy/Caddyfile`) terminates plane routing on the internal bridge.
+
+| Plane        | Default host           | Serves                                                               |
+| ------------ | ---------------------- | -------------------------------------------------------------------- |
+| 1 Public     | `divyesh.mezudion.com` | Portfolio, `/api/resume`, `/api/public/ask` — **no** `/api/owner/*`  |
+| 2 Tenant app | `jarvis.mezudion.com`  | `/admin`, `/api/jarvis/*`, tenant onboarding — **no** `/api/owner/*` |
+| 3 Owner HQ   | `hq.mezudion.com`      | `/hq`, `/api/owner/*` → `owner_api:8001`, `/obsidian/*`              |
+
+v14 Command Center: tenants at **`/admin`**; owner at **`/hq?mode=hq`** (SaaS HQ) and **`/hq?mode=personal`** (personal OS via owner personal bridge). Spec: [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md).
 
 ## 1. Ubuntu Host Preparation
 
@@ -15,34 +23,24 @@ This guide configures `https://divyesh.mezudion.com` with zero open inbound port
 docker compose up -d --build
 ```
 
-## 2. Cloudflare Tunnel Ingress Rule (`divyesh.mezudion.com`)
+## 2. Cloudflare Tunnel ingress (all planes → Caddy)
 
-In **Cloudflare Zero Trust → Networks → Tunnels → `<tunnel-name>` → Public Hostname**:
+In **Cloudflare Zero Trust → Networks → Tunnels**, add **three** public hostnames (or one wildcard + Caddy `Host` routing — prefer explicit hostnames):
 
-- **Subdomain:** `divyesh`
-- **Domain:** `mezudion.com`
-- **Service Type:** `HTTP`
-- **URL:** `caddy:80` (do **not** bind ports on the Ubuntu host)
+- `p` / `motion` / `divyesh` @ `mezudion.com` → `http://caddy:80` (portfolio)
+- `jarvis` @ `mezudion.com` → `http://caddy:80` (tenant SaaS)
+- `hq` @ `mezudion.com` → `http://caddy:80` (Owner HQ)
 
-## 3. Cloudflare Access (Zero Trust) Application Policies
+Do **not** publish `3000`/`8000`/`8001` on `0.0.0.0`.
 
-Create **Access Applications** on `divyesh.mezudion.com` **before** enabling public traffic to Obsidian or Admin:
+## 3. Cloudflare Access (Zero Trust) application policies
 
-1. **Application 1 — JARVIS Admin & Browser WS**
-   - Paths:
-     - `divyesh.mezudion.com/admin*`
-     - `divyesh.mezudion.com/api/admin*`
-     - `divyesh.mezudion.com/api/jarvis*`
-     - `divyesh.mezudion.com/ws/browser*`
-   - Policy: **Allow** → Include `Emails` = `<Divyesh personal/admin email>` (OTP or Google Workspace OAuth).
-   - **Bypass Exception (optional):** If using the external MacBook `pnpm jarvis:apply` runner outside the tunnel, create a **Service Auth** token policy (`CF-Access-Client-Id` + `CF-Access-Client-Secret`) specifically for `/api/jarvis/jobs/runner/*` and `/api/jarvis/browser/worker/*`.
+1. **Tenant app (`APP_HOST`)** — `/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`
+2. **Owner HQ (`HQ_HOST`)** — `/hq*`, `/api/owner*`, `/overview*`, `/tenants*`, `/fleet*`, platform ops paths in `src/proxy.ts` `HQ_ONLY_PREFIXES`
+3. **Obsidian (HQ only)** — `HQ_HOST/obsidian*` (Selkies desktop; terminal inside container)
+4. **Runner bypass (optional)** — Service Auth on `/api/jarvis/jobs/runner/*` and `/api/jarvis/browser/worker/*` for MacBook `pnpm jarvis:apply`
 
-2. **Application 2 — Obsidian Second Brain Desktop (Mandatory Security Rule)**
-   - Path: `divyesh.mezudion.com/obsidian*`
-   - Policy: **Allow** → Include `Emails` = `<Divyesh email>` ONLY.
-   - Rationale: `lscr.io/linuxserver/obsidian` runs Selkies with an internal terminal; Cloudflare Access must authenticate every request before it reaches Caddy.
-
-3. **Unauthenticated Public Routes (No Access Gate)**
+5. **Unauthenticated Public Routes (No Access Gate)**
    - `/` (Public Portfolio)
    - `/api/resume`, `/api/projects`, `/api/experience`, `/api/skills`
    - `/api/public/ask` (protected by `isPublic = true` firewall)

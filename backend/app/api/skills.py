@@ -17,6 +17,11 @@ from app.core.utils import get_current_tenant_id, get_redis
 from app.db.models.skills_artifacts import JarvisSkill
 from app.db.session import get_db_session
 from app.obsidian.vault_service import resolve_tenant_vault_root
+from app.services.arms_entitlements import (
+    check_custom_skill_cap,
+    check_effort_level,
+    resolve_arms_tier,
+)
 from app.skills.registry import (
     SLUG_RE,
     scan_vault_skills,
@@ -91,6 +96,9 @@ async def create_skill(
     if not SLUG_RE.match(slug):
         raise HTTPException(status_code=400, detail="Invalid slug.")
     tid = get_current_tenant_id()
+    gate = await check_custom_skill_cap(db, tid)
+    if not gate.allowed:
+        raise HTTPException(status_code=402, detail=gate.reason)
     root = resolve_tenant_vault_root(get_settings().obsidian_vault_path, tid)
     folder = root / "90-Skills" / slug
     if folder.exists():
@@ -118,6 +126,11 @@ async def run_skill(
 ) -> StreamingResponse:
     if not SLUG_RE.match(slug):
         raise HTTPException(status_code=400, detail="Invalid slug.")
+    tid = get_current_tenant_id()
+    tier = await resolve_arms_tier(db, tid)
+    effort_gate = check_effort_level(tier, payload.effortLevel)
+    if not effort_gate.allowed:
+        raise HTTPException(status_code=402, detail=effort_gate.reason)
     return StreamingResponse(
         sse_skill_run(
             db,

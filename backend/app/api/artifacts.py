@@ -15,6 +15,7 @@ from app.core.security import AdminSessionPayload
 from app.core.utils import get_current_tenant_id
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_session
+from app.services.arms_entitlements import check_pin_micro_app
 from app.services.artifact_service import (
     archive_artifact,
     backfill_tenant_artifacts,
@@ -123,6 +124,10 @@ async def pin_artifact(
     db: Annotated[AsyncSession, Depends(get_db_session)],
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
 ) -> dict[str, Any]:
+    tid = get_current_tenant_id()
+    pin_gate = await check_pin_micro_app(db, tid, pinning=payload.pinned)
+    if not pin_gate.allowed:
+        raise HTTPException(status_code=402, detail=pin_gate.reason)
     row = await set_pin_artifact(db, artifact_id, pinned=payload.pinned)
     if not row:
         raise HTTPException(status_code=404, detail="Artifact not found or not pinnable.")

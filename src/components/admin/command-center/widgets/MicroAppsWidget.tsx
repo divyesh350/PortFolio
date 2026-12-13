@@ -31,10 +31,23 @@ const ROUTES = [
   { label: "Schedules", href: "/admin/schedules" },
 ];
 
-export function MicroAppsWidget() {
+export function MicroAppsWidget({
+  onOpenVaultEditor,
+}: {
+  onOpenVaultEditor?: () => void;
+}) {
   return (
     <WidgetShell title="Micro Apps">
       <div className="grid grid-cols-2 gap-2">
+        {onOpenVaultEditor ? (
+          <button
+            type="button"
+            className="rounded-sm border border-line px-3 py-2 text-center text-xs tracking-wide text-ink uppercase hover:bg-cd-surface-2"
+            onClick={onOpenVaultEditor}
+          >
+            Vault editor
+          </button>
+        ) : null}
         {ROUTES.map((route) => (
           <Link
             key={route.href}

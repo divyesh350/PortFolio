@@ -29,5 +29,5 @@ export default async function AdminCommandCenterPage() {
     initial = await getCommandCenterSnapshot();
   }
 
-  return <AgenticCommandCenter initial={initial} />;
+  return <AgenticCommandCenter plane="tenant" initial={initial} />;
 }

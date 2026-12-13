@@ -8,11 +8,13 @@ import type { ArtifactCard } from "./types";
 interface ArtifactViewerModalProps {
   artifact: ArtifactCard | null;
   onClose: () => void;
+  previewBase?: string;
 }
 
 export function ArtifactViewerModal({
   artifact,
   onClose,
+  previewBase = "/api/jarvis/artifacts",
 }: ArtifactViewerModalProps) {
   const [content, setContent] = useState<string | null>(null);
 
@@ -21,7 +23,7 @@ export function ArtifactViewerModal({
       return;
     }
     let cancelled = false;
-    void fetch(`/api/jarvis/artifacts/${artifact.id}`)
+    void fetch(`${previewBase}/${artifact.id}`)
       .then((r) => r.json())
       .then((data: { content?: string }) => {
         if (!cancelled) setContent(data.content ?? null);
@@ -32,7 +34,7 @@ export function ArtifactViewerModal({
     return () => {
       cancelled = true;
     };
-  }, [artifact]);
+  }, [artifact, previewBase]);
 
   if (!artifact) {
     return null;
@@ -62,7 +64,7 @@ export function ArtifactViewerModal({
               sandbox="allow-scripts allow-forms"
               referrerPolicy="no-referrer"
               className="h-[70vh] w-full border border-line bg-bg"
-              src={`/api/jarvis/artifacts/${artifact.id}/preview`}
+              src={`${previewBase}/${artifact.id}/preview`}
             />
           ) : (
             <AssistantMarkdown

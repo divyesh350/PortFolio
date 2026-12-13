@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ResponsiveGridLayout, type Layout } from "react-grid-layout/react";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
@@ -23,8 +24,19 @@ import { MicroAppsWidget } from "./widgets/MicroAppsWidget";
 import { RoutinesBoardWidget } from "./widgets/RoutinesBoardWidget";
 import { SkillsDeckWidget } from "./widgets/SkillsDeckWidget";
 import { TodayPulseWidget } from "./widgets/TodayPulseWidget";
+import { VaultSkillEditorDrawer } from "./VaultSkillEditorDrawer";
+import { BrowserFleetWidget } from "./widgets/owner/BrowserFleetWidget";
+import { OwnerSkillsDeckWidget } from "./widgets/owner/OwnerSkillsDeckWidget";
+import { PlatformPulseWidget } from "./widgets/owner/PlatformPulseWidget";
+import { TenantFunnelWidget } from "./widgets/owner/TenantFunnelWidget";
+import { DEFAULT_OWNER_HQ_LAYOUT } from "@/server/jarvis/v14/owner-hq-layout";
 
-export function AgenticCommandCenter({ initial }: CommandCenterProps) {
+export function AgenticCommandCenter({
+  initial,
+  plane = "tenant",
+  layoutEndpoint = "/api/jarvis/command-center/layout",
+  chatHref = "/admin/chat",
+}: CommandCenterProps) {
   const mounted = useSyncExternalStore(
     () => () => {},
     () => true,
@@ -40,6 +52,8 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
     null,
   );
   const [showLegacyToday, setShowLegacyToday] = useState(false);
+  const [vaultEditorOpen, setVaultEditorOpen] = useState(false);
+  const router = useRouter();
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1200);
 
@@ -70,26 +84,69 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
     [layouts],
   );
 
+  const activePlane = plane;
+
   const saveLayout = useCallback(async () => {
-    await fetch("/api/jarvis/command-center/layout", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ commandCenterLayoutJson: layouts }),
-    });
+    const body =
+      activePlane === "owner_hq"
+        ? { ownerHqLayoutJson: layouts }
+        : { commandCenterLayoutJson: layouts };
+    await fetch(
+      activePlane === "owner_hq"
+        ? "/api/owner/command-center/layout"
+        : activePlane === "owner_personal"
+          ? "/api/owner/personal/command-center/layout"
+          : layoutEndpoint,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
     setEditable(false);
-  }, [layouts]);
+  }, [layouts, activePlane, layoutEndpoint]);
 
   const resetLayout = useCallback(() => {
-    setLayouts(DEFAULT_COMMAND_CENTER_LAYOUT);
-  }, []);
+    setLayouts(
+      activePlane === "owner_hq"
+        ? DEFAULT_OWNER_HQ_LAYOUT
+        : DEFAULT_COMMAND_CENTER_LAYOUT,
+    );
+  }, [activePlane]);
 
   const isMobile = width < 1024;
 
-  const widgetMap = useMemo(
-    () => ({
-      micro_apps: <MicroAppsWidget />,
+  const artifactPills =
+    activePlane === "owner_hq"
+      ? ["All", "Fleet", "Storage", "MRR", "Audit", "Report"]
+      : ["All", "HTML", "Report", "Prep Kit", "Dossier", "Vault"];
+
+  const widgetMap = useMemo(() => {
+    const fleet =
+      (initial.browserFleet as Array<{
+        id: string;
+        tenantId: string;
+        site: string;
+        status: string;
+        startedAt: string;
+      }>) ?? [];
+    return {
+      micro_apps: (
+        <MicroAppsWidget
+          onOpenVaultEditor={
+            activePlane === "tenant"
+              ? () => setVaultEditorOpen(true)
+              : undefined
+          }
+        />
+      ),
       calendar_clocks: (
-        <CalendarClockWidget zones={initial.dashboardTimezones} />
+        <CalendarClockWidget zones={initial.dashboardTimezones ?? []} />
+      ),
+      tenant_funnel: (
+        <TenantFunnelWidget
+          funnel={initial.tenantFunnel as Record<string, unknown>}
+        />
       ),
       command_orb: (
         <CommandOrbStage
@@ -101,15 +158,23 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
       ),
       inbox_triage: (
         <InboxTriageWidget
-          items={initial.inboxTriage as Array<Record<string, string>>}
+          items={(initial.inboxTriage ?? []) as Array<Record<string, string>>}
         />
       ),
-      today_pulse: <TodayPulseWidget pulse={initial.todayPulse} />,
-      skills_deck: <SkillsDeckWidget skills={initial.skills} />,
+      browser_fleet: <BrowserFleetWidget fleet={fleet} />,
+      platform_pulse: (
+        <PlatformPulseWidget
+          pulse={initial.platformPulse as Record<string, number>}
+        />
+      ),
+      today_pulse: <TodayPulseWidget pulse={initial.todayPulse as never} />,
+      skills_deck: <SkillsDeckWidget skills={initial.skills ?? []} />,
+      owner_skills_deck: (
+        <OwnerSkillsDeckWidget skills={initial.ownerSkills ?? []} />
+      ),
       routines_board: <RoutinesBoardWidget routines={initial.routines} />,
-    }),
-    [initial, artifactFilter, artifactType],
-  );
+    };
+  }, [initial, artifactFilter, artifactType, activePlane]);
 
   if (!mounted) {
     return (
@@ -122,7 +187,33 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
       <header className="flex h-12 items-center justify-between border-b border-line px-2">
         <div className="flex items-center gap-2 text-xs tracking-wide text-ink uppercase">
           <span className="size-2 rounded-full bg-ink" />
-          JARVIS OS
+          {activePlane === "owner_hq" ? "SaaS HQ" : "JARVIS OS"}
+          {plane !== "tenant" ? (
+            <span className="flex gap-1 font-mono text-2xs normal-case">
+              <button
+                type="button"
+                className={
+                  activePlane === "owner_hq"
+                    ? "border-b border-ink text-ink"
+                    : "text-ink-soft"
+                }
+                onClick={() => router.push("/hq?mode=hq")}
+              >
+                SaaS HQ
+              </button>
+              <button
+                type="button"
+                className={
+                  activePlane === "owner_personal"
+                    ? "border-b border-ink text-ink"
+                    : "text-ink-soft"
+                }
+                onClick={() => router.push("/hq?mode=personal")}
+              >
+                My OS
+              </button>
+            </span>
+          ) : null}
         </div>
         <input
           type="search"
@@ -154,7 +245,7 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
             Reset
           </button>
           <Link
-            href="/admin/chat"
+            href={chatHref}
             className="rounded-sm border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
           >
             Open chat
@@ -162,27 +253,25 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
         </div>
       </header>
 
-      {showLegacyToday ? (
+      {showLegacyToday && initial.todayPulse ? (
         <TodayClient initialSummary={initial.todayPulse} initialError={null} />
       ) : null}
 
       <div className="flex flex-wrap gap-2 px-1">
-        {["All", "HTML", "Report", "Prep Kit", "Dossier", "Vault"].map(
-          (pill) => (
-            <button
-              key={pill}
-              type="button"
-              className={`rounded-sm border px-2 py-1 text-3xs tracking-wide uppercase ${
-                artifactType === pill
-                  ? "border-ink text-ink"
-                  : "border-line text-ink-soft"
-              }`}
-              onClick={() => setArtifactType(pill)}
-            >
-              {pill}
-            </button>
-          ),
-        )}
+        {artifactPills.map((pill) => (
+          <button
+            key={pill}
+            type="button"
+            className={`rounded-sm border px-2 py-1 text-3xs tracking-wide uppercase ${
+              artifactType === pill
+                ? "border-ink text-ink"
+                : "border-line text-ink-soft"
+            }`}
+            onClick={() => setArtifactType(pill)}
+          >
+            {pill}
+          </button>
+        ))}
       </div>
 
       <div ref={containerRef} className="min-h-0 flex-1">
@@ -215,6 +304,15 @@ export function AgenticCommandCenter({ initial }: CommandCenterProps) {
       <ArtifactViewerModal
         artifact={selectedArtifact}
         onClose={() => setSelectedArtifact(null)}
+        previewBase={
+          activePlane === "owner_hq"
+            ? "/api/owner/artifacts"
+            : "/api/jarvis/artifacts"
+        }
+      />
+      <VaultSkillEditorDrawer
+        open={vaultEditorOpen}
+        onClose={() => setVaultEditorOpen(false)}
       />
     </div>
   );

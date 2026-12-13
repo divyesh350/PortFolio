@@ -54,6 +54,11 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
+from app.db.models.owner_ops import (
+    OwnerDashboardConfig,
+    OwnerOpsArtifact,
+    OwnerOpsSkill,
+)
 from app.db.models.platform import (
     FeatureFlag,
     Invite,
@@ -119,6 +124,9 @@ __all__ = [
     "ObsidianNoteIndex",
     "OnboardingDraft",
     "OwnerAuditLog",
+    "OwnerDashboardConfig",
+    "OwnerOpsArtifact",
+    "OwnerOpsSkill",
     "PersonaConfig",
     "PersonaRule",
     "Plan",

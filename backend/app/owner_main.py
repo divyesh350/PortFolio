@@ -27,6 +27,8 @@ from redis.asyncio import Redis
 from app.api.owner_hq import router as owner_hq_router
 from app.core.config import get_settings
 from app.db.session import get_db_manager
+from app.owner.artifacts import router as owner_artifacts_router
+from app.owner.command_center import router as owner_command_center_router
 
 
 @asynccontextmanager
@@ -43,8 +45,8 @@ async def owner_lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="JARVIS v13 Owner HQ API",
-    version="13.0.0",
+    title="JARVIS v14 Owner HQ API",
+    version="14.0.0",
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
@@ -59,3 +61,5 @@ async def owner_health() -> dict[str, str]:
 
 
 app.include_router(owner_hq_router)
+app.include_router(owner_command_center_router)
+app.include_router(owner_artifacts_router)

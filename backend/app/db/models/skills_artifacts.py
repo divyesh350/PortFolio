@@ -115,6 +115,7 @@ class JarvisArtifact(Base):
     tagsJson: Mapped[Any] = mapped_column("tagsJson", JSONB, default=list, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     contentText: Mapped[str | None] = mapped_column("contentText", Text, nullable=True)
+    sizeBytes: Mapped[int] = mapped_column("sizeBytes", Integer, default=0, nullable=False)
     b2ObjectKey: Mapped[str | None] = mapped_column("b2ObjectKey", String, nullable=True)
     obsidianPath: Mapped[str | None] = mapped_column("obsidianPath", String, nullable=True)
     isPinnedApp: Mapped[bool] = mapped_column("isPinnedApp", Boolean, default=False, nullable=False)

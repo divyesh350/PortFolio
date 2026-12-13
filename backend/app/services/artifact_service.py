@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import get_current_tenant_id
 from app.db.models.jarvis import JobApplication, TrainingArtifact
 from app.db.models.skills_artifacts import JarvisArtifact
+from app.services.arms_entitlements import check_artifact_quota
 from app.services.b2_storage import resolve_b2_settings, tenant_b2_key, upload_b2_bytes
 
 INLINE_MAX_UTF8_BYTES = 131_072
@@ -85,6 +86,16 @@ async def create_artifact(
     inline_text: str | None = None
     b2_key: str | None = None
 
+    planned_bytes = 0
+    if isinstance(content, bytes):
+        planned_bytes = len(content)
+    elif isinstance(content, str) and content:
+        planned_bytes = _utf8_len(content)
+
+    gate = await check_artifact_quota(db, tid, additional_bytes=planned_bytes)
+    if not gate.allowed:
+        raise RuntimeError(gate.reason)
+
     if isinstance(content, bytes):
         cfg = await resolve_b2_settings(db)
         if not cfg:
@@ -110,9 +121,22 @@ async def create_artifact(
             row.b2ObjectKey = b2_key
 
     row.contentText = inline_text
+    if inline_text is not None:
+        row.sizeBytes = _utf8_len(inline_text)
+    elif isinstance(content, bytes):
+        row.sizeBytes = len(content)
+    elif b2_key and isinstance(content, str):
+        row.sizeBytes = _utf8_len(content)
     db.add(row)
     await db.flush()
     return row
+
+
+async def recalc_artifact_size(row: JarvisArtifact) -> None:
+    if row.contentText:
+        row.sizeBytes = _utf8_len(row.contentText)
+    elif row.b2ObjectKey:
+        row.sizeBytes = max(row.sizeBytes, 1)
 
 
 async def backfill_tenant_artifacts(db: AsyncSession, *, tenant_id: str) -> int:

@@ -201,6 +201,10 @@ export async function proxy(request: NextRequest) {
   }
 
   if (plane === "hq") {
+    if (pathname === "/") {
+      return NextResponse.redirect(new URL("/hq", request.url), 307);
+    }
+
     if (
       matchesAnyPrefix(pathname, APP_ONLY_PREFIXES) ||
       pathname.startsWith("/u/")
