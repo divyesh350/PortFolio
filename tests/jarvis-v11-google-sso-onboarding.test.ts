@@ -563,6 +563,88 @@ describe("JARVIS v11.1 Google SSO Gate & Onboarding", () => {
     );
   });
 
+  it("redirects owner OAuth callback from HQ host to APP_HOST Command Deck", async () => {
+    const { prisma } = createInMemoryOnboardingPrisma();
+    const state = "hq_owner_state";
+    const stateCookie = await new SignJWT({
+      state,
+      codeVerifier: "verifier_hq_owner",
+      includeWorkspace: false,
+      createdAt: Date.now(),
+    })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("600s")
+      .sign(new TextEncoder().encode(TEST_SECRET));
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("oauth2.googleapis.com/token")) {
+        return new Response(
+          JSON.stringify({ access_token: "ya29.hq", expires_in: 3600 }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          sub: "google_sub_hq",
+          email: "motion.manager@gmail.com",
+          email_verified: true,
+          name: "Divyesh",
+        }),
+        { status: 200 },
+      );
+    };
+
+    const originalAdminEmail = process.env.ADMIN_EMAIL;
+    const originalAppHost = process.env.APP_HOST;
+    const originalHqHost = process.env.HQ_HOST;
+    process.env.ADMIN_EMAIL = "motion.manager@gmail.com";
+    process.env.APP_HOST = "jarvis.mezudion.com";
+    process.env.HQ_HOST = "hq.mezudion.com";
+
+    try {
+      const req = new NextRequest(
+        `https://hq.mezudion.com/api/auth/google/callback?code=hq_code&state=${state}`,
+        {
+          headers: {
+            host: "hq.mezudion.com",
+            cookie: `${OAUTH_STATE_COOKIE}=${stateCookie}`,
+          },
+        },
+      );
+
+      const pendingAfter: Array<Promise<void>> = [];
+      const res = await handleGoogleOAuthCallback(req, {
+        prisma,
+        fetchImpl: mockFetch,
+        credentials: {
+          clientId: "test-client-id",
+          clientSecret: "test-client-secret",
+          refreshToken: null,
+        },
+        scheduleAfter: (fn) => {
+          pendingAfter.push(fn());
+        },
+        skipRedis: true,
+      });
+      await Promise.all(pendingAfter);
+
+      assert.equal(res.status, 307);
+      assert.equal(
+        res.headers.get("location"),
+        "https://jarvis.mezudion.com/admin/onboarding",
+      );
+    } finally {
+      if (originalAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = originalAdminEmail;
+      if (originalAppHost === undefined) delete process.env.APP_HOST;
+      else process.env.APP_HOST = originalAppHost;
+      if (originalHqHost === undefined) delete process.env.HQ_HOST;
+      else process.env.HQ_HOST = originalHqHost;
+    }
+  });
+
   it("enforces proxy auth bypass for Google/waitlist routes, waitlist rejection, and onboarding redirects", async () => {
     // Public auth routes pass through unauthenticated
     const googleLoginRes = await proxy(

@@ -33,8 +33,8 @@ import {
 import { getPrisma } from "@/server/db/prisma";
 import {
   createSessionToken,
+  getSessionCookieSetOptions,
   SESSION_COOKIE,
-  SESSION_MAX_AGE_SECONDS,
   type AdminSessionPayload,
 } from "@/server/auth/session";
 import {
@@ -873,13 +873,11 @@ export async function completeOnboardingForSession(
     redirectTo: "/admin/chat?welcome=1",
   });
 
-  response.cookies.set(SESSION_COOKIE, newSessionToken, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SECONDS,
-  });
+  response.cookies.set(
+    SESSION_COOKIE,
+    newSessionToken,
+    getSessionCookieSetOptions(),
+  );
 
   return response;
 }

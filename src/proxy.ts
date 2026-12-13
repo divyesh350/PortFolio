@@ -17,6 +17,19 @@ function getConfiguredHosts() {
   };
 }
 
+function buildAppHostRedirectUrl(
+  request: NextRequest,
+  pathname: string,
+  search: string,
+): URL {
+  const { appHost } = getConfiguredHosts();
+  const proto =
+    request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+    request.nextUrl.protocol.replace(":", "") ||
+    "https";
+  return new URL(`${pathname}${search}`, `${proto}://${appHost}`);
+}
+
 function resolvePlane(request: NextRequest): Plane {
   const rawHost =
     request.headers.get("x-forwarded-host") ||
@@ -193,6 +206,17 @@ export async function proxy(request: NextRequest) {
       pathname.startsWith("/u/")
     ) {
       return new NextResponse(null, { status: 404 });
+    }
+
+    // Tenant Command Deck lives on APP_HOST; `/api/jarvis/*` is not routed on HQ.
+    if (
+      pathname === "/admin" ||
+      (pathname.startsWith("/admin/") && !pathname.startsWith("/admin/login"))
+    ) {
+      return NextResponse.redirect(
+        buildAppHostRedirectUrl(request, pathname, request.nextUrl.search),
+        307,
+      );
     }
   }
 

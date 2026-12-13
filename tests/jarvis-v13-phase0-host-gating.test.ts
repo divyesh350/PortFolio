@@ -49,3 +49,28 @@ test("JARVIS v13 Phase 0 host-gating returns 404 on HQ_HOST for tenant-only and 
     assert.equal(res.status, 404, `Expected 404 for ${path} on HQ_HOST`);
   }
 });
+
+test("JARVIS v13 Owner HQ redirects tenant /admin routes to APP_HOST", async () => {
+  for (const path of ["/admin", "/admin/chat", "/admin/onboarding"]) {
+    const req = new NextRequest(`https://hq.mezudion.com${path}`, {
+      headers: { host: "hq.mezudion.com" },
+    });
+    const res = await proxy(req);
+    assert.equal(res.status, 307, `Expected 307 for ${path} on HQ_HOST`);
+    assert.equal(
+      res.headers.get("location"),
+      `https://jarvis.mezudion.com${path}`,
+      `Expected redirect to APP_HOST for ${path}`,
+    );
+  }
+
+  const loginReq = new NextRequest("https://hq.mezudion.com/admin/login", {
+    headers: { host: "hq.mezudion.com" },
+  });
+  const loginRes = await proxy(loginReq);
+  assert.notEqual(
+    loginRes.status,
+    307,
+    "/admin/login should remain on HQ for Obsidian forward_auth",
+  );
+});

@@ -25,8 +25,8 @@ import { getPrisma } from "@/server/db/prisma";
 import {
   createSessionToken,
   getAuthSecret,
+  getSessionCookieSetOptions,
   SESSION_COOKIE,
-  SESSION_MAX_AGE_SECONDS,
 } from "@/server/auth/session";
 import {
   ensureOwnerUserAndBackfill,
@@ -39,6 +39,7 @@ import {
   type UserServicePrismaClient,
 } from "@/server/auth/user-service";
 import { encryptSecret } from "@/server/crypto/provider-encryption";
+import { resolveTenantAdminOrigin } from "@/server/auth/plane-hosts";
 import { resolveRequestOrigin } from "@/server/http/api-route";
 import { getUpstashRedisClient } from "@/server/jarvis/circuit-breaker";
 import {
@@ -418,16 +419,17 @@ export async function handleGoogleOAuthCallback(
     const destination = onboardingComplete
       ? "/admin/chat"
       : "/admin/onboarding";
-    const response = NextResponse.redirect(new URL(destination, origin));
+    const tenantAdminOrigin = resolveTenantAdminOrigin(request);
+    const response = NextResponse.redirect(
+      new URL(destination, tenantAdminOrigin),
+    );
     response.cookies.delete(OAUTH_STATE_COOKIE);
     response.cookies.delete(WAITLIST_CONTEXT_COOKIE);
-    response.cookies.set(SESSION_COOKIE, sessionToken, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: SESSION_MAX_AGE_SECONDS,
-    });
+    response.cookies.set(
+      SESSION_COOKIE,
+      sessionToken,
+      getSessionCookieSetOptions(),
+    );
     return response;
   }
 
