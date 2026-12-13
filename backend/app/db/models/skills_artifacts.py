@@ -1,0 +1,127 @@
+"""SQLAlchemy models for JARVIS v13 Skills Deck and unified Artifacts pipeline."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.models.base import Base, new_id, utc_now
+
+
+class JarvisSkill(Base):
+    __tablename__ = "JarvisSkill"
+    __table_args__ = (UniqueConstraint("tenantId", "slug", name="JarvisSkill_tenantId_slug_key"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    slug: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String, default="ops", nullable=False)
+    vaultPath: Mapped[str] = mapped_column("vaultPath", String, nullable=False)
+    referenceFilesJson: Mapped[Any] = mapped_column(
+        "referenceFilesJson", JSONB, default=list, nullable=False
+    )
+    defaultModel: Mapped[str] = mapped_column(
+        "defaultModel", String, default="auto", nullable=False
+    )
+    defaultEffort: Mapped[str] = mapped_column(
+        "defaultEffort", String, default="medium", nullable=False
+    )
+    outputKind: Mapped[str] = mapped_column(
+        "outputKind", String, default="markdown", nullable=False
+    )
+    requiresApproval: Mapped[bool] = mapped_column(
+        "requiresApproval", Boolean, default=False, nullable=False
+    )
+    isPinnedToDeck: Mapped[bool] = mapped_column(
+        "isPinnedToDeck", Boolean, default=True, nullable=False
+    )
+    isSystemTemplate: Mapped[bool] = mapped_column(
+        "isSystemTemplate", Boolean, default=False, nullable=False
+    )
+    lastRunAt: Mapped[datetime | None] = mapped_column(
+        "lastRunAt", DateTime(timezone=True), nullable=True
+    )
+    lastRunStatus: Mapped[str | None] = mapped_column("lastRunStatus", String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    runs: Mapped[list[JarvisSkillRun]] = relationship(back_populates="skill")
+
+
+class JarvisSkillRun(Base):
+    __tablename__ = "JarvisSkillRun"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    skillId: Mapped[str] = mapped_column(
+        "skillId", ForeignKey("JarvisSkill.id", ondelete="CASCADE"), nullable=False
+    )
+    triggerSource: Mapped[str] = mapped_column("triggerSource", String, nullable=False)
+    modelRequested: Mapped[str] = mapped_column("modelRequested", String, nullable=False)
+    modelUsed: Mapped[str | None] = mapped_column("modelUsed", String, nullable=True)
+    providerUsed: Mapped[str | None] = mapped_column("providerUsed", String, nullable=True)
+    effortLevel: Mapped[str] = mapped_column("effortLevel", String, nullable=False)
+    inputParamsJson: Mapped[Any | None] = mapped_column("inputParamsJson", JSONB, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="running", nullable=False)
+    summaryText: Mapped[str | None] = mapped_column("summaryText", Text, nullable=True)
+    executionTrace: Mapped[Any | None] = mapped_column("executionTrace", JSONB, nullable=True)
+    artifactId: Mapped[str | None] = mapped_column("artifactId", String, nullable=True)
+    errorDiagnostic: Mapped[Any | None] = mapped_column("errorDiagnostic", JSONB, nullable=True)
+    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
+    totalTokens: Mapped[int | None] = mapped_column("totalTokens", Integer, nullable=True)
+    startedAt: Mapped[datetime] = mapped_column(
+        "startedAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    completedAt: Mapped[datetime | None] = mapped_column(
+        "completedAt", DateTime(timezone=True), nullable=True
+    )
+
+    skill: Mapped[JarvisSkill] = relationship(back_populates="runs")
+
+
+class JarvisArtifact(Base):
+    __tablename__ = "JarvisArtifact"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column(
+        "tenantId", String, default="default", nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    sourceType: Mapped[str] = mapped_column("sourceType", String, nullable=False)
+    sourceRefId: Mapped[str | None] = mapped_column("sourceRefId", String, nullable=True)
+    tagsJson: Mapped[Any] = mapped_column("tagsJson", JSONB, default=list, nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contentText: Mapped[str | None] = mapped_column("contentText", Text, nullable=True)
+    b2ObjectKey: Mapped[str | None] = mapped_column("b2ObjectKey", String, nullable=True)
+    obsidianPath: Mapped[str | None] = mapped_column("obsidianPath", String, nullable=True)
+    isPinnedApp: Mapped[bool] = mapped_column("isPinnedApp", Boolean, default=False, nullable=False)
+    isArchived: Mapped[bool] = mapped_column("isArchived", Boolean, default=False, nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )

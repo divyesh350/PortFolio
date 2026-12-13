@@ -34,19 +34,24 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin_ops import router as admin_ops_router
+from app.api.artifacts import router as artifacts_router
 from app.api.auth import obsidian_auth_router
 from app.api.auth import router as auth_router
 from app.api.billing import router as billing_router
 from app.api.brain_jobs_browser import router as brain_jobs_browser_router
 from app.api.candidate_browser import router as candidate_browser_router
 from app.api.cms import router as cms_router
+from app.api.command_center import router as command_center_router
 from app.api.google_workspace import router as google_workspace_router
 from app.api.health import router as health_router
+from app.api.inbox_triage import router as inbox_triage_router
 from app.api.jarvis import router as jarvis_router
 from app.api.life_os import router as life_os_router
 from app.api.onboarding import router as onboarding_router
 from app.api.privacy import router as privacy_router
+from app.api.skills import router as skills_router
 from app.api.telegram_mt import router as telegram_mt_router
+from app.api.vault_routers import router as vault_routers_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
 from app.core.utils import close_arq_pools
@@ -198,6 +203,11 @@ def create_app() -> FastAPI:
     application.include_router(cms_router)
     application.include_router(life_os_router)
     application.include_router(jarvis_router)
+    application.include_router(command_center_router)
+    application.include_router(artifacts_router)
+    application.include_router(skills_router)
+    application.include_router(inbox_triage_router)
+    application.include_router(vault_routers_router)
     application.include_router(google_workspace_router)
     application.include_router(admin_ops_router)
     application.include_router(candidate_browser_router)

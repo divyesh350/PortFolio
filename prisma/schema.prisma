@@ -298,6 +298,8 @@ model ScheduleWindow {
   isPaused      Boolean   @default(false)
   voiceBriefing Boolean   @default(false)
   rationale     String?
+  skillSlug     String?
+  skillEffort   String?
   lastRunAt     DateTime?
   lastRunStatus String?
   createdAt     DateTime  @default(now())
@@ -602,12 +604,88 @@ model JarvisSettings {
   behaviorEmoji           String   @default("default") // "default"|"more"|"none"
   behaviorVisualAnswers   String   @default("default") // "default"|"more"|"minimal"
   behaviorHeadersLists    String   @default("default") // "default"|"structured"|"prose"
+  commandCenterLayoutJson Json?
+  dashboardTimezonesJson  Json     @default("[\"Asia/Kolkata\",\"UTC\",\"America/Los_Angeles\"]")
+  pinnedMicroAppsJson     Json     @default("[]")
+  vaultRouterEnabled      Boolean  @default(true)
   userId                  String?  @unique
   user                    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 
   @@index([userId])
+}
+
+model JarvisSkill {
+  id                 String   @id @default(cuid())
+  tenantId           String   @default("default")
+  slug               String
+  name               String
+  description        String
+  category           String   @default("ops")
+  vaultPath          String
+  referenceFilesJson Json     @default("[]")
+  defaultModel       String   @default("auto")
+  defaultEffort      String   @default("medium")
+  outputKind         String   @default("markdown")
+  requiresApproval   Boolean  @default(false)
+  isPinnedToDeck     Boolean  @default(true)
+  isSystemTemplate   Boolean  @default(false)
+  lastRunAt          DateTime?
+  lastRunStatus      String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  runs JarvisSkillRun[]
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, isPinnedToDeck])
+}
+
+model JarvisSkillRun {
+  id              String    @id @default(cuid())
+  tenantId        String    @default("default")
+  skillId         String
+  triggerSource   String
+  modelRequested  String
+  modelUsed       String?
+  providerUsed    String?
+  effortLevel     String
+  inputParamsJson Json?
+  status          String    @default("running")
+  summaryText     String?
+  executionTrace  Json?
+  artifactId      String?
+  errorDiagnostic Json?
+  latencyMs       Int?
+  totalTokens     Int?
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+
+  skill JarvisSkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, skillId, startedAt(sort: Desc)])
+}
+
+model JarvisArtifact {
+  id           String   @id @default(cuid())
+  tenantId     String   @default("default")
+  title        String
+  kind         String
+  sourceType   String
+  sourceRefId  String?
+  tagsJson     Json     @default("[]")
+  summary      String?
+  contentText  String?
+  b2ObjectKey  String?
+  obsidianPath String?
+  isPinnedApp  Boolean  @default(false)
+  isArchived   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tenantId, isArchived, createdAt(sort: Desc)])
+  @@index([tenantId, isPinnedApp])
 }
 
 model BrowserSession {

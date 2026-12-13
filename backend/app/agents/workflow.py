@@ -1242,6 +1242,22 @@ async def run_jarvis_turn(
 
         rag_text = "\n".join(f"- [{c.source_type}] {c.content[:400]}" for c in rag_chunks)
         dossier_block = ""
+        router_block = ""
+        if spec in ("strategy", "brain", "research"):
+            try:
+                from app.core.utils import get_current_tenant_id
+                from app.obsidian.router_index import load_router_context
+
+                router_md = await load_router_context(
+                    db,
+                    tenant_id=get_current_tenant_id(),
+                    redis_client=redis_client,
+                )
+                if router_md:
+                    router_block = f"\n[VAULT ROUTER INDEX]\n{router_md[:800]}"
+            except (OSError, ValueError, RuntimeError):
+                router_block = ""
+
         if spec in ("strategy", "brain"):
             hot_dossier = await get_hot_dossier(redis_client)
             if hot_dossier:
@@ -1264,6 +1280,7 @@ async def run_jarvis_turn(
             f"{persona_prompt}\n\n"
             f"{render_authoritative_state_block(state['snapshot'])}\n"
             + dossier_block
+            + router_block
             + (f"\n[MEMORY CONTEXT]\n{rag_text}" if rag_text else "")
             + (
                 "\n\nRespond in under 50 spoken words with zero markdown."

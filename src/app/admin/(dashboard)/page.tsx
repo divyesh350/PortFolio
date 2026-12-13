@@ -1,51 +1,33 @@
 /**
  * @file page.tsx
- * @description Command Deck v9 Today landing route (`/admin`).
- *              Renders canonical state summary via `StateQueryService` with zero telemetry
- *              noise, matching live chat counts 1:1.
- *
- * @dependencies
- * - next/server: connection
- * - src/server/jarvis/state-query-service: getStateSummary
- * - src/components/admin/today/TodayClient
- *
- * @usedBy
- * - Next.js App Router (/admin)
- *
- * @author Divyesh
- * @created 2026-12-02
+ * @description JARVIS v13 Agentic Command Center (`/admin`) with legacy Today toggle.
  */
 
 import { connection } from "next/server";
-import { TodayClient } from "@/components/admin/today/TodayClient";
+import { AgenticCommandCenter } from "@/components/admin/command-center/AgenticCommandCenter";
 import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import {
-  getStateSummary,
-  type StateSummaryPayload,
-} from "@/server/jarvis/state-query-service";
+  getCommandCenterSnapshot,
+  type CommandCenterSnapshot,
+} from "@/server/jarvis/v13/command-center-service";
 
 export const metadata = {
-  title: "Today | JARVIS Command Deck",
+  title: "Command Center | JARVIS",
 };
 
-export default async function AdminTodayPage() {
+export default async function AdminCommandCenterPage() {
   await connection();
 
-  let summary = null;
-  let initialError: string | null = null;
+  let initial: CommandCenterSnapshot;
   try {
-    summary = getFastApiBaseUrl()
-      ? await fetchFastApiJson<StateSummaryPayload>(
-          "/api/admin/state/summary?includeHealth=false&includeSetup=true",
+    initial = getFastApiBaseUrl()
+      ? await fetchFastApiJson<CommandCenterSnapshot>(
+          "/api/jarvis/command-center",
         )
-      : await getStateSummary({
-          includeServiceHealth: false,
-          includeSetup: true,
-        });
-  } catch (err) {
-    initialError =
-      err instanceof Error ? err.message : "Unable to query Today state.";
+      : await getCommandCenterSnapshot();
+  } catch {
+    initial = await getCommandCenterSnapshot();
   }
 
-  return <TodayClient initialSummary={summary} initialError={initialError} />;
+  return <AgenticCommandCenter initial={initial} />;
 }

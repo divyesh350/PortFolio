@@ -103,6 +103,8 @@ def test_every_tenant_scoped_model_has_force_rls_in_migrations() -> None:
     all_v13_migrations = "\n".join(
         p.read_text(encoding="utf-8") for p in sorted(migrations_dir.glob("000[6-9]_*.py"))
     )
+    m0010 = (migrations_dir / "0010_jarvis_v13_agentic_os.py").read_text(encoding="utf-8")
+    all_v13_migrations = f"{all_v13_migrations}\n{m0010}"
 
     # Platform telemetry rollups (§10.1) are content-free and readable by jarvis_owner_ops.
     telemetry_rollups = {"TenantUsageDaily", "TenantHealth", "TenantCost"}

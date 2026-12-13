@@ -224,6 +224,27 @@ async def sync_note_file(
         existing_idx.chunkCount = inserted
         existing_idx.lastIndexedAt = now
 
+    if norm_rel.startswith("90-Skills/") and norm_rel.endswith("/SKILL.md"):
+        try:
+            from app.skills.registry import upsert_skill_from_file
+
+            await upsert_skill_from_file(
+                db,
+                tenant_id=tid,
+                vault_rel=norm_rel,
+                skill_md_text=raw_text,
+            )
+        except (ValueError, OSError) as exc:
+            logger.debug("Skill registry upsert skipped for %s: %s", norm_rel, exc)
+
+    if norm_rel == "JARVIS.md" or norm_rel.startswith("00-Routers/"):
+        try:
+            from app.obsidian.router_index import invalidate_router_cache
+
+            await invalidate_router_cache(tid)
+        except (RedisError, OSError):
+            logger.debug("Router cache invalidate skipped", exc_info=True)
+
     await db.commit()
     return {
         "status": "indexed",

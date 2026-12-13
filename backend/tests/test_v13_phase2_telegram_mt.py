@@ -9,12 +9,14 @@ Created: 2026-12-10
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app as app_api
+from app.db.session import get_db_session
+from app.main import create_app
 from app.services.telegram_mt import (
     CROCKFORD_ALPHABET,
     _is_chat_locked_out,
@@ -64,6 +66,13 @@ async def test_bad_pairing_attempts_trigger_lockout() -> None:
     assert await _is_chat_locked_out(redis, chat_id) is True  # type: ignore[arg-type]
 
 
+class _WebhookFakeSession:
+    """Minimal async session stub — webhook tests must not open a real database."""
+
+    async def execute(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+
 def test_telegram_webhook_secret_and_private_chat_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """Webhook must reject invalid secret tokens and ignore non-private chats."""
     assert verify_telegram_secret_header("secret-123", "secret-123") is True
@@ -71,6 +80,30 @@ def test_telegram_webhook_secret_and_private_chat_only(monkeypatch: pytest.Monke
     assert verify_telegram_secret_header("", "secret-123") is False
 
     monkeypatch.setenv("PLATFORM_TELEGRAM_WEBHOOK_SECRET", "tg-sec-valid")
+
+    async def _webhook_secret_from_env(_db: object) -> str:
+        return "tg-sec-valid"
+
+    monkeypatch.setattr(
+        "app.api.telegram_mt._resolve_platform_webhook_secret",
+        _webhook_secret_from_env,
+    )
+    monkeypatch.setattr(
+        "app.obsidian.vault_watcher.ObsidianVaultWatcher.start",
+        lambda _self, _loop: None,
+    )
+    monkeypatch.setattr(
+        "app.obsidian.vault_watcher.ObsidianVaultWatcher.stop",
+        lambda _self: None,
+    )
+
+    app_api = create_app()
+
+    async def _override_db() -> AsyncIterator[_WebhookFakeSession]:
+        yield _WebhookFakeSession()
+
+    app_api.dependency_overrides[get_db_session] = _override_db
+
     with TestClient(app_api) as client:
         # Wrong secret -> 401
         res_bad = client.post(

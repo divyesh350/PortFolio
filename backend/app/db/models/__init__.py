@@ -69,6 +69,11 @@ from app.db.models.platform import (
     TenantHealth,
     TenantUsageDaily,
 )
+from app.db.models.skills_artifacts import (
+    JarvisArtifact,
+    JarvisSkill,
+    JarvisSkillRun,
+)
 from app.db.models.telegram import TelegramLink, TelegramLinkCode
 from app.db.models.tenant import Session, Tenant
 from app.db.models.trust import SupportGrant, TenantAccessLog, UserConsent
@@ -97,10 +102,13 @@ __all__ = [
     "HabitDefinition",
     "HabitLog",
     "Invite",
+    "JarvisArtifact",
     "JarvisMessage",
     "JarvisNotification",
     "JarvisProposal",
     "JarvisSettings",
+    "JarvisSkill",
+    "JarvisSkillRun",
     "JarvisTask",
     "JobApplication",
     "KnowledgeEmbedding",

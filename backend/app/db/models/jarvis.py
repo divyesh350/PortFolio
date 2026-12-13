@@ -342,6 +342,21 @@ class JarvisSettings(Base):
     behaviorHeadersLists: Mapped[str] = mapped_column(
         "behaviorHeadersLists", String, default="default", nullable=False
     )
+    commandCenterLayoutJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "commandCenterLayoutJson", JSONB, nullable=True
+    )
+    dashboardTimezonesJson: Mapped[Any] = mapped_column(
+        "dashboardTimezonesJson",
+        JSONB,
+        default=lambda: ["Asia/Kolkata", "UTC", "America/Los_Angeles"],
+        nullable=False,
+    )
+    pinnedMicroAppsJson: Mapped[Any] = mapped_column(
+        "pinnedMicroAppsJson", JSONB, default=list, nullable=False
+    )
+    vaultRouterEnabled: Mapped[bool] = mapped_column(
+        "vaultRouterEnabled", Boolean, default=True, nullable=False
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

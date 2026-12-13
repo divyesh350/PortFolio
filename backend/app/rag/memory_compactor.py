@@ -112,6 +112,14 @@ async def run_memory_compactor(db: AsyncSession) -> dict[str, Any]:
                 superseded_count += 1
             merged_clusters += 1
 
+    try:
+        from app.core.utils import get_current_tenant_id
+        from app.obsidian.router_index import rebuild_vault_routers
+
+        await rebuild_vault_routers(db, tenant_id=get_current_tenant_id())
+    except (OSError, ValueError, RuntimeError):
+        pass
+
     db.add(
         CronRunLog(
             jobKey="memory_compactor_nightly",

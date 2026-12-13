@@ -39,6 +39,8 @@ const ADMIN_SCAN_DIRS = [
   "src/components/ui",
 ];
 
+const COMMAND_CENTER_DIR = "src/components/admin/command-center";
+
 const BANNED_CLASS_RE =
   /\b(?:[\w-]+:)*(?:text|bg|border|ring|outline|accent|fill|stroke|from|via|to)-(?:gold|amber|yellow)(?:-\d+)?(?:\/\d+)?\b/i;
 
@@ -185,6 +187,26 @@ describe("JARVIS v10 P6 — Admin Monochrome Command Deck Guard", () => {
     assert.match(paletteSrc, /<dialog[\s\S]*onCancel=/);
     assert.match(paletteSrc, /event\.key\s*!==\s*"Escape"/);
     assert.match(sidebarSrc, /<dialog[\s\S]*onCancel=/);
+  });
+
+  it("scans command-center subtree for banned hues and arbitrary pixel font sizes", () => {
+    const files = walkSourceFiles(COMMAND_CENTER_DIR);
+    assert.ok(files.length >= 8, "Expected command-center widget files");
+    const violations: string[] = [];
+    for (const relPath of files) {
+      const content = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
+      const classMatch = content.match(BANNED_CLASS_RE);
+      if (classMatch) {
+        violations.push(`${relPath}: banned utility "${classMatch[0]}"`);
+      }
+      if (/text-\[\d+px\]/.test(content)) {
+        violations.push(`${relPath}: arbitrary pixel font size`);
+      }
+      if (/\[var\(--cd-/i.test(content)) {
+        violations.push(`${relPath}: uncategorized cd var bracket class`);
+      }
+    }
+    assert.deepEqual(violations, []);
   });
 
   it("ensures Chat ActionChips stay interactive for habit and task toggles", () => {

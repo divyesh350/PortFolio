@@ -91,6 +91,8 @@ export interface ScheduleWindowRecord {
   isPaused?: boolean;
   voiceBriefing?: boolean;
   rationale?: string | null;
+  skillSlug?: string | null;
+  skillEffort?: string | null;
   lastRunAt?: Date | null;
   lastRunStatus?: string | null;
   createdAt: Date;
@@ -361,6 +363,8 @@ export async function upsertScheduleWindow(
     isPaused?: boolean;
     voiceBriefing?: boolean;
     rationale?: string | null;
+    skillSlug?: string | null;
+    skillEffort?: string | null;
   },
   client?: ProfilePrismaClient,
 ): Promise<ScheduleWindowRecord> {
@@ -402,6 +406,12 @@ export async function upsertScheduleWindow(
       : {}),
     ...(input.rationale !== undefined
       ? { rationale: input.rationale?.trim() || null }
+      : {}),
+    ...(input.skillSlug !== undefined
+      ? { skillSlug: input.skillSlug?.trim() || null }
+      : {}),
+    ...(input.skillEffort !== undefined
+      ? { skillEffort: input.skillEffort?.trim() || null }
       : {}),
   };
 

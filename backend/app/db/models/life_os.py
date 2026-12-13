@@ -181,6 +181,8 @@ class ScheduleWindow(Base):
         "voiceBriefing", Boolean, default=False, nullable=False
     )
     rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
+    skillSlug: Mapped[str | None] = mapped_column("skillSlug", String, nullable=True)
+    skillEffort: Mapped[str | None] = mapped_column("skillEffort", String, nullable=True)
     lastRunAt: Mapped[datetime | None] = mapped_column(
         "lastRunAt", DateTime(timezone=True), nullable=True
     )

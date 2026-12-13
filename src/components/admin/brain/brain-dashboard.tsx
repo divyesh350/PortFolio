@@ -338,6 +338,18 @@ export function BrainDashboard({
             <Button
               type="button"
               size="sm"
+              onClick={() => {
+                void fetch("/api/jarvis/vault/routers/rebuild", {
+                  method: "POST",
+                });
+              }}
+              className="rounded-lg border border-line bg-surface font-mono text-xs text-ink hover:border-arc/60"
+            >
+              Rebuild Routers
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               data-testid="brain-open-system-reset"
               onClick={() => setResetModalOpen(true)}
               className="rounded-lg border border-danger/40 bg-danger/10 font-mono text-xs text-danger hover:bg-danger/20"
