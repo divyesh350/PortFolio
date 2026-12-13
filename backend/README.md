@@ -4,14 +4,14 @@
 
 Unified Python backend for **Divyesh Portfolio + Project JARVIS v15** on an isolated Docker bridge (`api:8000`, `owner_api:8001`, `jarvis-worker`) behind internal Caddy and Cloudflare Tunnel. Two FastAPI processes share Postgres/Redis but split trust boundaries:
 
-| Process              | Port   | Consumers                        | Notes                                                                                  |
-| -------------------- | ------ | -------------------------------- | -------------------------------------------------------------------------------------- |
-| `app.main:app`       | `8000` | `jarvis.mezudion.com`, local dev | Tenant RLS (`jarvis_app` role), `/api/jarvis/*`, chat, browser, billing                |
-| `app.owner_main:app` | `8001` | `hq.mezudion.com` only           | Owner HQ (`jarvis_owner_ops`), `/api/owner/*`, personal bridge `/api/owner/personal/*` |
+| Process              | Port   | Consumers                                                        | Notes                                                                                  |
+| -------------------- | ------ | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `app.main:app`       | `8000` | `jarvis.mezudion.com` (tenants) + `divyesh.mezudion.com` (owner) | Tenant RLS (`jarvis_app` role), `/api/jarvis/*`, chat, browser, billing                |
+| `app.owner_main:app` | `8001` | `divyesh.mezudion.com` (`PUBLIC_HOST`) only                      | Owner HQ (`jarvis_owner_ops`), `/api/owner/*`, personal bridge `/api/owner/personal/*` |
 
 Supports self-hosted owner mode (`SAAS_MODE=false`) and multi-tenant SaaS (`FORCE RLS`, HKDF encryption, Starter/Pro/Ultra + **ARMS entitlements** in `app/services/arms_entitlements.py`). **v13/v14 ARMS:** `JarvisSkill`, `JarvisSkillRun`, `JarvisArtifact` (tenant); `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerDashboardConfig` (owner-only, revoked from `jarvis_app`). **v15:** `JarvisApiToken`, `WikiSourceSync`, `LiveVoiceSession` (tenant RLS); `OwnerTerminalSession` (owner-only, revoked from `jarvis_app`). Alembic head: **`0012_jarvis_v15_flagship_os`**.
 
-Full specifications: [docs/jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md), [docs/jarvis-v13-agentic-os-prd.md](../docs/jarvis-v13-agentic-os-prd.md). Root: [README.md](../README.md).
+Full specifications: [docs/two-host-production-layout.md](../docs/two-host-production-layout.md), [docs/jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-v14-agentic-os-prd.md](../docs/jarvis-v14-agentic-os-prd.md). Root: [README.md](../README.md).
 
 ## Responsibilities
 

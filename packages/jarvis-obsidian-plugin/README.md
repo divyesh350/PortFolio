@@ -16,7 +16,7 @@ Community-style Obsidian plugin distributed as a ZIP from the tenant API (`GET /
 2. Download the ZIP via authenticated `GET /api/jarvis/obsidian-plugin/download`.
 3. Unzip into your vault `.obsidian/plugins/jarvis/` or install via Obsidian “Load unpacked plugin”.
 
-HQ Obsidian (`HQ_HOST` `/obsidian/*`) uses the container UI; this plugin targets **tenant** vault editing on the app plane.
+Owner Obsidian (`divyesh.mezudion.com` `/obsidian/*`) uses the container UI; this plugin targets **tenant** vault editing on `jarvis.mezudion.com`.
 
 ## Specs
 

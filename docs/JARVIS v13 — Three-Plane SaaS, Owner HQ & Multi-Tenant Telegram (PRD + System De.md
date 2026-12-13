@@ -2,6 +2,8 @@
 
 _PRD + System Design • Baseline: JARVIS v12 (M1–M5) • **Status: Shipped** (planes 1–3, `owner_api`, Telegram MT, migrations `0006`–`0010`) • **Successors:** [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md) (dual-plane Command Center), [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md) (flagship voice/HUD/wiki)_
 
+> **Operational addendum (Dec 2026 — two public hostnames):** Production no longer uses a **third** DNS name (`hq.mezudion.com`) for Owner HQ. **`PUBLIC_HOST` and `HQ_HOST` both point to `divyesh.mezudion.com`** (portfolio + owner `/admin` + `/hq` + `/api/owner/*`); **`APP_HOST` is `jarvis.mezudion.com`** for tenants only. Trust boundaries (`api:8000` vs `owner_api:8001`) are unchanged. Canonical ops: [two-host-production-layout.md](./two-host-production-layout.md).
+
 ---
 
 ## 0. How to read this document
@@ -634,11 +636,13 @@ Your answers in §21.2 are now binding. Where this section conflicts with §4.1,
 
 ### 22.2 Final hostnames
 
+> **Production (Dec 2026):** Owner HQ is on **`divyesh.mezudion.com`** (`HQ_HOST` = `PUBLIC_HOST`). See [two-host-production-layout.md](./two-host-production-layout.md). The `hq.mezudion.com` row below is the **original v13 design** (legacy redirect only).
+
 | Plane                                | Host                   | Notes                                                           |
 | ------------------------------------ | ---------------------- | --------------------------------------------------------------- |
-| Portfolio, SaaS landing, `/u/[slug]` | `divyesh.mezudion.com` | Cookie-less. Landing at `/jarvis`, pricing at `/jarvis/pricing` |
-| Tenant app                           | `jarvis.mezudion.com`  | `__Host-jv_t` cookie, Google SSO                                |
-| Owner HQ                             | `hq.mezudion.com`      | Cloudflare Access + `__Host-jv_o` + passkeys                    |
+| Portfolio + owner admin + Owner HQ   | `divyesh.mezudion.com` | Public `/` + owner `/admin`, `/hq`, `/api/owner/*`, `/obsidian` |
+| Tenant app                           | `jarvis.mezudion.com`  | `__Host-jv_t` cookie, Google SSO; `/api/owner/*` → 404          |
+| Owner HQ _(v13 design, retired DNS)_ | `hq.mezudion.com`      | Redirect → `https://divyesh.mezudion.com/hq`                    |
 
 Why not `app.divyesh.mezudion.com`: as far as I know, Cloudflare's free Universal certificate covers one subdomain level, so a second level needs a paid certificate. Why not paths on one host: it gives up origin isolation (§1, item 1), which is the point of v13.
 

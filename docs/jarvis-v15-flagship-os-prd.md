@@ -1,6 +1,8 @@
 # Product Requirements Document (PRD): Project JARVIS v15
 
 > **Status:** **Shipped** on the v14 dual-plane ARMS baseline (Dec 2026). Apply migrations **`0012_jarvis_v15_flagship_os`** + Prisma `20261215000000_jarvis_v15_flagship_os` before production.
+>
+> **Operational addendum (Dec 2026):** v15 ships on the **two-host** layout — owner + portfolio on `divyesh.mezudion.com`, tenants on `jarvis.mezudion.com`. HQ-only APIs (`/api/owner/terminal/*`, Obsidian container) are served on the owner host. See [two-host-production-layout.md](./two-host-production-layout.md).
 
 **Flagship Agentic OS — Full-Duplex Free-Tier Realtime Voice, Voice-Driven HUD Control, Zero-LLM Tier-1 Fast Paths, Autonomous Skill Mining, Karpathy Living Wiki, Native Obsidian Plugin & Owner Sandboxed Terminal**
 
@@ -9,7 +11,7 @@
 | **Product Name**     | Project JARVIS v15 — Flagship Agentic OS (Market-Leading Release)                                                                                                                                                                       |
 | **Baseline**         | Shipped JARVIS v1–v14 ([jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), [jarvis-system-design.md](./jarvis-system-design.md), [AGENTS.md](../AGENTS.md)) |
 | **Cost Philosophy**  | 100% Free-First & Best-Model Default on existing free/BYOK stack; optional paid Live/Murf upgrades                                                                                                                                      |
-| **Target Planes**    | Plane 2 (`jarvis.mezudion.com`) and Plane 3 (`hq.mezudion.com`). Plane 1 and `/u/[username]` **untouched**                                                                                                                              |
+| **Target hosts**     | Tenants: `jarvis.mezudion.com`. Owner + portfolio + HQ terminal: `divyesh.mezudion.com`. Tenant `/u/[username]` on `jarvis` **untouched**                                                                                               |
 | **Sidecar packages** | `kokoro-js` (Web Worker), `@xterm/xterm` (HQ dynamic import only), `packages/jarvis-obsidian-plugin/` (workspace-excluded)                                                                                                              |
 
 ## Implementation notes (repo)
@@ -26,11 +28,11 @@
 3. **Tier-1 Fast Reads** — 0-LLM Redis/StateSnapshot reads in &lt;60ms; orb-tethered jobs; Runtime Mode pill.
 4. **Skill Discovery (“Mine My Week”)** — Voice dump + 30–90d log miner; 7-day graduation lifecycle.
 5. **Living Wiki** — `10-Raw/` → `20-Wiki/` → `30-Outputs/` + root `AGENTS.md` (additive vault layout).
-6. **Power-user front doors** — Obsidian plugin (`jvp_...` tokens); Owner HQ sandboxed terminal (Plane 3 only).
+6. **Power-user front doors** — Obsidian plugin (`jvp_...` tokens); Owner HQ sandboxed terminal (`/api/owner/terminal/*` on owner host only).
 
 ## 2. Zero-regression contract
 
-See blast-radius matrix in the implementation directive: job apply, Life OS writes, vault paths, three-plane isolation, `WRITE_SAFE_MODELS`, and monochrome `cd-*` admin styling remain non-negotiable. All v15 subsystems sit behind additive schema, flags, and SSE event extensions.
+See blast-radius matrix in the implementation directive: job apply, Life OS writes, vault paths, host isolation (`/api/owner/*` 404 on tenants), `WRITE_SAFE_MODELS`, and monochrome `cd-*` admin styling remain non-negotiable. All v15 subsystems sit behind additive schema, flags, and SSE event extensions.
 
 ## 3. Architecture
 
