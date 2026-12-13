@@ -98,7 +98,7 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
       PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
       APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
-      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
+      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
       FASTAPI_INTERNAL_URL: http://api:8000
       OWNER_API_INTERNAL_URL: http://owner_api:8001
       SAAS_MODE: ${SAAS_MODE:-false}
@@ -138,7 +138,7 @@ services:
       DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
       PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
       APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
-      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
+      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
       TENANT_JWT_KEY: ${TENANT_JWT_KEY:-}
       TENANT_HKDF_ROOT: ${TENANT_HKDF_ROOT:-}
     volumes:
@@ -182,7 +182,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
       DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
       REDIS_URL: redis://redis:6379/0
-      HQ_HOST: ${HQ_HOST:-hq.mezudion.com}
+      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
       OWNER_JWT_KEY: ${OWNER_JWT_KEY:-}
       PLATFORM_KEK: ${PLATFORM_KEK:-}
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}

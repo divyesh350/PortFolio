@@ -1,6 +1,7 @@
-# Internal Caddy reverse proxy for JARVIS v13 (Three-Plane Isolation).
-# Host cloudflared.service routes *.mezudion.com to loopback :3300; Caddy listens there only.
-# Hostnames are config-driven via PUBLIC_HOST, APP_HOST, HQ_HOST.
+# Internal Caddy reverse proxy for JARVIS (two-host production layout).
+# Host cloudflared.service routes public hostnames to loopback :3300; Caddy listens there only.
+# PUBLIC_HOST = owner + portfolio (divyesh). APP_HOST = tenant SaaS only (jarvis).
+# Set HQ_HOST to the same value as PUBLIC_HOST (no third public origin).
 
 {
 	auto_https off
@@ -15,12 +16,38 @@
 	}
 }
 
-# Plane 1: Public Portfolio, SaaS Marketing & /u/[slug] (cookie-less)
+(tenant_api_routes) {
+	handle /api/auth/google/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/auth/waitlist/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/admin/onboarding/* {
+		reverse_proxy web:3000
+	}
+
+	handle /api/* {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	handle /ws/* {
+		reverse_proxy api:8000
+	}
+}
+
+# Owner + public portfolio (divyesh.mezudion.com)
 http://{$PUBLIC_HOST:divyesh.mezudion.com} {
 	import security_headers
 
 	handle /api/owner/* {
-		respond 404
+		reverse_proxy owner_api:8001 {
+			flush_interval -1
+		}
 	}
 
 	handle /api/public/* {
@@ -35,65 +62,8 @@ http://{$PUBLIC_HOST:divyesh.mezudion.com} {
 		reverse_proxy api:8000
 	}
 
-	handle {
-		reverse_proxy web:3000
-	}
-}
+	import tenant_api_routes
 
-# Plane 2: Tenant SaaS App (jarvis.mezudion.com)
-http://{$APP_HOST:jarvis.mezudion.com} {
-	import security_headers
-
-	# Owner API is never routable from the tenant origin
-	handle /api/owner/* {
-		respond 404
-	}
-
-	# Next.js Google SSO, waitlist & onboarding routes
-	handle /api/auth/google/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/auth/waitlist/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/admin/onboarding/* {
-		reverse_proxy web:3000
-	}
-
-	# FastAPI tenant API & webhooks
-	handle /api/* {
-		reverse_proxy api:8000 {
-			flush_interval -1
-		}
-	}
-
-	# FastAPI authenticated WebSocket routes (CDP Browser live screencast & Take Over)
-	handle /ws/* {
-		reverse_proxy api:8000
-	}
-
-	handle {
-		reverse_proxy web:3000
-	}
-}
-
-# Plane 3: Owner HQ (hq.mezudion.com, gated behind Cloudflare Access)
-http://{$HQ_HOST:hq.mezudion.com} {
-	import security_headers
-
-	handle /api/owner/* {
-		reverse_proxy owner_api:8001 {
-			flush_interval -1
-		}
-	}
-
-	handle /api/auth/google/* {
-		reverse_proxy web:3000
-	}
-
-	# Dockerized Obsidian desktop via Selkies (gated by Cloudflare Access + JARVIS session)
 	handle /obsidian {
 		redir /obsidian/ 302
 	}
@@ -109,6 +79,26 @@ http://{$HQ_HOST:hq.mezudion.com} {
 	handle {
 		reverse_proxy web:3000
 	}
+}
+
+# Tenant SaaS only (jarvis.mezudion.com) — no owner API or Obsidian
+http://{$APP_HOST:jarvis.mezudion.com} {
+	import security_headers
+
+	handle /api/owner/* {
+		respond 404
+	}
+
+	import tenant_api_routes
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Legacy dedicated HQ hostname → owner HQ on PUBLIC_HOST (optional DNS cutover)
+http://hq.mezudion.com {
+	redir https://{$PUBLIC_HOST:divyesh.mezudion.com}/hq{uri} permanent
 }
 
 # Localhost / loopback fallback for dev & container healthchecks

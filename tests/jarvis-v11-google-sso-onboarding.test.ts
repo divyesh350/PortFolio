@@ -563,7 +563,7 @@ describe("JARVIS v11.1 Google SSO Gate & Onboarding", () => {
     );
   });
 
-  it("redirects owner OAuth callback from HQ host to APP_HOST Command Deck", async () => {
+  it("redirects owner OAuth callback from legacy HQ host to APP_HOST Command Deck", async () => {
     const { prisma } = createInMemoryOnboardingPrisma();
     const state = "hq_owner_state";
     const stateCookie = await new SignJWT({
@@ -599,8 +599,10 @@ describe("JARVIS v11.1 Google SSO Gate & Onboarding", () => {
     const originalAdminEmail = process.env.ADMIN_EMAIL;
     const originalAppHost = process.env.APP_HOST;
     const originalHqHost = process.env.HQ_HOST;
+    const originalPublicHost = process.env.PUBLIC_HOST;
     process.env.ADMIN_EMAIL = "motion.manager@gmail.com";
     process.env.APP_HOST = "jarvis.mezudion.com";
+    process.env.PUBLIC_HOST = "divyesh.mezudion.com";
     process.env.HQ_HOST = "hq.mezudion.com";
 
     try {
@@ -642,6 +644,94 @@ describe("JARVIS v11.1 Google SSO Gate & Onboarding", () => {
       else process.env.APP_HOST = originalAppHost;
       if (originalHqHost === undefined) delete process.env.HQ_HOST;
       else process.env.HQ_HOST = originalHqHost;
+      if (originalPublicHost === undefined) delete process.env.PUBLIC_HOST;
+      else process.env.PUBLIC_HOST = originalPublicHost;
+    }
+  });
+
+  it("keeps owner OAuth callback on merged divyesh host after login", async () => {
+    const { prisma } = createInMemoryOnboardingPrisma();
+    const state = "owner_merged_state";
+    const stateCookie = await new SignJWT({
+      state,
+      codeVerifier: "verifier_owner_merged",
+      includeWorkspace: false,
+      createdAt: Date.now(),
+    })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuedAt()
+      .setExpirationTime("600s")
+      .sign(new TextEncoder().encode(TEST_SECRET));
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("oauth2.googleapis.com/token")) {
+        return new Response(
+          JSON.stringify({ access_token: "ya29.owner", expires_in: 3600 }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          sub: "google_sub_owner",
+          email: "motion.manager@gmail.com",
+          email_verified: true,
+          name: "Divyesh",
+        }),
+        { status: 200 },
+      );
+    };
+
+    const originalAdminEmail = process.env.ADMIN_EMAIL;
+    const originalAppHost = process.env.APP_HOST;
+    const originalHqHost = process.env.HQ_HOST;
+    const originalPublicHost = process.env.PUBLIC_HOST;
+    process.env.ADMIN_EMAIL = "motion.manager@gmail.com";
+    process.env.APP_HOST = "jarvis.mezudion.com";
+    process.env.PUBLIC_HOST = "divyesh.mezudion.com";
+    process.env.HQ_HOST = "divyesh.mezudion.com";
+
+    try {
+      const req = new NextRequest(
+        `https://divyesh.mezudion.com/api/auth/google/callback?code=owner_code&state=${state}`,
+        {
+          headers: {
+            host: "divyesh.mezudion.com",
+            cookie: `${OAUTH_STATE_COOKIE}=${stateCookie}`,
+          },
+        },
+      );
+
+      const pendingAfter: Array<Promise<void>> = [];
+      const res = await handleGoogleOAuthCallback(req, {
+        prisma,
+        fetchImpl: mockFetch,
+        credentials: {
+          clientId: "test-client-id",
+          clientSecret: "test-client-secret",
+          refreshToken: null,
+        },
+        scheduleAfter: (fn) => {
+          pendingAfter.push(fn());
+        },
+        skipRedis: true,
+      });
+      await Promise.all(pendingAfter);
+
+      assert.equal(res.status, 307);
+      assert.equal(
+        res.headers.get("location"),
+        "https://divyesh.mezudion.com/admin/onboarding",
+      );
+    } finally {
+      if (originalAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = originalAdminEmail;
+      if (originalAppHost === undefined) delete process.env.APP_HOST;
+      else process.env.APP_HOST = originalAppHost;
+      if (originalHqHost === undefined) delete process.env.HQ_HOST;
+      else process.env.HQ_HOST = originalHqHost;
+      if (originalPublicHost === undefined) delete process.env.PUBLIC_HOST;
+      else process.env.PUBLIC_HOST = originalPublicHost;
     }
   });
 

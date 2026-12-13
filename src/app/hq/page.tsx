@@ -1,6 +1,6 @@
 /**
  * @file page.tsx
- * @description JARVIS v14 HQ dual-mode Command Center (`hq.mezudion.com/hq`).
+ * @description JARVIS v14 HQ dual-mode Command Center (`PUBLIC_HOST/hq`).
  */
 
 import { connection } from "next/server";
@@ -11,6 +11,9 @@ import { getCommandCenterSnapshot } from "@/server/jarvis/v13/command-center-ser
 export const metadata = {
   title: "Owner HQ | JARVIS",
 };
+
+/** Owner HQ always reads cookies / owner API at request time. */
+export const instant = false;
 
 interface HqPageProps {
   searchParams: Promise<{ mode?: string; artifact?: string }>;

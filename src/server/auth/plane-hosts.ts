@@ -7,15 +7,25 @@ import type { NextRequest } from "next/server";
 import { resolveRequestOrigin } from "@/server/http/api-route";
 
 export function getPlaneHosts() {
+  const publicHost = (
+    process.env.PUBLIC_HOST || "divyesh.mezudion.com"
+  ).toLowerCase();
   return {
+    publicHost,
     appHost: (process.env.APP_HOST || "jarvis.mezudion.com").toLowerCase(),
-    hqHost: (process.env.HQ_HOST || "hq.mezudion.com").toLowerCase(),
+    hqHost: (process.env.HQ_HOST || publicHost).toLowerCase(),
   };
 }
 
+export function isOwnerPublicHostMerged(): boolean {
+  const { publicHost, hqHost } = getPlaneHosts();
+  return publicHost === hqHost;
+}
+
 /**
- * Returns the public origin where tenant Command Deck and `/api/jarvis/*` run.
- * When OAuth or admin UI starts on Owner HQ, post-login redirects must land here.
+ * Returns the origin for post-OAuth admin redirects.
+ * Tenants on `jarvis` stay on jarvis; owner on merged `divyesh` stays on divyesh.
+ * Legacy dedicated `hq.*` subdomain still redirects to `APP_HOST`.
  */
 export function resolveTenantAdminOrigin(request: NextRequest): string {
   const origin = resolveRequestOrigin(request);
@@ -26,8 +36,10 @@ export function resolveTenantAdminOrigin(request: NextRequest): string {
     return origin;
   }
 
-  const { appHost, hqHost } = getPlaneHosts();
-  if (url.hostname.toLowerCase() === hqHost) {
+  const { appHost, hqHost, publicHost } = getPlaneHosts();
+  const hostname = url.hostname.toLowerCase();
+
+  if (hostname === hqHost && hqHost !== publicHost) {
     return `${url.protocol}//${appHost}`;
   }
 

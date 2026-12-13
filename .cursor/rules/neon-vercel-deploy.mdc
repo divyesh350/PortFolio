@@ -22,7 +22,7 @@ alwaysApply: false
 | `DIRECT_DATABASE_URL` | Optional alias of unpooled URL |
 | `NEON_BACKUP_URL` | Direct Neon Singapore URL used by FastAPI v11 DR sync, initial `import-neon`, and failover |
 | `AUTH_SECRET` | Min 32 chars; HS256 JWT signing & AES-256-GCM secret key derivation |
-| `PUBLIC_HOST` / `APP_HOST` / `HQ_HOST` | Three-plane hostnames (portfolio, tenant app, Owner HQ) |
+| `PUBLIC_HOST` / `APP_HOST` / `HQ_HOST` | Two public hostnames; `HQ_HOST` = `PUBLIC_HOST` (owner + portfolio). `APP_HOST` = tenants only. |
 | `NEXT_PUBLIC_APP_URL` | Canonical **tenant** app URL (`https://jarvis.mezudion.com` in production) |
 | `OWNER_API_INTERNAL_URL` | Docker bridge to `owner_api:8001` (HQ personal bridge) |
 | `ADMIN_*` | Only for initial `pnpm db:seed` — never commit real passwords |

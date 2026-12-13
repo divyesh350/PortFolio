@@ -4,8 +4,6 @@
 
 import { getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 
-export const dynamic = "force-dynamic";
-
 export async function GET(request: Request) {
   const base = getFastApiBaseUrl();
   if (!base) {

@@ -47,13 +47,13 @@ Canonical specs (newest first): [docs/jarvis-v15-flagship-os-prd.md](./docs/jarv
 
 - **Shared shell:** `src/components/admin/command-center/AgenticCommandCenter.tsx` with `plane: tenant | owner_personal | owner_hq`, `react-grid-layout` persistence, radial **Artifacts** ring, CSP-sandboxed HTML preview (no `allow-same-origin`).
 - **Plane 2 (`jarvis.mezudion.com`):** `/admin` tenant Command Center; `GET /api/jarvis/command-center`; in-app **Vault & Skills Editor** drawer (SaaS parity without `/obsidian/`).
-- **Plane 3 (`hq.mezudion.com`):** `/hq?mode=hq` SaaS HQ widgets (fleet, funnel, platform pulse, owner ops skills) on `owner_api`; `/hq?mode=personal` hydrates default tenant via **`GET /api/owner/personal/command-center`** (approved bridge — no `jarvis_user_session` on HQ).
+- **Owner host (`divyesh.mezudion.com`, `HQ_HOST` = `PUBLIC_HOST`):** `/hq?mode=hq` SaaS HQ widgets on `owner_api`; `/hq?mode=personal` via **`GET /api/owner/personal/command-center`**; owner personal `/admin` on the same host.
 - **Schema:** Alembic **`0011_jarvis_v14_agentic_os`** + Prisma `20261214000000_jarvis_v14_agentic_os` (`OwnerDashboardConfig`, `OwnerOpsSkill`, `OwnerOpsArtifact`, `JarvisArtifact.sizeBytes`).
 - **Spec:** [docs/jarvis-v14-agentic-os-prd.md](./docs/jarvis-v14-agentic-os-prd.md).
 
 ## JARVIS v13 — Three-plane isolation & tenant ARMS (shipped)
 
-- **Hosts:** `divyesh.mezudion.com` (public), `jarvis.mezudion.com` (tenant), `hq.mezudion.com` (owner). `/api/owner/*` returns **404** on planes 1–2.
+- **Hosts:** `divyesh.mezudion.com` (portfolio + owner admin + HQ), `jarvis.mezudion.com` (tenant SaaS only). `/api/owner/*` returns **404** on `jarvis` only.
 - **Sessions:** `__Host-jv_t` tenant vs `__Host-jv_o` owner; `owner_api:8001` + `PlatformSecret` vault.
 - **ARMS tables (tenant RLS):** `JarvisSkill`, `JarvisSkillRun`, `JarvisArtifact`; `ScheduleWindow.skillSlug`; router-first `JARVIS.md` / `00-Routers/*.md`.
 - **Telegram:** one official multi-tenant bot; `/skills`, `/skill <slug>`, owner `/hq skill`.
@@ -70,7 +70,7 @@ Canonical specs (newest first): [docs/jarvis-v15-flagship-os-prd.md](./docs/jarv
 
 ## JARVIS v11 foundation capabilities
 
-- **Self-Hosted Zero-Exposure Stack (three planes)**: `caddy`, `cloudflared`, `web`, `api`, `owner_api`, `worker`, `postgres`, `redis`, `obsidian`, and optional `local-llm` on `jarvis_internal` with zero host-bound ports. See [infra/cloudflare/setup.md](./infra/cloudflare/setup.md).
+- **Self-Hosted Zero-Exposure Stack (two public hostnames)**: `caddy`, `cloudflared`, `web`, `api`, `owner_api`, `worker`, `postgres`, `redis`, `obsidian`, and optional `local-llm` on `jarvis_internal` with zero host-bound ports. See [infra/cloudflare/setup.md](./infra/cloudflare/setup.md).
 - **Command Deck & Live Browser Inside Chat (`/admin/chat`)**: Strictly monochrome `/admin/**` UI (`/admin/jarvis` redirects to `/admin/chat`), streaming LangGraph chat, `TodaySnapshot` rail, `👍`/`👎` Layer 3 feedback, Global `⌘K` Quick Capture, Commute Mock Interview voice drawer, and an inline interactive **Live Browser Viewport** (`<canvas>` CDP WebSocket viewer with `Pause`, `Take Over` mouse/keyboard relay, `Approve Submit`, `Save to Obsidian`, and `Kill`).
 - **Candidate Apply Profile (`/admin/preferences#apply-profile`)**: Auto-hydrates fields from active `ResumeDocument.parsedJson`, tracks a `0–100%` Readiness Meter, interviews missing CTC/notice/location answers in chat/drawer batches (`POST /api/admin/preferences/apply-profile/interview`), and feeds deterministic answers + custom Q&A overrides into Job Scout and Browser Apply.
 - **Obsidian Shared `/vault` Brain (`/admin/brain`)**: Strict split between PostgreSQL transactional state (`JarvisTask`, Finance, Goals, Habits, `CandidateApplyProfile`) and Obsidian Markdown narrative notes (`00-Inbox/`..`06-Projects/`, `99-JARVIS/Dossier/`). Real-time `watchdog` indexes changed notes via `ObsidianNoteIndex` (`sha256` dedupe); nightly `03:00 IST` compiler mirrors `jarvis-master-dossier.md` + SFT/DPO datasets to `/vault`, Redis, and Backblaze B2.
