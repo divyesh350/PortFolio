@@ -1,0 +1,118 @@
+/**
+ * Admin Command Deck Design Tokens
+ * Monochrome, high-contrast, accessible palette for admin/HQ interfaces
+ */
+
+.admin-command-deck {
+  /* Core Monochrome Palette */
+  --cd-bg: #0b0b0c;
+  --cd-surface: #111113;
+  --cd-surface-2: #17171b;
+  --cd-surface-3: #1e1e24;
+  --cd-line: #222226;
+  --cd-line-strong: #2e2e33;
+  --cd-line-subtle: #1a1a1e;
+
+  --cd-text: #e9e9e7;
+  --cd-text-soft: #d6d6d2;
+  --cd-muted: #9b9ba3;
+  --cd-faint: #7d7d86;
+
+  /* Semantic Colors */
+  --cd-btn-bg: #ececea;
+  --cd-btn-ink: #0b0b0c;
+  --cd-btn-bg-hover: #d4d4d4;
+
+  --cd-signal: #e9e9e7;
+  --cd-ok: #4ade80;
+  --cd-bad: #f87171;
+  --cd-warn: #fbbf24;
+
+  /* Focus & Interaction */
+  --cd-focus: var(--cd-btn-bg);
+  --cd-focus-ring: rgba(236, 236, 234, 0.4);
+
+  /* Knowledge Graph SVG Tokens */
+  --kg-canvas: #07080b;
+  --kg-edge-idle: #3f4654;
+  --kg-edge-active: #e9e9e7;
+  --kg-node-core-ink: #090a0d;
+  --kg-public-dot: #10b981;
+  --kg-persona-fill: #ececea;
+  --kg-persona-stroke: #ffffff;
+  --kg-persona-text: #0b0b0c;
+  --kg-goal-fill: #10b98133;
+  --kg-goal-stroke: #34d399;
+  --kg-goal-text: #ecfdf5;
+  --kg-habit-fill: #d4d4d826;
+  --kg-habit-stroke: #d4d4d8;
+  --kg-habit-text: #f4f4f5;
+  --kg-memory-fill: #e9e9e726;
+  --kg-memory-stroke: #e9e9e7;
+  --kg-memory-text: #f4f4f5;
+  --kg-career-fill: #e11d4833;
+  --kg-career-stroke: #fb7185;
+  --kg-career-text: #fff1f2;
+  --kg-routine-fill: #64748b33;
+  --kg-routine-stroke: #cbd5e1;
+  --kg-routine-text: #f8fafc;
+  --kg-rule-fill: #a1a1aa26;
+  --kg-rule-stroke: #a1a1aa;
+  --kg-rule-text: #f4f4f5;
+  --kg-channel-fill: #14b8a633;
+  --kg-channel-stroke: #5eead4;
+  --kg-channel-text: #f0fdfa;
+
+  /* Centralized Admin Fonts */
+  --cd-font-sans:
+    var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --cd-font-mono:
+    var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+  --cd-font-serif: var(--font-instrument-serif), Georgia, serif;
+
+  /* Apply base styles */
+  font-family: var(--cd-font-sans);
+  background-color: var(--cd-bg);
+  color: var(--cd-text);
+  font-feature-settings:
+    "ss01" on,
+    "cv02" on;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Admin scrollbar */
+.admin-command-deck ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.admin-command-deck ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.admin-command-deck ::-webkit-scrollbar-thumb {
+  background: var(--cd-line-strong);
+  border-radius: 9999px;
+}
+
+/* Admin focus visible */
+.admin-command-deck :focus-visible {
+  outline: 2px solid var(--cd-signal);
+  outline-offset: 2px;
+}
+
+/* Admin dialogs */
+.admin-command-deck dialog:modal {
+  overscroll-behavior: contain;
+}
+.admin-command-deck dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Admin tab active state */
+.admin-command-deck .life-os-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 2px solid var(--cd-text, #e9e9e7);
+}

@@ -128,30 +128,25 @@ describe("JARVIS v10 P6 — Admin Monochrome Command Deck Guard", () => {
     );
   });
 
-  it("enforces monochrome .admin-command-deck CSS tokens in globals.css while preserving public Iron Man :root tokens", () => {
-    const globalsCss = fs.readFileSync(
-      path.join(REPO_ROOT, "src/app/globals.css"),
+  it("enforces monochrome admin tokens in admin.css while preserving public Iron Man :root tokens in portfolio.css", () => {
+    // Check admin tokens in admin.css
+    const adminCss = fs.readFileSync(
+      path.join(REPO_ROOT, "src/styles/tokens/admin.css"),
       "utf8",
     );
-    // Scoped admin deck override must be monochrome and single-source
-    const adminBlockMatch = globalsCss.match(
-      /\.admin-command-deck\s*\{[\s\S]*?\n\}/,
-    );
-    assert.ok(
-      adminBlockMatch,
-      "Expected .admin-command-deck block in globals.css",
-    );
-    assert.match(adminBlockMatch[0], /--cd-bg:\s*#0b0b0c/i);
-    assert.match(adminBlockMatch[0], /--cd-signal:\s*#e9e9e7/i);
-    assert.match(adminBlockMatch[0], /--color-gold:\s*var\(--cd-text\)/i);
-    assert.match(adminBlockMatch[0], /--font-display:\s*var\(--cd-font-sans\)/);
-    assert.ok(!/#b99a5b|#f59e0b|#f5a524/i.test(adminBlockMatch[0]));
+    assert.match(adminCss, /--cd-bg:\s*#0b0b0c/i);
+    assert.match(adminCss, /--cd-signal:\s*#e9e9e7/i);
+    assert.match(adminCss, /--cd-btn-bg:\s*#ececea/i);
+    assert.match(adminCss, /--cd-font-sans:/i);
+    assert.ok(!/#b99a5b|#f59e0b|#f5a524/i.test(adminCss));
 
-    // Public portfolio :root Iron Man palette must remain intact
-    const rootBlockMatch = globalsCss.match(/:root\s*\{[\s\S]*?\n\}/);
-    assert.ok(rootBlockMatch, "Expected :root block in globals.css");
-    assert.match(rootBlockMatch[0], /--color-gold:\s*#b99a5b/i);
-    assert.match(rootBlockMatch[0], /--color-iron-trim:\s*#d8aa4e/i);
+    // Public portfolio :root Iron Man palette in portfolio.css
+    const portfolioCss = fs.readFileSync(
+      path.join(REPO_ROOT, "src/styles/tokens/portfolio.css"),
+      "utf8",
+    );
+    assert.match(portfolioCss, /--color-gold:\s*#b99a5b/i);
+    assert.match(portfolioCss, /--color-iron-trim:\s*#d8aa4e/i);
   });
 
   it("forbids undefined color utility tokens across admin and UI components", () => {

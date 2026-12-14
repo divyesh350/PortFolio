@@ -1,15 +1,16 @@
 /**
  * @file page.tsx
- * @description Command Deck v9 Chat screen (`/admin/chat`).
+ * @description Command Deck v10 Chat screen (`/admin/chat`).
  *              Hydrates recent transcript, pending proposals, Live Call voice stage,
  *              and canonical `StateQueryService` snapshot for the collapsible Context drawer.
+ *              Updated to match JARVIS Chat screens reference design (monochrome command-deck).
  *
  * @author Divyesh
- * @created 2026-12-02
+ * @created 2026-12-14
  */
 
 import { connection } from "next/server";
-import { CommandChatV9 } from "@/components/admin/chat/CommandChatV9";
+import { CommandChatV10 } from "@/components/admin/chat/CommandChatV10";
 import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import { getJarvisCommandCenterDataAction } from "@/server/actions/jarvis-phase2.actions";
 import { getSessionForAppRender } from "@/server/auth/session";
@@ -77,12 +78,24 @@ export default async function AdminChatPage({
 
   if (!cmdResult.success || !cmdResult.data) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <div className="max-w-md rounded-xl border border-cd-bad/40 bg-cd-surface p-6 text-center">
-          <h2 className="text-sm font-medium text-cd-text">
+      <div
+        className="flex h-full items-center justify-center p-6"
+        style={{ background: "var(--chat-bg)" }}
+      >
+        <div
+          className="max-w-md rounded-xl border p-6 text-center"
+          style={{
+            borderColor: "var(--chat-line)",
+            background: "var(--chat-pan)",
+          }}
+        >
+          <h2
+            className="text-sm font-medium"
+            style={{ color: "var(--chat-fg)" }}
+          >
             Unable to open Chat
           </h2>
-          <p className="mt-1 text-xs text-cd-muted">
+          <p className="mt-1 text-xs" style={{ color: "var(--chat-mut)" }}>
             {cmdResult.error || "Could not load conversation state."}
           </p>
         </div>
@@ -91,10 +104,9 @@ export default async function AdminChatPage({
   }
 
   return (
-    <CommandChatV9
+    <CommandChatV10
       initialMessages={cmdResult.data.messages}
       initialProposals={cmdResult.data.proposals}
-      initialSummary={summary}
       initialPrompt={initialPrompt}
       welcomeMode={welcomeMode}
       preferredAddress={preferredAddress}

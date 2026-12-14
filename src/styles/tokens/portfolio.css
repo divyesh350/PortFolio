@@ -1,0 +1,48 @@
+/**
+ * Portfolio Design Tokens
+ * Colorful, editorial, 3D-enabled palette for public-facing pages
+ */
+
+:root {
+  /* Core Palette */
+  --color-bg: #0a0a0c;
+  --color-surface: #111114;
+  --color-surface-card: rgba(17, 17, 20, 0.86);
+  --color-surface-card-hover: rgba(24, 14, 16, 0.92);
+  --color-ink: #ebe7df;
+  --color-ink-soft: #d6d1c8;
+  --color-ink-body: #cfc9bf;
+  --color-mute: #8f8b86;
+
+  /* Semantic Colors */
+  --color-primary: #c8102e;
+  --color-red: var(--color-primary);
+  --color-red-glow: rgba(200, 16, 46, 0.24);
+  --color-gold: #b99a5b;
+  --color-arc: #9fe8ff;
+  --color-amber: #f59e0b;
+  --color-emerald: #10b981;
+  --color-danger: #ef4444;
+
+  /* Borders & Lines */
+  --color-line: rgba(235, 231, 223, 0.14);
+  --color-stroke-subtle: rgba(235, 231, 223, 0.45);
+  --color-on-difference: #ffffff;
+
+  /* Shadows */
+  --shadow-arc: 0 0 12px var(--color-arc);
+  --shadow-arc-sm: 0 0 6px var(--color-arc);
+
+  /* Three.js / Studio Tokens */
+  --color-scene-studio: #0c090b;
+  --color-iron-shell: #b0101f;
+  --color-iron-trim: #d8aa4e;
+  --color-iron-shadow: #1a1214;
+  --color-iron-eye: #dffcff;
+  --color-light-warm: #fff1dd;
+  --color-light-rim-hot: #ff3344;
+  --color-rim-red: #ff2a3a;
+  --color-light-key: #ffe6c0;
+  --color-light-ambient: #5a3a44;
+  --color-particle: #e0b46a;
+}

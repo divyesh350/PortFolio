@@ -40,7 +40,7 @@ function ExperienceCard({ entry, index }: ExperienceCardProps) {
 
   return (
     <article
-      className="experience-card group relative grid gap-6 border border-line bg-surface-card p-6 transition-[border-color,background] duration-300 hover:border-red hover:bg-(--color-surface-card-hover) md:grid-cols-[260px_1fr] md:gap-10 md:p-8 lg:grid-cols-[300px_1fr]"
+      className="experience-card group relative grid gap-6 border border-line bg-surface-card p-6 transition-[border-color,background] duration-300 hover:border-red hover:bg-surface-card-hover md:grid-cols-[260px_1fr] md:gap-10 md:p-8 lg:grid-cols-[300px_1fr]"
       data-current={entry.isCurrent ? "true" : "false"}
     >
       <div className="relative pl-6 md:sticky md:top-[calc(var(--safe-top)+96px)] md:self-start md:pl-0">
