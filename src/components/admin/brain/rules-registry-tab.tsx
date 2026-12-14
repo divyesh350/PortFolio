@@ -69,6 +69,8 @@ interface RulesRegistryTabProps {
   rules: BrainPersonaRuleEntry[];
   onRefresh: () => Promise<void>;
   onSelectMemory?: (entry: BrainKnowledgeEntry) => void;
+  /** When set, parent workspace tab drives the visible panel (no inner tab bar). */
+  panel?: "rules" | "registry";
 }
 
 const CATEGORIES = [
@@ -85,9 +87,13 @@ export function RulesRegistryTab({
   rules,
   onRefresh,
   onSelectMemory,
+  panel,
 }: RulesRegistryTabProps) {
   const { assistantName } = useAssistantName();
-  const [activeTab, setActiveTab] = useState<"rules" | "registry">("rules");
+  const [activeTab, setActiveTab] = useState<"rules" | "registry">(
+    panel ?? "rules",
+  );
+  const visibleTab = panel ?? activeTab;
   const [showRulesSection, setShowRulesSection] = useState(true);
   const [newRuleText, setNewRuleText] = useState("");
   const [addingRule, setAddingRule] = useState(false);
@@ -245,46 +251,48 @@ export function RulesRegistryTab({
   };
 
   return (
-    <div className="flex h-full flex-col space-y-4">
+    <div className="flex h-full flex-col space-y-4 overflow-y-auto p-3.5">
       {/* Tab Switcher */}
-      <div className="flex gap-1 rounded-lg border border-line bg-bg p-1">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "rules"}
-          onClick={() => setActiveTab("rules")}
-          className={cn(
-            "flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-2 font-mono text-xs transition",
-            activeTab === "rules"
-              ? "bg-cd-btn-bg font-bold text-cd-btn-ink"
-              : "text-mute hover:text-ink",
-          )}
-        >
-          <Shield className="size-3.5" />
-          Rules
-          <span className="border-line-strong rounded-sm border bg-cd-surface-2 px-1.5 py-0.5 text-3xs">
-            {activeRules.length}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "registry"}
-          onClick={() => setActiveTab("registry")}
-          className={cn(
-            "flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-2 font-mono text-xs transition",
-            activeTab === "registry"
-              ? "bg-cd-btn-bg font-bold text-cd-btn-ink"
-              : "text-mute hover:text-ink",
-          )}
-        >
-          <Globe className="size-3.5" />
-          Registry
-          <span className="border-line-strong rounded-sm border bg-cd-surface-2 px-1.5 py-0.5 text-3xs">
-            {filteredMemories.length}
-          </span>
-        </button>
-      </div>
+      {!panel && (
+        <div className="flex gap-1 rounded-lg border border-line bg-bg p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "rules"}
+            onClick={() => setActiveTab("rules")}
+            className={cn(
+              "flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-2 font-mono text-xs transition",
+              activeTab === "rules"
+                ? "bg-cd-btn-bg font-bold text-cd-btn-ink"
+                : "text-mute hover:text-ink",
+            )}
+          >
+            <Shield className="size-3.5" />
+            Rules
+            <span className="border-line-strong rounded-sm border bg-cd-surface-2 px-1.5 py-0.5 text-3xs">
+              {activeRules.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "registry"}
+            onClick={() => setActiveTab("registry")}
+            className={cn(
+              "flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-2 font-mono text-xs transition",
+              activeTab === "registry"
+                ? "bg-cd-btn-bg font-bold text-cd-btn-ink"
+                : "text-mute hover:text-ink",
+            )}
+          >
+            <Globe className="size-3.5" />
+            Registry
+            <span className="border-line-strong rounded-sm border bg-cd-surface-2 px-1.5 py-0.5 text-3xs">
+              {filteredMemories.length}
+            </span>
+          </button>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -301,7 +309,7 @@ export function RulesRegistryTab({
       )}
 
       {/* RULES TAB */}
-      {activeTab === "rules" && (
+      {visibleTab === "rules" && (
         <Card className="flex-1 space-y-3 overflow-y-auto border-line bg-cd-surface/60 p-4">
           <div className="flex items-center justify-between">
             <div>
@@ -472,7 +480,7 @@ export function RulesRegistryTab({
       )}
 
       {/* REGISTRY TAB */}
-      {activeTab === "registry" && (
+      {visibleTab === "registry" && (
         <Card className="flex-1 space-y-3 overflow-y-auto border-line bg-cd-surface/60 p-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <h3 className="font-display text-base font-bold tracking-wide text-ink uppercase">

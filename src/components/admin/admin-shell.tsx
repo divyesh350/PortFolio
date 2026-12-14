@@ -64,7 +64,10 @@ function AdminShellInner({
   );
   const router = useRouter();
   const pathname = usePathname();
-  const isFullViewport = pathname === "/admin/chat" || pathname === "/admin";
+  const isFullViewport =
+    pathname === "/admin/chat" ||
+    pathname === "/admin" ||
+    pathname === "/admin/brain";
   const queryClient = useQueryClient();
   const [commandOpen, setCommandOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);

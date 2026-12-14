@@ -1,741 +1,734 @@
 /**
  * @file neural-sphere.tsx
- * @description Three.js neural sphere — the central visual map of all knowledge chunks.
- *              1000 particles arranged in 7 semantic clusters with animated retrieval pulses.
- *              Click a particle to open the Retrieve tab with that chunk pre-selected.
+ * @description Monochrome 2D canvas neural sphere — memory map for /admin/brain.
+ *              Ported from reference jarvis-brain-rag.html (projection, edges, retrieval marks).
  *
- * @responsibilities
- * - Render 1000 particles in deterministic semantic clusters (career, skills, finance, habits, goals, persona, vault, resume, projects)
- * - Draw subtle edges between nearby particles
- * - Animate retrieval pipeline: vector candidates pulse → lexical → fused → kept chunks fly to center
- * - Handle drag rotate, click-to-inspect, hover tooltip
- * - Respect prefers-reduced-motion
- *
- * @dependencies
- * - three: WebGL renderer, scene, camera, points, buffer geometry
- * - react: useEffect, useRef, useMemo, useState
- * - src/components/admin/brain/knowledge-graph.tsx: buildKnowledgeGraphData (for cluster definitions)
- *
- * @usedBy
- * - src/components/admin/brain/brain-page-client.tsx
- *
- * @author Divyesh
- * @created 2026-12-14
+ * @usedBy src/components/admin/brain/brain-page-client.tsx
  */
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as THREE from "three";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { KnowledgeMemoryItem } from "@/server/jarvis/memory-repository";
 import type { UserProfileSnapshot } from "@/server/jarvis/profile-repository";
 import type { BrainPersonaRuleEntry } from "./knowledge-uploader";
-import { buildKnowledgeGraphData } from "./knowledge-graph";
+
+export const SPHERE_CATEGORY_KEYS = [
+  "career",
+  "skills",
+  "finance",
+  "habits",
+  "goals",
+  "persona",
+  "vault",
+  "resume",
+  "projects",
+] as const;
+
+export type SphereCategoryKey = (typeof SPHERE_CATEGORY_KEYS)[number];
+
+export interface RetrievalCanvasMarks {
+  vectorMemoryIds: string[];
+  lexicalMemoryIds: string[];
+  kept: Array<{ memoryId: string; similarity: number; title: string }>;
+  selectedMemoryId?: string | null;
+}
+
+export interface NeuralSphereApi {
+  applyRetrievalMarks: (marks: RetrievalCanvasMarks) => void;
+  clearMarks: () => void;
+}
 
 interface NeuralSphereProps {
   memories: KnowledgeMemoryItem[];
   profile: UserProfileSnapshot;
   rules: BrainPersonaRuleEntry[];
   searchQuery: string;
+  view: "owner" | "recruiter";
+  hiddenCategories: ReadonlySet<string>;
   onParticleClick: (memory: KnowledgeMemoryItem) => void;
-  onPipelineStart: (stages: PipelineStage[]) => void;
-  onPipelineProgress: (stageIndex: number, particleIndices: number[]) => void;
-  onPipelineComplete: (keptIndices: number[]) => void;
   reducedMotion: boolean;
 }
 
-interface PipelineStage {
-  name: string;
-  color: string;
+const CATS_RAW: Record<SphereCategoryKey, [number, number, number]> = {
+  career: [0.2, 0.5, 0.84],
+  skills: [-0.7, 0.45, 0.55],
+  finance: [0.9, 0.2, -0.35],
+  habits: [-0.9, -0.2, 0.4],
+  goals: [0.5, -0.7, 0.5],
+  persona: [0, 0.95, -0.3],
+  vault: [-0.3, -0.85, -0.45],
+  resume: [0.75, 0.5, 0.4],
+  projects: [-0.35, 0.1, -0.93],
+};
+
+function normalizeVec(v: [number, number, number]): [number, number, number] {
+  const l = Math.hypot(...v) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
 }
 
-const CLUSTER_DEFS = [
-  { name: "career", color: 0x22c55e, angle: 0.2, count: 120 }, // emerald
-  { name: "skills", color: 0x06b6d4, angle: -0.7, count: 110 }, // cyan
-  { name: "finance", color: 0xef4444, angle: 0.9, count: 100 }, // red
-  { name: "habits", color: 0x64748b, angle: -0.9, count: 90 }, // slate
-  { name: "goals", color: 0xf59e0b, angle: 0.5, count: 100 }, // amber
-  { name: "persona", color: 0xffffff, angle: 0, count: 130 }, // white (core)
-  { name: "vault", color: 0x14b8a6, angle: -0.3, count: 80 }, // teal
-  { name: "resume", color: 0xeab308, angle: 0.75, count: 100 }, // yellow
-  { name: "projects", color: 0x8b5cf6, angle: -0.35, count: 100 }, // violet
-] as const;
+const CATS: Record<SphereCategoryKey, [number, number, number]> =
+  Object.fromEntries(
+    SPHERE_CATEGORY_KEYS.map((k) => [k, normalizeVec(CATS_RAW[k])]),
+  ) as Record<SphereCategoryKey, [number, number, number]>;
 
-const TOTAL_PARTICLES = 1000;
-const SPHERE_RADIUS = 1.0;
-const EDGE_DISTANCE_THRESHOLD = 0.22;
+function mapMemoryCategory(category: string): SphereCategoryKey {
+  switch (category) {
+    case "career":
+      return "career";
+    case "finance":
+      return "finance";
+    case "habit":
+      return "habits";
+    case "venture":
+      return "projects";
+    default:
+      return "persona";
+  }
+}
+
+function deterministicRng(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+}
+
+function pulse(
+  sim: { en: number[]; adj: number[][] },
+  index: number,
+  amplitude: number,
+) {
+  sim.en[index] = Math.max(sim.en[index] ?? 0, amplitude);
+  if (amplitude > 0.25) {
+    sim.adj[index]?.forEach((neighbor) => {
+      pulse(sim, neighbor, amplitude * 0.6);
+    });
+  }
+}
+
+function categoryAt(sim: { PC: number[] }, index: number) {
+  return sim.PC[index] ?? 0;
+}
+
+interface ChunkMeta {
+  id: string;
+  title: string;
+  body: string;
+  cat: SphereCategoryKey;
+  pub: boolean;
+}
+
+interface MarkEntry {
+  k: "v" | "l" | "d" | "k" | "s";
+  particleIndex: number;
+  t0: number;
+  sc?: number;
+  title?: string;
+}
+
+function readInkRgb(): string {
+  if (typeof document === "undefined") return "233,233,231";
+  const el = document.querySelector(".admin-command-deck");
+  const target = el ?? document.documentElement;
+  const ink = getComputedStyle(target).getPropertyValue("--cd-text").trim();
+  if (!ink) return "233,233,231";
+  const probe = document.createElement("span");
+  probe.style.color = ink;
+  document.body.appendChild(probe);
+  const resolved = getComputedStyle(probe).color;
+  probe.remove();
+  const m = resolved.match(/\d+/g);
+  if (!m || m.length < 3) return "233,233,231";
+  return `${m[0]},${m[1]},${m[2]}`;
+}
 
 export function NeuralSphere({
   memories,
-  profile,
-  rules,
+  profile: _profile,
+  rules: _rules,
   searchQuery,
+  view,
+  hiddenCategories,
   onParticleClick,
-  onPipelineStart,
-  onPipelineProgress,
-  onPipelineComplete,
   reducedMotion,
 }: NeuralSphereProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-  const particlesRef = useRef<THREE.Points | null>(null);
-  const edgesRef = useRef<THREE.LineSegments | null>(null);
-  const animationIdRef = useRef<number>(0);
-  const hoveredIndexRef = useRef<number | null>(null);
-  const particleDataRef = useRef<ParticleData[]>([]);
-  const pipelineActiveRef = useRef(false);
 
-  // Build particle positions from memory clusters
-  const { hubs } = useMemo(
-    () => buildKnowledgeGraphData(memories, profile, searchQuery, rules),
-    [memories, profile, searchQuery, rules],
+  const chunks = useMemo<ChunkMeta[]>(() => {
+    return memories
+      .filter((m) => m.isActive)
+      .map((m) => {
+        const snippet = m.content.trim();
+        const title =
+          snippet.length > 48 ? `${snippet.slice(0, 47)}…` : snippet;
+        return {
+          id: m.id,
+          title,
+          body: snippet,
+          cat: mapMemoryCategory(m.category),
+          pub: Boolean(m.isPublic),
+        };
+      });
+  }, [memories]);
+
+  const memoryById = useMemo(
+    () => new Map(memories.map((m) => [m.id, m])),
+    [memories],
   );
 
-  const [_width, setWidth] = useState(0);
-  const [_height, setHeight] = useState(0);
+  const simRef = useRef<{
+    PX: number[];
+    PY: number[];
+    PZ: number[];
+    PC: number[];
+    PP: number[];
+    PH: number[];
+    en: number[];
+    E: [number, number][];
+    adj: number[][];
+    ANC: number[];
+    memoryIdByParticle: Map<string, number>;
+    chunkByParticle: Map<number, number>;
+    yaw: number;
+    pitch: number;
+    drag: number;
+    lx: number;
+    ly: number;
+    mv: number;
+    mx: number;
+    my: number;
+    hovC: number;
+    marks: MarkEntry[];
+    flt: string;
+    view: "owner" | "recruiter";
+    off: Set<string>;
+    rgb: string;
+    W: number;
+    H: number;
+    cx0: number;
+    cy0: number;
+    sc: number;
+    raf: number;
+    last: number;
+  } | null>(null);
 
-  // Initialize particle system
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
+  const buildSimulation = useCallback(() => {
+    const rnd = deterministicRng(11);
+    const PX: number[] = [];
+    const PY: number[] = [];
+    const PZ: number[] = [];
+    const PC: number[] = [];
+    const PP: number[] = [];
+    const PH: number[] = [];
+    const en: number[] = [];
+    const memoryIdByParticle = new Map<string, number>();
+    const chunkByParticle = new Map<number, number>();
 
-    const w = container.clientWidth;
-    const h = container.clientHeight;
-    setWidth(w);
-    setHeight(h);
+    const addPt = (
+      x: number,
+      y: number,
+      z: number,
+      c: number,
+      p: number,
+      h: number,
+    ) => {
+      PX.push(x);
+      PY.push(y);
+      PZ.push(z);
+      PC.push(c);
+      PP.push(p);
+      PH.push(h);
+      en.push(0);
+    };
 
-    // Scene
-    const scene = new THREE.Scene();
-    sceneRef.current = scene;
+    for (let k = 0; k < 1000; k++) {
+      const u = rnd() * 2 - 1;
+      const t = rnd() * 6.283;
+      const r2 = Math.sqrt(1 - u * u);
+      const d: [number, number, number] = [
+        r2 * Math.cos(t),
+        u,
+        r2 * Math.sin(t),
+      ];
+      const sh = rnd() < 0.8;
+      const r = sh ? 0.95 + 0.05 * rnd() : 0.3 + 0.6 * Math.cbrt(rnd());
+      let best = -1;
+      let bi = 0;
+      SPHERE_CATEGORY_KEYS.forEach((name, i) => {
+        const v = CATS[name];
+        const q = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+        if (q > best) {
+          best = q;
+          bi = i;
+        }
+      });
+      addPt(d[0] * r, d[1] * r, d[2] * r, bi, rnd() < 0.3 ? 1 : 0, -1);
+    }
 
-    // Camera
-    const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-    camera.position.set(0, 0, 2.8);
-    cameraRef.current = camera;
+    const ANC: number[] = [];
+    const nrm = (v: [number, number, number]): [number, number, number] => {
+      const l = Math.hypot(...v) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
 
-    // Renderer
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    rendererRef.current = renderer;
-    container.appendChild(renderer.domElement);
-
-    // Particles geometry
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(TOTAL_PARTICLES * 3);
-    const colors = new Float32Array(TOTAL_PARTICLES * 3);
-    const sizes = new Float32Array(TOTAL_PARTICLES);
-    const clusterIds = new Float32Array(TOTAL_PARTICLES);
-    const memoryIndices = new Float32Array(TOTAL_PARTICLES); // -1 for non-memory particles
-
-    const particleData: ParticleData[] = [];
-
-    // Generate particles in clusters
-    let particleIdx = 0;
-    let memoryIdx = 0;
-
-    // First, create cluster center particles (hubs)
-    hubs.forEach((hub, hubIdx) => {
-      const clusterDef =
-        CLUSTER_DEFS.find((c) => c.name === hub.key.replace("hub:cat:", "")) ??
-        CLUSTER_DEFS[0];
-      const hubCount = Math.min(clusterDef.count, hub.items.length + 20);
-
-      for (let i = 0; i < hubCount && particleIdx < TOTAL_PARTICLES; i++) {
-        const isMemoryParticle = i < hub.items.length;
-        const memory = isMemoryParticle ? hub.items[i] : null;
-
-        // Spherical coordinates around cluster center
-        const radius = SPHERE_RADIUS * (0.7 + Math.random() * 0.3);
-        const theta = clusterDef.angle + (Math.random() - 0.5) * 0.8;
-        const phi = (Math.random() - 0.5) * Math.PI * 0.6;
-
-        const x = radius * Math.sin(phi) * Math.cos(theta);
-        const y = radius * Math.cos(phi);
-        const z = radius * Math.sin(phi) * Math.sin(theta);
-
-        positions[particleIdx * 3] = x;
-        positions[particleIdx * 3 + 1] = y;
-        positions[particleIdx * 3 + 2] = z;
-
-        const color = new THREE.Color(clusterDef.color);
-        colors[particleIdx * 3] = color.r;
-        colors[particleIdx * 3 + 1] = color.g;
-        colors[particleIdx * 3 + 2] = color.b;
-
-        sizes[particleIdx] = isMemoryParticle ? 3.5 : 2.5 + Math.random() * 1.5;
-        clusterIds[particleIdx] = hubIdx;
-        memoryIndices[particleIdx] = isMemoryParticle ? memoryIdx : -1;
-
-        particleData.push({
-          index: particleIdx,
-          position: new THREE.Vector3(x, y, z),
-          cluster: hubIdx,
-          isMemory: isMemoryParticle,
-          memoryId:
-            memory?.target.kind === "memory"
-              ? (
-                  memory.target as {
-                    kind: "memory";
-                    memory: KnowledgeMemoryItem;
-                  }
-                ).memory.id
-              : null,
-          baseSize: sizes[particleIdx]!,
-          pulsePhase: Math.random() * Math.PI * 2,
-        });
-
-        if (isMemoryParticle) memoryIdx++;
-        particleIdx++;
-      }
+    chunks.forEach((c, i) => {
+      const base = CATS[c.cat];
+      const d = nrm(
+        base.map((x) => x + (rnd() - 0.5) * 0.6) as [number, number, number],
+      );
+      ANC.push(PX.length);
+      const idx = PX.length;
+      addPt(
+        d[0],
+        d[1],
+        d[2],
+        SPHERE_CATEGORY_KEYS.indexOf(c.cat),
+        c.pub ? 1 : 0,
+        i,
+      );
+      memoryIdByParticle.set(c.id, idx);
+      chunkByParticle.set(idx, i);
     });
 
-    // Fill remaining with noise particles
-    while (particleIdx < TOTAL_PARTICLES) {
-      const radius = SPHERE_RADIUS * (0.3 + Math.random() * 0.7);
-      const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.5) * Math.PI;
+    const E: [number, number][] = [];
+    const adj = PX.map(() => [] as number[]);
+    for (let i = 0; i < PX.length; i++) {
+      const bucket: Array<[number, number]> = [];
+      for (let j = 0; j < PX.length; j++) {
+        if (j === i) continue;
+        const dist = Math.hypot(
+          PX[i]! - PX[j]!,
+          PY[i]! - PY[j]!,
+          PZ[i]! - PZ[j]!,
+        );
+        if (dist < 0.2) bucket.push([dist, j]);
+      }
+      bucket.sort((a, b) => a[0] - b[0]);
+      bucket.slice(0, 3).forEach(([, j]) => {
+        E.push([i, j]);
+        adj[i]!.push(j);
+        adj[j]!.push(i);
+      });
+    }
 
-      const x = radius * Math.sin(phi) * Math.cos(theta);
-      const y = radius * Math.cos(phi);
-      const z = radius * Math.sin(phi) * Math.sin(theta);
+    return {
+      PX,
+      PY,
+      PZ,
+      PC,
+      PP,
+      PH,
+      en,
+      E,
+      adj,
+      ANC,
+      memoryIdByParticle,
+      chunkByParticle,
+      yaw: 0.5,
+      pitch: 0.15,
+      drag: 0,
+      lx: 0,
+      ly: 0,
+      mv: 0,
+      mx: -1,
+      my: -1,
+      hovC: -1,
+      marks: [] as MarkEntry[],
+      flt: "",
+      view: "owner" as const,
+      off: new Set<string>(),
+      rgb: readInkRgb(),
+      W: 0,
+      H: 0,
+      cx0: 0,
+      cy0: 0,
+      sc: 0,
+      raf: 0,
+      last: performance.now(),
+    };
+  }, [chunks]);
 
-      positions[particleIdx * 3] = x;
-      positions[particleIdx * 3 + 1] = y;
-      positions[particleIdx * 3 + 2] = z;
+  const project = useCallback(
+    (
+      sim: NonNullable<typeof simRef.current>,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      const c = Math.cos(sim.yaw);
+      const s = Math.sin(sim.yaw);
+      const X = x * c + z * s;
+      let Z = -x * s + z * c;
+      const cp = Math.cos(sim.pitch);
+      const sp = Math.sin(sim.pitch);
+      const Y = y * cp - Z * sp;
+      Z = y * sp + Z * cp;
+      const f = 1 / (1 - Z * 0.22);
+      return {
+        x: sim.cx0 + X * sim.sc * f,
+        y: sim.cy0 - Y * sim.sc * f,
+        z: Z,
+        f,
+      };
+    },
+    [],
+  );
 
-      colors[particleIdx * 3] = 0.9;
-      colors[particleIdx * 3 + 1] = 0.9;
-      colors[particleIdx * 3 + 2] = 0.9;
+  const resize = useCallback(
+    (sim: NonNullable<typeof simRef.current>, cv: HTMLCanvasElement) => {
+      const d = Math.min(window.devicePixelRatio || 1, 2);
+      const W = cv.clientWidth;
+      const H = cv.clientHeight;
+      cv.width = Math.max(1, Math.floor(W * d));
+      cv.height = Math.max(1, Math.floor(H * d));
+      const ctx = cv.getContext("2d");
+      if (ctx) ctx.setTransform(d, 0, 0, d, 0, 0);
+      sim.W = W;
+      sim.H = H;
+      sim.cx0 = W / 2;
+      sim.cy0 = H / 2 + 10;
+      sim.sc = Math.min(W, H) * 0.34;
+      sim.rgb = readInkRgb();
+    },
+    [],
+  );
 
-      sizes[particleIdx] = 1.5 + Math.random() * 1.0;
-      clusterIds[particleIdx] = -1;
-      memoryIndices[particleIdx] = -1;
+  const vis = useCallback(
+    (sim: NonNullable<typeof simRef.current>, i: number) => {
+      const cat = SPHERE_CATEGORY_KEYS[categoryAt(sim, i)] ?? "persona";
+      if (sim.off.has(cat)) return 0.07;
+      if (sim.view === "recruiter" && sim.PP[i] === 0) return 0.05;
+      if (sim.flt) {
+        const chIdx = sim.PH[i] ?? -1;
+        const ch = chIdx >= 0 ? chunks[chIdx] : null;
+        const hay = (ch ? `${ch.title} ${ch.body}` : cat).toLowerCase();
+        return hay.includes(sim.flt) ? 1 : 0.08;
+      }
+      return 1;
+    },
+    [chunks],
+  );
 
-      particleData.push({
-        index: particleIdx,
-        position: new THREE.Vector3(x, y, z),
-        cluster: -1,
-        isMemory: false,
-        memoryId: null,
-        baseSize: sizes[particleIdx]!,
-        pulsePhase: Math.random() * Math.PI * 2,
+  const frame = useCallback(
+    function drawFrame(now: number) {
+      const sim = simRef.current;
+      const cv = canvasRef.current;
+      if (!sim || !cv) return;
+      const ctx = cv.getContext("2d");
+      if (!ctx) return;
+
+      const dt = Math.min(0.05, (now - sim.last) / 1000);
+      sim.last = now;
+      if (!reducedMotion && !sim.drag) sim.yaw += dt * 0.0014;
+
+      const rnd = deterministicRng(Math.floor(now) % 100000);
+      ctx.clearRect(0, 0, sim.W, sim.H);
+
+      if (!reducedMotion && rnd() < dt * 5) {
+        const idx = Math.floor(rnd() * sim.PX.length) | 0;
+        pulse(sim, idx, 0.5);
+      }
+
+      const N = sim.PX.length;
+      const P = new Array(N);
+      const dec = Math.exp(-dt * 1.6);
+      for (let i = 0; i < N; i++) {
+        sim.en[i] = (sim.en[i] ?? 0) * dec;
+        P[i] = project(sim, sim.PX[i]!, sim.PY[i]!, sim.PZ[i]!);
+      }
+
+      const { rgb } = sim;
+      ctx.beginPath();
+      for (const [a, b] of sim.E) {
+        ctx.moveTo(P[a]!.x, P[a]!.y);
+        ctx.lineTo(P[b]!.x, P[b]!.y);
+      }
+      ctx.strokeStyle = `rgba(${rgb},0.05)`;
+      ctx.lineWidth = 0.6;
+      ctx.stroke();
+
+      for (const [a, b] of sim.E) {
+        const v = ((sim.en[a] ?? 0) + (sim.en[b] ?? 0)) / 2;
+        if (v < 0.12) continue;
+        ctx.beginPath();
+        ctx.moveTo(P[a]!.x, P[a]!.y);
+        ctx.lineTo(P[b]!.x, P[b]!.y);
+        ctx.strokeStyle = `rgba(${rgb},${Math.min(0.7, v)})`;
+        ctx.lineWidth = 0.6 + v;
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < N; i++) {
+        const p = P[i]!;
+        const dp = (p.z + 1.3) / 2.6;
+        const v = vis(sim, i);
+        const e = sim.en[i] ?? 0;
+        const rad = (0.8 + 1.1 * dp) * p.f + e * 2.4;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rad, 0, 6.283);
+        if (sim.PP[i]) {
+          ctx.strokeStyle = `rgba(${rgb},${(0.25 + 0.5 * dp + e) * v})`;
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgba(${rgb},${(0.12 + 0.4 * dp + 0.7 * e) * v})`;
+          ctx.fill();
+        }
+      }
+
+      const cc = project(sim, 0, 0, 0);
+      const k0 = reducedMotion ? 1 : 1 + 0.15 * Math.sin(now / 300);
+      ctx.beginPath();
+      ctx.arc(cc.x, cc.y, 5 * k0, 0, 6.283);
+      ctx.strokeStyle = `rgba(${rgb},0.8)`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.fillStyle = `rgba(${rgb},0.9)`;
+      ctx.beginPath();
+      ctx.arc(cc.x, cc.y, 2, 0, 6.283);
+      ctx.fill();
+
+      ctx.font = "9.5px ui-monospace, Menlo, monospace";
+      ctx.textAlign = "center";
+      SPHERE_CATEGORY_KEYS.forEach((c) => {
+        const v = CATS[c];
+        const p = project(sim, v[0] * 1.18, v[1] * 1.18, v[2] * 1.18);
+        if (p.z > -0.1 && !sim.off.has(c)) {
+          ctx.fillStyle = `rgba(${rgb},${0.2 + 0.3 * (p.z + 0.1)})`;
+          ctx.fillText(c.toUpperCase(), p.x, p.y);
+        }
       });
 
-      particleIdx++;
-    }
-
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute("size", new THREE.BufferAttribute(sizes, 1));
-    geometry.setAttribute(
-      "clusterId",
-      new THREE.BufferAttribute(clusterIds, 1),
-    );
-    geometry.setAttribute(
-      "memoryIndex",
-      new THREE.BufferAttribute(memoryIndices, 1),
-    );
-
-    particleDataRef.current = particleData;
-
-    // Particle material
-    const particleMaterial = new THREE.PointsMaterial({
-      size: 1,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      sizeAttenuation: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const particles = new THREE.Points(geometry, particleMaterial);
-    particlesRef.current = particles;
-    scene.add(particles);
-
-    // Edges geometry
-    const edgePositions: number[] = [];
-    const edgeColors: number[] = [];
-
-    for (let i = 0; i < TOTAL_PARTICLES; i++) {
-      const pi = particleData[i]!;
-      if (pi.cluster === -1) continue;
-
-      for (let j = i + 1; j < TOTAL_PARTICLES; j++) {
-        const pj = particleData[j]!;
-        if (pj.cluster === -1 || pj.cluster !== pi.cluster) continue;
-
-        const dx = pi.position.x - pj.position.x;
-        const dy = pi.position.y - pj.position.y;
-        const dz = pi.position.z - pj.position.z;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-
-        if (dist < EDGE_DISTANCE_THRESHOLD) {
-          edgePositions.push(pi.position.x, pi.position.y, pi.position.z);
-          edgePositions.push(pj.position.x, pj.position.y, pj.position.z);
-          edgeColors.push(0.6, 0.6, 0.6, 0.6, 0.6, 0.6);
+      ctx.textAlign = "left";
+      sim.hovC = -1;
+      let bd = 14;
+      sim.ANC.forEach((a, i) => {
+        if (sim.PH[a]! < 0) return;
+        const p = P[a]!;
+        const d = Math.hypot(p.x - sim.mx, p.y - sim.my);
+        if (d < bd && p.z > -0.5 && vis(sim, a) > 0.5) {
+          bd = d;
+          sim.hovC = i;
         }
-      }
-    }
+      });
 
-    const edgeGeometry = new THREE.BufferGeometry();
-    edgeGeometry.setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(edgePositions, 3),
-    );
-    edgeGeometry.setAttribute(
-      "color",
-      new THREE.Float32BufferAttribute(edgeColors, 3),
-    );
-
-    const edgeMaterial = new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.08,
-      depthWrite: false,
-    });
-
-    const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
-    edgesRef.current = edges;
-    scene.add(edges);
-
-    // Central core glow
-    const coreGeometry = new THREE.SphereGeometry(0.08, 16, 16);
-    const coreMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.3,
-      depthWrite: false,
-    });
-    const core = new THREE.Mesh(coreGeometry, coreMaterial);
-    scene.add(core);
-
-    // Core ring
-    const ringGeometry = new THREE.RingGeometry(0.12, 0.15, 32);
-    const ringMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.15,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(ringGeometry, ringMaterial);
-    scene.add(ring);
-
-    // Animation loop
-    let lastTime = performance.now();
-    let yaw = 0.5;
-    let pitch = 0.15;
-    let isDragging = false;
-    let dragStartX = 0;
-    let dragStartY = 0;
-    let dragYaw = 0;
-    let dragPitch = 0;
-
-    function animate(time: number) {
-      animationIdRef.current = requestAnimationFrame(animate);
-
-      const dt = Math.min(0.05, (time - lastTime) / 1000);
-      lastTime = time;
-
-      if (!reducedMotion && !isDragging) {
-        yaw += dt * 0.0014;
-      }
-
-      // Update camera
-      const distance = 2.8;
-      camera.position.x = distance * Math.sin(yaw) * Math.cos(pitch);
-      camera.position.y = distance * Math.sin(pitch);
-      camera.position.z = distance * Math.cos(yaw) * Math.cos(pitch);
-      camera.lookAt(0, 0, 0);
-
-      // Animate particles
-      const positionsAttr = geometry.getAttribute(
-        "position",
-      ) as THREE.BufferAttribute;
-      const sizesAttr = geometry.getAttribute("size") as THREE.BufferAttribute;
-
-      for (let i = 0; i < TOTAL_PARTICLES; i++) {
-        const pd = particleData[i]!;
-
-        // Idle float
-        if (!reducedMotion && !pipelineActiveRef.current) {
-          pd.position.x += Math.sin(time * 0.0003 + pd.pulsePhase) * 0.0001;
-          pd.position.y += Math.cos(time * 0.0004 + pd.pulsePhase) * 0.0001;
-          pd.position.z += Math.sin(time * 0.0005 + pd.pulsePhase) * 0.0001;
-
-          // Gentle size pulse
-          const pulse = 1 + 0.15 * Math.sin(time * 0.002 + pd.pulsePhase);
-          sizesAttr.setX(i, pd.baseSize * pulse);
-        }
-
-        positionsAttr.setXYZ(i, pd.position.x, pd.position.y, pd.position.z);
-      }
-
-      positionsAttr.needsUpdate = true;
-      sizesAttr.needsUpdate = true;
-
-      // Rotate core ring
-      if (!reducedMotion) {
-        ring.rotation.y += dt * 0.1;
-        ring.rotation.x += dt * 0.05;
-      }
-
-      renderer.render(scene, camera);
-    }
-
-    animate(performance.now());
-
-    // Interaction handlers
-    function onMouseMove(event: MouseEvent) {
-      const rect = renderer.domElement.getBoundingClientRect();
-      const mouse = new THREE.Vector2(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-
-      if (isDragging) {
-        yaw = dragYaw + (event.clientX - dragStartX) * 0.006;
-        pitch = Math.max(
-          -0.8,
-          Math.min(0.8, dragPitch + (event.clientY - dragStartY) * 0.004),
-        );
-        return;
-      }
-
-      // Raycast for hover
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(mouse, camera);
-      const intersects = raycaster.intersectObject(particles);
-
-      if (intersects.length > 0) {
-        const intersect = intersects[0];
-        if (!intersect || intersect.index === undefined) return;
-        const idx = intersect.index;
-        const pd = particleData[idx]!;
-        if (pd.isMemory && pd.memoryId) {
-          hoveredIndexRef.current = idx;
-          renderer.domElement.style.cursor = "pointer";
-          // TODO: Show tooltip with memory title
-        } else {
-          hoveredIndexRef.current = null;
-          renderer.domElement.style.cursor = "grab";
-        }
-      } else {
-        hoveredIndexRef.current = null;
-        renderer.domElement.style.cursor = "grab";
-      }
-    }
-
-    function onMouseDown(event: MouseEvent) {
-      isDragging = true;
-      dragStartX = event.clientX;
-      dragStartY = event.clientY;
-      dragYaw = yaw;
-      dragPitch = pitch;
-      renderer.domElement.style.cursor = "grabbing";
-    }
-
-    function onMouseUp(event: MouseEvent) {
-      if (isDragging) {
-        const moved =
-          Math.abs(event.clientX - dragStartX) +
-          Math.abs(event.clientY - dragStartY);
-        isDragging = false;
-        renderer.domElement.style.cursor =
-          hoveredIndexRef.current !== null ? "pointer" : "grab";
-
-        // Click on particle
-        if (moved < 5 && hoveredIndexRef.current !== null) {
-          const pd = particleData[hoveredIndexRef.current]!;
-          if (pd.isMemory && pd.memoryId) {
-            const memory = memories.find((m) => m.id === pd.memoryId);
-            if (memory) onParticleClick(memory);
+      for (let k = sim.marks.length - 1; k >= 0; k--) {
+        const m = sim.marks[k]!;
+        const p = P[m.particleIndex]!;
+        const age = (now - m.t0) / 1000;
+        if (age < 0) continue;
+        const a = Math.min(1, age / 0.5);
+        if (m.k === "v") {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 7 + 2 * Math.sin(now / 200), 0, 6.283);
+          ctx.strokeStyle = `rgba(${rgb},${0.5 * a})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (m.k === "l") {
+          ctx.strokeStyle = `rgba(${rgb},${0.5 * a})`;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(p.x - 6, p.y - 6, 12, 12);
+        } else if (m.k === "d") {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 5, 0, 6.283);
+          ctx.strokeStyle = `rgba(${rgb},0.15)`;
+          ctx.stroke();
+        } else if (m.k === "k" || m.k === "s") {
+          const q = Math.min(1, age / 0.7);
+          ctx.beginPath();
+          ctx.moveTo(cc.x, cc.y);
+          ctx.lineTo(cc.x + (p.x - cc.x) * q, cc.y + (p.y - cc.y) * q);
+          ctx.strokeStyle = `rgba(${rgb},0.7)`;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 9, 0, 6.283);
+          ctx.fillStyle = `rgba(${rgb},0.15)`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(${rgb},1)`;
+          ctx.stroke();
+          const label =
+            (m.title ?? "") +
+            (m.sc !== undefined ? `  ${m.sc.toFixed(2)}` : "");
+          if (label.trim()) {
+            ctx.fillStyle = `rgba(${rgb},1)`;
+            ctx.fillText(label, p.x + 14, p.y + 3);
           }
         }
       }
-    }
 
-    function onWheel(event: WheelEvent) {
-      event.preventDefault();
-      camera.position.multiplyScalar(event.deltaY > 0 ? 1.1 : 0.9);
-      camera.position.clampLength(1.5, 5);
-    }
+      if (
+        sim.hovC >= 0 &&
+        !sim.marks.some((m) => m.particleIndex === sim.ANC[sim.hovC]!)
+      ) {
+        const p = P[sim.ANC[sim.hovC]!]!;
+        const ch = chunks[sim.hovC];
+        if (ch) {
+          ctx.fillStyle = `rgba(${rgb},1)`;
+          ctx.fillText(ch.title, p.x + 10, p.y + 3);
+        }
+      }
 
-    renderer.domElement.addEventListener("mousemove", onMouseMove);
-    renderer.domElement.addEventListener("mousedown", onMouseDown);
-    window.addEventListener("mouseup", onMouseUp);
-    renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+      cv.style.cursor =
+        sim.hovC >= 0 ? "pointer" : sim.drag ? "grabbing" : "grab";
+      sim.raf = requestAnimationFrame(drawFrame);
+    },
+    [chunks, project, reducedMotion, vis],
+  );
 
-    // Resize handler
-    function onResize() {
-      if (!containerRef.current || !rendererRef.current || !cameraRef.current)
-        return;
-      const w = containerRef.current.clientWidth;
-      const h = containerRef.current.clientHeight;
-      cameraRef.current.aspect = w / h;
-      cameraRef.current.updateProjectionMatrix();
-      rendererRef.current.setSize(w, h);
-      setWidth(w);
-      setHeight(h);
-    }
+  useEffect(() => {
+    simRef.current = buildSimulation();
+    const sim = simRef.current;
+    const cv = canvasRef.current;
+    if (!cv || !sim) return;
+    resize(sim, cv);
+    sim.raf = requestAnimationFrame(frame);
 
+    const onResize = () => {
+      if (simRef.current && canvasRef.current) {
+        resize(simRef.current, canvasRef.current);
+      }
+    };
     window.addEventListener("resize", onResize);
 
-    return () => {
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener("mouseup", onMouseUp);
-      renderer.domElement.removeEventListener("mousemove", onMouseMove);
-      renderer.domElement.removeEventListener("mousedown", onMouseDown);
-      renderer.domElement.removeEventListener("wheel", onWheel);
-      cancelAnimationFrame(animationIdRef.current);
-
-      geometry.dispose();
-      edgeGeometry.dispose();
-      particleMaterial.dispose();
-      edgeMaterial.dispose();
-      coreGeometry.dispose();
-      coreMaterial.dispose();
-      ringGeometry.dispose();
-      ringMaterial.dispose();
-      renderer.dispose();
-      container.removeChild(renderer.domElement);
+    const onPointerDown = (e: PointerEvent) => {
+      sim.drag = 1;
+      sim.lx = e.clientX;
+      sim.ly = e.clientY;
+      sim.mv = 0;
+      cv.setPointerCapture(e.pointerId);
     };
-  }, [
-    memories,
-    profile,
-    rules,
-    searchQuery,
-    reducedMotion,
-    onParticleClick,
-    hubs,
-  ]);
-
-  // Pipeline animation trigger
-  const runPipelineAnimation = useCallback(
-    (
-      vectorIndices: number[],
-      lexicalIndices: number[],
-      fusedIndices: number[],
-      keptIndices: number[],
-    ) => {
-      if (reducedMotion || pipelineActiveRef.current) return;
-      pipelineActiveRef.current = true;
-
-      const particles = particlesRef.current;
-      if (!particles) return;
-
-      const geometry = particles.geometry;
-      const positionsAttr = geometry.getAttribute(
-        "position",
-      ) as THREE.BufferAttribute;
-      const sizesAttr = geometry.getAttribute("size") as THREE.BufferAttribute;
-      const colorsAttr = geometry.getAttribute(
-        "color",
-      ) as THREE.BufferAttribute;
-
-      const originalColors: THREE.Color[] = [];
-      const originalSizes: number[] = [];
-
-      particleDataRef.current.forEach((pd, i) => {
-        originalColors[i] = new THREE.Color(
-          colorsAttr.getX(i),
-          colorsAttr.getY(i),
-          colorsAttr.getZ(i),
+    const onPointerMove = (e: PointerEvent) => {
+      const r = cv.getBoundingClientRect();
+      sim.mx = e.clientX - r.left;
+      sim.my = e.clientY - r.top;
+      if (sim.drag) {
+        sim.yaw += (e.clientX - sim.lx) * 0.006;
+        sim.pitch = Math.max(
+          -0.8,
+          Math.min(0.8, sim.pitch + (e.clientY - sim.ly) * 0.004),
         );
-        originalSizes[i] = pd.baseSize;
-      });
-
-      const stages: PipelineStage[] = [
-        { name: "Vector search", color: "#22c55e" },
-        { name: "Lexical search", color: "#06b6d4" },
-        { name: "RRF Fusion", color: "#f59e0b" },
-        { name: "Similarity floor", color: "#ef4444" },
-        { name: "Context pack", color: "#8b5cf6" },
-      ];
-
-      onPipelineStart(stages);
-
-      let stageIndex = 0;
-
-      function animateStage(
-        indices: number[],
-        stageColor: string,
-        duration: number,
-        onComplete: () => void,
-      ) {
-        const color = new THREE.Color(stageColor);
-        const startTime = performance.now();
-
-        function step(time: number) {
-          const progress = Math.min(1, (time - startTime) / duration);
-          const ease = 1 - Math.pow(1 - progress, 3);
-
-          indices.forEach((idx) => {
-            const pd = particleDataRef.current[idx];
-            if (!pd) return;
-
-            // Pulse size
-            sizesAttr.setX(
-              idx,
-              pd.baseSize * (1 + 1.5 * Math.sin(progress * Math.PI * 4)),
-            );
-
-            // Color shift
-            const orig = originalColors[idx];
-            if (!orig) return;
-            colorsAttr.setXYZ(
-              idx,
-              orig.r + (color.r - orig.r) * ease,
-              orig.g + (color.g - orig.g) * ease,
-              orig.b + (color.b - orig.b) * ease,
-            );
-          });
-
-          sizesAttr.needsUpdate = true;
-          colorsAttr.needsUpdate = true;
-
-          if (progress < 1) {
-            requestAnimationFrame(step);
-          } else {
-            onComplete();
-          }
-        }
-
-        requestAnimationFrame(step);
+        sim.mv += Math.abs(e.clientX - sim.lx) + Math.abs(e.clientY - sim.ly);
+        sim.lx = e.clientX;
+        sim.ly = e.clientY;
       }
+    };
+    const onPointerUp = () => {
+      const wasDrag = sim.drag;
+      sim.drag = 0;
+      if (wasDrag && sim.mv < 5 && sim.hovC >= 0) {
+        const ch = chunks[sim.hovC];
+        const mem = ch ? memoryById.get(ch.id) : undefined;
+        if (mem) onParticleClick(mem);
+      }
+    };
 
-      function runStages() {
-        if (stageIndex >= stages.length) {
-          // Final: kept particles fly to center
-          keptIndices.forEach((idx, i) => {
-            const pd = particleDataRef.current[idx]!;
-            if (!pd) return;
+    cv.addEventListener("pointerdown", onPointerDown);
+    cv.addEventListener("pointermove", onPointerMove);
+    cv.addEventListener("pointerup", onPointerUp);
+    cv.addEventListener("pointercancel", onPointerUp);
 
-            const target = new THREE.Vector3(0, 0, 0);
-            const start = pd.position.clone();
-            const duration = 800 + i * 100;
-            const startTime = performance.now();
+    return () => {
+      cancelAnimationFrame(sim.raf);
+      window.removeEventListener("resize", onResize);
+      cv.removeEventListener("pointerdown", onPointerDown);
+      cv.removeEventListener("pointermove", onPointerMove);
+      cv.removeEventListener("pointerup", onPointerUp);
+      cv.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [buildSimulation, frame, resize, chunks, memoryById, onParticleClick]);
 
-            function fly(time: number) {
-              const progress = Math.min(1, (time - startTime) / duration);
-              const ease = progress * progress * (3 - 2 * progress);
+  useEffect(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.flt = searchQuery.trim().toLowerCase();
+  }, [searchQuery]);
 
-              pd.position.lerpVectors(start, target, ease);
-              positionsAttr.setXYZ(
-                idx,
-                pd.position.x,
-                pd.position.y,
-                pd.position.z,
-              );
-              sizesAttr.setX(
-                idx,
-                pd.baseSize * (1.5 + 0.5 * Math.sin(progress * Math.PI * 6)),
-              );
-              positionsAttr.needsUpdate = true;
-              sizesAttr.needsUpdate = true;
+  useEffect(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.view = view;
+  }, [view]);
 
-              if (progress < 1) {
-                requestAnimationFrame(fly);
-              } else if (i === keptIndices.length - 1) {
-                // Restore all particles
-                setTimeout(() => {
-                  particleDataRef.current.forEach((pd, i) => {
-                    const origSize = originalSizes[i];
-                    const origColor = originalColors[i];
-                    if (!origSize || !origColor) return;
-                    pd.position.set(
-                      positionsAttr.getX(i),
-                      positionsAttr.getY(i),
-                      positionsAttr.getZ(i),
-                    );
-                    sizesAttr.setX(i, origSize);
-                    colorsAttr.setXYZ(i, origColor.r, origColor.g, origColor.b);
-                  });
-                  positionsAttr.needsUpdate = true;
-                  sizesAttr.needsUpdate = true;
-                  colorsAttr.needsUpdate = true;
-                  pipelineActiveRef.current = false;
-                  onPipelineComplete(keptIndices);
-                }, 500);
-              }
-            }
+  useEffect(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.off = new Set(hiddenCategories);
+  }, [hiddenCategories]);
 
-            requestAnimationFrame(fly);
-          });
-          return;
-        }
+  const applyRetrievalMarks = useCallback((marks: RetrievalCanvasMarks) => {
+    const sim = simRef.current;
+    if (!sim) return;
+    sim.marks = [];
+    const t0 = performance.now();
 
-        const stage = stages[stageIndex];
-        if (!stage) return;
-        let indices: number[] = [];
+    const addForId = (id: string, k: MarkEntry["k"], delay = 0) => {
+      const idx = sim.memoryIdByParticle.get(id);
+      if (idx === undefined) return;
+      sim.marks.push({
+        k,
+        particleIndex: idx,
+        t0: t0 + delay,
+      });
+      pulse(sim, idx, 0.8);
+    };
 
-        switch (stageIndex) {
-          case 0:
-            indices = vectorIndices;
-            break;
-          case 1:
-            indices = lexicalIndices;
-            break;
-          case 2:
-            indices = fusedIndices;
-            break;
-          case 3:
-            indices = fusedIndices.filter((i) => !keptIndices.includes(i));
-            break;
-          case 4:
-            indices = keptIndices;
-            break;
-        }
+    marks.vectorMemoryIds.forEach((id) => addForId(id, "v"));
+    marks.lexicalMemoryIds.forEach((id) => addForId(id, "l"));
 
-        onPipelineProgress(stageIndex, indices);
+    marks.kept.forEach((row, n) => {
+      const idx = sim.memoryIdByParticle.get(row.memoryId);
+      if (idx === undefined) return;
+      sim.marks.push({
+        k: "k",
+        particleIndex: idx,
+        t0: t0 + n * 120,
+        sc: row.similarity,
+        title: row.title,
+      });
+      pulse(sim, idx, 1);
+    });
 
-        animateStage(indices, stage.color, 600, () => {
-          stageIndex++;
-          runStages();
+    if (marks.selectedMemoryId) {
+      const idx = sim.memoryIdByParticle.get(marks.selectedMemoryId);
+      if (idx !== undefined) {
+        sim.marks.push({
+          k: "s",
+          particleIndex: idx,
+          t0: t0,
         });
       }
+    }
+  }, []);
 
-      runStages();
-    },
-    [reducedMotion, onPipelineStart, onPipelineProgress, onPipelineComplete],
-  );
+  const clearMarks = useCallback(() => {
+    const sim = simRef.current;
+    if (sim) sim.marks = [];
+  }, []);
 
-  // Expose pipeline trigger via window for retrieval-studio to call
   useEffect(() => {
     (
-      window as Window & {
-        __NEURAL_SPHERE__?: { runPipeline: typeof runPipelineAnimation };
-      }
+      window as Window & { __NEURAL_SPHERE__?: NeuralSphereApi }
     ).__NEURAL_SPHERE__ = {
-      runPipeline: runPipelineAnimation,
+      applyRetrievalMarks,
+      clearMarks,
     };
     return () => {
       delete (window as Window & { __NEURAL_SPHERE__?: unknown })
         .__NEURAL_SPHERE__;
     };
-  }, [runPipelineAnimation]);
+  }, [applyRetrievalMarks, clearMarks]);
 
   return (
-    <div
-      ref={containerRef}
-      className="size-full min-h-[500px] rounded-xl border border-line/60 bg-bg/40 backdrop-blur-sm"
-      style={{ touchAction: "none" }}
-      role="img"
-      aria-label="JARVIS neural knowledge sphere — drag to rotate, click a particle to inspect"
-    />
+    <div ref={containerRef} className="absolute inset-0 min-h-0">
+      <canvas
+        ref={canvasRef}
+        className="absolute inset-0 size-full touch-none"
+        aria-label="JARVIS neural knowledge sphere — drag to rotate, click a chunk to inspect"
+      />
+    </div>
   );
-}
-
-interface ParticleData {
-  index: number;
-  position: THREE.Vector3;
-  cluster: number;
-  isMemory: boolean;
-  memoryId: string | null;
-  baseSize: number;
-  pulsePhase: number;
 }

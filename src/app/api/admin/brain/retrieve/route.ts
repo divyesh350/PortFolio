@@ -27,6 +27,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { requireAdminSession } from "@/server/auth/session";
 import { NeonHybridRetriever } from "@/server/jarvis/rag/hybrid-retriever";
 import { formatVectorForPg } from "@/server/jarvis/embedding";
+import { getPrisma } from "@/server/db/prisma";
 
 export const maxDuration = 30;
 
@@ -137,12 +138,20 @@ export async function POST(req: NextRequest) {
 
     const totalMs = Math.round(performance.now() - startTotal);
 
-    // Post-filter for recruiter view (public only)
-    const finalKept = kept;
+    const prisma = await getPrisma();
+    const visibilityRows = await prisma.knowledgeEmbedding.findMany({
+      where: { id: { in: kept.map((row) => row.id) } },
+      select: { id: true, isPublic: true, title: true },
+    });
+    const visibilityById = new Map(
+      visibilityRows.map((row) => [row.id, row] as const),
+    );
+
+    let finalKept = kept;
     if (view === "recruiter") {
-      // We need to fetch full records to check isPublic
-      // For now, return kept with a flag that UI will filter
-      // TODO: Add isPublic to HybridCandidateRow in retriever
+      finalKept = kept.filter(
+        (row) => visibilityById.get(row.id)?.isPublic === true,
+      );
     }
 
     return NextResponse.json({
@@ -193,16 +202,21 @@ export async function POST(req: NextRequest) {
         keptCount: finalKept.length,
         compressedTokens: compressed.tokens,
         compressedText: compressed.text,
-        chunks: finalKept.map((row, idx) => ({
-          rank: idx + 1,
-          id: row.id,
-          title: row.content.slice(0, 80),
-          content: row.content,
-          category: row.category,
-          similarity: Math.round(row.similarity * 100) / 100,
-          rrfScore: Math.round(row.rrfScore * 10000) / 10000,
-          isPublic: false, // TODO: fetch from DB
-        })),
+        vectorCandidateIds: vectorRows.map((row) => row.id),
+        lexicalCandidateIds: lexicalRows.map((row) => row.id),
+        chunks: finalKept.map((row, idx) => {
+          const meta = visibilityById.get(row.id);
+          return {
+            rank: idx + 1,
+            id: row.id,
+            title: (meta?.title ?? row.content).slice(0, 80),
+            content: row.content,
+            category: row.category,
+            similarity: Math.round(row.similarity * 100) / 100,
+            rrfScore: Math.round(row.rrfScore * 10000) / 10000,
+            isPublic: meta?.isPublic ?? false,
+          };
+        }),
       },
     });
   } catch (err) {

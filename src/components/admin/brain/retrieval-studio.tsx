@@ -1,36 +1,13 @@
 /**
  * @file retrieval-studio.tsx
- * @description Retrieve tab — query input, pipeline visualization, results list.
- *              Calls /api/admin/brain/retrieve and drives neural sphere animation.
- *
- * @responsibilities
- * - Query input with Owner/Recruiter toggle and top-k select
- * - Example query chips
- * - 6-step pipeline visualization with real timings
- * - Results list with similarity bars, category tags, public/private badges
- * - Click result → highlight corresponding particle in neural sphere
- *
- * @dependencies
- * - react: useState, useRef, useEffect, useCallback
- * - lucide-react: Search, Zap, Filter, ExternalLink
- * - src/components/ui/button, input, select, badge, card
- *
- * @usedBy
- * - src/components/admin/brain/brain-workspace.tsx
- *
- * @author Divyesh
- * @created 2026-12-14
+ * @description Retrieve tab — hybrid RAG query UI aligned with jarvis-brain-rag.html reference.
  */
 
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { Search, ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
+import type { NeuralSphereApi } from "./neural-sphere";
 
 interface RetrievalResult {
   rank: number;
@@ -66,6 +43,8 @@ interface RetrievalResponse {
     keptCount: number;
     compressedTokens: number;
     compressedText: string;
+    vectorCandidateIds?: string[];
+    lexicalCandidateIds?: string[];
     chunks: RetrievalResult[];
   };
   error?: string;
@@ -73,12 +52,24 @@ interface RetrievalResponse {
 
 const EXAMPLE_QUERIES = [
   "What are my strongest skills?",
-  "Tell me about Mezudion Technologies",
+  "Tell me about Mezudion",
   "How does inbox triage work?",
   "What is my loan payoff plan?",
-  "Summarize my career goals",
-  "Show me habits for this week",
 ];
+
+const PIPELINE_LABELS = [
+  "Query rewrite",
+  "Vector search",
+  "Lexical search",
+  "Fuse",
+  "Similarity floor",
+  "Pack context",
+] as const;
+
+function getSphereApi(): NeuralSphereApi | undefined {
+  return (window as Window & { __NEURAL_SPHERE__?: NeuralSphereApi })
+    .__NEURAL_SPHERE__;
+}
 
 export function RetrievalStudio({
   onParticleSelect,
@@ -91,386 +82,312 @@ export function RetrievalStudio({
   const [response, setResponse] = useState<RetrievalResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeStage, setActiveStage] = useState(-1);
-  const [stageProgress, setStageProgress] = useState<Record<number, number>>(
-    {},
-  );
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
-  const pipelineStepsRef = useRef<PipelineStep[]>([]);
+  const busyRef = useRef(false);
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  const runRetrieval = useCallback(async () => {
-    if (!query.trim() || loading) return;
+  const setViewAndBroadcast = (next: "owner" | "recruiter") => {
+    setView(next);
+    window.dispatchEvent(
+      new CustomEvent("brain:retrieve-view", { detail: { view: next } }),
+    );
+  };
 
-    setLoading(true);
-    setResponse(null);
-    setActiveStage(-1);
-    setStageProgress({});
-    setSelectedResultId(null);
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach(clearTimeout);
+    };
+  }, []);
 
-    try {
-      const res = await fetch("/api/admin/brain/retrieve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.trim(), topK, view }),
-      });
+  useEffect(() => {
+    const onMemory = (e: Event) => {
+      const id = (e as CustomEvent<{ memoryId: string }>).detail?.memoryId;
+      if (id) setSelectedResultId(id);
+    };
+    window.addEventListener("brain:memory-select", onMemory);
+    return () => window.removeEventListener("brain:memory-select", onMemory);
+  }, []);
 
-      const data: RetrievalResponse = await res.json();
+  const runRetrieval = useCallback(
+    async (overrideQuery?: string) => {
+      const q = (overrideQuery ?? query).trim();
+      if (!q || loading || busyRef.current) return;
 
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || "Retrieval failed");
-      }
+      busyRef.current = true;
+      setLoading(true);
+      setResponse(null);
+      setActiveStage(-1);
+      setSelectedResultId(null);
+      getSphereApi()?.clearMarks();
+      timersRef.current.forEach(clearTimeout);
+      timersRef.current = [];
 
-      setResponse(data);
-      pipelineStepsRef.current = data.pipeline.steps;
-
-      // Animate pipeline stages
-      for (let i = 0; i < data.pipeline.steps.length; i++) {
-        setActiveStage(i);
-        setStageProgress((prev) => ({ ...prev, [i]: 0 }));
-
-        // Simulate progress
-        await new Promise((resolve) => {
-          let progress = 0;
-          const interval = setInterval(
-            () => {
-              progress += 15;
-              if (progress >= 100) {
-                clearInterval(interval);
-                setStageProgress((prev) => ({ ...prev, [i]: 100 }));
-                resolve(null);
-              } else {
-                setStageProgress((prev) => ({ ...prev, [i]: progress }));
-              }
-            },
-            (data.pipeline.steps[i]?.ms ?? 100) / 6,
-          );
+      try {
+        const res = await fetch("/api/admin/brain/retrieve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: q, topK, view }),
         });
-      }
 
-      setActiveStage(data.pipeline.steps.length);
+        const data: RetrievalResponse = await res.json();
 
-      // Trigger neural sphere animation
-      const sphere = (
-        window as Window & {
-          __NEURAL_SPHERE__?: {
-            runPipeline: (
-              vectorIndices: number[],
-              lexicalIndices: number[],
-              fusedIndices: number[],
-              keptIndices: number[],
-            ) => void;
-          };
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Retrieval failed");
         }
-      ).__NEURAL_SPHERE__;
-      if (sphere) {
-        const vectorIndices = Array.from(
-          { length: data.results.vectorCount },
-          (_, i) => i,
-        );
-        const lexicalIndices = Array.from(
-          { length: data.results.lexicalCount },
-          (_, i) => i + data.results.vectorCount,
-        );
-        const fusedIndices = Array.from(
-          { length: data.results.fusedCount },
-          (_, i) => i,
-        );
-        const keptIndices = data.results.chunks.map((_, i) => i);
 
-        sphere.runPipeline(
-          vectorIndices,
-          lexicalIndices,
-          fusedIndices,
-          keptIndices,
-        );
+        const steps = data.pipeline.steps;
+        const animateStage = (index: number) => {
+          setActiveStage(index);
+          if (index >= steps.length) {
+            const kept = data.results.chunks.map((c) => ({
+              memoryId: c.id,
+              similarity: c.similarity,
+              title: c.title,
+            }));
+            getSphereApi()?.applyRetrievalMarks({
+              vectorMemoryIds: data.results.vectorCandidateIds ?? [],
+              lexicalMemoryIds: data.results.lexicalCandidateIds ?? [],
+              kept,
+            });
+            setResponse(data);
+            busyRef.current = false;
+            setLoading(false);
+            return;
+          }
+          const delay = Math.max(80, steps[index]?.ms ?? 120);
+          timersRef.current.push(
+            setTimeout(() => animateStage(index + 1), delay),
+          );
+        };
+
+        animateStage(0);
+      } catch (err) {
+        console.error("[RetrievalStudio] Retrieval failed:", err);
+        busyRef.current = false;
+        setLoading(false);
       }
-    } catch (err) {
-      console.error("[RetrievalStudio] Retrieval failed:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [query, topK, view, loading]);
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      runRetrieval();
-    }
-  };
-
-  const handleExampleClick = (q: string) => {
-    setQuery(q);
-    runRetrieval();
-  };
+    },
+    [query, topK, view, loading],
+  );
 
   const handleResultClick = (result: RetrievalResult) => {
     setSelectedResultId(result.id);
     onParticleSelect(result.id);
+    getSphereApi()?.applyRetrievalMarks({
+      vectorMemoryIds: response?.results.vectorCandidateIds ?? [],
+      lexicalMemoryIds: response?.results.lexicalCandidateIds ?? [],
+      kept:
+        response?.results.chunks.map((c) => ({
+          memoryId: c.id,
+          similarity: c.similarity,
+          title: c.title,
+        })) ?? [],
+      selectedMemoryId: result.id,
+    });
   };
 
+  const steps = response?.pipeline.steps ?? [];
+  const showCtx = activeStage >= steps.length && response !== null;
+
   return (
-    <div className="h-full space-y-4 overflow-y-auto p-1 pr-4">
-      {/* Query Input */}
-      <Card className="border-line bg-cd-surface/60 p-4">
-        <div className="space-y-3">
-          <div className="flex gap-2">
-            <label htmlFor="retrieval-query" className="sr-only">
-              Ask your brain
-            </label>
-            <div className="relative flex-1">
-              <Search
-                className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-mute"
-                aria-hidden="true"
-              />
-              <Input
-                id="retrieval-query"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Ask your brain…"
-                className="h-10 rounded-lg border-line bg-surface/80 pr-4 pl-10 font-mono text-xs"
-                disabled={loading}
-              />
-            </div>
-            <Button
-              type="button"
-              onClick={runRetrieval}
-              disabled={loading || !query.trim()}
-              className="h-10 shrink-0 bg-cd-btn-bg px-4 font-mono text-xs font-bold text-bg uppercase hover:opacity-90 disabled:opacity-50"
-            >
-              {loading ? "Retrieving…" : "Retrieve"}
-            </Button>
-          </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+      <div className="flex gap-2">
+        <label htmlFor="retrieval-query" className="sr-only">
+          Ask your brain
+        </label>
+        <input
+          id="retrieval-query"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void runRetrieval();
+          }}
+          placeholder="Ask your brain…"
+          disabled={loading}
+          className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-surface px-2.5 py-2 font-mono text-xs outline-hidden focus:border-cd-text"
+        />
+        <button
+          type="button"
+          onClick={() => void runRetrieval()}
+          disabled={loading || !query.trim()}
+          className="shrink-0 rounded-lg border border-cd-text bg-cd-text px-3 py-2 font-mono text-xs font-bold text-cd-bg disabled:opacity-50"
+        >
+          {loading ? "…" : "Retrieve"}
+        </button>
+      </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="seg" role="group" aria-label="View mode">
-              <button
-                type="button"
-                className={cn(
-                  "rounded-l-lg border border-line px-3 py-1.5 font-mono text-xs",
-                  view === "owner"
-                    ? "bg-ink font-bold text-cd-btn-ink"
-                    : "bg-surface text-mute hover:text-ink",
-                )}
-                onClick={() => setView("owner")}
-              >
-                Owner view
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "rounded-r-lg border border-line px-3 py-1.5 font-mono text-xs",
-                  view === "recruiter"
-                    ? "bg-ink font-bold text-cd-btn-ink"
-                    : "bg-surface text-mute hover:text-ink",
-                )}
-                onClick={() => setView("recruiter")}
-              >
-                Recruiter view
-              </button>
-            </div>
-
-            <select
-              value={String(topK)}
-              onChange={(e) => setTopK(Number(e.target.value))}
-              className="h-9 w-[130px] rounded-lg border-line bg-surface/80 px-3 py-2 font-mono text-xs text-ink outline-hidden focus:border-ink"
-            >
-              <option value="4">top-k 4</option>
-              <option value="5">top-k 5</option>
-              <option value="8">top-k 8</option>
-              <option value="10">top-k 10</option>
-            </select>
-          </div>
-
-          {/* Example queries */}
-          <div className="flex flex-wrap gap-1.5">
-            {EXAMPLE_QUERIES.map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => handleExampleClick(q)}
-                disabled={loading}
-                className="rounded-full border border-line bg-surface/80 px-2.5 py-1 font-mono text-2xs text-mute transition hover:border-ink/40 hover:text-ink disabled:opacity-50"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex overflow-hidden rounded-lg border border-cd-line">
+          <button
+            type="button"
+            className={cn(
+              "px-3 py-1.5 font-mono text-xs",
+              view === "owner"
+                ? "bg-cd-text text-cd-bg"
+                : "text-cd-muted hover:text-cd-text",
+            )}
+            onClick={() => setViewAndBroadcast("owner")}
+          >
+            Owner view
+          </button>
+          <button
+            type="button"
+            className={cn(
+              "border-l border-cd-line px-3 py-1.5 font-mono text-xs",
+              view === "recruiter"
+                ? "bg-cd-text text-cd-bg"
+                : "text-cd-muted hover:text-cd-text",
+            )}
+            onClick={() => setViewAndBroadcast("recruiter")}
+          >
+            Recruiter view
+          </button>
         </div>
-      </Card>
+        <select
+          value={String(topK)}
+          onChange={(e) => setTopK(Number(e.target.value))}
+          className="h-9 rounded-lg border border-cd-line bg-cd-surface px-2 font-mono text-xs text-cd-text"
+        >
+          <option value="4">top-k 4</option>
+          <option value="5">top-k 5</option>
+          <option value="8">top-k 8</option>
+        </select>
+      </div>
 
-      {/* Pipeline Visualization */}
-      {response && (
-        <Card className="border-line bg-cd-surface/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-sm font-bold tracking-wide text-ink uppercase">
-              Retrieval Pipeline
-            </h3>
-            <span className="font-mono text-2xs text-mute">
-              {response.pipeline.totalMs}ms total
-            </span>
-          </div>
+      <div className="flex flex-wrap gap-1.5">
+        {EXAMPLE_QUERIES.map((ex) => (
+          <button
+            key={ex}
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setQuery(ex);
+              void runRetrieval(ex);
+            }}
+            className="rounded-full border border-cd-line px-2 py-1 font-mono text-2xs text-cd-muted normal-case hover:border-cd-text hover:text-cd-text disabled:opacity-50"
+          >
+            {ex}
+          </button>
+        ))}
+      </div>
 
-          <div className="space-y-2">
-            {response.pipeline.steps.map((step, idx) => {
-              const isComplete = idx < activeStage;
-              const isActive = idx === activeStage;
-              const progress = stageProgress[idx] ?? (isComplete ? 100 : 0);
-
-              return (
-                <div
-                  key={idx}
+      {(loading || steps.length > 0) && (
+        <div className="space-y-1">
+          {PIPELINE_LABELS.map((label, i) => {
+            const step = steps[i];
+            const done = i < activeStage;
+            const act = i === activeStage && loading;
+            return (
+              <div
+                key={label}
+                className={cn(
+                  "grid grid-cols-[18px_1fr_auto] items-center gap-2 border-b border-cd-line py-1.5 text-xs",
+                  !done && !act && "opacity-50",
+                )}
+              >
+                <span
                   className={cn(
-                    "pl relative",
-                    isComplete
-                      ? "opacity-100"
-                      : isActive
-                        ? "opacity-100"
-                        : "opacity-50",
+                    "size-2 rounded-full border border-cd-muted",
+                    done && "border-cd-text bg-cd-text",
+                    act && "animate-pulse border-cd-text",
                   )}
-                >
-                  <div className="mb-1 flex items-center gap-2">
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full border",
-                        isComplete
-                          ? "border-ink bg-ink"
-                          : isActive
-                            ? "animate-pulse border-ink"
-                            : "border-line bg-transparent",
-                      )}
-                    />
-                    <span className="font-mono text-xs text-ink">
-                      {step.name}
-                    </span>
-                    <span className="ml-auto font-mono text-2xs text-mute">
-                      {step.detail}
-                    </span>
-                    {step.ms > 0 && (
-                      <span className="font-mono text-2xs text-mute">
-                        {step.ms}ms
-                      </span>
-                    )}
-                  </div>
-                  <div className="ml-5 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full bg-ink transition-all duration-300 ease-out"
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Context packed bar */}
-            <div className="border-t border-line pt-2">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="font-mono text-xs text-ink">
-                  Context sent to model
-                </span>
-                <span className="font-mono text-2xs text-mute">
-                  {response.results.compressedTokens} / 450 tokens
-                </span>
-              </div>
-              <div className="h-1.5 overflow-hidden rounded-full bg-line">
-                <div
-                  className="h-full bg-arc transition-all duration-500"
-                  style={{
-                    width: `${Math.min(100, (response.results.compressedTokens / 450) * 100)}%`,
-                  }}
                 />
+                <div>
+                  <span className="text-cd-text">{label}</span>
+                  {step?.detail && (
+                    <small className="mt-0.5 block font-mono text-2xs text-cd-muted">
+                      {step.detail}
+                    </small>
+                  )}
+                </div>
+                <span className="font-mono text-2xs text-cd-muted">
+                  {done && step?.ms ? `${step.ms} ms` : ""}
+                </span>
               </div>
-            </div>
-          </div>
-        </Card>
+            );
+          })}
+        </div>
       )}
 
-      {/* Results */}
-      {response && (
-        <Card className="border-line bg-cd-surface/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-sm font-bold tracking-wide text-ink uppercase">
-              Results ({response.results.keptCount})
-            </h3>
-            <div className="flex items-center gap-1.5 font-mono text-2xs text-mute">
-              <span>{response.results.vectorCount} vec</span>
-              <span>·</span>
-              <span>{response.results.lexicalCount} lex</span>
-              <span>·</span>
-              <span>{response.results.fusedCount} fused</span>
-              <span>·</span>
-              <span>{response.results.keptCount} kept</span>
-            </div>
+      {showCtx && response && (
+        <div className="rounded-lg border border-cd-line p-3">
+          <div className="mb-1 flex items-center justify-between gap-2 font-mono text-2xs text-cd-muted uppercase">
+            <span>Context sent to model</span>
+            <span>{response.results.compressedTokens} / 450</span>
           </div>
+          <div className="h-1 overflow-hidden rounded-sm bg-cd-line">
+            <ContextTokenBar tokens={response.results.compressedTokens} />
+          </div>
+        </div>
+      )}
 
+      {response && activeStage >= steps.length && (
+        <div className="flex flex-col gap-2">
           {response.results.chunks.length === 0 ? (
-            <div className="py-8 text-center font-mono text-xs text-mute">
+            <div className="rounded-lg border border-cd-line p-4 text-center font-mono text-xs text-cd-muted">
               No chunk cleared the 0.68 floor
               {view === "recruiter" ? " in the public set" : ""}. JARVIS will
               say it doesn&apos;t know instead of guessing.
             </div>
           ) : (
-            <div className="max-h-[400px] space-y-2 overflow-y-auto pr-2">
-              {response.results.chunks.map((chunk) => (
-                <div
-                  key={chunk.id}
-                  onClick={() => handleResultClick(chunk)}
+            response.results.chunks.map((chunk) => (
+              <button
+                key={chunk.id}
+                type="button"
+                onClick={() => handleResultClick(chunk)}
+                className={cn(
+                  "rounded-lg border border-cd-line p-3 text-left transition",
+                  selectedResultId === chunk.id
+                    ? "border-cd-text bg-cd-surface"
+                    : "bg-cd-surface/40 hover:border-cd-text/50",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <b className="min-w-0 flex-1 text-sm text-cd-text">
+                    {chunk.rank}. {chunk.title}
+                  </b>
+                  <span className="shrink-0 font-mono text-xs text-cd-muted">
+                    {chunk.similarity.toFixed(2)}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1 overflow-hidden rounded-sm bg-cd-line">
+                  <div
+                    className="h-full bg-cd-text transition-all"
+                    style={{ width: `${chunk.similarity * 100}%` }}
+                  />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  <span className="rounded-full border border-cd-line px-2 py-0.5 font-mono text-2xs text-cd-muted uppercase">
+                    {chunk.isPublic ? "public" : "private"}
+                  </span>
+                  <span className="rounded-full border border-cd-line px-2 py-0.5 font-mono text-2xs text-cd-muted uppercase">
+                    {chunk.category}
+                  </span>
+                </div>
+                <p
                   className={cn(
-                    "res cursor-pointer rounded-lg border p-3 transition",
-                    selectedResultId === chunk.id
-                      ? "border-ink/60 bg-ink/5"
-                      : "border-line bg-surface/50 hover:border-ink/30",
+                    "mt-2 text-xs text-cd-muted",
+                    selectedResultId === chunk.id ? "line-clamp-4" : "hidden",
                   )}
                 >
-                  <div className="mb-1 flex items-start justify-between gap-2">
-                    <span className="min-w-0 flex-1 truncate font-bold text-ink">
-                      {chunk.rank}. {chunk.title}
-                    </span>
-                    <span className="shrink-0 font-mono text-xs text-ink">
-                      {chunk.similarity.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="mb-2 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full bg-ink transition-all duration-500"
-                      style={{ width: `${chunk.similarity * 100}%` }}
-                    />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      tone={chunk.isPublic ? "default" : "muted"}
-                      className="px-2 py-0.5 text-2xs"
-                    >
-                      {chunk.isPublic ? "Public AI" : "Private Only"}
-                    </Badge>
-                    <Badge tone="signal" className="px-2 py-0.5 text-2xs">
-                      {chunk.category}
-                    </Badge>
-                    <Badge tone="signal" className="px-2 py-0.5 text-2xs">
-                      RRF: {chunk.rrfScore.toFixed(4)}
-                    </Badge>
-                  </div>
-                  <p className="mt-2 line-clamp-2 text-xs text-ink-soft">
-                    {chunk.content}
-                  </p>
-                </div>
-              ))}
-            </div>
+                  {chunk.content}
+                </p>
+              </button>
+            ))
           )}
-
-          {response.results.compressedText && (
-            <details className="group mt-4">
-              <summary className="flex cursor-pointer items-center gap-1.5 font-mono text-xs text-mute">
-                <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
-                View packed context block
-              </summary>
-              <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-line bg-bg p-3 font-mono text-2xs whitespace-pre-wrap text-ink-soft">
-                {response.results.compressedText}
-              </pre>
-            </details>
-          )}
-        </Card>
+        </div>
       )}
     </div>
+  );
+}
+
+function ContextTokenBar({ tokens }: { tokens: number }) {
+  const width = Math.min(100, tokens / 4.5);
+  return (
+    <div
+      className="h-full bg-cd-text transition-all duration-500"
+      style={{ width: `${width}%` }}
+    />
   );
 }

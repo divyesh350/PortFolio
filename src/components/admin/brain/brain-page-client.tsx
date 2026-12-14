@@ -1,51 +1,14 @@
 /**
  * @file brain-page-client.tsx
- * @description Main client entry for /admin/brain — Neural Sphere Workspace.
- *              Replaces BrainDashboard with monochrome neural sphere + tabbed workspace.
- *
- * @responsibilities
- * - Fetch initial brain data (memories, profile, rules, training artifact)
- * - Render neural sphere (Three.js) in left panel
- * - Render BrainWorkspace (6 tabs) in right panel
- * - Handle search query filtering for sphere
- * - Coordinate pipeline animations between retrieve tab and sphere
- * - Respect prefers-reduced-motion
- *
- * @dependencies
- * - react: useState, useEffect, useMemo, useCallback
- * - next/dynamic: Client-only loading for NeuralSphere
- * - lucide-react: Search, Sparkles, Plus, Trash2, X, RotateCcw, Maximize2, Minimize2
- * - src/components/admin/page-header.tsx
- * - src/components/admin/brain/neural-sphere.tsx
- * - src/components/admin/brain/brain-workspace.tsx
- * - src/components/admin/brain/knowledge-graph.tsx: buildKnowledgeGraphData (for stats)
- * - src/components/admin/system-reset-modal.tsx
- * - src/server/actions/jarvis.actions.ts: getBrainInitialDataAction
- * - src/server/jarvis/default-persona.ts
- *
- * @usedBy
- * - src/app/admin/(dashboard)/brain/page.tsx
- *
- * @author Divyesh
- * @created 2026-12-14
+ * @description Full-viewport Brain stage — canvas memory map + 430px workspace rail.
  */
 
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Search,
-  Sparkles,
-  Trash2,
-  RotateCcw,
-  Maximize2,
-  Minimize2,
-} from "lucide-react";
-import { PageHeader } from "@/components/admin/page-header";
+import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
 import { getBrainInitialDataAction } from "@/server/actions/jarvis.actions";
 import { getPendingProposalsAction } from "@/server/actions/jarvis-phase2.actions";
@@ -60,10 +23,14 @@ import {
   DEFAULT_JARVIS_PERSONA_SUMMARY,
   DEFAULT_JARVIS_PERSONA_VERSION,
 } from "@/server/jarvis/default-persona";
-import { buildKnowledgeGraphData } from "./knowledge-graph";
-import { NeuralSphere } from "./neural-sphere";
+import {
+  NeuralSphere,
+  SPHERE_CATEGORY_KEYS,
+  type SphereCategoryKey,
+} from "./neural-sphere";
 import { BrainWorkspace } from "./brain-workspace";
 import { SystemResetModal } from "@/components/admin/system-reset-modal";
+import type { BrainPersonaRuleEntry } from "./knowledge-uploader";
 
 const EMPTY_PROFILE: UserProfileSnapshot = {
   goals: [],
@@ -92,6 +59,7 @@ interface BrainPageClientProps {
     createdAt: string;
   } | null;
   initialB2Configured: boolean;
+  initialRules?: BrainPersonaRuleEntry[];
 }
 
 export function BrainPageClient({
@@ -102,10 +70,11 @@ export function BrainPageClient({
   initialProfile = EMPTY_PROFILE,
   initialTrainingArtifact,
   initialB2Configured,
+  initialRules = [],
 }: BrainPageClientProps) {
   const [_activePersona, setActivePersona] =
     useState<PersonaConfigItem>(initialActivePersona);
-  const [personaHistory, setPersonaHistory] = useState<PersonaConfigItem[]>(
+  const [_personaHistory, setPersonaHistory] = useState<PersonaConfigItem[]>(
     initialPersonaHistory,
   );
   const [memories, setMemories] =
@@ -113,6 +82,7 @@ export function BrainPageClient({
   const [_messages, setMessages] =
     useState<ChatMessageRecord[]>(initialMessages);
   const [profile, setProfile] = useState<UserProfileSnapshot>(initialProfile);
+  const [rules] = useState<BrainPersonaRuleEntry[]>(initialRules);
   const [trainingArtifact, setTrainingArtifact] = useState(
     initialTrainingArtifact,
   );
@@ -122,23 +92,18 @@ export function BrainPageClient({
   >([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [resetModalOpen, setResetModalOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [retrieveView, setRetrieveView] = useState<"owner" | "recruiter">(
+    "owner",
+  );
+  const [hiddenCategories, setHiddenCategories] = useState<
+    Set<SphereCategoryKey>
+  >(new Set());
   const [reducedMotion, setReducedMotion] = useState(
     typeof window !== "undefined"
       ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
       : false,
   );
 
-  // Pipeline animation state
-  const [pipelineStages, setPipelineStages] = useState<
-    Array<{ name: string; color: string }>
-  >([]);
-  const [activePipelineStage, setActivePipelineStage] = useState(-1);
-  const [pipelineProgress, setPipelineProgress] = useState<
-    Record<number, number>
-  >({});
-
-  // Check reduced motion preference
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const handler = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
@@ -146,16 +111,29 @@ export function BrainPageClient({
     return () => mediaQuery.removeEventListener("change", handler);
   }, []);
 
-  // Fetch pending proposals on mount
   useEffect(() => {
     getPendingProposalsAction().then((res) => {
       if (res.success && res.proposals) setPendingProposals(res.proposals);
     });
   }, []);
 
-  const graphStats = useMemo(
-    () => buildKnowledgeGraphData(memories, profile, searchQuery, []),
-    [memories, profile, searchQuery],
+  useEffect(() => {
+    const onView = (e: Event) => {
+      const detail = (e as CustomEvent<{ view: "owner" | "recruiter" }>).detail;
+      if (detail?.view) setRetrieveView(detail.view);
+    };
+    window.addEventListener("brain:retrieve-view", onView);
+    return () => window.removeEventListener("brain:retrieve-view", onView);
+  }, []);
+
+  const activeMemories = useMemo(
+    () => memories.filter((m) => m.isActive),
+    [memories],
+  );
+
+  const publicCount = useMemo(
+    () => activeMemories.filter((m) => m.isPublic).length,
+    [activeMemories],
   );
 
   const refreshBrainData = useCallback(async () => {
@@ -170,21 +148,6 @@ export function BrainPageClient({
       setB2Configured(res.data.b2Configured);
     }
   }, []);
-
-  const _handlePersonaUpdated = useCallback(
-    (updatedActive: PersonaConfigItem, updatedHistory: PersonaConfigItem[]) => {
-      setActivePersona(updatedActive);
-      setPersonaHistory(updatedHistory);
-    },
-    [],
-  );
-
-  const _handleMemoriesUpdated = useCallback(
-    (updatedMemories: KnowledgeMemoryItem[]) => {
-      setMemories(updatedMemories);
-    },
-    [],
-  );
 
   const handleResetComplete = useCallback((receipt: SystemResetReceipt) => {
     const wiped = new Set(receipt.categories);
@@ -219,289 +182,114 @@ export function BrainPageClient({
     }
   }, []);
 
-  // Neural sphere callbacks
-  const handlePipelineStart = useCallback(
-    (stages: Array<{ name: string; color: string }>) => {
-      setPipelineStages(stages);
-      setActivePipelineStage(0);
-      setPipelineProgress({});
-    },
-    [],
-  );
+  const toggleCategory = (cat: SphereCategoryKey) => {
+    setHiddenCategories((prev) => {
+      const next = new Set(prev);
+      if (next.has(cat)) next.delete(cat);
+      else next.add(cat);
+      return next;
+    });
+  };
 
-  const handlePipelineProgress = useCallback(
-    (stageIndex: number, _particleIndices: number[]) => {
-      setActivePipelineStage(stageIndex);
-      setPipelineProgress((prev) => ({ ...prev, [stageIndex]: 100 }));
-    },
-    [],
-  );
-
-  const handlePipelineComplete = useCallback(
-    (_keptIndices: number[]) => {
-      setActivePipelineStage(pipelineStages.length);
-      setPipelineProgress((prev) => {
-        const next = { ...prev };
-        pipelineStages.forEach((_, i) => {
-          next[i] = 100;
-        });
-        return next;
-      });
-      // Reset after delay
-      setTimeout(() => {
-        setPipelineStages([]);
-        setActivePipelineStage(-1);
-        setPipelineProgress({});
-      }, 2000);
-    },
-    [pipelineStages],
-  );
+  const handleParticleClick = useCallback((memory: KnowledgeMemoryItem) => {
+    window.dispatchEvent(
+      new CustomEvent("brain:particle-select", {
+        detail: { memoryId: memory.id },
+      }),
+    );
+    window.dispatchEvent(new CustomEvent("brain:focus-retrieve"));
+  }, []);
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <PageHeader
-        eyebrow="SYSTEMS"
-        title="Brain"
-        description="Neural memory map — hybrid RAG retrieval, ingestion studio, living training vault, and failure triage."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => setSidebarCollapsed((v) => !v)}
-              className={cn(
-                "rounded-lg border font-mono text-xs",
-                sidebarCollapsed
-                  ? "border-line-strong bg-ink/10 text-ink"
-                  : "border-line bg-surface hover:border-ink/40",
-              )}
-            >
-              {sidebarCollapsed ? (
-                <>
-                  <Maximize2 className="mr-1.5 size-3.5" />
-                  Show Workspace
-                </>
-              ) : (
-                <>
-                  <Minimize2 className="mr-1.5 size-3.5" />
-                  Hide Workspace
-                </>
-              )}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => {
-                setSearchQuery("");
-                // Trigger a test retrieval to show pipeline
-              }}
-              className="rounded-lg border border-line bg-surface font-mono text-xs hover:border-arc/60"
-            >
-              <RotateCcw className="mr-1.5 size-3.5" />
-              Rebuild Routers
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              data-testid="brain-open-system-reset"
-              onClick={() => setResetModalOpen(true)}
-              className="rounded-lg border border-danger/40 bg-danger/10 font-mono text-xs text-danger hover:bg-danger/20"
-            >
-              <Trash2 className="mr-1.5 size-3.5" />
-              Reset Data
-            </Button>
-          </div>
-        }
-      />
+    <div className="flex h-full min-h-0 flex-col bg-cd-bg text-cd-text max-[900px]:flex-col lg:flex-row">
+      <section className="relative min-h-[48vh] min-w-0 flex-1 lg:min-h-0">
+        <NeuralSphere
+          memories={memories}
+          profile={profile}
+          rules={rules}
+          searchQuery={searchQuery}
+          view={retrieveView}
+          hiddenCategories={hiddenCategories}
+          onParticleClick={handleParticleClick}
+          reducedMotion={reducedMotion}
+        />
 
-      {/* Metadata Chips + Search */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-ink">
-            {memories.length} Knowledge Chunks
-          </Badge>
-          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-ink">
-            {personaHistory.length} Persona Versions
-          </Badge>
-          <Badge className="border-line bg-surface/80 px-3 py-1 font-mono text-xs text-arc">
-            {graphStats.totalNodes} Graph Nodes
-          </Badge>
+        <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex flex-wrap items-start gap-2.5">
+          <div className="pointer-events-auto min-w-0">
+            <h1 className="font-display text-2xl font-bold tracking-widest text-cd-text uppercase">
+              Brain
+            </h1>
+            <p className="font-mono text-2xs tracking-widest text-cd-muted uppercase">
+              Memory map · hybrid RAG
+            </p>
+          </div>
+          <span className="pointer-events-auto rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-2xs tracking-wide text-cd-text uppercase">
+            {activeMemories.length} chunks · {publicCount} public ·{" "}
+            {activeMemories.length - publicCount} private
+          </span>
           {pendingProposals.length > 0 && (
-            <a href="/admin/chat">
-              <Badge className="border-line-strong bg-cd-surface-2 px-3 py-1 font-mono text-xs transition-colors hover:bg-white/10">
-                {pendingProposals.length} Pending Proposal
-                {pendingProposals.length === 1 ? "" : "s"} →
-              </Badge>
+            <a
+              href="/admin/chat"
+              className="pointer-events-auto rounded-full border border-cd-line bg-cd-surface-2 px-2.5 py-1 font-mono text-2xs text-cd-text hover:bg-white/10"
+            >
+              {pendingProposals.length} proposal
+              {pendingProposals.length === 1 ? "" : "s"} →
             </a>
           )}
-        </div>
-
-        <div className="relative w-full lg:w-72">
-          <label htmlFor="brain-graph-search" className="sr-only">
-            Filter neural sphere by topic or keyword
-          </label>
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-mute" />
-          <Input
-            id="brain-graph-search"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter nodes by topic or keyword…"
-            className="h-9 rounded-lg border-line bg-surface/80 pl-8 font-mono text-xs"
-          />
-        </div>
-      </div>
-
-      {/* Pipeline Visualization (when active) */}
-      {pipelineStages.length > 0 && (
-        <Card className="border-line bg-cd-surface/60 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-sm font-bold tracking-wide text-ink uppercase">
-              Retrieval Pipeline
-            </h3>
-            <span className="font-mono text-2xs text-mute">Live</span>
+          <div className="pointer-events-auto ml-auto w-full max-w-[220px] sm:w-[220px]">
+            <label htmlFor="brain-graph-search" className="sr-only">
+              Filter by topic or keyword
+            </label>
+            <Input
+              id="brain-graph-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter by topic or keyword"
+              className="h-9 rounded-lg border-cd-line bg-cd-surface/80 font-mono text-xs"
+            />
           </div>
-          <div className="space-y-2">
-            {pipelineStages.map((stage, idx) => {
-              const isComplete = idx < activePipelineStage;
-              const isActive = idx === activePipelineStage;
-              const progress = pipelineProgress[idx] ?? (isComplete ? 100 : 0);
-
-              return (
-                <div
-                  key={idx}
-                  className={cn(
-                    "pl relative transition-opacity",
-                    isComplete || isActive ? "opacity-100" : "opacity-50",
-                  )}
-                >
-                  <div className="mb-1 flex items-center gap-2">
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full border",
-                        isComplete
-                          ? "border-ink bg-ink"
-                          : isActive
-                            ? "animate-pulse border-ink"
-                            : "border-line bg-transparent",
-                      )}
-                    />
-                    <span className="font-mono text-xs text-ink">
-                      {stage.name}
-                    </span>
-                  </div>
-                  <div className="ml-5 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full transition-all duration-300 ease-out"
-                      style={{
-                        width: `${progress}%`,
-                        backgroundColor: stage.color,
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      )}
-
-      {/* Main Layout: Neural Sphere + Workspace */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        {/* Neural Sphere Panel */}
-        <div
-          className={cn(
-            "space-y-4",
-            sidebarCollapsed ? "xl:col-span-12" : "xl:col-span-7",
-          )}
-        >
-          <Card className="relative space-y-3 rounded-xl border-line bg-surface/75 p-4">
-            {/* Legend Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-2xs">
-              <div className="flex flex-wrap items-center gap-3.5">
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-emerald-400" />
-                  Goals ({profile.goals.length})
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-cyan-400" />
-                  Habits ({profile.habits.length})
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-ink" />
-                  Memories
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-red" />
-                  Career &amp; Finance
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-slate-300" />
-                  Routines
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-ink" />
-                  Rules
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-ink-soft">
-                  <span className="size-2 rounded-full bg-teal-300" />
-                  Channels
-                </span>
-              </div>
-              <span className="text-mute">
-                Drag to rotate · Click particle to inspect · Scroll to zoom
-              </span>
-            </div>
-
-            {/* Neural Sphere Canvas */}
-            <div className="relative min-h-[500px]">
-              <NeuralSphere
-                memories={memories}
-                profile={profile}
-                rules={[]}
-                searchQuery={searchQuery}
-                onParticleClick={(memory) => {
-                  // Switch to retrieve tab via workspace
-                  window.dispatchEvent(
-                    new CustomEvent("brain:particle-select", {
-                      detail: { memoryId: memory.id },
-                    }),
-                  );
-                }}
-                onPipelineStart={handlePipelineStart}
-                onPipelineProgress={handlePipelineProgress}
-                onPipelineComplete={handlePipelineComplete}
-                reducedMotion={reducedMotion}
-              />
-            </div>
-          </Card>
-        </div>
-
-        {/* Workspace Panel */}
-        {!sidebarCollapsed && (
-          <BrainWorkspace
-            key={memories.length} // Remount when memories change to refresh data
-            memories={memories}
-            _profile={profile}
-            rules={[]}
-            trainingArtifact={trainingArtifact}
-            b2Configured={b2Configured}
-            onRefresh={refreshBrainData}
-          />
-        )}
-
-        {sidebarCollapsed && (
           <Button
             type="button"
-            onClick={() => setSidebarCollapsed(false)}
-            className="border-line-strong justify-self-center border bg-ink/10 px-4 py-2 font-mono text-xs text-ink xl:col-span-12"
+            size="sm"
+            data-testid="brain-open-system-reset"
+            onClick={() => setResetModalOpen(true)}
+            className="pointer-events-auto ml-auto h-9 border border-danger/40 bg-danger/10 font-mono text-2xs text-danger hover:bg-danger/20 lg:ml-0"
           >
-            <Sparkles className="mr-1.5 size-3.5" />
-            Show Workspace
+            <Trash2 className="mr-1 size-3.5" />
+            Reset
           </Button>
-        )}
-      </div>
+        </div>
+
+        <p className="pointer-events-none absolute bottom-14 left-5 z-10 font-mono text-2xs tracking-wide text-cd-muted uppercase max-[900px]:hidden">
+          Drag to rotate · click a chunk · run a query →
+        </p>
+
+        <div className="pointer-events-none absolute inset-x-4 bottom-4 z-10 flex flex-wrap gap-1.5">
+          {SPHERE_CATEGORY_KEYS.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => toggleCategory(cat)}
+              className={cn(
+                "pointer-events-auto rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-2xs tracking-wide text-cd-text uppercase",
+                hiddenCategories.has(cat) && "opacity-35",
+              )}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <BrainWorkspace
+        memories={memories}
+        profile={profile}
+        rules={rules}
+        trainingArtifact={trainingArtifact}
+        b2Configured={b2Configured}
+        onRefresh={refreshBrainData}
+      />
 
       <SystemResetModal
         open={resetModalOpen}
