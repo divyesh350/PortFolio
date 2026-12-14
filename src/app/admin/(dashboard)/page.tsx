@@ -4,7 +4,7 @@
  */
 
 import { connection } from "next/server";
-import { AgenticCommandCenter } from "@/components/admin/command-center/AgenticCommandCenter";
+import { NeuralCoreToday } from "@/components/admin/today/neural-core/NeuralCoreToday";
 import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
 import {
   getCommandCenterSnapshot,
@@ -29,5 +29,5 @@ export default async function AdminCommandCenterPage() {
     initial = await getCommandCenterSnapshot();
   }
 
-  return <AgenticCommandCenter plane="tenant" initial={initial} />;
+  return <NeuralCoreToday plane="tenant" initial={initial} />;
 }

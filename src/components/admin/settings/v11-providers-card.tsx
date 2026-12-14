@@ -30,6 +30,44 @@ interface SecretStatusItem {
   updatedAt: string | null;
 }
 
+const V11_ENV_PREFIX: Record<string, RegExp> = {
+  nvidia_api_key: /^NVIDIA_API_KEY\s*=\s*/i,
+  cloudflare_account_id: /^CLOUDFLARE_ACCOUNT_ID\s*=\s*/i,
+  cloudflare_api_token: /^CLOUDFLARE_API_TOKEN\s*=\s*/i,
+  kilo_gateway_enabled: /^KILO_GATEWAY_ENABLED\s*=\s*/i,
+  local_llm_url: /^LOCAL_LLM_URL\s*=\s*/i,
+  neon_backup_url: /^NEON_BACKUP_URL\s*=\s*/i,
+};
+
+/** Strips env-line prefixes, quotes, and stray whitespace from pasted keys. */
+function normalizeV11Paste(key: string, raw: string): string {
+  const prefix = V11_ENV_PREFIX[key];
+  let value = raw.trim();
+  if (prefix) value = value.replace(prefix, "");
+  value = value.replace(/^["']|["']$/g, "").trim();
+  if (key === "kilo_gateway_enabled") {
+    const lowered = value.toLowerCase();
+    if (
+      lowered === "1" ||
+      lowered === "yes" ||
+      lowered === "on" ||
+      lowered === "true"
+    ) {
+      return "true";
+    }
+    if (
+      lowered === "0" ||
+      lowered === "no" ||
+      lowered === "off" ||
+      lowered === "false"
+    ) {
+      return "false";
+    }
+  }
+  if (key === "neon_backup_url" || key === "local_llm_url") return value;
+  return value.replace(/\s+/g, "");
+}
+
 const V11_FIELDS = [
   {
     key: "nvidia_api_key",
@@ -91,21 +129,26 @@ export function V11ProvidersCard() {
     return () => controller.abort();
   }, []);
 
-  async function saveField(key: string) {
-    const raw = (values[key] || "").trim();
+  async function saveField(key: string, label: string) {
+    const raw = normalizeV11Paste(key, values[key] || "");
     if (!raw) return;
     setBusyKey(key);
     setFeedback(null);
     try {
       const res = await apiMutateJson<{
-        statuses: Record<string, SecretStatusItem>;
-      }>("/api/admin/settings/providers", {
-        method: "POST",
-        body: JSON.stringify({ [key]: raw }),
-      });
-      if (res?.statuses) setStatuses(res.statuses);
+        statuses?: Record<string, SecretStatusItem>;
+      }>("/api/admin/settings/providers", { [key]: raw });
+      const saved = res?.statuses?.[key];
+      if (!saved || saved.source !== "database") {
+        throw new Error(
+          `${label} was not stored. Paste the value and try again.`,
+        );
+      }
+      setStatuses(res.statuses ?? {});
       setValues((prev) => ({ ...prev, [key]: "" }));
-      setFeedback(`Saved ${key} cleanly (AES-256-GCM encrypted).`);
+      setFeedback(
+        `Saved ${label}. Stored encrypted${saved.lastFour ? `, ending ${saved.lastFour}` : ""}.`,
+      );
     } catch (err) {
       setFeedback(
         err instanceof Error ? err.message : "Failed saving v11 key.",
@@ -115,17 +158,21 @@ export function V11ProvidersCard() {
     }
   }
 
-  async function clearField(key: string) {
+  async function clearField(key: string, label: string) {
     setBusyKey(key);
     setFeedback(null);
     try {
       const res = await apiMutateJson<{
-        statuses: Record<string, SecretStatusItem>;
-      }>(`/api/admin/settings/providers?key=${encodeURIComponent(key)}`, {
-        method: "DELETE",
-      });
+        statuses?: Record<string, SecretStatusItem>;
+      }>(
+        `/api/admin/settings/providers?key=${encodeURIComponent(key)}`,
+        undefined,
+        "DELETE",
+      );
       if (res?.statuses) setStatuses(res.statuses);
-      setFeedback(`Cleared ${key} DB override.`);
+      setFeedback(
+        `Cleared the saved ${label}. Environment fallback is used when one is set.`,
+      );
     } catch (err) {
       setFeedback(
         err instanceof Error ? err.message : "Failed clearing v11 key.",
@@ -206,7 +253,7 @@ export function V11ProvidersCard() {
                   type="button"
                   size="sm"
                   disabled={isSaving || !(values[field.key] || "").trim()}
-                  onClick={() => void saveField(field.key)}
+                  onClick={() => void saveField(field.key, field.label)}
                   className="h-9 shrink-0 gap-1 bg-cd-btn-bg font-mono text-xs font-bold text-bg hover:bg-white"
                 >
                   <Lock className="size-3.5" aria-hidden="true" />
@@ -218,7 +265,7 @@ export function V11ProvidersCard() {
                     size="sm"
                     variant="ghost"
                     disabled={isSaving}
-                    onClick={() => void clearField(field.key)}
+                    onClick={() => void clearField(field.key, field.label)}
                     className="h-9 shrink-0 gap-1 border border-line font-mono text-xs text-mute hover:border-red/40 hover:text-red"
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />

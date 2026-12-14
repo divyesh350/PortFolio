@@ -1190,6 +1190,11 @@ async def save_settings_group(
         val = body.get(k)
         if isinstance(val, str) and val.strip():
             updated.append(await upsert_secret(db, k, val.strip()))
+    if not updated:
+        raise HTTPException(
+            status_code=400,
+            detail=("No recognized secret fields to save. Paste the value and try again."),
+        )
     return {"success": True, "updated": updated, "statuses": await get_secret_status_map(db, keys)}
 
 

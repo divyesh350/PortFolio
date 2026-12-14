@@ -64,7 +64,7 @@ function AdminShellInner({
   );
   const router = useRouter();
   const pathname = usePathname();
-  const isFullViewportChat = pathname === "/admin/chat";
+  const isFullViewport = pathname === "/admin/chat" || pathname === "/admin";
   const queryClient = useQueryClient();
   const [commandOpen, setCommandOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -109,7 +109,7 @@ function AdminShellInner({
       />
 
       <main className="min-w-0 flex-1">
-        {isFullViewportChat ? (
+        {isFullViewport ? (
           <div className="h-[calc(100dvh-3rem)] w-full overflow-hidden lg:h-screen">
             {children}
           </div>
