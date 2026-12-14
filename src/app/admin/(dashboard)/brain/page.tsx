@@ -6,14 +6,11 @@
  *
  * @responsibilities
  * - Verify admin session authentication (backed by Next.js proxy + action guard).
- * - Fetch initial dashboard payload + extended knowledge/rules/artifact on the server.
+ * - Fetch initial dashboard payload, training artifact, and B2 status on the server.
  * - Render BrainPageClient with all initial data.
  *
  * @dependencies
  * - src/server/actions/jarvis.actions.ts: getBrainInitialDataAction
- * - src/server/db/prisma.ts: getPrisma
- * - src/server/jarvis/persona-rules-repository.ts: listPersonaRules
- * - src/server/jarvis/storage/b2-client.ts: isB2Configured
  * - src/components/admin/brain/brain-page-client.tsx: Client neural sphere workspace
  *
  * @usedBy
@@ -26,10 +23,7 @@
 import { Suspense } from "react";
 
 import { getBrainInitialDataAction } from "@/server/actions/jarvis.actions";
-import { getPrisma } from "@/server/db/prisma";
-import { isB2Configured } from "@/server/jarvis/storage/b2-client";
 import { BrainPageClient } from "@/components/admin/brain/brain-page-client";
-import type { SerializedTrainingArtifact } from "@/components/admin/brain/training-vault-card";
 
 export const metadata = {
   title: "JARVIS Brain | Admin Dashboard",
@@ -59,36 +53,15 @@ async function AdminBrainPageContent() {
     );
   }
 
-  const { activePersona, personaHistory, memories, messages, profile } =
-    result.data;
-
-  const prisma = getPrisma();
-  const [latestArtifact, b2Configured] = await Promise.all([
-    prisma.trainingArtifact
-      .findFirst({
-        where: { isLatest: true },
-        orderBy: { version: "desc" },
-      })
-      .catch(() => null),
-    isB2Configured().catch(() => false),
-  ]);
-
-  // Note: BrainPageClient fetches fresh data in tabs, but we pass initial data for SSR
-  const initialTrainingArtifact: SerializedTrainingArtifact | null =
-    latestArtifact
-      ? {
-          id: latestArtifact.id,
-          version: latestArtifact.version,
-          dossierB2Key: latestArtifact.dossierB2Key,
-          sftB2Key: latestArtifact.sftB2Key,
-          dpoB2Key: latestArtifact.dpoB2Key,
-          dossierTokenCount: latestArtifact.dossierTokenCount,
-          sftExampleCount: latestArtifact.sftExampleCount,
-          dpoPairCount: latestArtifact.dpoPairCount,
-          dossierText: latestArtifact.dossierText,
-          createdAt: latestArtifact.createdAt.toISOString(),
-        }
-      : null;
+  const {
+    activePersona,
+    personaHistory,
+    memories,
+    messages,
+    profile,
+    trainingArtifact,
+    b2Configured,
+  } = result.data;
 
   return (
     <BrainPageClient
@@ -97,7 +70,7 @@ async function AdminBrainPageContent() {
       initialMemories={memories}
       initialMessages={messages}
       initialProfile={profile}
-      initialTrainingArtifact={initialTrainingArtifact}
+      initialTrainingArtifact={trainingArtifact}
       initialB2Configured={b2Configured}
     />
   );

@@ -166,61 +166,8 @@ export function BrainPageClient({
       setMemories(res.data.memories);
       setMessages(res.data.messages);
       setProfile(res.data.profile ?? EMPTY_PROFILE);
-
-      // Fetch extended data
-      const prisma = (await import("@/server/db/prisma")).getPrisma();
-      const { listPersonaRules } =
-        await import("@/server/jarvis/persona-rules-repository");
-      const { isB2Configured } =
-        await import("@/server/jarvis/storage/b2-client");
-
-      const [_extendedRows, _ruleRows, latestArtifact, b2Config] =
-        await Promise.all([
-          prisma.knowledgeEmbedding
-            .findMany({
-              orderBy: { createdAt: "desc" },
-              take: 150,
-              select: {
-                id: true,
-                title: true,
-                content: true,
-                category: true,
-                sourceType: true,
-                sourceRef: true,
-                isPublic: true,
-                isActive: true,
-                supersededById: true,
-                createdAt: true,
-              },
-            })
-            .catch(() => []),
-          listPersonaRules().catch(() => []),
-          prisma.trainingArtifact
-            .findFirst({
-              where: { isLatest: true },
-              orderBy: { version: "desc" },
-            })
-            .catch(() => null),
-          isB2Configured().catch(() => false),
-        ]);
-
-      // Note: We don't update memories from extendedRows here to avoid flicker
-      // The workspace tabs fetch fresh data on their own
-      if (latestArtifact) {
-        setTrainingArtifact({
-          id: latestArtifact.id,
-          version: latestArtifact.version,
-          dossierB2Key: latestArtifact.dossierB2Key,
-          sftB2Key: latestArtifact.sftB2Key,
-          dpoB2Key: latestArtifact.dpoB2Key,
-          dossierTokenCount: latestArtifact.dossierTokenCount,
-          sftExampleCount: latestArtifact.sftExampleCount,
-          dpoPairCount: latestArtifact.dpoPairCount,
-          dossierText: latestArtifact.dossierText,
-          createdAt: latestArtifact.createdAt.toISOString(),
-        });
-      }
-      setB2Configured(b2Config);
+      setTrainingArtifact(res.data.trainingArtifact);
+      setB2Configured(res.data.b2Configured);
     }
   }, []);
 

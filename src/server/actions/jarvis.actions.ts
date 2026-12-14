@@ -12,6 +12,8 @@
  *
  * @dependencies
  * - src/server/auth/session.ts: Admin JWT guard
+ * - src/server/db/prisma.ts: Training artifact lookup
+ * - src/server/jarvis/storage/b2-client.ts: isB2Configured
  * - src/server/jarvis/chat-service.ts: Chat orchestration
  * - src/server/jarvis/memory-repository.ts: Memory CRUD & similarity
  * - src/server/jarvis/persona-repository.ts: Persona versioning & mutation
@@ -33,6 +35,8 @@ import {
   getSessionFromCookies,
   requireAdminSession,
 } from "@/server/auth/session";
+import { getPrisma } from "@/server/db/prisma";
+import { isB2Configured } from "@/server/jarvis/storage/b2-client";
 import {
   clearChatMessages,
   getRecentChatMessages,
@@ -65,6 +69,41 @@ import {
 } from "@/server/validators/jarvis.schema";
 
 /**
+ * Latest training artifact plus B2 readiness. Kept off the client bundle:
+ * Prisma and the B2 client are Node-only.
+ */
+async function loadBrainVaultStatus() {
+  const prisma = getPrisma();
+  const [latestArtifact, b2Configured] = await Promise.all([
+    prisma.trainingArtifact
+      .findFirst({
+        where: { isLatest: true },
+        orderBy: { version: "desc" },
+      })
+      .catch(() => null),
+    isB2Configured().catch(() => false),
+  ]);
+
+  return {
+    trainingArtifact: latestArtifact
+      ? {
+          id: latestArtifact.id,
+          version: latestArtifact.version,
+          dossierB2Key: latestArtifact.dossierB2Key,
+          sftB2Key: latestArtifact.sftB2Key,
+          dpoB2Key: latestArtifact.dpoB2Key,
+          dossierTokenCount: latestArtifact.dossierTokenCount,
+          sftExampleCount: latestArtifact.sftExampleCount,
+          dpoPairCount: latestArtifact.dpoPairCount,
+          dossierText: latestArtifact.dossierText,
+          createdAt: latestArtifact.createdAt.toISOString(),
+        }
+      : null,
+    b2Configured,
+  };
+}
+
+/**
  * Loads all initial state required by the /admin/brain dashboard.
  */
 export async function getBrainInitialDataAction() {
@@ -75,13 +114,14 @@ export async function getBrainInitialDataAction() {
   }
 
   try {
-    const [activePersona, personaHistory, memories, messages, profile] =
+    const [activePersona, personaHistory, memories, messages, profile, vault] =
       await Promise.all([
         getActivePersona(),
         getPersonaHistory(),
         listMemoryEntries(),
         getRecentChatMessages(10),
         getUserProfileSnapshot(),
+        loadBrainVaultStatus(),
       ]);
 
     return {
@@ -92,6 +132,8 @@ export async function getBrainInitialDataAction() {
         memories,
         messages,
         profile,
+        trainingArtifact: vault.trainingArtifact,
+        b2Configured: vault.b2Configured,
       },
     };
   } catch (error) {
