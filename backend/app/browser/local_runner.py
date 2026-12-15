@@ -414,8 +414,17 @@ async def execute_local_browser_session(
     latest_frame_bytes: bytes | None = None
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        context = await browser.new_context(viewport={"width": 1280, "height": 720})
+        browser = await p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+        )
+        context = await browser.new_context(
+            viewport={"width": 1280, "height": 720},
+            user_agent=(
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            ),
+        )
         await context.route("**/*", ssrf_route_guard)
         cookies = await load_vault_cookies_for_site(db, session_row.site)
         if cookies:
@@ -602,11 +611,22 @@ async def execute_local_browser_session(
         ctrl_task = asyncio.create_task(_control_listener())
         idle_task = asyncio.create_task(_idle_watchdog())
         try:
-            await page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
-            title = await page.title()
-            session_row.sourceUrl = str(page.url)
-            session_row.targetUrl = str(page.url)
-            append_step_log(session_row, f"Opened {page.url} ({title[:80]})")
+            try:
+                await page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
+                title = await page.title()
+                session_row.sourceUrl = str(page.url)
+                session_row.targetUrl = str(page.url)
+                append_step_log(session_row, f"Opened {page.url} ({title[:80]})")
+            except Exception as nav_exc:
+                # Fallback to commit-level navigation so slow/bot-protected SPAs still render a live viewport
+                with contextlib.suppress(Exception):
+                    await page.goto(target_url, wait_until="commit", timeout=15000)
+                session_row.sourceUrl = str(page.url)
+                session_row.targetUrl = str(page.url)
+                append_step_log(
+                    session_row,
+                    f"Partial load for {target_url} ({str(nav_exc)[:100]}); live viewport ready",
+                )
             await db.commit()
             await _publish_status_snapshot()
             shot = await emit_screenshot_frame(
@@ -696,6 +716,14 @@ async def execute_local_browser_session(
                     session_row.stage = "completed"
                     session_row.endedAt = datetime.now(UTC)
                     await db.commit()
+        except Exception as exc:
+            session_row.status = "failed"
+            session_row.stage = "error"
+            session_row.endedAt = datetime.now(UTC)
+            append_step_log(session_row, f"Browser session failed: {str(exc)[:180]}")
+            with contextlib.suppress(Exception):
+                await db.commit()
+            await _publish_status_snapshot()
         finally:
             stop_event.set()
             ctrl_task.cancel()

@@ -363,6 +363,13 @@ async def send_session_command(
         return {"ok": False, "error": "Session not found"}
 
     act = action.strip().lower()
+    if wait_for_ack and session_row.status in ("failed", "stopped", "completed", "idle_expired"):
+        return {
+            "ok": False,
+            "error": (
+                f"Browser session is {session_row.status}. Launch a new session to run commands."
+            ),
+        }
     if act == "takeover":
         await redis_set_str(redis_client, browser_lock_key(session_id), "takeover", ex=600)
         session_row.status = "takeover"

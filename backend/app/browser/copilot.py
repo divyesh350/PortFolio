@@ -35,41 +35,106 @@ from app.services.llm_router import call_llm
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _DOMAIN_RE = re.compile(
-    r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|io|ai|co|in|org|net|dev|app|xyz))\b",
+    r"\b([a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|io|ai|co|in|org|net|dev|app|xyz|tech|so|me|tv|fm|gg|edu|gov)(?:/[^\s<>\"']*)?)\b",
     re.IGNORECASE,
 )
 
-_SITE_SHORTCUTS: dict[str, str] = {
-    "linkedin jobs": "https://www.linkedin.com/jobs/",
-    "linkedin": "https://www.linkedin.com/",
-    "github": "https://github.com/",
-    "google": "https://www.google.com/",
-    "youtube": "https://www.youtube.com/",
-    "gmail": "https://mail.google.com/",
-    "twitter": "https://x.com/",
-    "x.com": "https://x.com/",
-    "reddit": "https://www.reddit.com/",
-    "hacker news": "https://news.ycombinator.com/",
-    "hn": "https://news.ycombinator.com/",
-    "vercel": "https://vercel.com/",
-    "neon": "https://console.neon.tech/",
-}
-
 _ACTIVE_STATUSES = ("queued", "running", "paused", "takeover", "review")
 
+_OPEN_CMD_RE = re.compile(
+    r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\s+(?:the\s+|this\s+)?(.+)$",
+    re.IGNORECASE,
+)
 
-def _extract_target_url(text: str) -> str | None:
+
+def _extract_explicit_url(text: str) -> str | None:
+    """Extract an explicit URL or domain name if present in text."""
     m = _URL_RE.search(text)
     if m:
         return m.group(0).rstrip(".,;)")
-    low = text.lower()
-    for name, url in _SITE_SHORTCUTS.items():
-        if re.search(rf"\b{re.escape(name)}\b", low):
-            return url
     dm = _DOMAIN_RE.search(text)
     if dm:
         return f"https://{dm.group(1)}"
     return None
+
+
+def _extract_followup_instruction(text: str) -> str | None:
+    """Extract a post-navigation instruction from compound prompts like 'open spotify and play lover'."""
+    m = re.match(
+        r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\s+.+?\s+(?:and|then|,)\s+(.+)$",
+        text.strip(),
+        re.IGNORECASE,
+    )
+    if m:
+        followup = m.group(1).strip()
+        if len(followup) >= 3:
+            return followup
+    return None
+
+
+async def _resolve_dynamic_open_target(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    message: str,
+    *,
+    has_active_session: bool,
+) -> tuple[str | None, str | None]:
+    """Dynamically resolve a target URL and optional follow-up action for any site name."""
+    explicit = _extract_explicit_url(message)
+    followup = _extract_followup_instruction(message)
+    if explicit:
+        return explicit, followup
+
+    open_m = _OPEN_CMD_RE.match(message.strip())
+    if not open_m:
+        return None, None
+
+    # Extract the site phrase before any 'and/then/,'
+    raw_target = re.split(r"\s+(?:and|then|,)\s+", open_m.group(1).strip(), maxsplit=1)[0].strip()
+    if not raw_target:
+        return None, None
+
+    # Ask the LLM to resolve any dynamic site/app name to its canonical HTTPS URL
+    llm_res = await call_llm(
+        db,
+        redis_client,
+        system_prompt=(
+            "Resolve the user's browser request into a canonical HTTPS URL and optional follow-up action. "
+            'Respond with ONLY valid JSON: {"url": "https://...", "followup": "..." or null}. '
+            "If the user is referring to a button/link on the current page rather than a website, "
+            'return {"url": null, "followup": null}.'
+        ),
+        user_prompt=f"Has active page: {has_active_session}\nInstruction: {message}",
+        history=[],
+        tools=None,
+        agent_id="browser",
+    )
+    raw_txt = str(llm_res.get("text") or "").strip()
+    if raw_txt:
+        json_m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
+        if json_m:
+            try:
+                parsed = json.loads(json_m.group(0))
+                if isinstance(parsed, dict) and parsed.get("url"):
+                    resolved_url = str(parsed["url"]).strip()
+                    if resolved_url.startswith(("http://", "https://")):
+                        llm_followup = parsed.get("followup")
+                        return resolved_url, (
+                            str(llm_followup).strip() if llm_followup else followup
+                        )
+            except json.JSONDecodeError:
+                pass
+
+    # Deterministic dynamic fallback when LLM is unavailable:
+    # Single-word site name -> https://www.<name>.com/ (or Google search for multi-word phrases)
+    clean_slug = re.sub(r"[^a-z0-9-]", "", raw_target.lower())
+    if " " not in raw_target and clean_slug:
+        return f"https://www.{clean_slug}.com/", followup
+    if not has_active_session and raw_target:
+        from urllib.parse import quote_plus
+
+        return f"https://www.google.com/search?q={quote_plus(raw_target)}", followup
+    return None, None
 
 
 def _pick_search_ref(elements: list[str]) -> str | None:
@@ -94,7 +159,7 @@ def _deterministic_plan(
     current_url: str,
 ) -> dict[str, Any]:
     low = message.strip().lower()
-    url = _extract_target_url(message)
+    url = _extract_explicit_url(message)
 
     if any(k in low for k in ("scroll down", "page down", "down")):
         return {"action": "scroll", "target": "down", "value": "down", "reply": "Scrolled down."}
@@ -106,7 +171,7 @@ def _deterministic_plan(
         return {"action": "navigate", "value": url, "reply": f"Navigating to {url}."}
 
     search_m = re.match(
-        r"^(?:search(?:\s+for)?|look\s+up|find)\s+(.+)$", message.strip(), re.IGNORECASE
+        r"^(?:search(?:\s+for)?|look\s+up|find|play)\s+(.+)$", message.strip(), re.IGNORECASE
     )
     if search_m:
         q = search_m.group(1).strip()
@@ -184,13 +249,18 @@ async def run_browser_copilot_turn(
             )
         ).scalar_one_or_none()
 
-    # Check if user wants to launch a brand-new site/session
-    explicit_url = _extract_target_url(clean_msg)
+    # Dynamically resolve any site name, domain, or URL + optional follow-up action
+    explicit_url, followup_instruction = await _resolve_dynamic_open_target(
+        db,
+        redis_client,
+        clean_msg,
+        has_active_session=active_session is not None,
+    )
     wants_new_open = bool(
         explicit_url
         and (
             active_session is None
-            or low.startswith(("open ", "launch ", "go to ", "visit ", "start "))
+            or re.match(r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\b", low)
         )
     )
 
@@ -240,19 +310,23 @@ async def run_browser_copilot_turn(
                 timeout_sec=15.0,
             )
             ok = bool(nav_res.get("ok"))
-            return {
-                "reply": (
-                    f"Navigated to {nav_res.get('currentUrl') or explicit_url}."
-                    if ok
-                    else f"Could not navigate: {nav_res.get('error') or 'session busy'}."
-                ),
-                "sessionId": active_session.id,
-                "sessionStatus": active_session.status,
-                "url": nav_res.get("currentUrl") or explicit_url,
-                "title": nav_res.get("title"),
-                "actionExecuted": "navigate" if ok else None,
-                "needsInput": not ok,
-            }
+            if not ok or not followup_instruction:
+                return {
+                    "reply": (
+                        f"Navigated to {nav_res.get('currentUrl') or explicit_url}."
+                        if ok
+                        else f"Could not navigate: {nav_res.get('error') or 'session busy'}."
+                    ),
+                    "sessionId": active_session.id,
+                    "sessionStatus": active_session.status,
+                    "url": nav_res.get("currentUrl") or explicit_url,
+                    "title": nav_res.get("title"),
+                    "actionExecuted": "navigate" if ok else None,
+                    "needsInput": not ok,
+                }
+            # Continue into the live snapshot + planner for the follow-up instruction
+            clean_msg = followup_instruction
+            low = clean_msg.lower()
 
         # Pick best configured provider if none supplied
         chosen_provider = (provider or "").strip()
@@ -347,6 +421,18 @@ async def run_browser_copilot_turn(
         wait_for_ack=True,
         timeout_sec=10.0,
     )
+    if not snap.get("ok") and snap.get("error"):
+        return {
+            "reply": (
+                f"The live browser session is not responding ({snap['error']}). "
+                "Click Stop or Launch a new session to reconnect."
+            ),
+            "sessionId": active_session.id,
+            "sessionStatus": active_session.status,
+            "url": active_session.targetUrl or active_session.sourceUrl or "",
+            "needsInput": True,
+        }
+
     elements: list[str] = list(snap.get("interactiveElements") or [])
     current_url = str(
         snap.get("currentUrl") or active_session.targetUrl or active_session.sourceUrl or ""
@@ -364,7 +450,10 @@ async def run_browser_copilot_turn(
                 "Given the current page snapshot and the user's instruction, respond with ONLY valid JSON:\n"
                 '{"action":"click|fill|navigate|scroll|press|back|ask_user|takeover|done",'
                 '"target":"ref like e1 or visible label","value":"text or URL","submit":false,'
+                '"steps":[{"action":"fill|click|press|navigate|scroll","target":"...","value":"...","submit":false}],'
                 '"missingFields":[],"reply":"concise response to user"}\n'
+                "Use `steps` (up to 3 sequential actions) when the instruction needs multiple steps "
+                "(e.g. fill a search box and press Enter, or click Search then type). "
                 "If login/OTP/CAPTCHA or missing user info is required, use action='ask_user' or 'takeover' and ask clearly."
             ),
             user_prompt=(
@@ -416,34 +505,56 @@ async def run_browser_copilot_turn(
             "needsInput": True,
         }
 
-    exec_res = await send_session_command(
-        db,
-        redis_client,
-        active_session.id,
-        "browser_act",
-        {
-            "act": act,
-            "target": str(plan.get("target") or ""),
-            "value": str(plan.get("value") or ""),
-            "submit": bool(plan.get("submit")),
-        },
-        wait_for_ack=True,
-        timeout_sec=15.0,
+    raw_steps = plan.get("steps")
+    steps_to_run: list[dict[str, Any]] = (
+        [s for s in raw_steps if isinstance(s, dict) and s.get("action")][:3]
+        if isinstance(raw_steps, list) and raw_steps
+        else [
+            {
+                "action": act,
+                "target": str(plan.get("target") or ""),
+                "value": str(plan.get("value") or ""),
+                "submit": bool(plan.get("submit")),
+            }
+        ]
     )
-    ok = bool(exec_res.get("ok"))
+
+    last_res: dict[str, Any] = {"ok": False}
+    last_act = act
+    for step in steps_to_run:
+        step_act = str(step.get("action") or act).lower()
+        last_act = step_act
+        last_res = await send_session_command(
+            db,
+            redis_client,
+            active_session.id,
+            "browser_act",
+            {
+                "act": step_act,
+                "target": str(step.get("target") or ""),
+                "value": str(step.get("value") or ""),
+                "submit": bool(step.get("submit")),
+            },
+            wait_for_ack=True,
+            timeout_sec=15.0,
+        )
+        if not last_res.get("ok"):
+            break
+
+    ok = bool(last_res.get("ok"))
     return {
         "reply": (
             str(
                 plan.get("reply")
-                or f"Executed {act} on {exec_res.get('currentUrl') or current_url}."
+                or f"Executed {last_act} on {last_res.get('currentUrl') or current_url}."
             )
             if ok
-            else f"Could not complete '{act}': {exec_res.get('error') or 'element not found'}. Try clarifying the target or click Take Over."
+            else f"Could not complete '{last_act}': {last_res.get('error') or 'element not found'}. Try clarifying the target or click Take Over."
         ),
         "sessionId": active_session.id,
         "sessionStatus": active_session.status,
-        "url": exec_res.get("currentUrl") or current_url,
-        "title": exec_res.get("title") or page_title,
-        "actionExecuted": act if ok else None,
+        "url": last_res.get("currentUrl") or current_url,
+        "title": last_res.get("title") or page_title,
+        "actionExecuted": last_act if ok else None,
         "needsInput": not ok,
     }
