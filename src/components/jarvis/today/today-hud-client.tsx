@@ -96,7 +96,6 @@ export function TodayHudClient() {
     istShort: "--:--",
     pt: "--:--",
     et: "--:--",
-    ldn: "--:--",
   });
   const [inspector, setInspector] = useState<InspectorState>({
     kind: "region",
@@ -182,7 +181,6 @@ export function TodayHudClient() {
         istShort: formatClock("Asia/Kolkata", false),
         pt: formatClock("America/Los_Angeles", false),
         et: formatClock("America/New_York", false),
-        ldn: formatClock("Europe/London", false),
       });
     };
     tick();
@@ -482,11 +480,10 @@ export function TodayHudClient() {
           <div className="font-mono text-3xs tracking-wider text-cd-muted uppercase">
             IST · Bengaluru
           </div>
-          <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-cd-line/70 pt-2">
+          <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-cd-line/70 pt-2">
             {[
               ["PT", clocks.pt],
               ["ET", clocks.et],
-              ["London", clocks.ldn],
             ].map(([label, val]) => (
               <div key={label}>
                 <div className="font-mono text-3xs text-cd-faint uppercase">

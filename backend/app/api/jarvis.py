@@ -634,7 +634,7 @@ async def get_today_overview(
         "timezones": (
             settings_row.dashboardTimezonesJson
             if settings_row and isinstance(settings_row.dashboardTimezonesJson, list)
-            else ["Asia/Kolkata", "America/Los_Angeles", "America/New_York", "Europe/London"]
+            else ["Asia/Kolkata", "America/Los_Angeles", "America/New_York"]
         ),
         "pulse": {
             "tasks": {"completed": tasks_done, "total": tasks_total},
