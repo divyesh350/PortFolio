@@ -9,12 +9,18 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
+  Bot,
+  ChevronDown,
+  ChevronUp,
   Cookie,
   Globe,
   Hand,
   KeyRound,
+  Loader2,
   Play,
+  RefreshCw,
   Save,
+  Send,
   ShieldCheck,
   Square,
   Trash2,
@@ -98,6 +104,15 @@ interface CandidateProfile {
   expectedSalary: string;
 }
 
+interface CopilotMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  needsInput?: boolean;
+  missingFields?: string[];
+  actionExecuted?: string | null;
+}
+
 export default function BrowserPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
@@ -127,6 +142,20 @@ export default function BrowserPage() {
   >([]);
   const [typeInput, setTypeInput] = useState("");
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const [showManualLaunch, setShowManualLaunch] = useState(false);
+
+  // JARVIS Browser Copilot chat state
+  const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content:
+        'Tell me what to do in the browser — e.g. "Open GitHub and search for fastapi" or "Go to linkedin.com/jobs". If I need anything from you, I will ask right here.',
+    },
+  ]);
+  const [copilotInput, setCopilotInput] = useState("");
+  const [copilotBusy, setCopilotBusy] = useState(false);
+  const copilotEndRef = useRef<HTMLDivElement | null>(null);
 
   // Desktop Cookie Importer
   const [importSite, setImportSite] = useState("linkedin.com");
@@ -277,9 +306,42 @@ export default function BrowserPage() {
     };
   }, []);
 
-  // Subscribe to SSE screencast frames for activeSessionId
+  // Subscribe to SSE screencast frames + resilient frame polling fallback for activeSessionId
   useEffect(() => {
-    if (!activeSessionId) return;
+    if (!activeSessionId) {
+      setLiveFrameB64(null);
+      setLiveStatus("idle");
+      setLiveSteps([]);
+      return;
+    }
+    let cancelled = false;
+    setLiveFrameB64(null);
+
+    const fetchLatestFrame = async () => {
+      try {
+        const res = await fetch(
+          `/api/browser/sessions/${activeSessionId}/frame`,
+          { cache: "no-store" },
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          imageBase64?: string | null;
+          status?: string;
+          stepLogJson?: { steps?: Array<{ ts: string; message: string }> };
+        };
+        if (data.imageBase64) setLiveFrameB64(data.imageBase64);
+        if (data.status) setLiveStatus(data.status);
+        if (data.stepLogJson?.steps) setLiveSteps(data.stepLogJson.steps);
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+
+    void fetchLatestFrame();
+    const pollTimer = window.setInterval(() => {
+      void fetchLatestFrame();
+    }, 2000);
+
     const es = new EventSource(
       `/api/browser/sessions/${activeSessionId}/stream`,
     );
@@ -314,9 +376,104 @@ export default function BrowserPage() {
       }
     });
     return () => {
+      cancelled = true;
+      window.clearInterval(pollTimer);
       es.close();
     };
   }, [activeSessionId]);
+
+  useEffect(() => {
+    copilotEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [copilotMessages]);
+
+  const handleCopilotSend = async (rawText?: string) => {
+    const msg = (rawText ?? copilotInput).trim();
+    if (!msg || copilotBusy) return;
+    if (!rawText) setCopilotInput("");
+
+    const userMsg: CopilotMessage = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      content: msg,
+    };
+    const nextHistory = [...copilotMessages, userMsg].slice(-10).map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+    setCopilotMessages((prev) => [...prev, userMsg]);
+    setCopilotBusy(true);
+
+    try {
+      const res = await fetch("/api/browser/copilot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: msg,
+          sessionId: activeSessionId,
+          provider: launchProvider,
+          history: nextHistory,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          reply: string;
+          sessionId?: string | null;
+          sessionStatus?: string;
+          needsInput?: boolean;
+          missingFields?: string[];
+          actionExecuted?: string | null;
+          launched?: boolean;
+        };
+        if (data.sessionId && data.sessionId !== activeSessionId) {
+          setActiveSessionId(data.sessionId);
+          setActiveTab("live");
+        }
+        if (data.sessionStatus) {
+          setLiveStatus(data.sessionStatus);
+        }
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: data.reply,
+            needsInput: data.needsInput,
+            missingFields: data.missingFields,
+            actionExecuted: data.actionExecuted,
+          },
+        ]);
+        await fetchData();
+      } else {
+        const err = (await res.json().catch(() => ({}))) as {
+          detail?: string;
+        };
+        setCopilotMessages((prev) => [
+          ...prev,
+          {
+            id: `e-${Date.now()}`,
+            role: "assistant",
+            content: err.detail || `Browser copilot error (${res.status}).`,
+            needsInput: true,
+          },
+        ]);
+      }
+    } catch (err) {
+      setCopilotMessages((prev) => [
+        ...prev,
+        {
+          id: `e-${Date.now()}`,
+          role: "assistant",
+          content:
+            err instanceof Error
+              ? err.message
+              : "Failed to reach JARVIS Browser Copilot.",
+          needsInput: true,
+        },
+      ]);
+    } finally {
+      setCopilotBusy(false);
+    }
+  };
 
   const handleLaunch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -556,70 +713,99 @@ export default function BrowserPage() {
 
       <StatStrip items={stats} className="mb-6" />
 
-      {/* Multi-Provider Launcher */}
-      <form
-        onSubmit={handleLaunch}
-        className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
-      >
-        <div className="min-w-[220px] flex-1">
-          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-            Target URL
-          </label>
-          <input
-            type="text"
-            value={launchUrl}
-            onChange={(e) => setLaunchUrl(e.target.value)}
-            placeholder="https://www.linkedin.com/jobs/..."
-            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
-          />
-        </div>
-        <div className="w-56">
-          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-            Browser Runtime
-          </label>
-          <select
-            value={launchProvider}
-            onChange={(e) => setLaunchProvider(e.target.value)}
-            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+      {/* Optional Collapsible Manual URL Launcher */}
+      <div className="mb-5">
+        <div className="mb-2 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => setShowManualLaunch((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cd-line bg-cd-surface/85 px-3 py-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase transition-colors hover:border-cd-text hover:text-cd-text"
           >
-            {availableEngines.length > 0 ? (
-              availableEngines.map((eng) => (
-                <option key={eng.id} value={eng.id} disabled={!eng.configured}>
-                  {eng.name}
-                  {eng.recommended ? " ★" : ""}
-                  {!eng.configured ? " (add key)" : ""}
-                </option>
-              ))
+            {showManualLaunch ? (
+              <ChevronUp className="size-3.5" aria-hidden="true" />
             ) : (
-              <>
-                <option value="docker_chromium">Docker Chromium (Local)</option>
-                <option value="browserless">Browserless Cloud</option>
-                <option value="anchor">Anchor Browser</option>
-                <option value="kernel">Kernel Cloud Browser</option>
-              </>
+              <ChevronDown className="size-3.5" aria-hidden="true" />
             )}
-          </select>
+            <span>Manual URL &amp; Engine Launcher</span>
+          </button>
+          <span className="font-mono text-3xs text-cd-faint">
+            Active runtime:{" "}
+            {availableEngines.find((e) => e.id === launchProvider)?.name ??
+              launchProvider}
+          </span>
         </div>
-        <div className="w-40">
-          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-            Mode
-          </label>
-          <select
-            value={launchKind}
-            onChange={(e) =>
-              setLaunchKind(e.target.value as "general" | "job_apply")
-            }
-            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+        {showManualLaunch ? (
+          <form
+            onSubmit={handleLaunch}
+            className="flex flex-wrap items-end gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
           >
-            <option value="general">General / Login</option>
-            <option value="job_apply">Job Applier (Gated)</option>
-          </select>
-        </div>
-        <Button type="submit" variant="primary">
-          <Play className="size-3.5" aria-hidden="true" />
-          <span>Launch Browser</span>
-        </Button>
-      </form>
+            <div className="min-w-[220px] flex-1">
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Target URL
+              </label>
+              <input
+                type="text"
+                value={launchUrl}
+                onChange={(e) => setLaunchUrl(e.target.value)}
+                placeholder="https://www.linkedin.com/jobs/..."
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+              />
+            </div>
+            <div className="w-56">
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Browser Runtime
+              </label>
+              <select
+                value={launchProvider}
+                onChange={(e) => setLaunchProvider(e.target.value)}
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              >
+                {availableEngines.length > 0 ? (
+                  availableEngines.map((eng) => (
+                    <option
+                      key={eng.id}
+                      value={eng.id}
+                      disabled={!eng.configured}
+                    >
+                      {eng.name}
+                      {eng.recommended ? " ★" : ""}
+                      {!eng.configured ? " (add key)" : ""}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value="docker_chromium">
+                      Docker Chromium (Local)
+                    </option>
+                    <option value="browserless">Browserless Cloud</option>
+                    <option value="anchor">Anchor Browser</option>
+                    <option value="kernel">Kernel Cloud Browser</option>
+                  </>
+                )}
+              </select>
+            </div>
+            <div className="w-40">
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Mode
+              </label>
+              <select
+                value={launchKind}
+                onChange={(e) =>
+                  setLaunchKind(e.target.value as "general" | "job_apply")
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              >
+                <option value="general">General / Login</option>
+                <option value="job_apply">Job Applier (Gated)</option>
+              </select>
+            </div>
+            <Button type="submit" variant="primary">
+              <Play className="size-3.5" aria-hidden="true" />
+              <span>Launch Browser</span>
+            </Button>
+          </form>
+        ) : null}
+      </div>
 
       <Tabs
         value={activeTab}
@@ -647,15 +833,31 @@ export default function BrowserPage() {
 
         <TabsContent value="live">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-8">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-7">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
-                  <span>Session: {activeSessionId || "None selected"}</span>
+                  <span>Session: {activeSessionId || "None"}</span>
                   <Badge dot tone={statusTone(liveStatus)}>
                     {liveStatus}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
+                  {activeSessionId ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void sendControl("browser_act", {
+                          act: "snapshot",
+                          waitForAck: true,
+                        })
+                      }
+                      title="Refresh live screenshot"
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      <span>Refresh</span>
+                    </Button>
+                  ) : null}
                   <Button
                     variant="outline"
                     size="sm"
@@ -663,7 +865,7 @@ export default function BrowserPage() {
                     onClick={() => void sendControl("takeover")}
                   >
                     <Hand className="size-3" aria-hidden="true" />
-                    <span>Take Over (Login)</span>
+                    <span>Take Over</span>
                   </Button>
                   <Button
                     variant="outline"
@@ -672,7 +874,7 @@ export default function BrowserPage() {
                     onClick={() => void sendControl("resume")}
                   >
                     <Play className="size-3" aria-hidden="true" />
-                    <span>Resume AI</span>
+                    <span>Resume</span>
                   </Button>
                   <Button
                     variant="primary"
@@ -681,7 +883,7 @@ export default function BrowserPage() {
                     onClick={() => void handleCaptureCookies()}
                   >
                     <Cookie className="size-3" aria-hidden="true" />
-                    <span>Catch &amp; Save Cookies</span>
+                    <span>Save Cookies</span>
                   </Button>
                   <Button
                     variant="outline"
@@ -709,8 +911,9 @@ export default function BrowserPage() {
                   <div className="flex size-full flex-col items-center justify-center p-6 text-center font-mono text-xs text-cd-muted">
                     <Globe className="mb-2 size-6 text-cd-faint" />
                     <span>
-                      Launch a browser session above (or ask JARVIS to open a
-                      site) to stream live frames here.
+                      {activeSessionId
+                        ? "Waiting for first live frame from browser…"
+                        : "Ask JARVIS on the right to open any site (or use Manual Launcher above) to stream live frames here."}
                     </span>
                   </div>
                 )}
@@ -726,13 +929,13 @@ export default function BrowserPage() {
                     });
                     setTypeInput("");
                   }}
-                  className="mt-3 flex gap-2"
+                  className="flex gap-2"
                 >
                   <input
                     type="text"
                     value={typeInput}
                     onChange={(e) => setTypeInput(e.target.value)}
-                    placeholder="Type into Take Over browser & press Send (or click inside viewport above)…"
+                    placeholder="Type directly into viewport & press Send (or click inside preview above)…"
                     className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-1.5 font-mono text-xs text-cd-text outline-none"
                   />
                   <Button type="submit" variant="outline" size="sm">
@@ -752,26 +955,134 @@ export default function BrowserPage() {
                   </Button>
                 </form>
               ) : null}
+
+              <div className="border-t border-cd-line pt-3">
+                <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                  Live Step Log ({liveSteps.length})
+                </div>
+                <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-2xs">
+                  {liveSteps.length === 0 ? (
+                    <p className="text-cd-faint">No steps recorded yet.</p>
+                  ) : (
+                    liveSteps.map((st, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-md border border-cd-line bg-cd-bg/60 px-2.5 py-1 text-cd-text"
+                      >
+                        {st.message}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-4">
-              <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
-                Live Step Log
-              </div>
-              <div className="max-h-[380px] space-y-1.5 overflow-y-auto font-mono text-2xs">
-                {liveSteps.length === 0 ? (
-                  <p className="text-cd-faint">No steps recorded yet.</p>
-                ) : (
-                  liveSteps.map((st, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-md border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-cd-text"
-                    >
-                      {st.message}
+            {/* Right Side: JARVIS Browser Copilot Chat */}
+            <div className="flex h-[560px] flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-5">
+              <div className="mb-3 flex items-center justify-between gap-2 border-b border-cd-line pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Bot className="size-4 text-cd-text" aria-hidden="true" />
+                  <div>
+                    <div className="font-mono text-3xs tracking-label text-cd-text uppercase">
+                      JARVIS Browser Copilot
                     </div>
-                  ))
+                    <div className="text-2xs text-cd-muted">
+                      Executes instructions directly in the live browser
+                    </div>
+                  </div>
+                </div>
+                {activeSessionId ? (
+                  <Badge dot tone="ok">
+                    Linked
+                  </Badge>
+                ) : (
+                  <Badge>Ready</Badge>
                 )}
               </div>
+
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+                {copilotMessages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[90%] rounded-xl border px-3 py-2 text-xs/relaxed ${
+                        m.role === "user"
+                          ? "border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                          : m.needsInput
+                            ? "border-cd-warn/50 bg-cd-bg/85 text-cd-text"
+                            : "border-cd-line bg-cd-bg/75 text-cd-text"
+                      }`}
+                    >
+                      {m.needsInput ? (
+                        <div className="text-cd-warn mb-1 font-mono text-3xs tracking-label uppercase">
+                          Input Needed
+                          {m.missingFields?.length
+                            ? ` · ${m.missingFields.join(", ")}`
+                            : ""}
+                        </div>
+                      ) : m.actionExecuted ? (
+                        <div className="mb-1 font-mono text-3xs tracking-label text-cd-ok uppercase">
+                          Executed · {m.actionExecuted}
+                        </div>
+                      ) : null}
+                      <p className="whitespace-pre-wrap">{m.content}</p>
+                    </div>
+                  </div>
+                ))}
+                {copilotBusy ? (
+                  <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted">
+                    <Loader2 className="size-3 animate-spin" />
+                    <span>Executing in browser…</span>
+                  </div>
+                ) : null}
+                <div ref={copilotEndRef} />
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-cd-line pt-2.5">
+                {[
+                  "Open GitHub",
+                  "Open LinkedIn Jobs",
+                  "Take Over to Login",
+                  "Save Cookies",
+                ].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={copilotBusy}
+                    onClick={() => void handleCopilotSend(q)}
+                    className="rounded-full border border-cd-line bg-cd-bg/70 px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleCopilotSend();
+                }}
+                className="mt-2.5 flex gap-2"
+              >
+                <input
+                  type="text"
+                  value={copilotInput}
+                  onChange={(e) => setCopilotInput(e.target.value)}
+                  placeholder="Tell JARVIS what to open, click, search, or fill…"
+                  className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={copilotBusy || !copilotInput.trim()}
+                >
+                  <Send className="size-3.5" aria-hidden="true" />
+                  <span>Run</span>
+                </Button>
+              </form>
             </div>
           </div>
         </TabsContent>

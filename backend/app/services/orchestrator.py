@@ -63,6 +63,7 @@ from app.services.obsidian_tools import (
 from app.services.research_tools import (
     find_businesses_without_website,
     scrape_website_deep,
+    search_news,
     web_search,
 )
 from app.services.skill_architect import (
@@ -83,7 +84,7 @@ _KEYWORDS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "research": re.compile(
-        r"(research|search|find|web|website|business|lead|compan|brainstorm|analyze|latest|news|look up)",
+        r"(research|search|find|web|website|business|lead|compan|brainstorm|analyze|latest|news|headline|breaking|trending|current events|what happened|happening|update|updates|look up)",
         re.IGNORECASE,
     ),
     "rag": re.compile(
@@ -163,6 +164,18 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "function": {
             "name": "web_search",
             "description": "Search the web for information, competitors, ideas, or markets.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_news",
+            "description": "Search latest news articles, headlines, and current events on any topic (supports India/global news via Google News RSS, Tavily News, and Firecrawl). Use this whenever the user asks for news, headlines, updates, or what happened recently.",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
@@ -413,6 +426,30 @@ async def _execute_tool_call(
             f"Found {len(res.get('results', []))} results ({res.get('provider')})",
             tool_id="providers",
             tool_name="web_search",
+            orbit_id="models",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
+    if name == "search_news":
+        q = str(args.get("query") or prompt)
+        await handle.emit(
+            "tool_start",
+            "research",
+            f"search_news · {q[:80]}",
+            tool_id="providers",
+            tool_name="search_news",
+            orbit_id="models",
+            status="running",
+        )
+        res = await search_news(db, q, limit=int(args.get("limit") or 8))
+        await handle.emit(
+            "tool_done",
+            "research",
+            f"Found {len(res.get('results', []))} news item(s) ({res.get('provider')})",
+            tool_id="providers",
+            tool_name="search_news",
             orbit_id="models",
             status="ok",
             latency_ms=int((time.monotonic() - t0) * 1000),
@@ -701,6 +738,29 @@ async def _run_deterministic_fallback(
                 args={"url": url},
                 prompt=prompt,
             )
+        elif any(
+            k in low
+            for k in (
+                "news",
+                "headline",
+                "headlines",
+                "breaking",
+                "trending",
+                "latest",
+                "what happened",
+                "happening",
+                "current events",
+                "updates",
+            )
+        ):
+            outputs["research"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="search_news",
+                args={"query": prompt, "limit": 8},
+                prompt=prompt,
+            )
         else:
             outputs["research"] = await _execute_tool_call(
                 db,
@@ -858,7 +918,7 @@ async def run_neural_turn(
             f"Active routing mode: {agent_id}. Delegated specialist agents: {', '.join(active_agents)}.\n"
             "Rules:\n"
             "1. ALL Life OS & Finance mutations (create/update/delete of projects, tasks, subtasks, habits, goals, budgets, expenses, commitments, reminders, schedules) MUST use `propose_crud` so the user approves from the UI. NEVER claim a write is finalized until approved.\n"
-            "2. For research, lead discovery (businesses without websites), website teardowns, or brainstorming, call `web_search` / `scrape_website` / `find_businesses_without_website` and save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
+            "2. For news, headlines, and current events, call `search_news`. For general research, lead discovery (businesses without websites), website teardowns, or brainstorming, call `web_search` / `scrape_website` / `find_businesses_without_website` and save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
             "3. Whenever the user asks to open a browser, log into a site, or apply to a job, call `browser_open_or_apply`.\n"
             "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`.\n"
             + (

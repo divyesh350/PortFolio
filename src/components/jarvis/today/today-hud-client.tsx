@@ -112,6 +112,13 @@ export function TodayHudClient() {
     notesSaved?: SavedNoteDto[];
     skillSuggestion?: SkillSuggestionDto | null;
   } | null>(null);
+  const [decidedProposals, setDecidedProposals] = useState<
+    Record<string, string>
+  >({});
+  const decidedProposalsRef = useRef<Record<string, string>>({});
+  useEffect(() => {
+    decidedProposalsRef.current = decidedProposals;
+  }, [decidedProposals]);
   const [mobilePane, setMobilePane] = useState<"core" | "left" | "right">(
     "core",
   );
@@ -146,6 +153,25 @@ export function TodayHudClient() {
         if (!res.ok) return;
         const data = (await res.json()) as TodaySnapshotDto;
         setSnapshot(data);
+        if (data.pendingProposals.length < 15) {
+          const pendingSet = new Set(data.pendingProposals.map((p) => p.id));
+          setLastReply((prev) => {
+            if (!prev?.proposals?.length) return prev;
+            let changed = false;
+            const nextProposals = prev.proposals.map((p) => {
+              if (p.status === "pending" && !pendingSet.has(p.proposalId)) {
+                changed = true;
+                return {
+                  ...p,
+                  status:
+                    decidedProposalsRef.current[p.proposalId] ?? "resolved",
+                };
+              }
+              return p;
+            });
+            return changed ? { ...prev, proposals: nextProposals } : prev;
+          });
+        }
         if (seedTelemetry && data.telemetry) {
           seedSnapshot(
             data.telemetry.activeRuns ?? [],
@@ -343,11 +369,27 @@ export function TodayHudClient() {
     const ids = (snapshot?.pendingProposals ?? []).map((p) => p.id);
     if (ids.length === 0) return;
     coreRef.current?.pulseRegion("finance", "router", 2000);
-    await fetch("/api/jarvis/proposals/batch-decide", {
+    const res = await fetch("/api/jarvis/proposals/batch-decide", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ proposalIds: ids, action: "approve" }),
     });
+    if (res.ok) {
+      const updates: Record<string, string> = {};
+      for (const id of ids) updates[id] = "approved";
+      setDecidedProposals((prev) => ({ ...prev, ...updates }));
+      setLastReply((prev) =>
+        prev?.proposals
+          ? {
+              ...prev,
+              proposals: prev.proposals.map((p) => {
+                const nextStatus = updates[p.proposalId];
+                return nextStatus ? { ...p, status: nextStatus } : p;
+              }),
+            }
+          : prev,
+      );
+    }
     await fetchToday(false);
   };
 
@@ -396,11 +438,25 @@ export function TodayHudClient() {
     action: "approve" | "reject",
   ) => {
     coreRef.current?.pulseRegion("finance", "router", 2000);
-    await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
+    const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action }),
     });
+    if (res.ok) {
+      const nextStatus = action === "approve" ? "approved" : "rejected";
+      setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
+      setLastReply((prev) =>
+        prev?.proposals
+          ? {
+              ...prev,
+              proposals: prev.proposals.map((p) =>
+                p.proposalId === proposalId ? { ...p, status: nextStatus } : p,
+              ),
+            }
+          : prev,
+      );
+    }
     await fetchToday(false);
   };
 
@@ -1112,6 +1168,7 @@ export function TodayHudClient() {
             </p>
             <TurnActionCards
               proposals={lastReply.proposals}
+              resolvedStatuses={decidedProposals}
               browserChoice={lastReply.browserChoice}
               browserLaunched={lastReply.browserLaunched}
               notesSaved={lastReply.notesSaved}

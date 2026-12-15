@@ -114,7 +114,32 @@ export default function SettingsPage() {
   const [providers, setProviders] = useState<ProviderModelGroupDto[]>([]);
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailEmail, setGmailEmail] = useState<string | null>(null);
-  const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
+  const [googleServices, setGoogleServices] = useState<{
+    profile?: boolean;
+    gmailRead?: boolean;
+    gmailCompose?: boolean;
+    calendar?: boolean;
+    tasks?: boolean;
+  } | null>(null);
+  const [gmailLastSyncAt, setGmailLastSyncAt] = useState<string | null>(null);
+  const [notice, setNotice] = useState<JarvisBannerNotice | null>(() => {
+    if (typeof window === "undefined") return null;
+    const oauthErr = new URLSearchParams(window.location.search).get("error");
+    if (!oauthErr) return null;
+    const msgMap: Record<string, string> = {
+      oauth_state_invalid:
+        "Google OAuth state expired or invalid — please try connecting again.",
+      oauth_failed:
+        "Google OAuth failed — verify GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.",
+      unauthorized_email: "Google account email does not match ADMIN_EMAIL.",
+      workspace_token_save_failed:
+        "Google OAuth succeeded, but saving Workspace tokens failed.",
+    };
+    return {
+      tone: "bad",
+      text: msgMap[oauthErr] || `Google OAuth error: ${oauthErr}`,
+    };
+  });
 
   const loadAll = useCallback(async () => {
     try {
@@ -156,9 +181,19 @@ export default function SettingsPage() {
         const gm = (await gmRes.json()) as {
           connected?: boolean;
           email?: string | null;
+          lastSyncAt?: string | null;
+          services?: {
+            profile?: boolean;
+            gmailRead?: boolean;
+            gmailCompose?: boolean;
+            calendar?: boolean;
+            tasks?: boolean;
+          };
         };
         setGmailConnected(Boolean(gm.connected));
         setGmailEmail(gm.email ?? null);
+        setGoogleServices(gm.services ?? null);
+        setGmailLastSyncAt(gm.lastSyncAt ?? null);
       }
     } catch {
       setNotice({ tone: "bad", text: "Failed to load settings." });
@@ -207,9 +242,19 @@ export default function SettingsPage() {
           const gm = (await gmRes.json()) as {
             connected?: boolean;
             email?: string | null;
+            lastSyncAt?: string | null;
+            services?: {
+              profile?: boolean;
+              gmailRead?: boolean;
+              gmailCompose?: boolean;
+              calendar?: boolean;
+              tasks?: boolean;
+            };
           };
           setGmailConnected(Boolean(gm.connected));
           setGmailEmail(gm.email ?? null);
+          setGoogleServices(gm.services ?? null);
+          setGmailLastSyncAt(gm.lastSyncAt ?? null);
         }
       })
       .catch(() => {
@@ -235,6 +280,25 @@ export default function SettingsPage() {
         },
       );
       if (res.ok) {
+        const saved = (await res.json().catch(() => ({}))) as {
+          keyName?: string;
+          configured?: boolean;
+          source?: "db" | "env" | "none";
+          lastFour?: string | null;
+        };
+        setSecrets((prev) =>
+          prev.map((s) =>
+            s.keyName === keyName
+              ? {
+                  ...s,
+                  configured: saved.configured ?? true,
+                  source: saved.source ?? "db",
+                  lastFour: saved.lastFour ?? val.slice(-4),
+                  lastTestStatus: null,
+                }
+              : s,
+          ),
+        );
         setSecretDrafts((prev) => ({ ...prev, [keyName]: "" }));
         setNotice({
           tone: "ok",
@@ -262,6 +326,13 @@ export default function SettingsPage() {
       );
       if (res.ok) {
         const data = (await res.json()) as { ok: boolean; detail: string };
+        setSecrets((prev) =>
+          prev.map((s) =>
+            s.keyName === keyName
+              ? { ...s, lastTestStatus: data.ok ? "ok" : "error" }
+              : s,
+          ),
+        );
         setNotice({
           tone: data.ok ? "ok" : "bad",
           text: `${keyName}: ${data.detail}`,
@@ -281,6 +352,21 @@ export default function SettingsPage() {
         { method: "DELETE" },
       );
       if (res.ok) {
+        const deleted = (await res.json().catch(() => ({}))) as {
+          fallbackSource?: "env" | "none";
+        };
+        setSecrets((prev) =>
+          prev.map((s) =>
+            s.keyName === keyName
+              ? {
+                  ...s,
+                  source: deleted.fallbackSource ?? "none",
+                  configured: (deleted.fallbackSource ?? "none") !== "none",
+                  lastTestStatus: null,
+                }
+              : s,
+          ),
+        );
         setNotice({
           tone: "ok",
           text: `Cleared DB override for '${keyName}'.`,
@@ -608,9 +694,42 @@ export default function SettingsPage() {
               </h2>
               <p className="mt-1 text-xs text-cd-muted">
                 {gmailConnected
-                  ? `Connected: ${gmailEmail} · Gmail read/compose scopes active.`
-                  : "Connect Google Workspace to enable background inbox attention alerts and draft proposals."}
+                  ? `Connected: ${gmailEmail}${gmailLastSyncAt ? ` · Last synced ${new Date(gmailLastSyncAt).toLocaleString()}` : ""}`
+                  : "Connect Google Workspace to enable Gmail inbox triage, approval-gated drafts, Calendar, and Google Tasks."}
               </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[
+                  {
+                    key: "gmailRead",
+                    label: "Gmail Read",
+                    active: Boolean(googleServices?.gmailRead),
+                  },
+                  {
+                    key: "gmailCompose",
+                    label: "Gmail Compose",
+                    active: Boolean(googleServices?.gmailCompose),
+                  },
+                  {
+                    key: "calendar",
+                    label: "Google Calendar",
+                    active: Boolean(googleServices?.calendar),
+                  },
+                  {
+                    key: "tasks",
+                    label: "Google Tasks",
+                    active: Boolean(googleServices?.tasks),
+                  },
+                  {
+                    key: "profile",
+                    label: "Google SSO Profile",
+                    active: Boolean(googleServices?.profile),
+                  },
+                ].map((svc) => (
+                  <Badge key={svc.key} dot tone={svc.active ? "ok" : "default"}>
+                    {svc.label}
+                  </Badge>
+                ))}
+              </div>
             </div>
             <a
               href="/api/auth/google/connect-workspace?next=/settings"

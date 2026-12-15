@@ -47,6 +47,7 @@ from app.browser.session_manager import (
     browser_frames_channel,
     browser_latest_frame_key,
     browser_lock_key,
+    emit_screenshot_frame,
     ensure_submit_proposal,
     is_blocked_host_or_ip,
     publish_screencast_frame,
@@ -522,6 +523,13 @@ async def execute_local_browser_session(
                     elif act == "input" and isinstance(cmd.get("input"), dict):
                         idle_tracker.touch()
                         await forward_takeover_input(page, cmd["input"])
+                        await emit_screenshot_frame(
+                            page,
+                            redis_client,
+                            session_id,
+                            status=session_row.status,
+                            stage=session_row.stage,
+                        )
                     elif act == "browser_act":
                         cmd_id = str(cmd.get("cmdId") or "").strip()
                         lock_val = await redis_get_str(redis_client, browser_lock_key(session_id))
@@ -557,6 +565,13 @@ async def execute_local_browser_session(
                             session_row.stage = "interactive"
                             await db.commit()
                             await _publish_status_snapshot()
+                            await emit_screenshot_frame(
+                                page,
+                                redis_client,
+                                session_id,
+                                status=session_row.status,
+                                stage=session_row.stage,
+                            )
                         if cmd_id:
                             with contextlib.suppress(RedisError, OSError):
                                 await redis_client.publish(
@@ -594,6 +609,15 @@ async def execute_local_browser_session(
             append_step_log(session_row, f"Opened {page.url} ({title[:80]})")
             await db.commit()
             await _publish_status_snapshot()
+            shot = await emit_screenshot_frame(
+                page,
+                redis_client,
+                session_id,
+                status=session_row.status,
+                stage=session_row.stage,
+            )
+            if shot:
+                latest_frame_bytes = shot
 
             session_kind = getattr(session_row, "sessionKind", None) or "general"
             is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"

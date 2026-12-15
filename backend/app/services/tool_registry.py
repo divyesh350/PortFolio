@@ -70,6 +70,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
             "openai",
             "anthropic",
             "deepseek",
+            "nvidia",
             "firecrawl",
             "tavily",
             "google_places",
@@ -231,6 +232,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
     groq_ready = secrets_map["groq"]["configured"]
     mistral_ready = secrets_map["mistral"]["configured"]
     openrouter_ready = secrets_map["openrouter"]["configured"]
+    nvidia_ready = secrets_map["nvidia"]["configured"]
     firecrawl_ready = secrets_map["firecrawl"]["configured"]
     telegram_ready = (
         secrets_map["telegram_bot"]["configured"] and secrets_map["telegram_chat"]["configured"]
@@ -430,7 +432,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
             "orbitLabel": "Models",
             "baseStatus": (
                 "connected"
-                if (gemini_ready or groq_ready or openrouter_ready or mistral_ready)
+                if (gemini_ready or groq_ready or openrouter_ready or mistral_ready or nvidia_ready)
                 else "unconfigured"
             ),
             "healthDetail": ", ".join(
@@ -438,6 +440,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
                 for name, ok in [
                     ("Gemini", gemini_ready),
                     ("Groq", groq_ready),
+                    ("NVIDIA", nvidia_ready),
                     ("Mistral", mistral_ready),
                     ("OpenRouter", openrouter_ready),
                     ("Firecrawl", firecrawl_ready),
@@ -446,7 +449,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
             )
             or "No LLM API keys configured (local deterministic fallback)",
             "metricLabel": (
-                f"{sum([gemini_ready, groq_ready, mistral_ready, openrouter_ready, firecrawl_ready])} keys"
+                f"{sum([gemini_ready, groq_ready, nvidia_ready, mistral_ready, openrouter_ready, firecrawl_ready])} keys"
             ),
             "href": "/settings",
             "tools": [

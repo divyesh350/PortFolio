@@ -326,10 +326,21 @@ async def get_gmail_attention(
         .scalars()
         .all()
     )
+    scopes = list(cred.scopes or []) if cred else []
     return {
-        "connected": cred is not None and any("gmail" in s for s in (cred.scopes or [])),
+        "connected": cred is not None and any("gmail" in s for s in scopes),
         "email": cred.email if cred else None,
         "lastSyncAt": cred.lastGmailSyncAt.isoformat() if cred and cred.lastGmailSyncAt else None,
+        "scopes": scopes,
+        "services": {
+            "profile": any(s in ("openid", "email", "profile") or "userinfo" in s for s in scopes),
+            "gmailRead": any("gmail.readonly" in s or "mail.google.com" in s for s in scopes),
+            "gmailCompose": any(
+                "gmail.compose" in s or "gmail.send" in s or "mail.google.com" in s for s in scopes
+            ),
+            "calendar": any("calendar" in s for s in scopes),
+            "tasks": any("tasks" in s for s in scopes),
+        },
         "items": [serialize_triage_item(r) for r in rows],
     }
 
@@ -812,16 +823,53 @@ async def list_messages(
     if before:
         query = query.where(JarvisMessage.createdAt < before)
     rows = (await db.execute(query)).scalars().all()
-    return [
-        {
-            "id": m.id,
-            "role": m.role,
-            "content": m.content,
-            "metadata": m.metadataJson,
-            "createdAt": m.createdAt.isoformat(),
-        }
-        for m in reversed(rows)  # Return oldest first
-    ]
+
+    proposal_ids: set[str] = set()
+    for m in rows:
+        meta = m.metadataJson if isinstance(m.metadataJson, dict) else None
+        if not meta:
+            continue
+        for p in meta.get("proposals") or []:
+            if isinstance(p, dict) and p.get("proposalId"):
+                proposal_ids.add(str(p["proposalId"]))
+        skill_sug = meta.get("skillSuggestion")
+        if isinstance(skill_sug, dict) and skill_sug.get("proposalId"):
+            proposal_ids.add(str(skill_sug["proposalId"]))
+
+    live_statuses: dict[str, str] = {}
+    if proposal_ids:
+        status_rows = (
+            await db.execute(
+                select(JarvisProposal.id, JarvisProposal.status).where(
+                    JarvisProposal.id.in_(proposal_ids)
+                )
+            )
+        ).all()
+        live_statuses = {pid: st for pid, st in status_rows}
+
+    result: list[dict[str, Any]] = []
+    for m in reversed(rows):  # Return oldest first
+        meta = dict(m.metadataJson) if isinstance(m.metadataJson, dict) else m.metadataJson
+        if isinstance(meta, dict) and live_statuses and isinstance(meta.get("proposals"), list):
+            meta["proposals"] = [
+                {
+                    **p,
+                    "status": live_statuses.get(str(p.get("proposalId")), p.get("status")),
+                }
+                if isinstance(p, dict)
+                else p
+                for p in meta["proposals"]
+            ]
+        result.append(
+            {
+                "id": m.id,
+                "role": m.role,
+                "content": m.content,
+                "metadata": meta,
+                "createdAt": m.createdAt.isoformat(),
+            }
+        )
+    return result
 
 
 @router.post("/messages")

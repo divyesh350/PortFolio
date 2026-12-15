@@ -139,6 +139,28 @@ async def publish_screencast_frame(
         await redis_client.publish(browser_frames_channel(session_id), frame_doc)
 
 
+async def emit_screenshot_frame(
+    page: Any,
+    redis_client: Redis | None,
+    session_id: str,
+    *,
+    status: str,
+    stage: str | None,
+) -> bytes | None:
+    """Capture a JPEG screenshot directly from Playwright and broadcast it to the live stream."""
+    import base64
+
+    try:
+        shot = await page.screenshot(type="jpeg", quality=60)
+    except Exception:
+        return None
+    if not shot:
+        return None
+    b64 = base64.b64encode(shot).decode("ascii")
+    await publish_screencast_frame(redis_client, session_id, b64, status=status, stage=stage)
+    return bytes(shot)
+
+
 async def release_browser_lock(redis_client: Redis | None, session_id: str) -> None:
     await redis_delete(redis_client, browser_lock_key(session_id))
 

@@ -187,6 +187,8 @@ def _resolve_login_error_url(
 ) -> str:
     if return_to and _is_allowed_redirect_url(return_to, settings):
         parsed = urlsplit(return_to)
+        if parsed.path.startswith("/settings"):
+            return f"{parsed.scheme}://{parsed.netloc}/settings?error={error_code}"
         login_path = "/admin/login" if parsed.path.startswith("/admin") else "/login"
         return f"{parsed.scheme}://{parsed.netloc}{login_path}?error={error_code}"
 
@@ -484,12 +486,12 @@ async def google_callback(
         return error_redirect("unauthorized_email")
 
     if is_workspace or tokens.get("refresh_token"):
-        import contextlib
+        import logging
 
         from app.db.session import get_db_manager
         from app.services.gmail_monitor import save_google_tokens
 
-        with contextlib.suppress(Exception):
+        try:
             maker = get_db_manager().get_active_session_maker()
             async with maker() as session:
                 raw_scope = str(tokens.get("scope") or "openid email profile")
@@ -501,6 +503,10 @@ async def google_callback(
                     expires_in=tokens.get("expires_in"),
                     scopes=[s for s in raw_scope.split() if s],
                 )
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to save Google Workspace tokens")
+            if is_workspace:
+                return error_redirect("workspace_token_save_failed")
 
     token = create_session_token(
         AdminSessionPayload(

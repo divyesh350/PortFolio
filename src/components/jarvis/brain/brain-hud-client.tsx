@@ -1152,10 +1152,15 @@ export function BrainHudClient() {
                   ) : null}
                 </div>
 
-                {nodeDetail.node.content ? (
-                  <p className="mt-2 max-h-28 overflow-y-auto rounded-lg border border-cd-line/70 bg-cd-bg/60 p-2 text-xs whitespace-pre-wrap text-cd-text-soft">
-                    {nodeDetail.node.content}
-                  </p>
+                {nodeDetail.node.content || nodeDetail.node.sublabel ? (
+                  <div className="mt-2.5">
+                    <div className="mb-1 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                      Memory &amp; Information
+                    </div>
+                    <p className="max-h-36 overflow-y-auto rounded-lg border border-cd-line/70 bg-cd-bg/60 p-2.5 text-xs/relaxed whitespace-pre-wrap text-cd-text-soft">
+                      {nodeDetail.node.content || nodeDetail.node.sublabel}
+                    </p>
+                  </div>
                 ) : null}
               </div>
 
@@ -1304,6 +1309,84 @@ export function BrainHudClient() {
 
       {/* Bottom Center Hybrid RAG Retrieval Dock (matches /today Command Dock) */}
       <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+        {selectedNodeId && !ragResult
+          ? (() => {
+              const activeNode =
+                nodeDetail?.node ??
+                graph?.nodes.find((n) => n.id === selectedNodeId) ??
+                null;
+              if (!activeNode) return null;
+              const memoryText =
+                activeNode.content ||
+                activeNode.sublabel ||
+                nodeDetail?.references[0]?.excerpt ||
+                null;
+              return (
+                <div className="pointer-events-auto w-full max-w-[580px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                        {activeNode.nodeType} · {activeNode.category}
+                      </span>
+                      <span className="truncate font-semibold text-cd-text">
+                        {activeNode.label}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {activeNode.sourceType ? (
+                        <span className="font-mono text-3xs text-cd-faint uppercase">
+                          {activeNode.sourceType}
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedNodeId(null);
+                          setNodeDetail(null);
+                        }}
+                        className="text-cd-muted hover:text-cd-text"
+                        aria-label="Close node memory card"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {detailLoading && !memoryText ? (
+                    <div className="flex items-center gap-1.5 py-1 font-mono text-3xs text-cd-muted">
+                      <Loader2
+                        className="size-3 animate-spin"
+                        aria-hidden="true"
+                      />
+                      <span>Loading node memory…</span>
+                    </div>
+                  ) : memoryText ? (
+                    <p className="max-h-28 overflow-y-auto rounded-lg border border-cd-line/70 bg-cd-bg/65 p-2 leading-relaxed whitespace-pre-wrap text-cd-text-soft">
+                      {memoryText}
+                    </p>
+                  ) : (
+                    <p className="font-mono text-3xs text-cd-faint">
+                      Anchor node ·{" "}
+                      {nodeDetail?.links.length ?? activeNode.degree ?? 0}{" "}
+                      linked nodes in inspector.
+                    </p>
+                  )}
+                  {activeNode.tags?.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {activeNode.tags.slice(0, 6).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()
+          : null}
+
         {ragResult ? (
           <div className="pointer-events-auto w-full max-w-[580px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
             <div className="mb-2 flex items-center justify-between gap-2">

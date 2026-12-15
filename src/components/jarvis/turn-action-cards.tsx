@@ -32,6 +32,7 @@ import type {
 
 interface TurnActionCardsProps {
   proposals?: TurnProposalDto[];
+  resolvedStatuses?: Record<string, string>;
   browserChoice?: BrowserChoiceDto | null;
   browserLaunched?: BrowserLaunchedDto | null;
   notesSaved?: SavedNoteDto[];
@@ -39,8 +40,14 @@ interface TurnActionCardsProps {
   onStateUpdated?: () => void;
 }
 
+function parseAlreadyResolvedStatus(detail: string): string | null {
+  const m = /already\s+(approved|rejected|expired)/i.exec(detail);
+  return m?.[1]?.toLowerCase() ?? null;
+}
+
 export function TurnActionCards({
   proposals = [],
+  resolvedStatuses,
   browserChoice,
   browserLaunched,
   notesSaved = [],
@@ -52,12 +59,14 @@ export function TurnActionCards({
     browserLaunched ?? null,
   );
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const decideOne = async (
     proposalId: string,
     action: "approve" | "reject",
   ) => {
     setBusyId(proposalId);
+    setErrorMsg(null);
     try {
       const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
         method: "POST",
@@ -70,7 +79,26 @@ export function TurnActionCards({
           [proposalId]: action === "approve" ? "approved" : "rejected",
         }));
         onStateUpdated?.();
+        return;
       }
+      const errBody = (await res.json().catch(() => ({}))) as {
+        detail?: string;
+        error?: string;
+        message?: string;
+      };
+      const detail = errBody.detail || errBody.error || errBody.message || "";
+      const already =
+        res.status === 400 ? parseAlreadyResolvedStatus(detail) : null;
+      if (already) {
+        setResolvedIds((prev) => ({ ...prev, [proposalId]: already }));
+        onStateUpdated?.();
+      } else {
+        setErrorMsg(detail || `Failed to ${action} proposal (${res.status})`);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : `Failed to ${action} proposal`,
+      );
     } finally {
       setBusyId(null);
     }
@@ -78,10 +106,15 @@ export function TurnActionCards({
 
   const approveAll = async () => {
     const pendingIds = proposals
-      .filter((p) => !resolvedIds[p.proposalId] && p.status === "pending")
+      .filter(
+        (p) =>
+          !(resolvedIds[p.proposalId] || resolvedStatuses?.[p.proposalId]) &&
+          p.status === "pending",
+      )
       .map((p) => p.proposalId);
     if (pendingIds.length === 0) return;
     setBusyId("batch");
+    setErrorMsg(null);
     try {
       const res = await fetch("/api/jarvis/proposals/batch-decide", {
         method: "POST",
@@ -93,7 +126,19 @@ export function TurnActionCards({
         for (const id of pendingIds) next[id] = "approved";
         setResolvedIds((prev) => ({ ...prev, ...next }));
         onStateUpdated?.();
+      } else {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          detail?: string;
+          error?: string;
+        };
+        setErrorMsg(
+          errBody.detail ||
+            errBody.error ||
+            `Approve all failed (${res.status})`,
+        );
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Approve all failed");
     } finally {
       setBusyId(null);
     }
@@ -155,7 +200,10 @@ export function TurnActionCards({
           </div>
           <div className="space-y-1.5">
             {proposals.map((p) => {
-              const finalState = resolvedIds[p.proposalId] || p.status;
+              const finalState =
+                resolvedIds[p.proposalId] ||
+                resolvedStatuses?.[p.proposalId] ||
+                p.status;
               const isPending = finalState === "pending";
               return (
                 <div
@@ -203,6 +251,9 @@ export function TurnActionCards({
               );
             })}
           </div>
+          {errorMsg ? (
+            <p className="mt-2 font-mono text-3xs text-cd-bad">{errorMsg}</p>
+          ) : null}
         </div>
       ) : null}
 
@@ -250,6 +301,9 @@ export function TurnActionCards({
               </button>
             ))}
           </div>
+          {errorMsg ? (
+            <p className="mt-2 font-mono text-3xs text-cd-bad">{errorMsg}</p>
+          ) : null}
         </div>
       ) : null}
 

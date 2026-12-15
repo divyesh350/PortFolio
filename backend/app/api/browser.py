@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.copilot import run_browser_copilot_turn
 from app.browser.providers import list_browser_provider_options
 from app.browser.session_manager import (
     browser_frames_channel,
@@ -683,6 +684,65 @@ async def stream_browser_session(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.get("/sessions/{session_id}/frame")
+async def get_browser_session_frame(
+    session_id: str,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return latest JPEG frame + status/steps for polling fallback when SSE is idle."""
+    session_row = (
+        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    redis_client = getattr(request.app.state, "redis", None)
+    latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
+    if not latest_b64 and session_row.proofScreenshotBase64:
+        latest_b64 = session_row.proofScreenshotBase64
+
+    return {
+        "sessionId": session_row.id,
+        "status": session_row.status,
+        "stage": session_row.stage,
+        "sourceUrl": session_row.sourceUrl,
+        "targetUrl": session_row.targetUrl,
+        "stepLogJson": session_row.stepLogJson,
+        "imageBase64": latest_b64,
+    }
+
+
+class CopilotTurnRequest(BaseModel):
+    message: str
+    sessionId: str | None = None
+    provider: str | None = None
+    history: list[dict[str, str]] = []
+
+
+@router.post("/copilot")
+async def browser_copilot_turn(
+    payload: CopilotTurnRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Execute natural-language browser instructions or ask for missing details."""
+    redis_client = getattr(request.app.state, "redis", None)
+    try:
+        return await run_browser_copilot_turn(
+            db,
+            redis_client,
+            message=payload.message,
+            session_id=payload.sessionId,
+            provider=payload.provider,
+            history=payload.history,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/vault/import", status_code=201)

@@ -41,6 +41,7 @@ from app.browser.session_manager import (
     browser_ctrl_channel,
     browser_latest_frame_key,
     browser_lock_key,
+    emit_screenshot_frame,
     ensure_submit_proposal,
     publish_screencast_frame,
     release_browser_lock,
@@ -358,6 +359,13 @@ async def execute_browser_session(
                     elif act == "input" and isinstance(cmd.get("input"), dict):
                         idle_tracker.touch()
                         await forward_takeover_input(page, cmd["input"])
+                        await emit_screenshot_frame(
+                            page,
+                            redis_client,
+                            session_id,
+                            status=session_row.status,
+                            stage=session_row.stage,
+                        )
                     elif act == "browser_act":
                         lock_val = await redis_get_str(redis_client, browser_lock_key(session_id))
                         await db.refresh(session_row)
@@ -379,6 +387,13 @@ async def execute_browser_session(
                                 f"{cmd.get('act')} -> {'ok' if ack_res.get('ok') else ack_res.get('error')}",
                             )
                             await db.commit()
+                            await emit_screenshot_frame(
+                                page,
+                                redis_client,
+                                session_id,
+                                status=session_row.status,
+                                stage=session_row.stage,
+                            )
 
                     if cmd_id:
                         with contextlib.suppress(RedisError, OSError):
@@ -399,6 +414,13 @@ async def execute_browser_session(
             session_row.targetUrl = str(page.url)
             append_step_log(session_row, f"Opened {page.url} in {provider}")
             await db.commit()
+            await emit_screenshot_frame(
+                page,
+                redis_client,
+                session_id,
+                status=session_row.status,
+                stage=session_row.stage,
+            )
 
             is_job = session_row.mode == "job_apply" or session_row.sessionKind == "job_apply"
             if not is_job:

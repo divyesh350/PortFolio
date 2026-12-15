@@ -73,6 +73,14 @@ SECRET_CATALOG: tuple[SecretSpec, ...] = (
         "anthropic", "ANTHROPIC_API_KEY", "llm", "Anthropic", "Claude Sonnet / Haiku models", True
     ),
     SecretSpec("deepseek", "DEEPSEEK_API_KEY", "llm", "DeepSeek", "DeepSeek Chat & Reasoner", True),
+    SecretSpec(
+        "nvidia",
+        "NVIDIA_API_KEY",
+        "llm",
+        "NVIDIA NIM (Free)",
+        "Free-tier Nemotron, Qwen4, Kimi & GLM models (build.nvidia.com)",
+        True,
+    ),
     # Voice & Audio
     SecretSpec(
         "murf", "MURF_API_KEY", "voice", "Murf AI TTS", "Optional studio voice synthesis", True
@@ -503,6 +511,18 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 )
                 ok = r.is_success
                 detail = "DeepSeek API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "nvidia":
+                r = await client.post(
+                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {value}"},
+                    json={
+                        "model": "nvidia/nemotron-3.5-bolt-e4b",
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "max_tokens": 1,
+                    },
+                )
+                ok = r.is_success
+                detail = "NVIDIA NIM API reachable" if ok else f"HTTP {r.status_code}"
             elif norm == "firecrawl":
                 r = await client.post(
                     "https://api.firecrawl.dev/v1/search",

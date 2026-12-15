@@ -18,7 +18,8 @@ import html
 import logging
 import re
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote_plus, urljoin, urlparse
+from xml.etree import ElementTree as ET
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -128,7 +129,114 @@ async def web_search(
     except httpx.HTTPError as exc:
         logger.warning("DuckDuckGo fallback search failed: %s", exc)
 
+    if not results:
+        news_res = await search_news(db, clean_q, limit=limit)
+        if news_res.get("results"):
+            return news_res
+
     return {"provider": "duckduckgo_fallback", "query": clean_q, "results": results}
+
+
+async def search_news(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 8,
+) -> dict[str, Any]:
+    """Search latest news via Tavily News, Firecrawl, or zero-key Google News RSS."""
+    clean_q = query.strip()[:240] or "technology AI India world news"
+    tavily_key = await resolve_secret(db, "tavily")
+    if tavily_key:
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    "https://api.tavily.com/search",
+                    json={
+                        "api_key": tavily_key,
+                        "query": clean_q,
+                        "topic": "news",
+                        "max_results": limit,
+                    },
+                )
+                if resp.is_success:
+                    items = [
+                        {
+                            "title": str(it.get("title") or "News"),
+                            "url": str(it.get("url") or ""),
+                            "snippet": str(it.get("content") or "")[:320],
+                            "publishedAt": str(it.get("published_date") or ""),
+                            "source": urlparse(str(it.get("url") or "")).netloc,
+                        }
+                        for it in resp.json().get("results", [])[:limit]
+                    ]
+                    if items:
+                        return {"provider": "tavily_news", "query": clean_q, "results": items}
+        except httpx.HTTPError as exc:
+            logger.warning("Tavily news search error: %s", exc)
+
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if firecrawl_key:
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    "https://api.firecrawl.dev/v1/search",
+                    headers={"Authorization": f"Bearer {firecrawl_key}"},
+                    json={"query": f"{clean_q} news", "limit": limit},
+                )
+                if resp.is_success:
+                    items = [
+                        {
+                            "title": str(it.get("title") or "News"),
+                            "url": str(it.get("url") or ""),
+                            "snippet": str(it.get("description") or "")[:320],
+                            "publishedAt": "",
+                            "source": urlparse(str(it.get("url") or "")).netloc,
+                        }
+                        for it in resp.json().get("data", [])[:limit]
+                    ]
+                    if items:
+                        return {"provider": "firecrawl_news", "query": clean_q, "results": items}
+        except httpx.HTTPError as exc:
+            logger.warning("Firecrawl news search error: %s", exc)
+
+    # Zero-key Google News RSS fallback
+    items: list[dict[str, str]] = []
+    rss_url = (
+        f"https://news.google.com/rss/search?q={quote_plus(clean_q)}&hl=en-IN&gl=IN&ceid=IN:en"
+    )
+    try:
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; JARVIS-Research/1.0)"},
+        ) as client:
+            resp = await client.get(rss_url)
+            if resp.is_success and resp.text:
+                root = ET.fromstring(resp.text)
+                for item in root.findall("./channel/item")[:limit]:
+                    raw_title = item.findtext("title") or "News"
+                    link = item.findtext("link") or ""
+                    pub_date = item.findtext("pubDate") or ""
+                    source_el = item.find("source")
+                    source_name = (
+                        source_el.text.strip() if source_el is not None and source_el.text else ""
+                    )
+                    raw_desc = item.findtext("description") or ""
+                    clean_desc = html.unescape(_HTML_TAG_RE.sub(" ", raw_desc))
+                    clean_desc = re.sub(r"\s+", " ", clean_desc).strip()[:280]
+                    items.append(
+                        {
+                            "title": html.unescape(raw_title).strip(),
+                            "url": link.strip(),
+                            "snippet": clean_desc,
+                            "publishedAt": pub_date.strip(),
+                            "source": source_name,
+                        }
+                    )
+    except (httpx.HTTPError, ET.ParseError) as exc:
+        logger.warning("Google News RSS fallback failed: %s", exc)
+
+    return {"provider": "google_news_rss", "query": clean_q, "results": items}
 
 
 async def scrape_website_deep(
