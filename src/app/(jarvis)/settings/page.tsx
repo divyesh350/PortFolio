@@ -337,6 +337,13 @@ export default function SettingsPage() {
           configured?: boolean;
           source?: "db" | "env" | "none";
           lastFour?: string | null;
+          autoConfiguredAgent?: {
+            ok?: boolean;
+            provider?: string;
+            agentId?: string;
+            action?: string;
+            detail?: string;
+          };
         };
         setSecrets((prev) =>
           prev.map((s) =>
@@ -352,9 +359,16 @@ export default function SettingsPage() {
           ),
         );
         setSecretDrafts((prev) => ({ ...prev, [keyName]: "" }));
+        const auto = saved.autoConfiguredAgent;
+        const autoSuffix =
+          auto?.ok && auto.agentId
+            ? ` · Auto-configured ${auto.provider} Agent ID (${auto.action}): ${auto.agentId}`
+            : auto?.action === "error" && auto.detail
+              ? ` · Agent auto-discovery note: ${auto.detail}`
+              : "";
         setNotice({
           tone: "ok",
-          text: `Saved & encrypted '${keyName}' in DB Vault.`,
+          text: `Saved & encrypted '${keyName}' in DB Vault${autoSuffix}`,
         });
         await loadAll();
       } else {
@@ -1204,6 +1218,29 @@ export default function SettingsPage() {
                 >
                   <RefreshCw className="size-3.5" aria-hidden="true" />
                   <span>Refresh Health</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    const out = await voiceClient.autoDiscoverAgents();
+                    const summary = Object.values(out.results)
+                      .map((r) =>
+                        r.ok && r.agentId
+                          ? `${r.provider}: ${r.agentId} (${r.action})`
+                          : `${r.provider}: ${r.detail || r.action}`,
+                      )
+                      .join(" · ");
+                    setNotice({
+                      tone: "ok",
+                      text: summary || "Synced agent IDs.",
+                    });
+                    await loadAll();
+                  }}
+                >
+                  <Zap className="size-3.5" aria-hidden="true" />
+                  <span>Sync Agent IDs</span>
                 </Button>
                 <Button
                   type="button"

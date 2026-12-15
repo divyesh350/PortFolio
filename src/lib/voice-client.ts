@@ -406,6 +406,45 @@ export const voiceClient = {
     browserSpeechProvider.stop();
   },
 
+  async autoDiscoverAgents(
+    provider?: VoiceProviderName,
+    forceRefresh = true,
+  ): Promise<{
+    results: Record<
+      string,
+      {
+        ok: boolean;
+        provider: string;
+        agentId?: string;
+        secretKey?: string;
+        action?: string;
+        detail?: string;
+      }
+    >;
+  }> {
+    const res = await fetch("/api/voice/agents/auto-discover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: provider ?? null, forceRefresh }),
+    });
+    if (!res.ok) {
+      return { results: {} };
+    }
+    return (await res.json()) as {
+      results: Record<
+        string,
+        {
+          ok: boolean;
+          provider: string;
+          agentId?: string;
+          secretKey?: string;
+          action?: string;
+          detail?: string;
+        }
+      >;
+    };
+  },
+
   async createRecruiterSession(
     username = "divyesh",
     provider?: string,

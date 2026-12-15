@@ -449,3 +449,75 @@ async def test_elevenlabs_realtime_token_and_live_call_tools(monkeypatch: Any) -
     assert prop_res["ok"] is True
     assert prop_res["approvalRequired"] is True
     assert len(db.rows.get(JarvisProposal, [])) == 1
+
+
+def test_auto_discover_and_provision_agent_ids_on_secret_save(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    app = create_app()
+    app.state.redis = FakeRedis()
+    app.dependency_overrides[require_admin] = lambda: AdminSessionPayload(
+        sub="admin", email="admin@example.com", name="Admin", role="admin", sid="sid-1"
+    )
+
+    async def _override_db() -> Any:
+        yield db
+
+    app.dependency_overrides[get_db_session] = _override_db
+
+    async def fake_el_list(self: Any) -> list[dict[str, Any]]:
+        del self
+        return [
+            {"agent_id": "agent_other", "name": "Support"},
+            {"agent_id": "agent_el_found", "name": "JARVIS Recruiter"},
+        ]
+
+    async def fake_fish_list(self: Any) -> list[dict[str, Any]]:
+        del self
+        return []
+
+    async def fake_fish_create(self: Any, config: Any) -> str:
+        del self, config
+        return "agt_fish_created"
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.elevenlabs.ElevenLabsProvider.list_voice_agents",
+        fake_el_list,
+    )
+    monkeypatch.setattr(
+        "app.services.voice.providers.fish_audio.FishAudioProvider.list_voice_agents",
+        fake_fish_list,
+    )
+    monkeypatch.setattr(
+        "app.services.voice.providers.fish_audio.FishAudioProvider.create_voice_agent",
+        fake_fish_create,
+    )
+
+    client = TestClient(app)
+
+    # Saving ElevenLabs key auto-discovers matching existing Agent ID
+    el_res = client.put("/api/settings/secrets/elevenlabs", json={"value": "el_key_auto_1"})
+    assert el_res.status_code == 200
+    el_auto = el_res.json()["autoConfiguredAgent"]
+    assert el_auto["ok"] is True
+    assert el_auto["action"] == "discovered"
+    assert el_auto["agentId"] == "agent_el_found"
+
+    # Saving Fish Audio key auto-creates & saves Agent ID when none exists yet
+    fish_res = client.put(
+        "/api/settings/secrets/fish_audio_agents", json={"value": "fish_key_auto_2"}
+    )
+    assert fish_res.status_code == 200
+    fish_auto = fish_res.json()["autoConfiguredAgent"]
+    assert fish_auto["ok"] is True
+    assert fish_auto["action"] == "created"
+    assert fish_auto["agentId"] == "agt_fish_created"
+
+    # Explicit sync endpoint returns existing stored IDs without recreating
+    sync_res = client.post("/api/voice/agents/auto-discover", json={"forceRefresh": False})
+    assert sync_res.status_code == 200
+    results = sync_res.json()["results"]
+    assert results["elevenlabs"]["agentId"] == "agent_el_found"
+    assert results["elevenlabs"]["action"] == "existing"
+    assert results["fish-audio"]["agentId"] == "agt_fish_created"
+    assert results["fish-audio"]["action"] == "existing"

@@ -215,6 +215,36 @@ class ElevenLabsProvider(BaseVoiceProvider):
             )
         return token
 
+    async def list_voice_agents(self) -> list[dict[str, Any]]:
+        """List non-archived ElevenAgents (`GET /v1/convai/agents`)."""
+        if not self.config.api_key:
+            return []
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.get(
+                f"{base_url}/v1/convai/agents",
+                headers=self._headers(traceparent=traceparent, json_body=False),
+                params={"page_size": 50},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+        agents = resp.json().get("agents", [])
+        out: list[dict[str, Any]] = []
+        for item in agents:
+            if not isinstance(item, dict) or item.get("archived"):
+                continue
+            aid = str(item.get("agent_id") or "").strip()
+            if aid:
+                out.append(
+                    {
+                        "agent_id": aid,
+                        "name": str(item.get("name") or aid),
+                        "voice_id": str(item.get("voice_id") or ""),
+                    }
+                )
+        return out
+
     async def create_voice_agent(self, config: VoiceAgentConfig) -> str:
         """Create a hosted ElevenAgents conversational AI agent (`/v1/convai/agents/create`)."""
         trace_id, traceparent = make_traceparent()

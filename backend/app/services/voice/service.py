@@ -27,6 +27,7 @@ Created: 2026-12-15
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 from collections.abc import AsyncIterator
@@ -47,7 +48,12 @@ from app.core.utils import (
 )
 from app.db.models.cms import Experience, Project, SkillGroup
 from app.db.models.jarvis import JarvisProposal
-from app.services.secrets import get_secret_status_map, resolve_many_secrets
+from app.services.secrets import (
+    get_secret_status_map,
+    resolve_many_secrets,
+    resolve_secret,
+    upsert_secret,
+)
 from app.services.voice.providers import (
     AzureSpeechProvider,
     EdgeTTSProvider,
@@ -76,6 +82,7 @@ from app.services.voice.types import (
 VOICE_SECRET_KEYS = [
     "fish_audio_tts",
     "fish_audio_agents",
+    "fish_audio_agent_id",
     "murf",
     "elevenlabs",
     "elevenlabs_agent_id",
@@ -203,6 +210,7 @@ class VoiceService:
                 supports_voice_cloning=True,
                 supports_voice_agents=True,
                 timeout_ms=timeout_ms,
+                extra={"agent_id": secrets.get("fish_audio_agent_id") or ""},
             ),
             VoiceProviderConfig(
                 name="murf",
@@ -515,6 +523,148 @@ class VoiceService:
             "fallbackCount": len(order),
         }
 
+    async def ensure_provider_agent_id(
+        self,
+        provider_name: str,
+        *,
+        force_refresh: bool = False,
+        assistant_name: str = "JARVIS",
+    ) -> dict[str, Any]:
+        """Auto-discover an existing Voice Agent ID or create & store one in DB Vault."""
+        norm = normalize_provider_name(provider_name) or provider_name
+        agent_secret_map = {
+            "elevenlabs": "elevenlabs_agent_id",
+            "fish-audio": "fish_audio_agent_id",
+        }
+        secret_key = agent_secret_map.get(norm)
+        if not secret_key:
+            return {"ok": False, "provider": norm, "detail": "Provider has no agent ID vault key."}
+
+        if not force_refresh:
+            existing = await resolve_secret(self.db, secret_key)
+            if existing:
+                return {
+                    "ok": True,
+                    "provider": norm,
+                    "agentId": existing,
+                    "action": "existing",
+                }
+
+        registry, _, _, _, settings_row = await self.build_context()
+        prov = registry.get_provider(norm)
+        if prov is None or not prov.is_configured:
+            return {
+                "ok": False,
+                "provider": norm,
+                "action": "skipped",
+                "detail": f"{norm} API key not configured.",
+            }
+
+        try:
+            agents = await prov.list_voice_agents()
+        except VoiceProviderError as exc:
+            return {
+                "ok": False,
+                "provider": norm,
+                "action": "error",
+                "detail": str(exc),
+            }
+
+        selected_id = ""
+        action = "discovered"
+        if agents:
+            preferred = next(
+                (
+                    a
+                    for a in agents
+                    if any(
+                        kw in str(a.get("name", "")).lower()
+                        for kw in ("jarvis", "recruiter", assistant_name.lower())
+                    )
+                ),
+                agents[0],
+            )
+            selected_id = str(preferred.get("agent_id") or "").strip()
+            if (
+                norm == "fish-audio"
+                and selected_id
+                and preferred.get("publication_state") == "draft"
+            ):
+                with contextlib.suppress(VoiceProviderError):
+                    await prov.publish_voice_agent(selected_id)
+        else:
+            try:
+                voice_id = (
+                    settings_row.activeVoiceId if settings_row else None
+                ) or prov.config.default_voice_id
+                selected_id = await prov.create_voice_agent(
+                    VoiceAgentConfig(
+                        name=f"{assistant_name} Recruiter AI",
+                        system_prompt=RECRUITER_SYSTEM_PROMPT,
+                        voice_id=voice_id or "",
+                        model="live-3" if norm == "fish-audio" else "eleven_flash_v2_5",
+                    )
+                )
+                action = "created"
+            except VoiceProviderError as exc:
+                return {
+                    "ok": False,
+                    "provider": norm,
+                    "action": "error",
+                    "detail": str(exc),
+                }
+
+        if not selected_id:
+            return {
+                "ok": False,
+                "provider": norm,
+                "action": "error",
+                "detail": f"{norm} returned an empty agent ID.",
+            }
+
+        try:
+            await upsert_secret(self.db, secret_key, selected_id)
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "provider": norm,
+                "agentId": selected_id,
+                "action": "error",
+                "detail": str(exc),
+            }
+
+        return {
+            "ok": True,
+            "provider": norm,
+            "agentId": selected_id,
+            "secretKey": secret_key,
+            "action": action,
+        }
+
+    async def auto_configure_agents(
+        self,
+        *,
+        provider: str | None = None,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        """Discover or provision Voice Agent IDs for configured ElevenLabs & Fish Audio keys."""
+        settings_row = await get_jarvis_settings(self.db, create_if_missing=False)
+        assistant_name = (settings_row.assistantName if settings_row else None) or "JARVIS"
+        targets = (
+            [normalize_provider_name(provider) or provider]
+            if provider
+            else ["fish-audio", "elevenlabs"]
+        )
+        results: dict[str, Any] = {}
+        for target in targets:
+            if target in ("fish-audio", "elevenlabs"):
+                results[target] = await self.ensure_provider_agent_id(
+                    target,
+                    force_refresh=force_refresh,
+                    assistant_name=assistant_name,
+                )
+        return {"results": results}
+
     async def create_recruiter_session(
         self,
         username: str = "divyesh",
@@ -536,14 +686,20 @@ class VoiceService:
         for cand in candidates:
             if cand.name == "fish-audio" and cand.is_configured:
                 try:
-                    agent_cfg = VoiceAgentConfig(
-                        name=f"Recruiter AI - {username}",
-                        system_prompt=RECRUITER_SYSTEM_PROMPT,
-                        voice_id=(settings_row.activeVoiceId if settings_row else "") or "",
-                        model="live-3",
-                    )
-                    agent_id = await cand.create_voice_agent(agent_cfg)
-                    session: VoiceAgentSession = await cand.create_agent_session(agent_id)
+                    saved_fish = str(cand.config.extra.get("agent_id") or "").strip()
+                    if not saved_fish:
+                        ensured = await self.ensure_provider_agent_id("fish-audio")
+                        saved_fish = str(ensured.get("agentId") or "").strip()
+                    if not saved_fish:
+                        saved_fish = await cand.create_voice_agent(
+                            VoiceAgentConfig(
+                                name=f"Recruiter AI - {username}",
+                                system_prompt=RECRUITER_SYSTEM_PROMPT,
+                                voice_id=(settings_row.activeVoiceId if settings_row else "") or "",
+                                model="live-3",
+                            )
+                        )
+                    session: VoiceAgentSession = await cand.create_agent_session(saved_fish)
                     return {
                         "mode": "voice-agent",
                         "provider": session.provider,
@@ -559,6 +715,9 @@ class VoiceService:
             if cand.name == "elevenlabs" and isinstance(cand, ElevenLabsProvider):
                 try:
                     saved_agent = str(cand.config.extra.get("agent_id") or "").strip()
+                    if not saved_agent:
+                        ensured = await self.ensure_provider_agent_id("elevenlabs")
+                        saved_agent = str(ensured.get("agentId") or "").strip()
                     if not saved_agent:
                         saved_agent = await cand.create_voice_agent(
                             VoiceAgentConfig(

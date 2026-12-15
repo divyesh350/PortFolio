@@ -231,36 +231,95 @@ class FishAudioProvider(BaseVoiceProvider):
         if not resp.is_success:
             raise self._classify_response_error(resp)
 
-    async def create_voice_agent(self, config: VoiceAgentConfig) -> str:
+    async def list_voice_agents(self) -> list[dict[str, Any]]:
+        """List Fish Audio voice agents (`GET /v1/agent/agents`)."""
+        token = self.config.agents_api_key or self.config.api_key
+        if not token:
+            return []
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.get(
+                f"{base_url}/v1/agent/agents",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "traceparent": traceparent,
+                },
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+        raw = resp.json()
+        items = (
+            raw
+            if isinstance(raw, list)
+            else raw.get("items") or raw.get("agents") or raw.get("data") or []
+        )
+        out: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            aid = str(item.get("agent_id") or item.get("id") or "").strip()
+            if not aid or item.get("status") == "archived":
+                continue
+            out.append(
+                {
+                    "agent_id": aid,
+                    "name": str(item.get("name") or aid),
+                    "status": str(item.get("status") or "active"),
+                    "publication_state": str(item.get("publication_state") or "live"),
+                }
+            )
+        return out
+
+    async def create_voice_agent(self, config: VoiceAgentConfig) -> str:
+        """Create and publish a Fish Audio voice agent (`POST /v1/agent/agents`)."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.fish.audio"
+        agent_cfg: dict[str, Any] = {
+            "prompt": {"system_prompt": config.system_prompt},
+        }
+        voice_id = config.voice_id or self.config.default_voice_id
+        if voice_id:
+            agent_cfg["voice"] = {"voice_id": voice_id}
         payload: dict[str, Any] = {
             "name": config.name,
-            "system_prompt": config.system_prompt,
-            "voice_id": config.voice_id or self.config.default_voice_id,
-            "model": config.model or "live-3",
-            "tools": config.tools,
-            "metadata": config.metadata,
+            "config": agent_cfg,
         }
         async with httpx.AsyncClient(timeout=self._timeout()) as client:
             resp = await client.post(
-                f"{base_url}/v1/agents",
+                f"{base_url}/v1/agent/agents",
                 headers=self._agents_headers(traceparent),
                 json=payload,
             )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         data = resp.json()
-        return str(data.get("id") or data.get("agent_id") or "")
+        agent_id = str(data.get("agent_id") or data.get("id") or "").strip()
+        if agent_id:
+            await self.publish_voice_agent(agent_id)
+        return agent_id
 
-    async def create_agent_session(self, agent_id: str) -> VoiceAgentSession:
+    async def publish_voice_agent(self, agent_id: str) -> None:
+        """Publish a Fish Audio draft agent (`POST /v1/agent/agents/{id}/publish`)."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
         async with httpx.AsyncClient(timeout=self._timeout()) as client:
             resp = await client.post(
-                f"{base_url}/v1/agents/{agent_id}/sessions",
+                f"{base_url}/v1/agent/agents/{agent_id}/publish",
                 headers=self._agents_headers(traceparent),
-                json={"ttl_seconds": 300},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+
+    async def create_agent_session(self, agent_id: str) -> VoiceAgentSession:
+        """Create a Fish Audio conversation session (`POST /v1/agent/sessions`)."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.fish.audio"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/agent/sessions",
+                headers=self._agents_headers(traceparent),
+                json={"agent_id": agent_id},
             )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)

@@ -223,6 +223,10 @@ class BaseVoiceProvider(ABC):
             retryable=False,
         )
 
+    async def list_voice_agents(self) -> list[dict[str, Any]]:
+        """List existing hosted voice agents on this provider."""
+        return []
+
     async def update_voice_agent(self, agent_id: str, config: VoiceAgentConfig) -> None:
         """Update an existing hosted voice agent."""
         del agent_id, config

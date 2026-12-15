@@ -20,13 +20,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import get_redis
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.settings import AppSettings
 from app.db.session import get_db_session
@@ -37,6 +38,7 @@ from app.services.secrets import (
     test_secret,
     upsert_secret,
 )
+from app.services.voice import VoiceService
 from app.services.voice.types import merge_voice_fallback_config
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -267,16 +269,37 @@ async def list_secrets_vault(
 async def save_secret_key(
     key_name: str,
     payload: SecretUpsertRequest,
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    """Encrypt and store an API key in the DB vault."""
-    from fastapi import HTTPException
-
+    """Encrypt and store an API key in the DB vault, auto-configuring voice agent IDs."""
     try:
-        return await upsert_secret(db, key_name, payload.value)
+        saved = await upsert_secret(db, key_name, payload.value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    norm_key = str(saved.get("keyName") or key_name).lower()
+    provider_for_key = {
+        "elevenlabs": "elevenlabs",
+        "fish_audio_agents": "fish-audio",
+        "fish_audio_tts": "fish-audio",
+    }.get(norm_key)
+
+    if provider_for_key:
+        try:
+            svc = VoiceService(db, get_redis(request))
+            auto_agent = await svc.ensure_provider_agent_id(provider_for_key, force_refresh=True)
+            saved["autoConfiguredAgent"] = auto_agent
+        except Exception as exc:  # fail-open so saving the API key never fails
+            saved["autoConfiguredAgent"] = {
+                "ok": False,
+                "provider": provider_for_key,
+                "action": "error",
+                "detail": str(exc),
+            }
+
+    return saved
 
 
 @router.delete("/secrets/{key_name}")

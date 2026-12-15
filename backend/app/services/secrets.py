@@ -99,6 +99,14 @@ SECRET_CATALOG: tuple[SecretSpec, ...] = (
         True,
     ),
     SecretSpec(
+        "fish_audio_agent_id",
+        "FISH_AGENT_ID",
+        "voice",
+        "Fish Audio Agent ID",
+        "Auto-discovered or created from Fish Audio API key",
+        False,
+    ),
+    SecretSpec(
         "murf", "MURF_API_KEY", "voice", "Murf AI TTS", "Optional studio voice synthesis", True
     ),
     SecretSpec(
@@ -646,7 +654,19 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 )
                 ok = r.is_success
                 detail = "Murf AI voices verified" if ok else f"HTTP {r.status_code}"
-            elif norm in {"fish_audio_tts", "fish_audio_agents"}:
+            elif norm == "fish_audio_agents":
+                r = await client.get(
+                    "https://api.fish.audio/v1/agent/agents",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                if r.status_code in (404, 405):
+                    r = await client.get(
+                        "https://api.fish.audio/wallet/self/api-credit",
+                        headers={"Authorization": f"Bearer {value}"},
+                    )
+                ok = r.is_success
+                detail = "Fish Audio Agents key verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "fish_audio_tts":
                 r = await client.get(
                     "https://api.fish.audio/wallet/self/api-credit",
                     headers={"Authorization": f"Bearer {value}"},

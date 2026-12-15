@@ -450,6 +450,26 @@ async def create_voice_agent(
         raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
 
 
+class AutoDiscoverAgentsRequest(BaseModel):
+    provider: str | None = None
+    forceRefresh: bool = True
+
+
+@router.post("/agents/auto-discover")
+async def auto_discover_voice_agents(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    payload: AutoDiscoverAgentsRequest | None = None,
+) -> dict[str, Any]:
+    """Auto-discover or provision Agent IDs for configured ElevenLabs & Fish Audio keys."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.auto_configure_agents(
+        provider=payload.provider if payload else None,
+        force_refresh=payload.forceRefresh if payload else True,
+    )
+
+
 @router.post("/agent/session")
 async def create_voice_agent_session(
     payload: AgentSessionRequest,
