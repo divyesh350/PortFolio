@@ -60,6 +60,7 @@ from app.services.obsidian_tools import (
     link_note_to_project,
     save_brainstorm_or_research_note,
 )
+from app.services.research_router import ResearchContext, unified_research
 from app.services.research_tools import (
     find_businesses_without_website,
     scrape_website_deep,
@@ -208,6 +209,30 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
                     "limit": {"type": "integer"},
                 },
                 "required": ["niche", "location"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "research",
+            "description": "Unified research tool — automatically routes to the best source. Use for ANY research question: local businesses, news, deep research, academic papers, code, laws, competitor analysis, market research. Just describe what you need.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Natural language research question or topic",
+                    },
+                    "context": {
+                        "type": "object",
+                        "properties": {
+                            "projectRef": {"type": "string"},
+                            "saveToObsidian": {"type": "boolean"},
+                        },
+                    },
+                },
+                "required": ["query"],
             },
         },
     },
@@ -507,6 +532,40 @@ async def _execute_tool_call(
         )
         return res
 
+    if name == "research":
+        q = str(args.get("query") or prompt)
+        ctx_args = args.get("context") or {}
+        ctx = ResearchContext(
+            project_ref=ctx_args.get("projectRef"),
+            save_to_obsidian=ctx_args.get("saveToObsidian", False),
+        )
+        await handle.emit(
+            "tool_start",
+            "research",
+            f"unified_research · {q[:80]}",
+            tool_id="providers",
+            tool_name="research",
+            orbit_id="models",
+            status="running",
+        )
+        res = await unified_research(db, q, ctx)
+        provider = res.get("provider", "unknown")
+        data = res.get("data", {})
+        result_count = 0
+        if isinstance(data, dict):
+            result_count = len(data.get("results", data.get("papers", data.get("tools", []))))
+        await handle.emit(
+            "tool_done",
+            "research",
+            f"Research complete ({provider}) · {result_count} results",
+            tool_id="providers",
+            tool_name="research",
+            orbit_id="models",
+            status="ok" if not res.get("error") else "error",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
     if name == "obsidian_save_note":
         title = str(args.get("title") or "JARVIS Research Note")
         await handle.emit(
@@ -719,57 +778,15 @@ async def _run_deterministic_fallback(
         )
 
     if "research" in agents:
-        url = _extract_url_from_prompt(prompt)
-        if "without website" in low or "no website" in low or "doesnt have website" in low:
-            outputs["research"] = await _execute_tool_call(
-                db,
-                redis_client,
-                handle,
-                name="find_businesses_without_website",
-                args={"niche": prompt[:80], "location": "India"},
-                prompt=prompt,
-            )
-        elif url and ("what it does" in low or "research" in low or "analyze" in low):
-            outputs["research"] = await _execute_tool_call(
-                db,
-                redis_client,
-                handle,
-                name="scrape_website",
-                args={"url": url},
-                prompt=prompt,
-            )
-        elif any(
-            k in low
-            for k in (
-                "news",
-                "headline",
-                "headlines",
-                "breaking",
-                "trending",
-                "latest",
-                "what happened",
-                "happening",
-                "current events",
-                "updates",
-            )
-        ):
-            outputs["research"] = await _execute_tool_call(
-                db,
-                redis_client,
-                handle,
-                name="search_news",
-                args={"query": prompt, "limit": 8},
-                prompt=prompt,
-            )
-        else:
-            outputs["research"] = await _execute_tool_call(
-                db,
-                redis_client,
-                handle,
-                name="web_search",
-                args={"query": prompt},
-                prompt=prompt,
-            )
+        # Use unified research router for all research queries
+        outputs["research"] = await _execute_tool_call(
+            db,
+            redis_client,
+            handle,
+            name="research",
+            args={"query": prompt},
+            prompt=prompt,
+        )
 
     if "obsidian" in agents:
         chunks = await hybrid_retrieve(db, prompt, top_k=4)
@@ -918,7 +935,7 @@ async def run_neural_turn(
             f"Active routing mode: {agent_id}. Delegated specialist agents: {', '.join(active_agents)}.\n"
             "Rules:\n"
             "1. ALL Life OS & Finance mutations (create/update/delete of projects, tasks, subtasks, habits, goals, budgets, expenses, commitments, reminders, schedules) MUST use `propose_crud` so the user approves from the UI. NEVER claim a write is finalized until approved.\n"
-            "2. For news, headlines, and current events, call `search_news`. For general research, lead discovery (businesses without websites), website teardowns, or brainstorming, call `web_search` / `scrape_website` / `find_businesses_without_website` and save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
+            "2. For ANY research question — local businesses, news, deep research, academic papers, code, laws, competitor analysis, market research, website analysis — call `research` with a natural language query. It automatically routes to the best available source (Firecrawl, Google Places, Tavily). Save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
             "3. Whenever the user asks to open a browser, log into a site, or apply to a job, call `browser_open_or_apply`.\n"
             "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`.\n"
             + (
@@ -1159,16 +1176,58 @@ def _build_deterministic_reply(
         )
     if "research" in tool_outputs:
         r = tool_outputs["research"]
-        if r.get("leadsWithoutWebsite"):
-            lines.append(f"Found {len(r['leadsWithoutWebsite'])} businesses without a website:")
-            for biz in r["leadsWithoutWebsite"][:5]:
-                lines.append(
-                    f"- **{biz['name']}** — {biz['address']} ({biz.get('phone') or 'no phone'})"
-                )
-        elif r.get("results"):
-            lines.append("Web results:")
-            for item in r["results"][:4]:
-                lines.append(f"- {item['title']} ({item['url']})")
+        # Handle unified research result format
+        if r.get("error"):
+            lines.append(f"Research error: {r['error']}")
+        else:
+            provider = r.get("provider", "unknown")
+            data = r.get("data", {})
+            lines.append(f"Research complete via **{provider}**:")
+
+            # Handle different data shapes from various providers
+            if isinstance(data, dict):
+                # Local business leads
+                if data.get("leadsWithoutWebsite"):
+                    lines.append(
+                        f"Found {len(data['leadsWithoutWebsite'])} businesses without a website:"
+                    )
+                    for biz in data["leadsWithoutWebsite"][:5]:
+                        lines.append(
+                            f"- **{biz['name']}** — {biz['address']} ({biz.get('phone') or 'no phone'})"
+                        )
+                # Web search results
+                elif data.get("results"):
+                    lines.append("Results:")
+                    for item in data["results"][:4]:
+                        lines.append(f"- {item['title']} ({item['url']})")
+                # Academic papers
+                elif data.get("papers"):
+                    lines.append(f"Found {len(data['papers'])} papers:")
+                    for paper in data["papers"][:3]:
+                        title = paper.get("title", "Untitled")
+                        paper_id = paper.get("primaryId") or paper.get("paperId", "")
+                        lines.append(f"- {title} [{paper_id}]")
+                # Alexandria tools
+                elif data.get("tools"):
+                    lines.append(f"Found {len(data['tools'])} data tools:")
+                    for tool in data["tools"][:3]:
+                        lines.append(
+                            f"- {tool.get('provider')}/{tool.get('capability')}: {tool.get('description', '')[:80]}"
+                        )
+                # Agent results
+                elif data.get("data"):
+                    # Firecrawl Agent returns {data: {...}, status: ..., creditsUsed: ...}
+                    agent_data = data.get("data", {})
+                    if isinstance(agent_data, dict) and agent_data.get("founders"):
+                        lines.append("Founders:")
+                        for f in agent_data["founders"][:3]:
+                            lines.append(f"- {f.get('name')} ({f.get('role', '')})")
+                    elif isinstance(agent_data, dict):
+                        lines.append(f"Agent result: {json.dumps(agent_data)[:200]}")
+                    else:
+                        lines.append(f"Result: {str(agent_data)[:200]}")
+                else:
+                    lines.append(f"Data keys: {list(data.keys())[:5]}")
     if not lines:
         lines.append(f"Processed '{prompt[:80]}' across regions: {', '.join(regions)}.")
     return "\n".join(lines)

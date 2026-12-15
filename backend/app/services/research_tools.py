@@ -3,6 +3,8 @@ File: research_tools.py
 Description: Deep Web Research, Website Teardown, Brainstorming & Local Business Lead-Gen
              (e.g. finding businesses without websites) with automatic Obsidian saving
              and WorkspaceProject linking.
+             NOW WITH: Firecrawl v2 (Research Index, Developer Index, Gov Index,
+             Alexandria, Agent), multi-provider routing.
 
 Dependencies:
     - httpx
@@ -14,6 +16,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 import re
@@ -32,6 +35,9 @@ _TAG_RE = re.compile(r"<(script|style|noscript)[^>]*>.*?</\1>", re.DOTALL | re.I
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.DOTALL | re.IGNORECASE)
 _HREF_RE = re.compile(r'href=["\']([^"\']+)["\']', re.IGNORECASE)
+
+# Firecrawl v2 API base
+FIRECRAWL_V2_BASE = "https://api.firecrawl.dev/v2"
 
 
 def _strip_html(raw_html: str, max_chars: int = 4500) -> tuple[str, str]:
@@ -411,3 +417,696 @@ async def find_businesses_without_website(
         ),
         "webLeads": search_res["results"],
     }
+
+
+# =============================================================================
+# Firecrawl v2 — Advanced Research Features
+# =============================================================================
+
+
+async def _firecrawl_v2_request(
+    db: AsyncSession,
+    endpoint: str,
+    payload: dict[str, Any],
+    *,
+    request_timeout: float = 30.0,
+) -> dict[str, Any] | None:
+    """Internal helper for Firecrawl v2 API calls."""
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return None
+    try:
+        async with asyncio.timeout(request_timeout):
+            async with httpx.AsyncClient() as client:
+                resp = await client.post(
+                    f"{FIRECRAWL_V2_BASE}{endpoint}",
+                    headers={
+                        "Authorization": f"Bearer {firecrawl_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                if resp.is_success:
+                    return resp.json()
+                logger.warning(
+                    "Firecrawl v2 %s error: %s %s", endpoint, resp.status_code, resp.text[:200]
+                )
+    except (httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("Firecrawl v2 %s request failed: %s", endpoint, exc)
+    return None
+
+
+async def research_papers(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 10,
+    authors: str | None = None,
+    categories: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+    sort: str = "relevance",
+) -> dict[str, Any]:
+    """
+    Search 43M+ academic papers (PubMed, bioRxiv, medRxiv, arXiv) via Firecrawl Research Index.
+    Returns ranked papers with canonical IDs, abstracts, and source IDs (pmid, arxiv, doi).
+    """
+    params = {"query": query.strip()[:500], "k": min(limit, 20)}
+    if authors:
+        params["authors"] = authors
+    if categories:
+        params["categories"] = categories
+    if from_date:
+        params["from"] = from_date
+    if to_date:
+        params["to"] = to_date
+    if sort in ("relevance", "date_desc"):
+        params["sort"] = sort
+
+    # Build query string for GET request
+    query_string = "&".join(f"{k}={quote_plus(str(v))}" for k, v in params.items())
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_research",
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(
+                f"{FIRECRAWL_V2_BASE}/search/research/papers?{query_string}",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+            )
+            if resp.is_success:
+                data = resp.json()
+                papers = data.get("data", [])
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_research_index",
+                    "query": query,
+                    "count": len(papers),
+                    "papers": papers[:limit],
+                }
+            logger.warning(
+                "Research papers search failed: %s %s", resp.status_code, resp.text[:200]
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Research papers request failed: %s", exc)
+
+    return {"ok": False, "error": "Research Index unavailable", "provider": "firecrawl_research"}
+
+
+async def read_paper_passages(
+    db: AsyncSession,
+    paper_id: str,
+    question: str,
+    *,
+    limit: int = 4,
+) -> dict[str, Any]:
+    """
+    Read full-text passages from a paper that answer a specific question.
+    paper_id: arxiv:1706.03762 | pmid:12345 | pmcid:PMC12345 | doi:10.xxxx/xxxx
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_research",
+        }
+
+    query_string = f"query={quote_plus(question)}&k={min(limit, 10)}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(
+                f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}?{query_string}",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+            )
+            if resp.is_success:
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_research_read",
+                    "paperId": paper_id,
+                    "data": resp.json(),
+                }
+            logger.warning("Read paper passages failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Read paper passages request failed: %s", exc)
+
+    return {"ok": False, "error": "Passage reading unavailable", "provider": "firecrawl_research"}
+
+
+async def find_related_papers(
+    db: AsyncSession,
+    paper_id: str,
+    intent: str,
+    *,
+    mode: str = "similar",
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Find related papers via citation graph expansion.
+    mode: "similar" (co-citation), "citers" (papers citing), "references" (papers cited by)
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_research",
+        }
+
+    query_string = f"intent={quote_plus(intent)}&mode={mode}&k={min(limit, 20)}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(
+                f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}/similar?{query_string}",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+            )
+            if resp.is_success:
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_research_related",
+                    "paperId": paper_id,
+                    "data": resp.json(),
+                }
+            logger.warning("Related papers failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Related papers request failed: %s", exc)
+
+    return {"ok": False, "error": "Related papers unavailable", "provider": "firecrawl_research"}
+
+
+async def lookup_protein(
+    db: AsyncSession,
+    protein: str,
+    organism: str = "9606",
+) -> dict[str, Any]:
+    """
+    Look up protein data from UniProtKB/Swiss-Prot (location, function, GO terms, evidence, papers).
+    protein: UniProt accession (Q6P087), entry name (RUSD3_HUMAN), gene symbol (RPUSD3), or protein name.
+    organism: NCBI taxon ID (9606=Human) or scientific name.
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_research",
+        }
+
+    params = {"protein": protein, "organism": organism}
+    query_string = "&".join(f"{k}={quote_plus(str(v))}" for k, v in params.items())
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{FIRECRAWL_V2_BASE}/search/research/proteins?{query_string}",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+            )
+            if resp.is_success:
+                return {"ok": True, "provider": "firecrawl_protein", "data": resp.json()}
+            logger.warning("Protein lookup failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Protein lookup request failed: %s", exc)
+
+    return {"ok": False, "error": "Protein lookup unavailable", "provider": "firecrawl_research"}
+
+
+async def search_developer(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Search Developer Index (GitHub issues, PRs, READMEs, curated docs) via Firecrawl.
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_developer",
+        }
+
+    payload = {
+        "query": query.strip()[:500],
+        "categories": ["developer"],
+        "limit": min(limit, 10),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/search",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                results = data.get("data", {}).get("web", [])
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_developer",
+                    "query": query,
+                    "results": results[:limit],
+                }
+            logger.warning("Developer search failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Developer search request failed: %s", exc)
+
+    return {"ok": False, "error": "Developer Index unavailable", "provider": "firecrawl_developer"}
+
+
+async def search_gov(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Search Government Index (statutes, regulations, court opinions, codes) via Firecrawl.
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_gov",
+        }
+
+    payload = {
+        "query": query.strip()[:500],
+        "categories": ["gov"],
+        "limit": min(limit, 10),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/search",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                results = data.get("data", {}).get("web", [])
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_gov",
+                    "query": query,
+                    "results": results[:limit],
+                }
+            logger.warning("Gov search failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Gov search request failed: %s", exc)
+
+    return {"ok": False, "error": "Government Index unavailable", "provider": "firecrawl_gov"}
+
+
+# =============================================================================
+# Alexandria — Firecrawl's 113M+ Source Data Provider Library
+# =============================================================================
+
+
+async def find_alexandria_tools(
+    db: AsyncSession,
+    query: str,
+    *,
+    providers: list[str] | None = None,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """
+    Discover available Alexandria data tools (free discovery).
+    Returns tools with provider, capability, description, and pricing info.
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {"ok": False, "error": "FIRECRAWL_API_KEY not configured", "provider": "alexandria"}
+
+    payload = {
+        "query": query.strip()[:500],
+        "sources": ["alexandria"],
+        "limit": min(limit, 10),
+    }
+    if providers:
+        payload["toolDetail"] = "summary"  # Get more metadata
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/search",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                tools = data.get("data", {}).get("tools", [])
+                return {
+                    "ok": True,
+                    "provider": "alexandria_discovery",
+                    "query": query,
+                    "tools": tools,
+                }
+            logger.warning(
+                "Alexandria tool discovery failed: %s %s", resp.status_code, resp.text[:200]
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Alexandria discovery request failed: %s", exc)
+
+    return {"ok": False, "error": "Alexandria discovery unavailable", "provider": "alexandria"}
+
+
+async def run_alexandria_tool(
+    db: AsyncSession,
+    provider: str,
+    capability: str,
+    options: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Execute an Alexandria data tool (paid per provider pricing).
+    Use find_alexandria_tools first to discover available providers/capabilities.
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {"ok": False, "error": "FIRECRAWL_API_KEY not configured", "provider": "alexandria"}
+
+    payload = {
+        "alexandria": {
+            "provider": provider,
+            "capability": capability,
+            "options": options,
+        }
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/scrape",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                alexandria_results = data.get("data", {}).get("alexandria", [])
+                return {
+                    "ok": True,
+                    "provider": f"alexandria_{provider}",
+                    "data": alexandria_results,
+                }
+            logger.warning(
+                "Alexandria tool execution failed: %s %s", resp.status_code, resp.text[:200]
+            )
+            return {
+                "ok": False,
+                "error": f"HTTP {resp.status_code}",
+                "provider": f"alexandria_{provider}",
+            }
+    except httpx.HTTPError as exc:
+        logger.warning("Alexandria tool execution failed: %s", exc)
+        return {"ok": False, "error": str(exc), "provider": f"alexandria_{provider}"}
+
+
+# =============================================================================
+# Firecrawl Agent — Autonomous Deep Research
+# =============================================================================
+
+
+async def run_firecrawl_agent(
+    db: AsyncSession,
+    prompt: str,
+    *,
+    schema: dict[str, Any] | None = None,
+    urls: list[str] | None = None,
+    model: str = "spark-2",
+    max_credits: int = 100,
+    exchange_enabled: bool = False,
+    exchange_toolkits: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Run Firecrawl Agent for autonomous multi-source deep research.
+    - prompt: Natural language description of what to research
+    - schema: Optional JSON schema for structured output
+    - urls: Optional URLs to focus on
+    - model: spark-2 (default, only model)
+    - max_credits: Budget cap
+    - exchange_enabled: Allow agent to use Alexandria data providers
+    - exchange_toolkits: Limit to specific Alexandria providers (max 5)
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_agent",
+        }
+
+    payload: dict[str, Any] = {
+        "prompt": prompt.strip()[:10000],
+        "model": model,
+        "maxCredits": max_credits,
+    }
+    if schema:
+        payload["schema"] = schema
+    if urls:
+        payload["urls"] = urls[:10]
+    if exchange_enabled:
+        payload["exchange"] = {"enabled": True}
+        if exchange_toolkits:
+            payload["exchange"]["toolkits"] = exchange_toolkits[:5]
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/agent",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                return {"ok": True, "provider": "firecrawl_agent", "data": data}
+            logger.warning("Firecrawl Agent failed: %s %s", resp.status_code, resp.text[:500])
+            return {
+                "ok": False,
+                "error": f"HTTP {resp.status_code}: {resp.text[:300]}",
+                "provider": "firecrawl_agent",
+            }
+    except httpx.HTTPError as exc:
+        logger.warning("Firecrawl Agent request failed: %s", exc)
+        return {"ok": False, "error": str(exc), "provider": "firecrawl_agent"}
+
+
+async def check_agent_status(
+    db: AsyncSession,
+    job_id: str,
+) -> dict[str, Any]:
+    """Poll Firecrawl Agent job status."""
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {"ok": False, "error": "FIRECRAWL_API_KEY not configured"}
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(
+                f"{FIRECRAWL_V2_BASE}/agent/{job_id}",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+            )
+            if resp.is_success:
+                return {"ok": True, "provider": "firecrawl_agent_status", "data": resp.json()}
+            return {
+                "ok": False,
+                "error": f"HTTP {resp.status_code}",
+                "provider": "firecrawl_agent_status",
+            }
+    except httpx.HTTPError as exc:
+        return {"ok": False, "error": str(exc), "provider": "firecrawl_agent_status"}
+
+
+# =============================================================================
+# Firecrawl v2 — Enhanced Scrape (JSON schema, branding, product, question, highlights)
+# =============================================================================
+
+
+async def scrape_url_structured(
+    db: AsyncSession,
+    url: str,
+    *,
+    schema: dict[str, Any] | None = None,
+    prompt: str | None = None,
+    formats: list[str] | None = None,
+    actions: list[dict[str, Any]] | None = None,
+    max_age: int = 172800000,  # 2 days default cache
+) -> dict[str, Any]:
+    """
+    Enhanced scrape with Firecrawl v2 formats:
+    - markdown, html, json (with schema/prompt), branding, product, question, highlights, screenshot, links
+    - actions: for interactive pages (click, write, wait, screenshot)
+    - max_age: cache freshness in ms (0 = force fresh)
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        return {
+            "ok": False,
+            "error": "FIRECRAWL_API_KEY not configured",
+            "provider": "firecrawl_scrape",
+        }
+
+    fmt = formats or ["markdown"]
+    # Build formats array with objects for advanced formats
+    format_objects: list[Any] = []
+    for f in fmt:
+        if f == "json":
+            if schema:
+                format_objects.append({"type": "json", "schema": schema})
+            elif prompt:
+                format_objects.append({"type": "json", "prompt": prompt})
+            else:
+                format_objects.append("json")
+        elif f == "question" and prompt:
+            format_objects.append({"type": "question", "question": prompt})
+        elif f == "highlights" and prompt:
+            format_objects.append({"type": "highlights", "query": prompt})
+        elif f == "video":
+            format_objects.append({"type": "video", "maxResolution": "720p"})
+        else:
+            format_objects.append(f)
+
+    payload = {
+        "url": url,
+        "formats": format_objects,
+        "maxAge": max_age,
+    }
+    if actions:
+        payload["actions"] = actions
+
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/scrape",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                return {
+                    "ok": True,
+                    "provider": "firecrawl_scrape_v2",
+                    "url": url,
+                    "data": data.get("data", {}),
+                }
+            logger.warning("Enhanced scrape failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Enhanced scrape request failed: %s", exc)
+
+    # Fallback to v1 scrape_website_deep
+    return await scrape_website_deep(db, url)
+
+
+# =============================================================================
+# Upgraded web_search to Firecrawl v2
+# =============================================================================
+
+
+async def web_search_v2(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 8,
+    sources: list[str] | None = None,
+    categories: list[str] | None = None,
+    location: str | None = None,
+    tbs: str | None = None,
+    include_domains: list[str] | None = None,
+    exclude_domains: list[str] | None = None,
+    scrape_formats: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Firecrawl v2 search with all advanced options:
+    - sources: ["web", "news", "images", "alexandria"]
+    - categories: ["research", "pdf", "developer", "gov"]
+    - location: country for localized results
+    - tbs: time-based search (qdr:h/d/w/m/y, sbd:1)
+    - include_domains / exclude_domains: domain filters
+    - scrape_formats: if provided, also scrapes each result (markdown, etc.)
+    """
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if not firecrawl_key:
+        # Fallback to existing web_search (which tries Tavily, DuckDuckGo)
+        return await web_search(db, query, limit=limit)
+
+    payload: dict[str, Any] = {
+        "query": query.strip()[:500],
+        "limit": min(limit, 20),
+    }
+    if sources:
+        payload["sources"] = sources
+    if categories:
+        payload["categories"] = categories
+    if location:
+        payload["location"] = {"country": location.upper()}
+    if tbs:
+        payload["tbs"] = tbs
+    if include_domains:
+        payload["includeDomains"] = include_domains
+    if exclude_domains:
+        payload["excludeDomains"] = exclude_domains
+    if scrape_formats:
+        payload["scrapeOptions"] = {"formats": scrape_formats}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{FIRECRAWL_V2_BASE}/search",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            if resp.is_success:
+                data = resp.json()
+                results_data = data.get("data", {})
+                # Normalize to existing format
+                web_results = results_data.get("web", [])
+                normalized = [
+                    {
+                        "title": str(item.get("title") or "Result"),
+                        "url": str(item.get("url") or ""),
+                        "snippet": str(item.get("description") or item.get("snippet") or "")[:320],
+                        "category": item.get("category"),
+                    }
+                    for item in web_results[:limit]
+                ]
+                return {
+                    "provider": "firecrawl_v2",
+                    "query": query,
+                    "results": normalized,
+                    "raw": results_data,  # Includes images, news, tools if requested
+                }
+            logger.warning("Firecrawl v2 search failed: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Firecrawl v2 search request failed: %s", exc)
+
+    # Fallback to v1
+    return await web_search(db, query, limit=limit)
+
+
+# Backward compatibility: upgrade the original web_search to use v2
+# (The original web_search function is kept for fallback chain)
