@@ -1,7 +1,5 @@
-# Internal Caddy reverse proxy for JARVIS (two-host production layout).
+# Internal Caddy reverse proxy for JARVIS (single-user Portfolio + JARVIS Platform).
 # Host cloudflared.service routes public hostnames to loopback :3300; Caddy listens there only.
-# PUBLIC_HOST = owner + portfolio (divyesh). APP_HOST = tenant SaaS only (jarvis).
-# Set HQ_HOST to the same value as PUBLIC_HOST (no third public origin).
 
 {
 	auto_https off
@@ -16,19 +14,7 @@
 	}
 }
 
-(tenant_api_routes) {
-	handle /api/auth/google/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/auth/waitlist/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/admin/onboarding/* {
-		reverse_proxy web:3000
-	}
-
+(api_routes) {
 	handle /api/* {
 		reverse_proxy api:8000 {
 			flush_interval -1
@@ -40,110 +26,30 @@
 	}
 }
 
-# Owner + public portfolio (divyesh.mezudion.com)
+# Portfolio + Admin CMS (divyesh.mezudion.com)
 http://{$PUBLIC_HOST:divyesh.mezudion.com} {
 	import security_headers
-
-	handle /api/owner/* {
-		reverse_proxy owner_api:8001 {
-			flush_interval -1
-		}
-	}
-
-	handle /api/public/* {
-		reverse_proxy api:8000
-	}
-
-	handle /api/resume {
-		reverse_proxy api:8000
-	}
-
-	handle /api/health {
-		reverse_proxy api:8000
-	}
-
-	import tenant_api_routes
-
-	handle /obsidian {
-		redir /obsidian/ 302
-	}
-
-	handle /obsidian/* {
-		forward_auth api:8000 {
-			uri /api/auth/obsidian-check
-			copy_headers X-Admin-User
-		}
-		reverse_proxy http://obsidian:3000
-	}
+	import api_routes
 
 	handle {
 		reverse_proxy web:3000
 	}
 }
 
-# Tenant SaaS only (jarvis.mezudion.com) — no owner API or Obsidian
-http://{$APP_HOST:jarvis.mezudion.com} {
+# JARVIS AI Platform (jarvis.mezudion.com)
+http://{$JARVIS_HOST:jarvis.mezudion.com} {
 	import security_headers
-
-	handle /api/owner/* {
-		respond 404
-	}
-
-	import tenant_api_routes
+	import api_routes
 
 	handle {
 		reverse_proxy web:3000
 	}
-}
-
-# Legacy dedicated HQ hostname → owner HQ on PUBLIC_HOST (optional DNS cutover)
-http://hq.mezudion.com {
-	redir https://{$PUBLIC_HOST:divyesh.mezudion.com}/hq{uri} permanent
 }
 
 # Localhost / loopback fallback for dev & container healthchecks
 :80 {
 	import security_headers
-
-	handle /api/auth/google/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/auth/waitlist/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/admin/onboarding/* {
-		reverse_proxy web:3000
-	}
-
-	handle /api/owner/* {
-		reverse_proxy owner_api:8001 {
-			flush_interval -1
-		}
-	}
-
-	handle /api/* {
-		reverse_proxy api:8000 {
-			flush_interval -1
-		}
-	}
-
-	handle /ws/* {
-		reverse_proxy api:8000
-	}
-
-	handle /obsidian {
-		redir /obsidian/ 302
-	}
-
-	handle /obsidian/* {
-		forward_auth api:8000 {
-			uri /api/auth/obsidian-check
-			copy_headers X-Admin-User
-		}
-		reverse_proxy http://obsidian:3000
-	}
+	import api_routes
 
 	handle {
 		reverse_proxy web:3000

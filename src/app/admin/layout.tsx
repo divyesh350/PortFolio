@@ -1,59 +1,18 @@
 /**
  * @file layout.tsx
- * @description Root layout for `/admin/**` mounting Command Deck fonts (`Geist`, `Geist_Mono`,
- *              `Instrument_Serif`) with all design tokens centralized in `src/app/globals.css`.
- *
- * @dependencies
- * - src/lib/design/fonts: commandDeckFontClasses
- *
- * @usedBy
- * - Next.js App Router (/admin/*)
- *
- * @author Divyesh
- * @created 2026-12-02
+ * @description Root layout for `/admin/**` - Portfolio Admin CMS.
  */
 
-import { Suspense } from "react";
-import { connection } from "next/server";
-import { AssistantNameProvider } from "@/context/assistant-name-context";
-import {
-  DEFAULT_ASSISTANT_NAME,
-  resolveAssistantName,
-} from "@/lib/assistant-name";
-import { commandDeckFontClasses } from "@/lib/design/fonts";
-import { getJarvisSettings } from "@/server/jarvis/voice-settings-repository";
+import { Metadata } from "next";
 
-async function AdminAssistantNameBoundary({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  await connection();
-  const settings = await getJarvisSettings().catch(() => null);
-  const assistantName = resolveAssistantName(settings);
-  return (
-    <AssistantNameProvider initialAssistantName={assistantName}>
-      {children}
-    </AssistantNameProvider>
-  );
-}
+export const metadata: Metadata = {
+  title: "Portfolio Admin | Divyesh Bakaraniya",
+};
 
 export default function AdminRootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <div className={commandDeckFontClasses}>
-      <Suspense
-        fallback={
-          <AssistantNameProvider initialAssistantName={DEFAULT_ASSISTANT_NAME}>
-            <div className="min-h-svh bg-cd-bg" />
-          </AssistantNameProvider>
-        }
-      >
-        <AdminAssistantNameBoundary>{children}</AdminAssistantNameBoundary>
-      </Suspense>
-    </div>
-  );
+  return <>{children}</>;
 }

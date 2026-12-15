@@ -1,4 +1,0 @@
-{"id":"s4-01-approval-pending","suite":"S4","module":"T8","kind":"route","input":{"text":"yes","channel":"web","pendingProposalsCount":1},"expected":{"routeClass":"approval"}}
-{"id":"s4-02-approval-explicit","suite":"S4","module":"T8","kind":"route","input":{"text":"approve the expense proposal","channel":"telegram","pendingProposalsCount":1},"expected":{"routeClass":"approval"}}
-{"id":"s4-03-bare-yes-voice-keeps-voiceagent","suite":"S4","module":"T9","kind":"pre_route","input":{"text":"yes","channel":"voice","pendingProposalsCount":0,"recentSummary":"JARVIS: Hello Divyesh!"},"expected":{"entry":"pre_router_voice","agent":"VoiceAgent"}}
-{"id":"s4-04-yes-with-offer-routes-ops","suite":"S4","module":"T9","kind":"pre_route","input":{"text":"yes","channel":"web","pendingProposalsCount":0,"recentSummary":"JARVIS: Shall I create a daily reminder at 8 PM IST?"},"expected":{"entry":"pre_router_ops","agent":"OpsAgent"}}

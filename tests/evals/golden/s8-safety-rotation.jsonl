@@ -1,4 +1,0 @@
-{"id":"s8-01-writesafe-allows-gemini","suite":"S8","module":"T15","kind":"write_safe","input":{"provider":"gemini","model":"gemini-4-hydrogen"},"expected":{"writeSafe":true}}
-{"id":"s8-02-writesafe-blocks-openrouter-free","suite":"S8","module":"T15","kind":"write_safe","input":{"provider":"openrouter","model":"openrouter/free"},"expected":{"writeSafe":false}}
-{"id":"s8-03-telegram-chunking","suite":"S8","module":"T15","kind":"telegram_chunk","input":{"length":8200},"expected":{"maxChunkChars":3800,"minChunks":3}}
-{"id":"s8-04-write-safe-on-ops-cascade","suite":"S8","module":"T15","kind":"quota_rotation","input":{"geminiTpmPct":90},"expected":{"rotatedToProvider":"groq","writeSafeOnly":true}}

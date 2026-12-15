@@ -1,4 +1,0 @@
-{"id":"s1-01-loan-parity","suite":"S1","module":"T1","kind":"loan_math","input":{"initialPrincipal":66000,"paid":10000,"staleCurrent":0},"expected":{"progressPct":15,"remaining":56000}}
-{"id":"s1-02-loan-parity-full","suite":"S1","module":"T1","kind":"loan_math","input":{"initialPrincipal":66000,"paid":66000,"staleCurrent":66000},"expected":{"progressPct":100,"remaining":0}}
-{"id":"s1-03-state-query-route","suite":"S1","module":"T2","kind":"route","input":{"text":"What tasks and habits do I have today?","channel":"web"},"expected":{"routeClass":"state-query"}}
-{"id":"s1-04-details-followup","suite":"S1","module":"T3","kind":"route","input":{"text":"With complete details please","channel":"web","lastAssistantMessage":"You have 3 open tasks."},"expected":{"routeClass":"state-query"}}

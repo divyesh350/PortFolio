@@ -1,77 +1,368 @@
 """
 File: life_os.py
-Description: Life OS, Money OS, StateSnapshot, and Quick Action API endpoints.
+Description: Life OS endpoints (Goals, Tasks, Habits, Finance, Schedules, Reminders, Notifications).
 
-Responsibilities:
-    - Serve `/api/admin/state/snapshot` and canonical `StateSummaryPayload` on `/api/admin/state/summary`.
-    - Provide CRUD for Areas, Goals (+ decompose), WorkspaceProjects, Tasks, Subtasks, Habits (+ log).
-    - Provide Money OS snapshot, Budgets, Recurring Commitments (+ pay), and Finance Entries (+ void).
-    - Provide `/api/jarvis/actions/quick` (`ok: true`) for interactive Web/Telegram ActionChips.
+Routes:
+    - Areas: GET/POST /api/life-os/areas
+    - Goals: GET/POST /api/life-os/goals
+    - Projects: GET/POST /api/life-os/projects
+    - Tasks: GET/POST /api/life-os/tasks
+    - Habits: GET/POST /api/life-os/habits
+    - Finance: GET/POST /api/life-os/finance/budgets, /entries, /commitments
+    - Schedules: GET/POST /api/life-os/schedules
+    - Reminders: GET/POST /api/life-os/reminders
+    - Notifications: GET/POST /api/life-os/notifications
 
 Dependencies:
     - fastapi
     - sqlalchemy
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from datetime import date, datetime
+from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
-from redis.exceptions import RedisError
-from sqlalchemy import delete, select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
-from app.core.utils import get_redis
 from app.db.models.life_os import (
     FinanceBudget,
     FinanceEntry,
     HabitDefinition,
     HabitLog,
+    JarvisNotification,
     JarvisTask,
     LifeArea,
     LifeGoal,
     RecurringCommitment,
+    Reminder,
+    ScheduleWindow,
     TaskSubtask,
     WorkspaceProject,
 )
 from app.db.session import get_db_session
-from app.google_workspace.tasks_sync import enqueue_google_task_delete, enqueue_google_task_push
-from app.services.approval_engine import APPROVAL_EVENTS_CHANNEL, decide_approval
-from app.services.life_os_goals import list_goals_tree
-from app.services.state_snapshot import (
-    IST,
-    get_authoritative_state_snapshot,
-    get_ist_today_date,
-    get_state_summary,
-    get_ui_state_summary,
-    invalidate_state_snapshot,
-)
 
-router = APIRouter(tags=["life-os"])
+router = APIRouter(prefix="/api/life-os", tags=["life-os"])
 
 
-def _norm_status(status_val: str) -> str:
-    return "todo" if status_val == "pending" else status_val
+# ---------------------------------------------------------------------------
+# Request Models
+# ---------------------------------------------------------------------------
 
 
-def _serialize_task(t: JarvisTask) -> dict[str, Any]:
+class AreaCreate(BaseModel):
+    slug: str
+    name: str
+    icon: str = "compass"
+    colorToken: str = "gold"
+    description: str | None = None
+    sortOrder: int = 0
+
+
+class AreaUpdate(BaseModel):
+    name: str | None = None
+    icon: str | None = None
+    colorToken: str | None = None
+    description: str | None = None
+    sortOrder: int | None = None
+    isArchived: bool | None = None
+
+
+class GoalCreate(BaseModel):
+    title: str
+    kind: str
+    target: float | None = None
+    current: float | None = None
+    unit: str | None = None
+    note: str | None = None
+    horizon: str = "short"
+    goalType: str = "numeric"
+    status: str = "active"
+    targetDate: datetime | None = None
+    areaId: str | None = None
+    parentGoalId: str | None = None
+
+
+class GoalUpdate(BaseModel):
+    title: str | None = None
+    kind: str | None = None
+    target: float | None = None
+    current: float | None = None
+    unit: str | None = None
+    note: str | None = None
+    horizon: str | None = None
+    goalType: str | None = None
+    status: str | None = None
+    targetDate: datetime | None = None
+    areaId: str | None = None
+    parentGoalId: str | None = None
+
+
+class ProjectCreate(BaseModel):
+    title: str
+    summary: str | None = None
+    status: str = "active"
+    priority: str = "medium"
+    targetDate: datetime | None = None
+    areaId: str | None = None
+    goalId: str | None = None
+
+
+class ProjectUpdate(BaseModel):
+    title: str | None = None
+    summary: str | None = None
+    status: str | None = None
+    priority: str | None = None
+    targetDate: datetime | None = None
+    areaId: str | None = None
+    goalId: str | None = None
+
+
+class TaskCreate(BaseModel):
+    title: str
+    description: str | None = None
+    status: str = "pending"
+    priority: str = "medium"
+    projectTag: str = "personal"
+    dueDate: datetime | None = None
+    estimatedMinutes: int | None = None
+    workspaceProjectId: str | None = None
+    goalId: str | None = None
+
+
+class TaskUpdate(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    status: str | None = None
+    priority: str | None = None
+    projectTag: str | None = None
+    dueDate: datetime | None = None
+    estimatedMinutes: int | None = None
+    workspaceProjectId: str | None = None
+    goalId: str | None = None
+
+
+class SubtaskCreate(BaseModel):
+    title: str
+    isCompleted: bool = False
+    sortOrder: int = 0
+
+
+class SubtaskUpdate(BaseModel):
+    title: str | None = None
+    isCompleted: bool | None = None
+    sortOrder: int | None = None
+
+
+class HabitCreate(BaseModel):
+    name: str
+    description: str | None = None
+    targetDays: int = 7
+    cadence: str = "daily"
+    scheduledDays: list[str] = []
+    targetPerWeek: int = 7
+    areaId: str | None = None
+    goalId: str | None = None
+
+
+class HabitUpdate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    targetDays: int | None = None
+    cadence: str | None = None
+    scheduledDays: list[str] | None = None
+    targetPerWeek: int | None = None
+    areaId: str | None = None
+    goalId: str | None = None
+    isActive: bool | None = None
+    sortOrder: int | None = None
+
+
+class HabitLogCreate(BaseModel):
+    habitName: str
+    logDate: date
+    completed: bool = True
+    notes: str | None = None
+
+
+class FinanceBudgetCreate(BaseModel):
+    category: str
+    monthlyLimitPaise: int
+
+
+class FinanceBudgetUpdate(BaseModel):
+    monthlyLimitPaise: int | None = None
+    isActive: bool | None = None
+
+
+class FinanceEntryCreate(BaseModel):
+    amount: float
+    amountPaise: int
+    type: str  # "income" | "expense"
+    category: str
+    description: str
+    date: datetime | None = None
+
+
+class FinanceEntryUpdate(BaseModel):
+    amount: float | None = None
+    amountPaise: int | None = None
+    type: str | None = None
+    category: str | None = None
+    description: str | None = None
+    date: datetime | None = None
+    voidedAt: datetime | None = None
+    voidReason: str | None = None
+
+
+class CommitmentCreate(BaseModel):
+    title: str
+    category: str
+    amountPaise: int
+    dayOfMonth: int
+    note: str | None = None
+
+
+class CommitmentUpdate(BaseModel):
+    title: str | None = None
+    category: str | None = None
+    amountPaise: int | None = None
+    dayOfMonth: int | None = None
+    isActive: bool | None = None
+    note: str | None = None
+
+
+class ScheduleCreate(BaseModel):
+    name: str
+    kind: str
+    weekdays: list[str]
+    startTime: str
+    endTime: str | None = None
+    isActive: bool = True
+    isPaused: bool = False
+    voiceBriefing: bool = False
+    rationale: str | None = None
+    skillSlug: str | None = None
+    skillEffort: str | None = None
+
+
+class ScheduleUpdate(BaseModel):
+    name: str | None = None
+    kind: str | None = None
+    weekdays: list[str] | None = None
+    startTime: str | None = None
+    endTime: str | None = None
+    isActive: bool | None = None
+    isPaused: bool | None = None
+    voiceBriefing: bool | None = None
+    rationale: str | None = None
+    skillSlug: str | None = None
+    skillEffort: str | None = None
+
+
+class ReminderCreate(BaseModel):
+    title: str
+    message: str | None = None
+    dueAt: datetime
+    recurrence: str = "once"
+    rationale: str | None = None
+    category: str = "general"
+    relatedTaskId: str | None = None
+    relatedHabitName: str | None = None
+
+
+class ReminderUpdate(BaseModel):
+    title: str | None = None
+    message: str | None = None
+    dueAt: datetime | None = None
+    recurrence: str | None = None
+    isCompleted: bool | None = None
+    isPaused: bool | None = None
+    rationale: str | None = None
+    category: str | None = None
+
+
+class NotificationCreate(BaseModel):
+    dedupeKey: str
+    kind: str
+    title: str
+    body: str
+    priority: str = "normal"
+    actionHref: str | None = None
+    sourceType: str | None = None
+    sourceId: str | None = None
+    aiGenerated: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Helper serialization
+# ---------------------------------------------------------------------------
+
+
+def serialize_area(a: LifeArea) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "slug": a.slug,
+        "name": a.name,
+        "icon": a.icon,
+        "colorToken": a.colorToken,
+        "description": a.description,
+        "sortOrder": a.sortOrder,
+        "isArchived": a.isArchived,
+        "createdAt": a.createdAt.isoformat(),
+        "updatedAt": a.updatedAt.isoformat(),
+    }
+
+
+def serialize_goal(g: LifeGoal) -> dict[str, Any]:
+    return {
+        "id": g.id,
+        "title": g.title,
+        "kind": g.kind,
+        "target": g.target,
+        "current": g.current,
+        "unit": g.unit,
+        "note": g.note,
+        "horizon": g.horizon,
+        "goalType": g.goalType,
+        "status": g.status,
+        "targetDate": g.targetDate.isoformat() if g.targetDate else None,
+        "areaId": g.areaId,
+        "parentGoalId": g.parentGoalId,
+        "createdAt": g.createdAt.isoformat(),
+        "updatedAt": g.updatedAt.isoformat(),
+    }
+
+
+def serialize_project(p: WorkspaceProject) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "title": p.title,
+        "summary": p.summary,
+        "status": p.status,
+        "priority": p.priority,
+        "targetDate": p.targetDate.isoformat() if p.targetDate else None,
+        "areaId": p.areaId,
+        "goalId": p.goalId,
+        "createdAt": p.createdAt.isoformat(),
+        "updatedAt": p.updatedAt.isoformat(),
+    }
+
+
+def serialize_task(t: JarvisTask) -> dict[str, Any]:
     return {
         "id": t.id,
         "title": t.title,
         "description": t.description,
-        "status": _norm_status(t.status),
+        "status": t.status,
         "priority": t.priority,
         "projectTag": t.projectTag,
         "dueDate": t.dueDate.isoformat() if t.dueDate else None,
@@ -87,109 +378,180 @@ def _serialize_task(t: JarvisTask) -> dict[str, Any]:
                 "isCompleted": s.isCompleted,
                 "sortOrder": s.sortOrder,
             }
-            for s in sorted(t.subtasks, key=lambda x: x.sortOrder)
+            for s in t.subtasks
         ],
         "createdAt": t.createdAt.isoformat(),
         "updatedAt": t.updatedAt.isoformat(),
     }
 
 
-def _parse_iso_dt(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        dt = datetime.fromisoformat(value)
-        return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
-    except ValueError:
-        return None
-
-
-# ---------------------------------------------------------------------------
-# StateSnapshot & StateSummary
-# ---------------------------------------------------------------------------
-
-
-@router.get("/api/admin/state/snapshot")
-async def get_state_snapshot_route(
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-    refresh: str | None = Query(default=None),
-) -> JSONResponse:
-    snapshot = await get_authoritative_state_snapshot(
-        db,
-        get_redis(request),
-        force_refresh=(refresh == "1"),
-    )
-    return JSONResponse(content=snapshot, headers={"Cache-Control": "no-store"})
-
-
-@router.get("/api/admin/state/summary")
-async def get_state_summary_route(
-    request: Request,
-    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-    includeHealth: str | None = Query(default=None),
-    includeSetup: str | None = Query(default=None),
-) -> JSONResponse:
-    summary = await get_ui_state_summary(
-        db,
-        include_health=(includeHealth != "false"),
-        include_setup=(includeSetup != "false"),
-        redis_client=get_redis(request),
-        user_name=admin.name,
-    )
-    return JSONResponse(content=summary, headers={"Cache-Control": "no-store"})
-
-
-# ---------------------------------------------------------------------------
-# Areas
-# ---------------------------------------------------------------------------
-
-
-@router.get("/api/admin/life-os/areas")
-async def list_areas(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    rows = (await db.execute(select(LifeArea).order_by(LifeArea.sortOrder.asc()))).scalars().all()
+def serialize_habit(h: HabitDefinition) -> dict[str, Any]:
     return {
-        "areas": [
-            {
-                "id": a.id,
-                "slug": a.slug,
-                "name": a.name,
-                "icon": a.icon,
-                "colorToken": a.colorToken,
-                "description": a.description,
-                "sortOrder": a.sortOrder,
-                "isArchived": a.isArchived,
-            }
-            for a in rows
-        ]
+        "id": h.id,
+        "name": h.name,
+        "description": h.description,
+        "targetDays": h.targetDays,
+        "cadence": h.cadence,
+        "scheduledDays": h.scheduledDays,
+        "targetPerWeek": h.targetPerWeek,
+        "areaId": h.areaId,
+        "goalId": h.goalId,
+        "isActive": h.isActive,
+        "sortOrder": h.sortOrder,
+        "createdAt": h.createdAt.isoformat(),
+        "updatedAt": h.updatedAt.isoformat(),
     }
 
 
-class AreaPayload(BaseModel):
-    slug: str | None = None
-    name: str = Field(min_length=1, max_length=120)
-    icon: str = "compass"
-    colorToken: str = "gold"
-    description: str | None = None
-    sortOrder: int = 0
+def serialize_habit_log(habit_log: HabitLog) -> dict[str, Any]:
+    return {
+        "id": habit_log.id,
+        "habitName": habit_log.habitName,
+        "logDate": habit_log.logDate.isoformat(),
+        "date": habit_log.date.isoformat(),
+        "completed": habit_log.completed,
+        "notes": habit_log.notes,
+        "createdAt": habit_log.createdAt.isoformat(),
+    }
 
 
-@router.post("/api/admin/life-os/areas", status_code=201)
+def serialize_finance_budget(b: FinanceBudget) -> dict[str, Any]:
+    return {
+        "id": b.id,
+        "category": b.category,
+        "monthlyLimitPaise": b.monthlyLimitPaise,
+        "isActive": b.isActive,
+        "createdAt": b.createdAt.isoformat(),
+        "updatedAt": b.updatedAt.isoformat(),
+    }
+
+
+def serialize_finance_entry(e: FinanceEntry) -> dict[str, Any]:
+    return {
+        "id": e.id,
+        "amount": e.amount,
+        "amountPaise": e.amountPaise,
+        "type": e.type,
+        "category": e.category,
+        "description": e.description,
+        "date": e.date.isoformat(),
+        "voidedAt": e.voidedAt.isoformat() if e.voidedAt else None,
+        "voidReason": e.voidReason,
+        "createdAt": e.createdAt.isoformat(),
+        "updatedAt": e.updatedAt.isoformat(),
+    }
+
+
+def serialize_commitment(c: RecurringCommitment) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "title": c.title,
+        "category": c.category,
+        "amountPaise": c.amountPaise,
+        "dayOfMonth": c.dayOfMonth,
+        "isActive": c.isActive,
+        "note": c.note,
+        "createdAt": c.createdAt.isoformat(),
+        "updatedAt": c.updatedAt.isoformat(),
+    }
+
+
+def serialize_schedule(s: ScheduleWindow) -> dict[str, Any]:
+    return {
+        "id": s.id,
+        "name": s.name,
+        "kind": s.kind,
+        "weekdays": s.weekdays,
+        "startTime": s.startTime,
+        "endTime": s.endTime,
+        "isActive": s.isActive,
+        "isPaused": s.isPaused,
+        "voiceBriefing": s.voiceBriefing,
+        "rationale": s.rationale,
+        "skillSlug": s.skillSlug,
+        "skillEffort": s.skillEffort,
+        "lastRunAt": s.lastRunAt.isoformat() if s.lastRunAt else None,
+        "lastRunStatus": s.lastRunStatus,
+        "createdAt": s.createdAt.isoformat(),
+        "updatedAt": s.updatedAt.isoformat(),
+    }
+
+
+def serialize_reminder(r: Reminder) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "title": r.title,
+        "message": r.message,
+        "dueAt": r.dueAt.isoformat(),
+        "recurrence": r.recurrence,
+        "isCompleted": r.isCompleted,
+        "isPaused": r.isPaused,
+        "rationale": r.rationale,
+        "category": r.category,
+        "relatedTaskId": r.relatedTaskId,
+        "relatedHabitName": r.relatedHabitName,
+        "lastDispatchedAt": r.lastDispatchedAt.isoformat() if r.lastDispatchedAt else None,
+        "createdAt": r.createdAt.isoformat(),
+        "updatedAt": r.updatedAt.isoformat(),
+    }
+
+
+def serialize_notification(n: JarvisNotification) -> dict[str, Any]:
+    return {
+        "id": n.id,
+        "dedupeKey": n.dedupeKey,
+        "kind": n.kind,
+        "title": n.title,
+        "body": n.body,
+        "priority": n.priority,
+        "actionHref": n.actionHref,
+        "sourceType": n.sourceType,
+        "sourceId": n.sourceId,
+        "aiGenerated": n.aiGenerated,
+        "webReadAt": n.webReadAt.isoformat() if n.webReadAt else None,
+        "webDismissedAt": n.webDismissedAt.isoformat() if n.webDismissedAt else None,
+        "telegramSentAt": n.telegramSentAt.isoformat() if n.telegramSentAt else None,
+        "telegramError": n.telegramError,
+        "metadataJson": n.metadataJson,
+        "createdAt": n.createdAt.isoformat(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Life Areas
+# ---------------------------------------------------------------------------
+
+
+@router.get("/areas")
+async def list_areas(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    include_archived: bool = False,
+) -> list[dict[str, Any]]:
+    query = select(LifeArea)
+    if not include_archived:
+        query = query.where(LifeArea.isArchived.is_(False))
+    query = query.order_by(LifeArea.sortOrder.asc())
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_area(r) for r in rows]
+
+
+@router.post("/areas", status_code=201)
 async def create_area(
-    payload: AreaPayload,
-    request: Request,
+    payload: AreaCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    slug = (payload.slug or payload.name).strip().lower().replace(" ", "-")
+    existing = (
+        await db.execute(select(LifeArea).where(LifeArea.slug == payload.slug))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409, detail=f"Area with slug '{payload.slug}' already exists"
+        )
     area = LifeArea(
-        slug=slug,
-        name=payload.name.strip(),
+        slug=payload.slug,
+        name=payload.name,
         icon=payload.icon,
         colorToken=payload.colorToken,
         description=payload.description,
@@ -198,172 +560,119 @@ async def create_area(
     db.add(area)
     await db.commit()
     await db.refresh(area)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"area": {"id": area.id, "slug": area.slug, "name": area.name}}
+    return serialize_area(area)
 
 
-@router.patch("/api/admin/life-os/areas/{area_id}")
+@router.patch("/areas/{area_id}")
 async def update_area(
     area_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: AreaUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
-    if area is None:
+    if not area:
         raise HTTPException(status_code=404, detail="Area not found")
-    for k in ("name", "icon", "colorToken", "description", "sortOrder", "isArchived"):
-        if k in body:
-            setattr(area, k, body[k])
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(area, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True, "id": area.id}
+    await db.refresh(area)
+    return serialize_area(area)
 
 
-@router.delete("/api/admin/life-os/areas/{area_id}")
+@router.delete("/areas/{area_id}")
 async def delete_area(
     area_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(delete(LifeArea).where(LifeArea.id == area_id))
+    area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
+    if not area:
+        raise HTTPException(status_code=404, detail="Area not found")
+    await db.delete(area)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
     return {"success": True}
 
 
 # ---------------------------------------------------------------------------
-# Goals
+# Life Goals
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/admin/life-os/goals")
+@router.get("/goals")
 async def list_goals(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-    horizon: str | None = Query(default=None),
-    areaId: str | None = Query(default=None),
-) -> JSONResponse:
-    tree = await list_goals_tree(db, horizon=horizon, area_id=areaId)
-    return JSONResponse(content=tree, headers={"Cache-Control": "no-store"})
+    area_id: str | None = None,
+    status: str | None = None,
+    horizon: str | None = None,
+) -> list[dict[str, Any]]:
+    query = select(LifeGoal).order_by(LifeGoal.createdAt.desc())
+    if area_id:
+        query = query.where(LifeGoal.areaId == area_id)
+    if status:
+        query = query.where(LifeGoal.status == status)
+    if horizon:
+        query = query.where(LifeGoal.horizon == horizon)
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_goal(r) for r in rows]
 
 
-@router.post("/api/admin/life-os/goals", status_code=201)
+@router.post("/goals", status_code=201)
 async def create_goal(
-    body: dict[str, Any],
-    request: Request,
+    payload: GoalCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    title = str(body.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Goal title is required.")
     goal = LifeGoal(
-        title=title,
-        kind=str(body.get("kind") or "general"),
-        target=body.get("target"),
-        current=body.get("current"),
-        unit=body.get("unit"),
-        note=body.get("note"),
-        horizon=str(body.get("horizon") or "short"),
-        goalType=str(body.get("goalType") or "numeric"),
-        status=str(body.get("status") or "active"),
-        targetDate=_parse_iso_dt(body.get("targetDate")),
-        areaId=body.get("areaId"),
-        parentGoalId=body.get("parentGoalId"),
+        title=payload.title,
+        kind=payload.kind,
+        target=payload.target,
+        current=payload.current,
+        unit=payload.unit,
+        note=payload.note,
+        horizon=payload.horizon,
+        goalType=payload.goalType,
+        status=payload.status,
+        targetDate=payload.targetDate,
+        areaId=payload.areaId,
+        parentGoalId=payload.parentGoalId,
     )
     db.add(goal)
     await db.commit()
     await db.refresh(goal)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"goal": {"id": goal.id, "title": goal.title, "status": goal.status}}
+    return serialize_goal(goal)
 
 
-@router.patch("/api/admin/life-os/goals/{goal_id}")
+@router.patch("/goals/{goal_id}")
 async def update_goal(
     goal_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: GoalUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
-    if goal is None:
+    if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
-    for k in (
-        "title",
-        "kind",
-        "target",
-        "current",
-        "unit",
-        "note",
-        "horizon",
-        "goalType",
-        "status",
-        "areaId",
-        "parentGoalId",
-    ):
-        if k in body:
-            setattr(goal, k, body[k])
-    if "targetDate" in body:
-        goal.targetDate = _parse_iso_dt(body["targetDate"])
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(goal, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True, "id": goal.id}
+    await db.refresh(goal)
+    return serialize_goal(goal)
 
 
-@router.delete("/api/admin/life-os/goals/{goal_id}")
+@router.delete("/goals/{goal_id}")
 async def delete_goal(
     goal_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(delete(LifeGoal).where(LifeGoal.id == goal_id))
-    await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
-
-
-@router.post("/api/admin/life-os/goals/{goal_id}/decompose")
-async def decompose_goal(
-    goal_id: str,
-    body: dict[str, Any],
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
     goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
-    if goal is None:
+    if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
-    project = WorkspaceProject(
-        title=str(body.get("projectTitle") or f"{goal.title} — Execution"),
-        summary=goal.note,
-        goalId=goal.id,
-        areaId=goal.areaId,
-    )
-    db.add(project)
-    await db.flush()
-    created_tasks = []
-    for title in body.get("tasks") or [f"Define milestones for {goal.title}"]:
-        task = JarvisTask(
-            title=str(title),
-            status="todo",
-            workspaceProjectId=project.id,
-            goalId=goal.id,
-        )
-        db.add(task)
-        created_tasks.append(task)
+    await db.delete(goal)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {
-        "queued": True,
-        "summary": f"Created project '{project.title}' with {len(created_tasks)} task(s).",
-        "projectId": project.id,
-        "taskCount": len(created_tasks),
-    }
+    return {"success": True}
 
 
 # ---------------------------------------------------------------------------
@@ -371,306 +680,239 @@ async def decompose_goal(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/admin/life-os/projects")
-async def list_workspace_projects(
+@router.get("/projects")
+async def list_projects(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    area_id: str | None = None,
+    goal_id: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    query = select(WorkspaceProject).order_by(WorkspaceProject.createdAt.desc())
+    if area_id:
+        query = query.where(WorkspaceProject.areaId == area_id)
+    if goal_id:
+        query = query.where(WorkspaceProject.goalId == goal_id)
+    if status:
+        query = query.where(WorkspaceProject.status == status)
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_project(r) for r in rows]
+
+
+@router.post("/projects", status_code=201)
+async def create_project(
+    payload: ProjectCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    rows = (
-        (await db.execute(select(WorkspaceProject).order_by(WorkspaceProject.createdAt.desc())))
-        .scalars()
-        .all()
+    project = WorkspaceProject(
+        title=payload.title,
+        summary=payload.summary,
+        status=payload.status,
+        priority=payload.priority,
+        targetDate=payload.targetDate,
+        areaId=payload.areaId,
+        goalId=payload.goalId,
     )
-    return {
-        "projects": [
-            {
-                "id": p.id,
-                "title": p.title,
-                "summary": p.summary,
-                "status": p.status,
-                "priority": p.priority,
-                "targetDate": p.targetDate.isoformat() if p.targetDate else None,
-                "areaId": p.areaId,
-                "goalId": p.goalId,
-            }
-            for p in rows
-        ]
-    }
-
-
-@router.post("/api/admin/life-os/projects", status_code=201)
-async def create_workspace_project(
-    body: dict[str, Any],
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    title = str(body.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Project title is required.")
-    proj = WorkspaceProject(
-        title=title,
-        summary=body.get("summary"),
-        status=str(body.get("status") or "active"),
-        priority=str(body.get("priority") or "medium"),
-        targetDate=_parse_iso_dt(body.get("targetDate")),
-        areaId=body.get("areaId"),
-        goalId=body.get("goalId"),
-    )
-    db.add(proj)
+    db.add(project)
     await db.commit()
-    await db.refresh(proj)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"project": {"id": proj.id, "title": proj.title, "status": proj.status}}
+    await db.refresh(project)
+    return serialize_project(project)
 
 
-@router.patch("/api/admin/life-os/projects/{project_id}")
-async def update_workspace_project(
+@router.patch("/projects/{project_id}")
+async def update_project(
     project_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: ProjectUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    proj = (
+    project = (
         await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))
     ).scalar_one_or_none()
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Workspace project not found")
-    for k in ("title", "summary", "status", "priority", "areaId", "goalId"):
-        if k in body:
-            setattr(proj, k, body[k])
-    if "targetDate" in body:
-        proj.targetDate = _parse_iso_dt(body["targetDate"])
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(project, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True, "id": proj.id}
+    await db.refresh(project)
+    return serialize_project(project)
 
 
-@router.delete("/api/admin/life-os/projects/{project_id}")
-async def delete_workspace_project(
+@router.delete("/projects/{project_id}")
+async def delete_project(
     project_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(delete(WorkspaceProject).where(WorkspaceProject.id == project_id))
+    project = (
+        await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))
+    ).scalar_one_or_none()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    await db.delete(project)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
     return {"success": True}
 
 
 # ---------------------------------------------------------------------------
-# Tasks & Subtasks
+# Tasks
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/admin/life-os/tasks")
-async def list_tasks_route(
+@router.get("/tasks")
+async def list_tasks(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-    status_filter: str | None = Query(default=None, alias="status"),
-    priority: str | None = Query(default=None),
-    workspaceProjectId: str | None = Query(default=None),
-    goalId: str | None = Query(default=None),
+    project_id: str | None = None,
+    goal_id: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    query = select(JarvisTask).order_by(JarvisTask.createdAt.desc())
+    if project_id:
+        query = query.where(JarvisTask.workspaceProjectId == project_id)
+    if goal_id:
+        query = query.where(JarvisTask.goalId == goal_id)
+    if status:
+        query = query.where(JarvisTask.status == status)
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_task(r) for r in rows]
+
+
+@router.post("/tasks", status_code=201)
+async def create_task(
+    payload: TaskCreate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    stmt = (
-        select(JarvisTask)
-        .options(selectinload(JarvisTask.subtasks))
-        .order_by(JarvisTask.createdAt.desc())
-    )
-    if priority:
-        stmt = stmt.where(JarvisTask.priority == priority)
-    if workspaceProjectId:
-        stmt = stmt.where(JarvisTask.workspaceProjectId == workspaceProjectId)
-    if goalId:
-        stmt = stmt.where(JarvisTask.goalId == goalId)
-    rows = (await db.execute(stmt)).scalars().all()
-    if status_filter:
-        norm = _norm_status(status_filter)
-        rows = [r for r in rows if _norm_status(r.status) == norm]
-    return {"tasks": [_serialize_task(r) for r in rows]}
-
-
-@router.post("/api/admin/life-os/tasks", status_code=201)
-async def create_task_route(
-    body: dict[str, Any],
-    request: Request,
-    background_tasks: BackgroundTasks,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> JSONResponse:
-    title = str(body.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Task title is required.")
-    if not body.get("confirmDuplicate"):
-        open_tasks = (
-            (await db.execute(select(JarvisTask).where(JarvisTask.status != "completed")))
-            .scalars()
-            .all()
-        )
-        for existing in open_tasks:
-            if existing.title.strip().lower() == title.lower():
-                return JSONResponse(
-                    status_code=409,
-                    content={
-                        "error": f'An open task titled "{existing.title}" already exists.',
-                        "warning": "possible_duplicate",
-                        "duplicate": {"id": existing.id, "title": existing.title},
-                    },
-                )
-
-    raw_status = str(body.get("status") or "todo")
     task = JarvisTask(
-        title=title,
-        description=body.get("description"),
-        status="pending" if raw_status == "pending" else raw_status,
-        priority=str(body.get("priority") or "medium"),
-        projectTag=str(body.get("projectTag") or "personal"),
-        dueDate=_parse_iso_dt(body.get("dueDate")),
-        estimatedMinutes=body.get("estimatedMinutes"),
-        workspaceProjectId=body.get("workspaceProjectId"),
-        goalId=body.get("goalId"),
-        syncStatus="pending_push",
+        title=payload.title,
+        description=payload.description,
+        status=payload.status,
+        priority=payload.priority,
+        projectTag=payload.projectTag,
+        dueDate=payload.dueDate,
+        estimatedMinutes=payload.estimatedMinutes,
+        workspaceProjectId=payload.workspaceProjectId,
+        goalId=payload.goalId,
     )
     db.add(task)
     await db.commit()
-    hydrated = (
-        await db.execute(
-            select(JarvisTask)
-            .options(selectinload(JarvisTask.subtasks))
-            .where(JarvisTask.id == task.id)
-        )
-    ).scalar_one()
-    await invalidate_state_snapshot(get_redis(request))
-    background_tasks.add_task(enqueue_google_task_push, hydrated.id)
-    return JSONResponse(status_code=201, content={"task": _serialize_task(hydrated)})
+    await db.refresh(task)
+    return serialize_task(task)
 
 
-@router.patch("/api/admin/life-os/tasks/{task_id}")
-async def update_task_route(
+@router.patch("/tasks/{task_id}")
+async def update_task(
     task_id: str,
-    body: dict[str, Any],
-    request: Request,
-    background_tasks: BackgroundTasks,
+    payload: TaskUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     task = (
-        await db.execute(
-            select(JarvisTask)
-            .options(selectinload(JarvisTask.subtasks))
-            .where(JarvisTask.id == task_id)
-        )
+        await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
     ).scalar_one_or_none()
-    if task is None:
+    if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    for k in (
-        "title",
-        "description",
-        "status",
-        "priority",
-        "projectTag",
-        "estimatedMinutes",
-        "workspaceProjectId",
-        "goalId",
-    ):
-        if k in body:
-            setattr(task, k, body[k])
-    if "dueDate" in body:
-        task.dueDate = _parse_iso_dt(body["dueDate"])
-    task.syncStatus = "pending_push"
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(task, field, val)
     await db.commit()
     await db.refresh(task)
-    await invalidate_state_snapshot(get_redis(request))
-    background_tasks.add_task(enqueue_google_task_push, task.id)
-    return {"task": _serialize_task(task)}
+    return serialize_task(task)
 
 
-@router.delete("/api/admin/life-os/tasks/{task_id}")
-async def delete_task_route(
+@router.delete("/tasks/{task_id}")
+async def delete_task(
     task_id: str,
-    request: Request,
-    background_tasks: BackgroundTasks,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    existing = (
+    task = (
         await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
     ).scalar_one_or_none()
-    google_id = existing.googleTaskId if existing else None
-    google_list_id = (existing.googleTaskListId or "@default") if existing else "@default"
-    await db.execute(delete(JarvisTask).where(JarvisTask.id == task_id))
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    await db.delete(task)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    if google_id:
-        background_tasks.add_task(enqueue_google_task_delete, google_id, google_list_id)
     return {"success": True}
 
 
-@router.post("/api/admin/life-os/tasks/{task_id}/subtasks", status_code=201)
-async def create_subtask_route(
+# ---------------------------------------------------------------------------
+# Subtasks
+# ---------------------------------------------------------------------------
+
+
+@router.post("/tasks/{task_id}/subtasks", status_code=201)
+async def create_subtask(
     task_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: SubtaskCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    title = str(body.get("title") or "").strip()
-    if not title:
-        raise HTTPException(status_code=400, detail="Subtask title is required.")
+    task = (
+        await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
+    ).scalar_one_or_none()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    max_order = (
+        await db.execute(
+            select(func.max(TaskSubtask.sortOrder)).where(TaskSubtask.taskId == task_id)
+        )
+    ).scalar_one() or 0
     subtask = TaskSubtask(
         taskId=task_id,
-        title=title,
-        isCompleted=bool(body.get("isCompleted", False)),
-        sortOrder=int(body.get("sortOrder", 0)),
+        title=payload.title,
+        isCompleted=payload.isCompleted,
+        sortOrder=payload.sortOrder if payload.sortOrder is not None else max_order + 1,
     )
     db.add(subtask)
     await db.commit()
     await db.refresh(subtask)
-    await invalidate_state_snapshot(get_redis(request))
     return {
-        "subtask": {"id": subtask.id, "title": subtask.title, "isCompleted": subtask.isCompleted}
+        "id": subtask.id,
+        "title": subtask.title,
+        "isCompleted": subtask.isCompleted,
+        "sortOrder": subtask.sortOrder,
     }
 
 
-@router.patch("/api/admin/life-os/tasks/{task_id}/subtasks/{subtask_id}")
-async def update_subtask_route(
-    task_id: str,
+@router.patch("/subtasks/{subtask_id}")
+async def update_subtask(
     subtask_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: SubtaskUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    sub = (
-        await db.execute(
-            select(TaskSubtask).where(TaskSubtask.id == subtask_id, TaskSubtask.taskId == task_id)
-        )
+    subtask = (
+        await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))
     ).scalar_one_or_none()
-    if sub is None:
+    if not subtask:
         raise HTTPException(status_code=404, detail="Subtask not found")
-    for k in ("title", "isCompleted", "sortOrder"):
-        if k in body:
-            setattr(sub, k, body[k])
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(subtask, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
+    await db.refresh(subtask)
+    return {
+        "id": subtask.id,
+        "title": subtask.title,
+        "isCompleted": subtask.isCompleted,
+        "sortOrder": subtask.sortOrder,
+    }
 
 
-@router.delete("/api/admin/life-os/tasks/{task_id}/subtasks/{subtask_id}")
-async def delete_subtask_route(
-    task_id: str,
+@router.delete("/subtasks/{subtask_id}")
+async def delete_subtask(
     subtask_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(
-        delete(TaskSubtask).where(TaskSubtask.id == subtask_id, TaskSubtask.taskId == task_id)
-    )
+    subtask = (
+        await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))
+    ).scalar_one_or_none()
+    if not subtask:
+        raise HTTPException(status_code=404, detail="Subtask not found")
+    await db.delete(subtask)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
     return {"success": True}
 
 
@@ -679,590 +921,577 @@ async def delete_subtask_route(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/admin/life-os/habits")
-async def get_habits_studio(
+@router.get("/habits")
+async def list_habits(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    today_ist = get_ist_today_date()
-    defs = (
-        (await db.execute(select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc())))
-        .scalars()
-        .all()
-    )
-    logs = (await db.execute(select(HabitLog))).scalars().all()
-    by_habit_today = {
-        log.habitName.lower(): log.completed for log in logs if log.logDate == today_ist
-    }
-    return {
-        "istDate": today_ist.isoformat(),
-        "habits": [
-            {
-                "id": h.id,
-                "name": h.name,
-                "description": h.description,
-                "cadence": h.cadence,
-                "scheduledDays": h.scheduledDays,
-                "targetPerWeek": h.targetPerWeek,
-                "areaId": h.areaId,
-                "goalId": h.goalId,
-                "isActive": h.isActive,
-                "completedToday": bool(by_habit_today.get(h.name.lower(), False)),
-            }
-            for h in defs
-        ],
-    }
+    area_id: str | None = None,
+    goal_id: str | None = None,
+    active_only: bool = True,
+) -> list[dict[str, Any]]:
+    query = select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc())
+    if area_id:
+        query = query.where(HabitDefinition.areaId == area_id)
+    if goal_id:
+        query = query.where(HabitDefinition.goalId == goal_id)
+    if active_only:
+        query = query.where(HabitDefinition.isActive.is_(True))
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_habit(r) for r in rows]
 
 
-@router.post("/api/admin/life-os/habits", status_code=201)
+@router.post("/habits", status_code=201)
 async def create_habit(
-    body: dict[str, Any],
-    request: Request,
+    payload: HabitCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    name = str(body.get("name") or "").strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Habit name is required.")
+    existing = (
+        await db.execute(select(HabitDefinition).where(HabitDefinition.name == payload.name))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Habit '{payload.name}' already exists")
     habit = HabitDefinition(
-        name=name,
-        description=body.get("description"),
-        cadence=str(body.get("cadence") or "daily"),
-        scheduledDays=list(body.get("scheduledDays") or []),
-        targetPerWeek=int(body.get("targetPerWeek") or 7),
-        areaId=body.get("areaId"),
-        goalId=body.get("goalId"),
+        name=payload.name,
+        description=payload.description,
+        targetDays=payload.targetDays,
+        cadence=payload.cadence,
+        scheduledDays=payload.scheduledDays,
+        targetPerWeek=payload.targetPerWeek,
+        areaId=payload.areaId,
+        goalId=payload.goalId,
     )
     db.add(habit)
     await db.commit()
     await db.refresh(habit)
-    await invalidate_state_snapshot(get_redis(request))
-    studio = await get_habits_studio(None, db)  # type: ignore[arg-type]
-    return {"habit": {"id": habit.id, "name": habit.name}, "studio": studio}
+    return serialize_habit(habit)
 
 
-@router.patch("/api/admin/life-os/habits/{habit_id}")
+@router.patch("/habits/{habit_id}")
 async def update_habit(
     habit_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: HabitUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     habit = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
     ).scalar_one_or_none()
-    if habit is None:
+    if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
-    for k in (
-        "name",
-        "description",
-        "cadence",
-        "scheduledDays",
-        "targetPerWeek",
-        "areaId",
-        "goalId",
-        "isActive",
-    ):
-        if k in body:
-            setattr(habit, k, body[k])
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(habit, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
+    await db.refresh(habit)
+    return serialize_habit(habit)
 
 
-@router.delete("/api/admin/life-os/habits/{habit_id}")
+@router.delete("/habits/{habit_id}")
 async def delete_habit(
     habit_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(delete(HabitDefinition).where(HabitDefinition.id == habit_id))
+    habit = (
+        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+    ).scalar_one_or_none()
+    if not habit:
+        raise HTTPException(status_code=404, detail="Habit not found")
+    await db.delete(habit)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
     return {"success": True}
 
 
-@router.post("/api/admin/life-os/habits/{habit_id}/log")
-async def log_habit_route(
+@router.post("/habits/{habit_id}/log", status_code=201)
+async def log_habit(
     habit_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: HabitLogCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     habit = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
     ).scalar_one_or_none()
-    if habit is None:
+    if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
-    today_ist = get_ist_today_date()
-    completed = bool(body.get("completed", True))
-    existing = (
-        await db.execute(
-            select(HabitLog).where(
-                HabitLog.habitName == habit.name,
-                HabitLog.logDate == today_ist,
-            )
-        )
-    ).scalar_one_or_none()
-    if existing is None:
-        db.add(HabitLog(habitName=habit.name, logDate=today_ist, completed=completed))
-    else:
-        existing.completed = completed
+    log = HabitLog(
+        habitName=habit.name,
+        logDate=payload.logDate,
+        completed=payload.completed,
+        notes=payload.notes,
+    )
+    db.add(log)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True, "habitName": habit.name, "completed": completed}
+    await db.refresh(log)
+    return serialize_habit_log(log)
 
 
-# ---------------------------------------------------------------------------
-# Money OS (Budgets, Commitments, Entries)
-# ---------------------------------------------------------------------------
-
-
-@router.get("/api/admin/life-os/finance")
-async def get_money_os(
+@router.get("/habits/{habit_id}/logs")
+async def get_habit_logs(
+    habit_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    summary = await get_state_summary(db)
-    budgets = (await db.execute(select(FinanceBudget))).scalars().all()
-    commitments = (await db.execute(select(RecurringCommitment))).scalars().all()
-    entries = (
-        (await db.execute(select(FinanceEntry).order_by(FinanceEntry.date.desc()).limit(50)))
+    limit: int = Query(default=30, ge=1, le=100),
+) -> list[dict[str, Any]]:
+    habit = (
+        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+    ).scalar_one_or_none()
+    if not habit:
+        raise HTTPException(status_code=404, detail="Habit not found")
+    rows = (
+        (
+            await db.execute(
+                select(HabitLog)
+                .where(HabitLog.habitName == habit.name)
+                .order_by(desc(HabitLog.date))
+                .limit(limit)
+            )
+        )
         .scalars()
         .all()
     )
-    return {
-        "summary": summary["finance"],
-        "budgets": [
-            {
-                "id": b.id,
-                "category": b.category,
-                "monthlyLimitPaise": b.monthlyLimitPaise,
-                "isActive": b.isActive,
-            }
-            for b in budgets
-        ],
-        "commitments": [
-            {
-                "id": c.id,
-                "title": c.title,
-                "category": c.category,
-                "amountPaise": c.amountPaise,
-                "dayOfMonth": c.dayOfMonth,
-                "isActive": c.isActive,
-                "note": c.note,
-            }
-            for c in commitments
-        ],
-        "entries": [
-            {
-                "id": e.id,
-                "amount": e.amount,
-                "amountPaise": e.amountPaise,
-                "type": e.type,
-                "category": e.category,
-                "description": e.description,
-                "date": e.date.isoformat(),
-                "voidedAt": e.voidedAt.isoformat() if e.voidedAt else None,
-            }
-            for e in entries
-        ],
-    }
+    return [serialize_habit_log(r) for r in rows]
 
 
-@router.get("/api/admin/life-os/finance/budgets")
+# ---------------------------------------------------------------------------
+# Finance
+# ---------------------------------------------------------------------------
+
+
+@router.get("/finance/budgets")
 async def list_budgets(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    rows = (await db.execute(select(FinanceBudget))).scalars().all()
-    return {
-        "budgets": [
-            {
-                "id": b.id,
-                "category": b.category,
-                "monthlyLimitPaise": b.monthlyLimitPaise,
-                "isActive": b.isActive,
-            }
-            for b in rows
-        ]
-    }
+) -> list[dict[str, Any]]:
+    rows = (
+        (await db.execute(select(FinanceBudget).order_by(FinanceBudget.category.asc())))
+        .scalars()
+        .all()
+    )
+    return [serialize_finance_budget(r) for r in rows]
 
 
-@router.post("/api/admin/life-os/finance/budgets", status_code=201)
+@router.post("/finance/budgets", status_code=201)
 async def create_budget(
-    body: dict[str, Any],
-    request: Request,
+    payload: FinanceBudgetCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    budget = FinanceBudget(
-        category=str(body.get("category") or "general").strip().lower(),
-        monthlyLimitPaise=int(body.get("monthlyLimitPaise") or 0),
-        isActive=bool(body.get("isActive", True)),
-    )
+    existing = (
+        await db.execute(select(FinanceBudget).where(FinanceBudget.category == payload.category))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409, detail=f"Budget for '{payload.category}' already exists"
+        )
+    budget = FinanceBudget(category=payload.category, monthlyLimitPaise=payload.monthlyLimitPaise)
     db.add(budget)
     await db.commit()
     await db.refresh(budget)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"budget": {"id": budget.id, "category": budget.category}}
+    return serialize_finance_budget(budget)
 
 
-@router.patch("/api/admin/life-os/finance/budgets/{budget_id}")
+@router.patch("/finance/budgets/{budget_id}")
 async def update_budget(
     budget_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: FinanceBudgetUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     budget = (
         await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
     ).scalar_one_or_none()
-    if budget is None:
+    if not budget:
         raise HTTPException(status_code=404, detail="Budget not found")
-    for k in ("category", "monthlyLimitPaise", "isActive"):
-        if k in body:
-            setattr(budget, k, body[k])
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(budget, field, val)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
+    await db.refresh(budget)
+    return serialize_finance_budget(budget)
 
 
-@router.delete("/api/admin/life-os/finance/budgets/{budget_id}")
+@router.delete("/finance/budgets/{budget_id}")
 async def delete_budget(
     budget_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
-    await db.execute(delete(FinanceBudget).where(FinanceBudget.id == budget_id))
+    budget = (
+        await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
+    ).scalar_one_or_none()
+    if not budget:
+        raise HTTPException(status_code=404, detail="Budget not found")
+    await db.delete(budget)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
     return {"success": True}
 
 
-@router.get("/api/admin/life-os/finance/commitments")
-async def list_commitments(
+@router.get("/finance/entries")
+async def list_finance_entries(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    rows = (await db.execute(select(RecurringCommitment))).scalars().all()
-    return {
-        "commitments": [
-            {
-                "id": c.id,
-                "title": c.title,
-                "category": c.category,
-                "amountPaise": c.amountPaise,
-                "dayOfMonth": c.dayOfMonth,
-                "isActive": c.isActive,
-                "note": c.note,
-            }
-            for c in rows
-        ]
-    }
+    type: str | None = None,
+    category: str | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    query = select(FinanceEntry).order_by(desc(FinanceEntry.date)).limit(limit)
+    if type:
+        query = query.where(FinanceEntry.type == type)
+    if category:
+        query = query.where(FinanceEntry.category == category)
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_finance_entry(r) for r in rows]
 
 
-@router.post("/api/admin/life-os/finance/commitments", status_code=201)
-async def create_commitment(
-    body: dict[str, Any],
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    commitment = RecurringCommitment(
-        title=str(body.get("title") or "").strip(),
-        category=str(body.get("category") or "bills").strip().lower(),
-        amountPaise=int(body.get("amountPaise") or 0),
-        dayOfMonth=int(body.get("dayOfMonth") or 1),
-        note=body.get("note"),
-    )
-    db.add(commitment)
-    await db.commit()
-    await db.refresh(commitment)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"commitment": {"id": commitment.id, "title": commitment.title}}
-
-
-@router.patch("/api/admin/life-os/finance/commitments/{commitment_id}")
-async def update_commitment(
-    commitment_id: str,
-    body: dict[str, Any],
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    c = (
-        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
-    ).scalar_one_or_none()
-    if c is None:
-        raise HTTPException(status_code=404, detail="Commitment not found")
-    for k in ("title", "category", "amountPaise", "dayOfMonth", "isActive", "note"):
-        if k in body:
-            setattr(c, k, body[k])
-    await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
-
-
-@router.delete("/api/admin/life-os/finance/commitments/{commitment_id}")
-async def delete_commitment(
-    commitment_id: str,
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, bool]:
-    await db.execute(delete(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
-    await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return {"success": True}
-
-
-@router.post("/api/admin/life-os/finance/commitments/{commitment_id}/pay")
-async def pay_commitment(
-    commitment_id: str,
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> JSONResponse:
-    c = (
-        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
-    ).scalar_one_or_none()
-    if c is None:
-        raise HTTPException(status_code=404, detail="Commitment not found")
-
-    today = get_ist_today_date()
-    month_start = datetime(today.year, today.month, 1, tzinfo=IST)
-    existing_paid = (
-        await db.execute(
-            select(FinanceEntry).where(
-                FinanceEntry.voidedAt.is_(None),
-                FinanceEntry.description == c.title,
-                FinanceEntry.amountPaise == c.amountPaise,
-                FinanceEntry.date >= month_start,
-            )
-        )
-    ).scalar_one_or_none()
-    if existing_paid is not None:
-        return JSONResponse(
-            status_code=409,
-            content={"error": f'"{c.title}" is already logged for this IST month.'},
-        )
-
-    entry_type = "loan_payment" if "loan" in c.category.lower() else "expense"
-    db.add(
-        FinanceEntry(
-            amount=round(c.amountPaise / 100.0, 2),
-            amountPaise=c.amountPaise,
-            type=entry_type,
-            category=c.category,
-            description=c.title,
-        )
-    )
-    await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
-    return JSONResponse(status_code=200, content={"success": True})
-
-
-class FinanceEntryCreatePayload(BaseModel):
-    amountRupees: float = Field(gt=0)
-    type: Literal["expense", "income", "loan_payment"]
-    category: str = Field(min_length=1, max_length=60)
-    description: str = Field(min_length=1, max_length=500)
-
-
-@router.post("/api/admin/life-os/finance/entries", status_code=201)
+@router.post("/finance/entries", status_code=201)
 async def create_finance_entry(
-    payload: FinanceEntryCreatePayload,
-    request: Request,
+    payload: FinanceEntryCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    paise = round(payload.amountRupees * 100)
     entry = FinanceEntry(
-        amount=round(payload.amountRupees, 2),
-        amountPaise=paise,
+        amount=payload.amount,
+        amountPaise=payload.amountPaise,
         type=payload.type,
-        category=payload.category.strip().lower(),
-        description=payload.description.strip(),
+        category=payload.category,
+        description=payload.description,
+        date=payload.date or datetime.now(),
     )
     db.add(entry)
     await db.commit()
     await db.refresh(entry)
-    await invalidate_state_snapshot(get_redis(request))
-    return {"entry": {"id": entry.id, "amountPaise": entry.amountPaise}}
+    return serialize_finance_entry(entry)
 
 
-@router.post("/api/admin/life-os/finance/entries/{entry_id}/void")
-async def void_finance_entry(
+@router.patch("/finance/entries/{entry_id}")
+async def update_finance_entry(
     entry_id: str,
-    body: dict[str, Any],
-    request: Request,
+    payload: FinanceEntryUpdate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    entry = (
+        await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
+    ).scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Finance entry not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(entry, field, val)
+    await db.commit()
+    await db.refresh(entry)
+    return serialize_finance_entry(entry)
+
+
+@router.delete("/finance/entries/{entry_id}")
+async def delete_finance_entry(
+    entry_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, bool]:
     entry = (
         await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
     ).scalar_one_or_none()
-    if entry is None:
+    if not entry:
         raise HTTPException(status_code=404, detail="Finance entry not found")
-    entry.voidedAt = datetime.now(UTC)
-    entry.voidReason = str(body.get("reason") or "Voided by user")
+    await db.delete(entry)
     await db.commit()
-    await invalidate_state_snapshot(get_redis(request))
+    return {"success": True}
+
+
+@router.get("/finance/commitments")
+async def list_commitments(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    active_only: bool = True,
+) -> list[dict[str, Any]]:
+    query = select(RecurringCommitment)
+    if active_only:
+        query = query.where(RecurringCommitment.isActive.is_(True))
+    query = query.order_by(RecurringCommitment.dayOfMonth.asc())
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_commitment(r) for r in rows]
+
+
+@router.post("/finance/commitments", status_code=201)
+async def create_commitment(
+    payload: CommitmentCreate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    commitment = RecurringCommitment(
+        title=payload.title,
+        category=payload.category,
+        amountPaise=payload.amountPaise,
+        dayOfMonth=payload.dayOfMonth,
+        note=payload.note,
+    )
+    db.add(commitment)
+    await db.commit()
+    await db.refresh(commitment)
+    return serialize_commitment(commitment)
+
+
+@router.patch("/finance/commitments/{commitment_id}")
+async def update_commitment(
+    commitment_id: str,
+    payload: CommitmentUpdate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    commitment = (
+        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
+    ).scalar_one_or_none()
+    if not commitment:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(commitment, field, val)
+    await db.commit()
+    await db.refresh(commitment)
+    return serialize_commitment(commitment)
+
+
+@router.delete("/finance/commitments/{commitment_id}")
+async def delete_commitment(
+    commitment_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    commitment = (
+        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
+    ).scalar_one_or_none()
+    if not commitment:
+        raise HTTPException(status_code=404, detail="Commitment not found")
+    await db.delete(commitment)
+    await db.commit()
     return {"success": True}
 
 
 # ---------------------------------------------------------------------------
-# Quick Action Chips (/api/jarvis/actions/quick)
+# Schedules
 # ---------------------------------------------------------------------------
 
 
-@router.post("/api/jarvis/actions/quick")
-async def execute_quick_action(
-    body: dict[str, Any],
-    request: Request,
-    background_tasks: BackgroundTasks,
+@router.get("/schedules")
+async def list_schedules(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    active_only: bool = True,
+) -> list[dict[str, Any]]:
+    query = select(ScheduleWindow)
+    if active_only:
+        query = query.where(ScheduleWindow.isActive.is_(True))
+    query = query.order_by(ScheduleWindow.createdAt.desc())
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_schedule(r) for r in rows]
+
+
+@router.post("/schedules", status_code=201)
+async def create_schedule(
+    payload: ScheduleCreate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    kind = str(body.get("kind") or "")
-    redis_client = get_redis(request)
-    idem_key = body.get("idempotencyKey")
-    if redis_client is not None and idem_key:
-        try:
-            acquired = await redis_client.set(f"jarvis:idempotency:{idem_key}", "1", ex=60, nx=True)
-            if not acquired:
-                return {"ok": True, "success": True, "deduped": True, "deduplicated": True}
-        except (RedisError, OSError):
-            pass
-
-    if kind in ("task_complete", "task_not_done"):
-        task_id = str(body.get("taskId") or "")
-        task = (
-            await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
-        ).scalar_one_or_none()
-        if task is None:
-            raise HTTPException(status_code=404, detail="Task not found")
-        task.status = "completed" if kind == "task_complete" else "todo"
-        task.syncStatus = "pending_push"
-        await db.commit()
-        await invalidate_state_snapshot(redis_client)
-        background_tasks.add_task(enqueue_google_task_push, task.id)
-        return {"ok": True, "success": True, "mutatedDomains": ["tasks"]}
-
-    if kind in ("habit_mark", "habit_unmark"):
-        habit_name = str(body.get("habitName") or "").strip()
-        if not habit_name:
-            raise HTTPException(status_code=400, detail="habitName is required")
-        today_ist = get_ist_today_date()
-        completed = kind == "habit_mark"
-        existing = (
-            await db.execute(
-                select(HabitLog).where(
-                    HabitLog.habitName == habit_name,
-                    HabitLog.logDate == today_ist,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is None:
-            db.add(HabitLog(habitName=habit_name, logDate=today_ist, completed=completed))
-        else:
-            existing.completed = completed
-        await db.commit()
-        await invalidate_state_snapshot(redis_client)
-        return {"ok": True, "success": True, "mutatedDomains": ["habits"]}
-
-    if kind in ("proposal_approve", "proposal_reject"):
-        prop_id = str(body.get("proposalId") or "")
-        decision = "approve" if kind == "proposal_approve" else "reject"
-        try:
-            return await decide_approval(db, redis_client, prop_id, decision, channel="web")
-        except LookupError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    raise HTTPException(status_code=400, detail=f"Unsupported action kind: {kind}")
-
-
-# ---------------------------------------------------------------------------
-# Universal Idempotent Approval Engine (/api/jarvis/approvals/*)
-# ---------------------------------------------------------------------------
-
-
-class ApprovalDecisionPayload(BaseModel):
-    decision: Literal["approve", "reject", "modify"]
-    modifiedPayload: dict[str, Any] | None = None
-    channel: str = "web"
-
-
-@router.post("/api/jarvis/approvals/{proposal_id}/decide")
-async def decide_jarvis_approval(
-    proposal_id: str,
-    payload: ApprovalDecisionPayload,
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    try:
-        return await decide_approval(
-            db,
-            get_redis(request),
-            proposal_id,
-            payload.decision,
-            modified_payload=payload.modifiedPayload,
-            channel=payload.channel,
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.get("/api/jarvis/approvals/stream")
-async def stream_approval_events(
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-) -> StreamingResponse:
-    redis_client = get_redis(request)
-
-    async def event_stream() -> Any:
-        if redis_client is None or not hasattr(redis_client, "pubsub"):
-            while not await request.is_disconnected():
-                yield ": ping\n\n"
-                await asyncio.sleep(15.0)
-            return
-
-        pubsub = redis_client.pubsub()
-        await pubsub.subscribe(APPROVAL_EVENTS_CHANNEL)
-        try:
-            yield 'event: connected\ndata: {"ok": true}\n\n'
-            while not await request.is_disconnected():
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=15.0)
-                if msg is None:
-                    yield ": ping\n\n"
-                    continue
-                if msg.get("type") != "message":
-                    continue
-                raw_data = msg.get("data")
-                if isinstance(raw_data, bytes):
-                    raw_data = raw_data.decode("utf-8", errors="ignore")
-                yield f"event: approval_decided\ndata: {raw_data}\n\n"
-        except asyncio.CancelledError:
-            raise
-        finally:
-            with contextlib.suppress(RedisError, OSError):
-                await pubsub.unsubscribe(APPROVAL_EVENTS_CHANNEL)
-                if hasattr(pubsub, "aclose"):
-                    await pubsub.aclose()
-
-    return StreamingResponse(
-        event_stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    existing = (
+        await db.execute(select(ScheduleWindow).where(ScheduleWindow.name == payload.name))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Schedule '{payload.name}' already exists")
+    schedule = ScheduleWindow(
+        name=payload.name,
+        kind=payload.kind,
+        weekdays=payload.weekdays,
+        startTime=payload.startTime,
+        endTime=payload.endTime,
+        isActive=payload.isActive,
+        isPaused=payload.isPaused,
+        voiceBriefing=payload.voiceBriefing,
+        rationale=payload.rationale,
+        skillSlug=payload.skillSlug,
+        skillEffort=payload.skillEffort,
     )
+    db.add(schedule)
+    await db.commit()
+    await db.refresh(schedule)
+    return serialize_schedule(schedule)
+
+
+@router.patch("/schedules/{schedule_id}")
+async def update_schedule(
+    schedule_id: str,
+    payload: ScheduleUpdate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    schedule = (
+        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+    ).scalar_one_or_none()
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(schedule, field, val)
+    await db.commit()
+    await db.refresh(schedule)
+    return serialize_schedule(schedule)
+
+
+@router.delete("/schedules/{schedule_id}")
+async def delete_schedule(
+    schedule_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    schedule = (
+        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+    ).scalar_one_or_none()
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    await db.delete(schedule)
+    await db.commit()
+    return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Reminders
+# ---------------------------------------------------------------------------
+
+
+@router.get("/reminders")
+async def list_reminders(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    completed: bool | None = None,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    query = select(Reminder).order_by(Reminder.dueAt.asc()).limit(limit)
+    if completed is not None:
+        query = query.where(Reminder.isCompleted == completed)
+    rows = (await db.execute(query)).scalars().all()
+    return [serialize_reminder(r) for r in rows]
+
+
+@router.post("/reminders", status_code=201)
+async def create_reminder(
+    payload: ReminderCreate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    reminder = Reminder(
+        title=payload.title,
+        message=payload.message,
+        dueAt=payload.dueAt,
+        recurrence=payload.recurrence,
+        rationale=payload.rationale,
+        category=payload.category,
+        relatedTaskId=payload.relatedTaskId,
+        relatedHabitName=payload.relatedHabitName,
+    )
+    db.add(reminder)
+    await db.commit()
+    await db.refresh(reminder)
+    return serialize_reminder(reminder)
+
+
+@router.patch("/reminders/{reminder_id}")
+async def update_reminder(
+    reminder_id: str,
+    payload: ReminderUpdate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    reminder = (
+        await db.execute(select(Reminder).where(Reminder.id == reminder_id))
+    ).scalar_one_or_none()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(reminder, field, val)
+    await db.commit()
+    await db.refresh(reminder)
+    return serialize_reminder(reminder)
+
+
+@router.delete("/reminders/{reminder_id}")
+async def delete_reminder(
+    reminder_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    reminder = (
+        await db.execute(select(Reminder).where(Reminder.id == reminder_id))
+    ).scalar_one_or_none()
+    if not reminder:
+        raise HTTPException(status_code=404, detail="Reminder not found")
+    await db.delete(reminder)
+    await db.commit()
+    return {"success": True}
+
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+
+
+@router.get("/notifications")
+async def list_notifications(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict[str, Any]]:
+    rows = (
+        (
+            await db.execute(
+                select(JarvisNotification).order_by(desc(JarvisNotification.createdAt)).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [serialize_notification(r) for r in rows]
+
+
+@router.post("/notifications", status_code=201)
+async def create_notification(
+    payload: NotificationCreate,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    existing = (
+        await db.execute(
+            select(JarvisNotification).where(JarvisNotification.dedupeKey == payload.dedupeKey)
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409, detail="Notification with this dedupeKey already exists"
+        )
+    notification = JarvisNotification(
+        dedupeKey=payload.dedupeKey,
+        kind=payload.kind,
+        title=payload.title,
+        body=payload.body,
+        priority=payload.priority,
+        actionHref=payload.actionHref,
+        sourceType=payload.sourceType,
+        sourceId=payload.sourceId,
+        aiGenerated=payload.aiGenerated,
+    )
+    db.add(notification)
+    await db.commit()
+    await db.refresh(notification)
+    return serialize_notification(notification)
+
+
+@router.post("/notifications/{notification_id}/dismiss")
+async def dismiss_notification(
+    notification_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    notification = (
+        await db.execute(select(JarvisNotification).where(JarvisNotification.id == notification_id))
+    ).scalar_one_or_none()
+    if not notification:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    notification.webDismissedAt = datetime.now()
+    await db.commit()
+    return {"success": True}

@@ -1,11 +1,13 @@
-/**
- * @file route.ts
- * @description Initiates unified Google OAuth 2.0 + PKCE SSO login.
- */
-
-import type { NextRequest } from "next/server";
-import { initiateGoogleOAuthLogin } from "@/server/auth/google-sso";
+import { fetchFastApiJson } from "@/lib/fastapi-bridge";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
-  return initiateGoogleOAuthLogin(request);
+  try {
+    const data = await fetchFastApiJson("/api/auth/google/login", {
+      headers: { cookie: request.headers.get("cookie") || "" },
+    });
+    return NextResponse.json(data);
+  } catch {
+    return NextResponse.json({ error: "OAuth failed" }, { status: 500 });
+  }
 }

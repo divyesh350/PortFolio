@@ -1,26 +1,41 @@
 """
 File: cms.py
-Description: Public and Admin CMS + Resume endpoints preserving 100% of v10 URL contracts.
+Description: Admin CMS endpoints for Portfolio management (single-user).
 
-Responsibilities:
-    - Serve published Projects, Experiences, SkillGroups, SkillMarqueeRows, and active Resume PDF.
-    - Provide authenticated CRUD, reorder, duplicate merge, and multimodal Resume upload/sync.
+Routes:
+    - GET  /api/admin/projects          - List all projects
+    - POST /api/admin/projects          - Create project
+    - PATCH /api/admin/projects/{id}    - Update project
+    - DELETE /api/admin/projects/{id}   - Delete project
+    - POST /api/admin/projects/reorder  - Reorder projects
+    - GET  /api/admin/experience        - List all experiences
+    - POST /api/admin/experience        - Create experience
+    - PATCH /api/admin/experience/{id}  - Update experience
+    - DELETE /api/admin/experience/{id} - Delete experience
+    - POST /api/admin/experience/reorder - Reorder experiences
+    - GET  /api/admin/skills/groups     - List skill groups
+    - POST /api/admin/skills/groups     - Create skill group
+    - PATCH /api/admin/skills/groups/{id} - Update skill group
+    - DELETE /api/admin/skills/groups/{id} - Delete skill group
+    - GET  /api/admin/skills/marquee    - List marquee rows
+    - POST /api/admin/skills/marquee    - Create marquee row
+    - PATCH /api/admin/skills/marquee/{id} - Update marquee row
+    - DELETE /api/admin/skills/marquee/{id} - Delete marquee row
+    - POST /api/admin/content/merge     - Merge content
 
 Dependencies:
     - fastapi
     - sqlalchemy
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
 
 import logging
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
 
-from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import (
     APIRouter,
     Depends,
@@ -28,7 +43,6 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
-    Request,
     Response,
     UploadFile,
 )
@@ -39,7 +53,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
-from app.core.utils import get_redis
 from app.db.models.cms import (
     Experience,
     Project,
@@ -48,14 +61,11 @@ from app.db.models.cms import (
     SkillMarqueeRow,
 )
 from app.db.session import get_db_session
-from app.google_workspace.auth import GoogleAuthError, google_authorized_fetch
 from app.services.b2_storage import (
     build_resume_b2_key,
-    get_b2_bytes,
     resolve_b2_settings,
     upload_b2_bytes,
 )
-from app.services.candidate_profile import hydrate_candidate_profile_from_resume
 from app.services.resume_service import (
     MAX_RESUME_PDF_BYTES,
     apply_resume_portfolio_sync,
@@ -67,7 +77,7 @@ from app.services.resume_service import (
     slugify,
 )
 
-router = APIRouter(tags=["cms"])
+router = APIRouter(prefix="/api/admin", tags=["cms"])
 logger = logging.getLogger(__name__)
 
 
@@ -152,141 +162,7 @@ def _serialize_resume_meta(r: ResumeDocument) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Public Portfolio & Resume Endpoints
-# ---------------------------------------------------------------------------
-
-
-@router.get("/api/projects")
-async def list_public_projects(
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> list[dict[str, Any]]:
-    rows = (
-        (
-            await db.execute(
-                select(Project)
-                .where(Project.isPublished.is_(True))
-                .order_by(Project.sortOrder.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return [_serialize_project(r) for r in rows]
-
-
-@router.get("/api/experience")
-async def list_public_experiences(
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> list[dict[str, Any]]:
-    rows = (
-        (
-            await db.execute(
-                select(Experience)
-                .where(Experience.isPublished.is_(True))
-                .order_by(Experience.sortOrder.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return [_serialize_experience(r) for r in rows]
-
-
-@router.get("/api/skills")
-async def list_public_skills(
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    groups = (
-        (
-            await db.execute(
-                select(SkillGroup)
-                .where(SkillGroup.isPublished.is_(True))
-                .order_by(SkillGroup.sortOrder.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    rows = (
-        (
-            await db.execute(
-                select(SkillMarqueeRow)
-                .where(SkillMarqueeRow.isPublished.is_(True))
-                .order_by(SkillMarqueeRow.sortOrder.asc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {
-        "skillGroups": [_serialize_skill_group(g) for g in groups],
-        "marqueeRows": [_serialize_marquee_row(r) for r in rows],
-    }
-
-
-@router.get("/api/portfolio")
-async def get_public_portfolio(
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    """Unified public portfolio payload consumed by Next.js thin SSR page."""
-    projects = await list_public_projects(db)
-    experiences = await list_public_experiences(db)
-    skills = await list_public_skills(db)
-    active_resume = (
-        await db.execute(
-            select(ResumeDocument.id).where(ResumeDocument.isActive.is_(True)).limit(1)
-        )
-    ).scalar_one_or_none()
-    return {
-        "projects": projects,
-        "experiences": experiences,
-        "skillGroups": skills["skillGroups"],
-        "marqueeRows": skills["marqueeRows"],
-        "hasActiveResume": active_resume is not None,
-    }
-
-
-@router.get("/api/resume")
-async def download_active_resume(db: Annotated[AsyncSession, Depends(get_db_session)]) -> Response:
-    active = (
-        await db.execute(
-            select(ResumeDocument)
-            .where(ResumeDocument.isActive.is_(True))
-            .order_by(ResumeDocument.version.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if active is None:
-        return JSONResponse(
-            status_code=404, content={"error": "No active resume is published yet."}
-        )
-
-    payload: bytes | None = None
-    if active.b2ObjectKey:
-        b2_cfg = await resolve_b2_settings(db)
-        if b2_cfg is not None:
-            payload = await get_b2_bytes(b2_cfg, active.b2ObjectKey)
-    if payload is None and active.fileBytes:
-        payload = bytes(active.fileBytes)
-    if not payload:
-        return JSONResponse(
-            status_code=404, content={"error": "Active resume file bytes are unavailable."}
-        )
-
-    return Response(
-        content=payload,
-        status_code=200,
-        media_type=active.mimeType or "application/pdf",
-        headers={
-            "Content-Disposition": 'attachment; filename="Divyesh-Bakaraniya-Resume.pdf"',
-            "Content-Length": str(len(payload)),
-            "Cache-Control": "public, s-maxage=3600",
-        },
-    )
-
-
-# ---------------------------------------------------------------------------
-# Admin CMS CRUD
+# Request Models
 # ---------------------------------------------------------------------------
 
 
@@ -385,7 +261,12 @@ class MergeContentPayload(BaseModel):
     removeId: str = Field(min_length=1)
 
 
-@router.get("/api/admin/projects")
+# ---------------------------------------------------------------------------
+# Projects CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/projects")
 async def admin_list_projects(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -394,7 +275,7 @@ async def admin_list_projects(
     return [_serialize_project(r) for r in rows]
 
 
-@router.post("/api/admin/projects", status_code=201)
+@router.post("/projects", status_code=201)
 async def admin_create_project(
     payload: ProjectCreatePayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -442,7 +323,7 @@ async def admin_create_project(
     return JSONResponse(status_code=201, content=_serialize_project(project))
 
 
-@router.patch("/api/admin/projects/{project_id}")
+@router.patch("/projects/{project_id}")
 async def admin_update_project(
     project_id: str,
     payload: ProjectUpdatePayload,
@@ -461,7 +342,7 @@ async def admin_update_project(
     return _serialize_project(project)
 
 
-@router.delete("/api/admin/projects/{project_id}")
+@router.delete("/projects/{project_id}")
 async def admin_delete_project(
     project_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -472,7 +353,7 @@ async def admin_delete_project(
     return {"success": True}
 
 
-@router.post("/api/admin/projects/reorder")
+@router.post("/projects/reorder")
 async def admin_reorder_projects(
     payload: ReorderPayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -484,7 +365,12 @@ async def admin_reorder_projects(
     return {"success": True}
 
 
-@router.get("/api/admin/experience")
+# ---------------------------------------------------------------------------
+# Experience CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/experience")
 async def admin_list_experience(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -495,7 +381,7 @@ async def admin_list_experience(
     return [_serialize_experience(r) for r in rows]
 
 
-@router.post("/api/admin/experience", status_code=201)
+@router.post("/experience", status_code=201)
 async def admin_create_experience(
     payload: ExperienceCreatePayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -522,7 +408,7 @@ async def admin_create_experience(
     return _serialize_experience(exp)
 
 
-@router.patch("/api/admin/experience/{exp_id}")
+@router.patch("/experience/{exp_id}")
 async def admin_update_experience(
     exp_id: str,
     payload: ExperienceUpdatePayload,
@@ -539,7 +425,7 @@ async def admin_update_experience(
     return _serialize_experience(exp)
 
 
-@router.delete("/api/admin/experience/{exp_id}")
+@router.delete("/experience/{exp_id}")
 async def admin_delete_experience(
     exp_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -550,7 +436,7 @@ async def admin_delete_experience(
     return {"success": True}
 
 
-@router.post("/api/admin/experience/reorder")
+@router.post("/experience/reorder")
 async def admin_reorder_experience(
     payload: ReorderPayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -562,7 +448,12 @@ async def admin_reorder_experience(
     return {"success": True}
 
 
-@router.get("/api/admin/skills/groups")
+# ---------------------------------------------------------------------------
+# Skills CRUD
+# ---------------------------------------------------------------------------
+
+
+@router.get("/skills/groups")
 async def admin_list_skill_groups(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -573,7 +464,7 @@ async def admin_list_skill_groups(
     return [_serialize_skill_group(r) for r in rows]
 
 
-@router.post("/api/admin/skills/groups", status_code=201)
+@router.post("/skills/groups", status_code=201)
 async def admin_create_skill_group(
     payload: SkillGroupCreatePayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -592,7 +483,7 @@ async def admin_create_skill_group(
     return _serialize_skill_group(group)
 
 
-@router.patch("/api/admin/skills/groups/{group_id}")
+@router.patch("/skills/groups/{group_id}")
 async def admin_update_skill_group(
     group_id: str,
     payload: SkillGroupUpdatePayload,
@@ -611,7 +502,7 @@ async def admin_update_skill_group(
     return _serialize_skill_group(group)
 
 
-@router.delete("/api/admin/skills/groups/{group_id}")
+@router.delete("/skills/groups/{group_id}")
 async def admin_delete_skill_group(
     group_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -622,7 +513,7 @@ async def admin_delete_skill_group(
     return {"success": True}
 
 
-@router.get("/api/admin/skills/marquee")
+@router.get("/skills/marquee")
 async def admin_list_marquee_rows(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -635,7 +526,7 @@ async def admin_list_marquee_rows(
     return [_serialize_marquee_row(r) for r in rows]
 
 
-@router.post("/api/admin/skills/marquee", status_code=201)
+@router.post("/skills/marquee", status_code=201)
 async def admin_create_marquee_row(
     payload: MarqueeCreatePayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -655,7 +546,7 @@ async def admin_create_marquee_row(
     return _serialize_marquee_row(row)
 
 
-@router.patch("/api/admin/skills/marquee/{row_id}")
+@router.patch("/skills/marquee/{row_id}")
 async def admin_update_marquee_row(
     row_id: str,
     payload: MarqueeUpdatePayload,
@@ -674,7 +565,7 @@ async def admin_update_marquee_row(
     return _serialize_marquee_row(row)
 
 
-@router.delete("/api/admin/skills/marquee/{row_id}")
+@router.delete("/skills/marquee/{row_id}")
 async def admin_delete_marquee_row(
     row_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -685,7 +576,12 @@ async def admin_delete_marquee_row(
     return {"success": True}
 
 
-@router.post("/api/admin/content/merge")
+# ---------------------------------------------------------------------------
+# Content Merge
+# ---------------------------------------------------------------------------
+
+
+@router.post("/content/merge")
 async def admin_merge_content(
     payload: MergeContentPayload,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -727,11 +623,11 @@ async def admin_merge_content(
 
 
 # ---------------------------------------------------------------------------
-# Admin Resume Auto-Sync
+# Resume Management
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/admin/resume")
+@router.get("/resume")
 async def admin_list_resumes(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -756,14 +652,8 @@ async def admin_list_resumes(
     }
 
 
-class ResumeFromDrivePayload(BaseModel):
-    fileId: str = Field(min_length=1, max_length=256)
-    setActive: bool = False
-
-
 async def _persist_uploaded_resume(
     db: AsyncSession,
-    redis_client: Any,
     pdf_bytes: bytes,
     file_name: str,
     mime_type: str,
@@ -792,7 +682,7 @@ async def _persist_uploaded_resume(
         b2_key = build_resume_b2_key(next_version)
         try:
             await upload_b2_bytes(b2_cfg, b2_key, pdf_bytes, "application/pdf")
-        except (BotoCoreError, ClientError, OSError) as exc:
+        except Exception as exc:
             logger.exception("B2 resume upload failed for version %s", next_version)
             raise HTTPException(
                 status_code=502,
@@ -824,18 +714,6 @@ async def _persist_uploaded_resume(
             await embed_resume_to_brain(db, doc)
         except Exception as exc:
             logger.warning("Failed to embed resume v%s into Brain: %s", doc.version, exc)
-            await db.rollback()
-
-    profile_hydrated: dict[str, Any] | None = None
-    try:
-        profile_hydrated = await hydrate_candidate_profile_from_resume(
-            db,
-            parsed_json,
-            redis_client,
-        )
-    except Exception as exc:
-        logger.warning("Failed to hydrate candidate profile from resume v%s: %s", doc.version, exc)
-        await db.rollback()
 
     try:
         diff = await compute_resume_portfolio_diff(db, parsed_json)
@@ -843,12 +721,11 @@ async def _persist_uploaded_resume(
         logger.warning("Failed to compute resume diff for v%s: %s", doc.version, exc)
         diff = {"projects": [], "experiences": [], "skills": []}
 
-    return {"resume": _serialize_resume_meta(doc), "diff": diff, "applyProfile": profile_hydrated}
+    return {"resume": _serialize_resume_meta(doc), "diff": diff}
 
 
-@router.post("/api/admin/resume/upload")
+@router.post("/resume/upload")
 async def admin_upload_resume(
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
     file: Annotated[UploadFile, File()],
@@ -857,7 +734,6 @@ async def admin_upload_resume(
     pdf_bytes = await file.read()
     return await _persist_uploaded_resume(
         db=db,
-        redis_client=get_redis(request),
         pdf_bytes=pdf_bytes,
         file_name=file.filename or "resume.pdf",
         mime_type=file.content_type or "application/pdf",
@@ -865,74 +741,9 @@ async def admin_upload_resume(
     )
 
 
-@router.post("/api/admin/resume/from-drive")
-async def admin_upload_resume_from_drive(
-    payload: ResumeFromDrivePayload,
-    request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> dict[str, Any]:
-    file_id = payload.fileId.strip()
-    redis_client = get_redis(request)
-    safe_id = quote(file_id, safe="")
-    try:
-        meta_res = await google_authorized_fetch(
-            db,
-            redis_client,
-            "GET",
-            f"https://www.googleapis.com/drive/v3/files/{safe_id}?fields=id,name,mimeType,size",
-        )
-    except GoogleAuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if not meta_res.is_success:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unable to read Google Drive file metadata (HTTP {meta_res.status_code}).",
-        )
-    meta = meta_res.json()
-    drive_name = str(meta.get("name") or "resume.pdf").strip()
-    drive_mime = str(meta.get("mimeType") or "").strip()
-
-    if drive_mime == "application/vnd.google-apps.document":
-        download_url = (
-            f"https://www.googleapis.com/drive/v3/files/{safe_id}/export?mimeType=application/pdf"
-        )
-        file_name = drive_name if drive_name.lower().endswith(".pdf") else f"{drive_name}.pdf"
-    elif drive_mime == "application/pdf" or drive_name.lower().endswith(".pdf"):
-        download_url = f"https://www.googleapis.com/drive/v3/files/{safe_id}?alt=media"
-        file_name = drive_name if drive_name.lower().endswith(".pdf") else f"{drive_name}.pdf"
-    else:
-        raise HTTPException(
-            status_code=400,
-            detail="Only PDF files and Google Docs can be imported as resumes.",
-        )
-
-    try:
-        file_res = await google_authorized_fetch(db, redis_client, "GET", download_url)
-    except GoogleAuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    if not file_res.is_success:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Failed to download file from Google Drive (HTTP {file_res.status_code}).",
-        )
-
-    return await _persist_uploaded_resume(
-        db=db,
-        redis_client=redis_client,
-        pdf_bytes=file_res.content,
-        file_name=file_name,
-        mime_type="application/pdf",
-        activate=payload.setActive,
-    )
-
-
-@router.post("/api/admin/resume/{resume_id}/activate")
+@router.post("/resume/{resume_id}/activate")
 async def admin_activate_resume(
     resume_id: str,
-    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
@@ -949,21 +760,10 @@ async def admin_activate_resume(
     await db.commit()
     await db.refresh(target)
     await embed_resume_to_brain(db, target)
-    profile_hydrated = None
-    if isinstance(target.parsedJson, dict):
-        profile_hydrated = await hydrate_candidate_profile_from_resume(
-            db,
-            target.parsedJson,
-            getattr(request.app.state, "redis", None),
-        )
-    return {
-        "success": True,
-        "resume": _serialize_resume_meta(target),
-        "applyProfile": profile_hydrated,
-    }
+    return {"success": True, "resume": _serialize_resume_meta(target)}
 
 
-@router.post("/api/admin/resume/{resume_id}/sync")
+@router.post("/resume/{resume_id}/sync")
 async def admin_sync_resume(
     resume_id: str,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],

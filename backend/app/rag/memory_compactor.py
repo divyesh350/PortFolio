@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models.jarvis import CronRunLog, KnowledgeEmbedding
+from app.db.models.jarvis import KnowledgeEmbedding
 from app.services.resume_service import (
     LOCKED_EMBEDDING_DIMS,
     LOCKED_EMBEDDING_MODEL,
@@ -120,14 +120,5 @@ async def run_memory_compactor(db: AsyncSession) -> dict[str, Any]:
     except (OSError, ValueError, RuntimeError):
         pass
 
-    db.add(
-        CronRunLog(
-            jobKey="memory_compactor_nightly",
-            jobKind="rag",
-            engine="arq",
-            status="ok",
-            summary=f"Compacted {merged_clusters} clusters ({superseded_count} superseded)",
-        )
-    )
     await db.commit()
     return {"merged_clusters": merged_clusters, "superseded_chunks": superseded_count}

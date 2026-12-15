@@ -1,188 +1,153 @@
 /**
  * @file page.tsx
- * @description Admin sign-in page with static shell, Suspense-wrapped session
- *              redirect, unified Google OAuth SSO, optional runtime-gated legacy
- *              password fallback, and SaaS Coming Soon waitlist capture.
+ * @description Admin login page with email/password authentication.
  */
 
-import { Suspense } from "react";
-import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
-import { connection } from "next/server";
-import { LoginForm } from "@/components/admin/login-form";
-import { ArcRing } from "@/components/admin/arc-ring";
-import { SaasComingSoonDialog } from "@/components/admin/SaasComingSoonDialog";
-import { getPrisma } from "@/server/db/prisma";
-import { getSessionForAppRender } from "@/server/auth/session";
-import {
-  verifyWaitlistContextCookie,
-  WAITLIST_CONTEXT_COOKIE,
-} from "@/server/auth/user-service";
+"use client";
 
-async function LoginSessionRedirect() {
-  const session = await getSessionForAppRender();
+import { useState, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 
-  if (session) {
-    if (session.onboardingComplete === false) {
-      redirect("/admin/onboarding");
+function ErrorDisplay({ error }: { error: string | null }) {
+  if (!error) return null;
+
+  return (
+    <div className="rounded-md border border-red-700 bg-red-900/30 px-4 py-3 text-sm text-red-300">
+      {error === "invalid_credentials"
+        ? "Invalid email or password"
+        : "Authentication failed. Please try again."}
+    </div>
+  );
+}
+
+function LoginFormContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const error = searchParams.get("error");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setFormError(data.error || "Invalid email or password");
+        setIsLoading(false);
+        return;
+      }
+
+      router.push("/admin");
+      router.refresh();
+    } catch {
+      setFormError("An error occurred. Please try again.");
+      setIsLoading(false);
     }
-    redirect("/admin");
-  }
-
-  return null;
-}
-
-interface AdminLoginPageProps {
-  searchParams: Promise<{ notice?: string; error?: string }>;
-}
-
-async function LoginErrorBanner({
-  searchParams,
-}: {
-  searchParams: AdminLoginPageProps["searchParams"];
-}) {
-  const params = await searchParams;
-  const errorMessage = params.error
-    ? (ERROR_MESSAGES[params.error] ??
-      "Authentication failed. Please try again.")
-    : null;
-
-  if (!errorMessage) {
-    return null;
-  }
+  };
 
   return (
-    <div
-      role="alert"
-      className="border border-cd-bad/40 bg-cd-bad/10 px-3.5 py-2.5 font-mono text-xs text-cd-bad"
-    >
-      {errorMessage}
-    </div>
-  );
-}
-
-async function WaitlistNoticeSection({
-  searchParams,
-}: {
-  searchParams: AdminLoginPageProps["searchParams"];
-}) {
-  const { notice } = await searchParams;
-  if (notice !== "saas_coming_soon") {
-    return null;
-  }
-
-  const cookieStore = await cookies();
-  const token = cookieStore.get(WAITLIST_CONTEXT_COOKIE)?.value;
-  if (!token) {
-    return (
-      <div className="border border-cd-line bg-cd-surface-2 px-3.5 py-2.5 font-mono text-xs text-cd-muted">
-        JARVIS SaaS early-access preview expired. Sign in with Google again to
-        reserve launch access.
-      </div>
-    );
-  }
-
-  const ctx = await verifyWaitlistContextCookie(token);
-  if (!ctx) {
-    return (
-      <div className="border border-cd-line bg-cd-surface-2 px-3.5 py-2.5 font-mono text-xs text-cd-muted">
-        Waitlist verification expired. Sign in with Google again to confirm your
-        spot.
-      </div>
-    );
-  }
-
-  const user = await getPrisma()
-    .user.findUnique({
-      where: { id: ctx.userId },
-      select: { saasWaitlistOptInAt: true },
-    })
-    .catch(() => null);
-
-  return (
-    <SaasComingSoonDialog
-      email={ctx.email}
-      name={ctx.name}
-      avatarUrl={ctx.avatarUrl}
-      alreadyOptedIn={Boolean(user?.saasWaitlistOptInAt)}
-    />
-  );
-}
-
-async function LegacyPasswordSection() {
-  await connection();
-  if (process.env.ENABLE_LEGACY_PASSWORD_LOGIN !== "true") {
-    return null;
-  }
-
-  return (
-    <div className="border-t border-cd-line pt-5">
-      <p className="mb-3 font-mono text-3xs tracking-widest text-cd-muted uppercase">
-        Legacy Password Fallback
-      </p>
-      <LoginForm />
-    </div>
-  );
-}
-
-const ERROR_MESSAGES: Record<string, string> = {
-  oauth_cancelled: "Google sign-in was cancelled or state verification failed.",
-  google_not_configured:
-    "Google OAuth credentials are not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
-  oauth_token_failed: "Failed to exchange Google OAuth authorization code.",
-  userinfo_failed: "Unable to fetch verified Google profile.",
-  email_not_verified: "Your Google account email must be verified to sign in.",
-  account_suspended:
-    "This account is suspended. Contact the workspace administrator.",
-  forbidden_scope:
-    "Blocked disallowed Gmail sending scope. Only draft-safe permissions are permitted.",
-};
-
-export default function AdminLoginPage({ searchParams }: AdminLoginPageProps) {
-  return (
-    <div className="admin-command-deck flex min-h-svh items-center justify-center bg-cd-bg px-4 text-cd-text sm:px-6">
+    <form className="space-y-6" onSubmit={handleSubmit}>
       <Suspense fallback={null}>
-        <LoginSessionRedirect />
+        <ErrorDisplay error={error} />
       </Suspense>
-      <div className="w-full max-w-md space-y-6">
-        <div className="space-y-6 rounded-lg border border-cd-line bg-cd-surface p-6 sm:p-8">
-          <div className="flex items-center justify-between border-b border-cd-line pb-4">
-            <p className="font-mono text-3xs font-bold tracking-widest text-cd-muted uppercase">
-              Security Gateway
-            </p>
-            <ArcRing size="md" />
-          </div>
 
-          <div>
-            <h1 className="font-display text-3xl font-black tracking-wider text-cd-text uppercase">
-              Admin Sign In
-            </h1>
-            <p className="mt-2 text-xs/relaxed text-cd-muted sm:text-sm">
-              Authenticate with Google SSO to manage portfolio CMS content,
-              Workspace integrations, and JARVIS autonomous operations.
-            </p>
-          </div>
+      {formError && (
+        <div className="rounded-md border border-red-700 bg-red-900/30 px-4 py-3 text-sm text-red-300">
+          {formError}
+        </div>
+      )}
 
-          <Suspense fallback={null}>
-            <LoginErrorBanner searchParams={searchParams} />
-          </Suspense>
-
-          <a
-            href="/api/auth/google/login?includeWorkspace=1"
-            className="flex min-h-11 w-full items-center justify-center gap-3 rounded-sm border border-cd-btn-bg bg-cd-btn-bg px-4 py-3 font-mono text-xs font-bold tracking-wider text-cd-btn-ink uppercase transition hover:opacity-90"
+      <div className="space-y-4">
+        <div>
+          <label
+            htmlFor="email"
+            className="block text-sm font-medium text-gray-300"
           >
-            Continue with Google
-          </a>
+            Email
+          </label>
+          <input
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="relative mt-1 block w-full appearance-none rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-white placeholder-gray-500 focus:border-transparent focus:ring-2 focus:ring-blue-500 focus:outline-none sm:text-sm"
+            placeholder="admin@example.com"
+            disabled={isLoading}
+          />
+        </div>
 
-          <Suspense fallback={null}>
-            <WaitlistNoticeSection searchParams={searchParams} />
-          </Suspense>
-
-          <Suspense fallback={null}>
-            <LegacyPasswordSection />
-          </Suspense>
+        <div>
+          <label
+            htmlFor="password"
+            className="block text-sm font-medium text-gray-300"
+          >
+            Password
+          </label>
+          <input
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="relative mt-1 block w-full appearance-none rounded-md border border-gray-700 bg-gray-900 px-3 py-2 text-white placeholder-gray-500 focus:border-transparent focus:ring-2 focus:ring-blue-500 focus:outline-none sm:text-sm"
+            placeholder="••••••••"
+            disabled={isLoading}
+          />
         </div>
       </div>
-    </div>
+
+      <div>
+        <button
+          type="submit"
+          disabled={isLoading}
+          className="group relative flex w-full justify-center rounded-md border border-transparent bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-gray-900 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {isLoading ? "Signing in..." : "Sign in"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function AdminLoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-gray-950 px-4 py-12 sm:px-6 lg:px-8">
+          <div className="w-full max-w-md space-y-8">
+            <div className="text-center">
+              <h1 className="text-3xl font-bold tracking-tight text-white">
+                Portfolio Admin
+              </h1>
+              <p className="mt-2 text-sm text-gray-400">
+                Sign in to manage portfolio content
+              </p>
+            </div>
+            <div className="rounded-xl border border-gray-800 bg-gray-900 p-8">
+              <p className="text-sm text-gray-400">Loading...</p>
+            </div>
+          </div>
+        </div>
+      }
+    >
+      <LoginFormContent />
+    </Suspense>
   );
 }

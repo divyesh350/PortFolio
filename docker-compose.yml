@@ -1,6 +1,5 @@
-# Project JARVIS v11 — Self-Hosted Ubuntu Docker Compose Stack
+# Project JARVIS — Single-User Portfolio + JARVIS Platform
 # Caddy binds 127.0.0.1:3300 only; host cloudflared.service routes ingress to loopback.
-# Local dev standalone DB (optional): `docker compose -f docker-compose.dev.yml up -d`
 
 x-logging: &default-logging
   driver: json-file
@@ -22,13 +21,99 @@ services:
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     networks:
-      - edge
+      - jarvis-network
     logging: *default-logging
     depends_on:
       - web
       - api
-      - owner_api
-      - obsidian
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/web/Dockerfile
+    container_name: jarvis-web
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 256m
+    cpu_shares: 1024
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
+      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
+      JARVIS_HOST: ${JARVIS_HOST:-jarvis.mezudion.com}
+      FASTAPI_INTERNAL_URL: http://api:8000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      AUTH_SECRET: ${AUTH_SECRET}
+    networks:
+      - jarvis-network
+    logging: *default-logging
+    depends_on:
+      api:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: jarvis-api
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 320m
+    cpu_shares: 1024
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      REDIS_URL: redis://redis:6379/0
+      OBSIDIAN_VAULT_PATH: /vault
+      DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
+      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
+      JARVIS_HOST: ${JARVIS_HOST:-jarvis.mezudion.com}
+      AUTH_SECRET: ${AUTH_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET}
+      B2_ENDPOINT: ${B2_ENDPOINT}
+      B2_REGION: ${B2_REGION}
+      B2_BUCKET: ${B2_BUCKET}
+      B2_KEY_ID: ${B2_KEY_ID}
+      B2_APP_KEY: ${B2_APP_KEY}
+    volumes:
+      - ./data/obsidian-vault:/vault
+    networks:
+      - jarvis-network
+    logging: *default-logging
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   migrate:
     image: node:22-alpine
@@ -50,201 +135,11 @@ services:
       - ./prisma:/app/prisma:ro
       - ./prisma.config.ts:/app/prisma.config.ts:ro
     networks:
-      - data
+      - jarvis-network
     logging: *default-logging
     depends_on:
       postgres:
         condition: service_healthy
-
-  migrate-backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: jarvis-migrate-backend
-    restart: "no"
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 128m
-    cpu_shares: 512
-    command: ["alembic", "upgrade", "head"]
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-    networks:
-      - data
-    logging: *default-logging
-    depends_on:
-      postgres:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-
-  web:
-    build:
-      context: .
-      dockerfile: infra/web/Dockerfile
-    container_name: jarvis-web
-    restart: unless-stopped
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 256m
-    cpu_shares: 1024
-    env_file:
-      - .env
-    environment:
-      NODE_ENV: production
-      PORT: "3000"
-      HOSTNAME: "0.0.0.0"
-      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://divyesh.mezudion.com}
-      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
-      APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
-      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
-      FASTAPI_INTERNAL_URL: http://api:8000
-      OWNER_API_INTERNAL_URL: http://owner_api:8001
-      SAAS_MODE: ${SAAS_MODE:-false}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      AUTH_SECRET: ${AUTH_SECRET}
-      TENANT_JWT_KEY: ${TENANT_JWT_KEY:-}
-      OWNER_JWT_KEY: ${OWNER_JWT_KEY:-}
-    networks:
-      - edge
-      - data
-    logging: *default-logging
-    depends_on:
-      api:
-        condition: service_healthy
-      owner_api:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-
-  api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: jarvis-api
-    restart: unless-stopped
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 320m
-    cpu_shares: 1024
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      NEON_BACKUP_URL: ${NEON_BACKUP_URL:-}
-      REDIS_URL: redis://redis:6379/0
-      OBSIDIAN_VAULT_PATH: /vault
-      DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
-      PUBLIC_HOST: ${PUBLIC_HOST:-divyesh.mezudion.com}
-      APP_HOST: ${APP_HOST:-jarvis.mezudion.com}
-      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
-      TENANT_JWT_KEY: ${TENANT_JWT_KEY:-}
-      TENANT_HKDF_ROOT: ${TENANT_HKDF_ROOT:-}
-    volumes:
-      - ./data/obsidian-vault:/vault
-    networks:
-      - edge
-      - data
-    logging: *default-logging
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8000/api/health'', timeout=3)"',
-        ]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate-backend:
-        condition: service_completed_successfully
-
-  owner_api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: jarvis-owner-api
-    restart: unless-stopped
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 192m
-    cpu_shares: 512
-    command:
-      ["uvicorn", "app.owner_main:app", "--host", "0.0.0.0", "--port", "8001"]
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      REDIS_URL: redis://redis:6379/0
-      HQ_HOST: ${HQ_HOST:-divyesh.mezudion.com}
-      OWNER_JWT_KEY: ${OWNER_JWT_KEY:-}
-      PLATFORM_KEK: ${PLATFORM_KEK:-}
-      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
-      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
-    networks:
-      - edge
-      - data
-    logging: *default-logging
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          'python -c "import urllib.request; urllib.request.urlopen(''http://localhost:8001/api/owner/health'', timeout=3)"',
-        ]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate-backend:
-        condition: service_completed_successfully
-
-  worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        INSTALL_PLAYWRIGHT: "true"
-    container_name: jarvis-worker
-    restart: unless-stopped
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 512m
-    shm_size: 256m
-    cpu_shares: 1536
-    command: ["arq", "app.jobs.worker.WorkerSettings"]
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
-      NEON_BACKUP_URL: ${NEON_BACKUP_URL:-}
-      REDIS_URL: redis://redis:6379/0
-      OBSIDIAN_VAULT_PATH: /vault
-      DB_HARD_CAP_BYTES: ${DB_HARD_CAP_BYTES:-1073741824}
-    volumes:
-      - ./data/obsidian-vault:/vault
-      - jarvis_browser_profiles:/app/browser-profiles
-    networks:
-      - data
-      - browser
-    logging: *default-logging
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      migrate-backend:
-        condition: service_completed_successfully
 
   postgres:
     image: pgvector/pgvector:0.8.7-pg17
@@ -271,7 +166,7 @@ services:
     volumes:
       - jarvis_pg_data:/var/lib/postgresql/data
     networks:
-      - data
+      - jarvis-network
     logging: *default-logging
     healthcheck:
       test:
@@ -301,7 +196,7 @@ services:
     volumes:
       - jarvis_redis_data:/data
     networks:
-      - data
+      - jarvis-network
     logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -309,61 +204,10 @@ services:
       timeout: 3s
       retries: 10
 
-  obsidian:
-    image: lscr.io/linuxserver/obsidian:latest
-    container_name: jarvis-obsidian
-    restart: unless-stopped
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_reservation: 480m
-    shm_size: 256m
-    cpu_shares: 768
-    security_opt:
-      - seccomp:unconfined
-    # Security Rule (PRD §2.3): never bind host ports 3000/3001, never mount Docker socket, never --privileged.
-    # seccomp:unconfined is required for Selkies in-container browser sandbox only.
-    # Reachable exclusively behind Cloudflare Access Zero Trust at /obsidian/**.
-    environment:
-      PUID: ${PUID:-1000}
-      PGID: ${PGID:-1000}
-      TZ: Asia/Kolkata
-      SUBFOLDER: /obsidian/
-    volumes:
-      - jarvis_obsidian_config:/config
-      - ./data/obsidian-vault:/config/vault
-    networks:
-      - edge
-    logging: *default-logging
-
-  jarvis-agent-sandbox:
-    image: debian:bookworm-slim
-    container_name: jarvis-agent-sandbox
-    restart: unless-stopped
-    user: "1000:1000"
-    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
-    mem_limit: 2g
-    cpus: 2
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    command: ["sleep", "infinity"]
-    volumes:
-      - ./data/obsidian-vault:/vault:ro
-      - ./data/agent-workspace:/workspace
-    networks:
-      - edge
-    logging: *default-logging
-
 volumes:
   jarvis_pg_data:
   jarvis_redis_data:
-  jarvis_obsidian_config:
-  jarvis_browser_profiles:
 
 networks:
-  edge:
-    driver: bridge
-  data:
-    driver: bridge
-  browser:
+  jarvis-network:
     driver: bridge

@@ -1,16 +1,12 @@
 """
 File: config.py
-Description: Pydantic Settings configuration for Project JARVIS v11 FastAPI backend and ARQ worker.
-
-Responsibilities:
-    - Load and validate environment settings for local Postgres, Neon DR, Redis, B2, and Telegram.
-    - Enforce safe defaults for the <= 1 GB Postgres storage budget (1,073,741,824 bytes).
+Description: Pydantic Settings configuration for single-user Portfolio + JARVIS Platform.
 
 Dependencies:
     - pydantic-settings
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from functools import lru_cache
@@ -21,7 +17,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Runtime settings for JARVIS v11 API and worker processes."""
+    """Runtime settings for single-user JARVIS API."""
 
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
@@ -32,10 +28,8 @@ class Settings(BaseSettings):
     # Environment & Auth
     node_env: str = Field(default="development", alias="NODE_ENV")
     auth_secret: str = Field(default="", alias="AUTH_SECRET")
-    cron_secret: str = Field(default="", alias="CRON_SECRET")
-    job_runner_token: str = Field(default="", alias="JOB_RUNNER_TOKEN")
 
-    # Databases (Primary Local PG17 + Neon Singapore Warm DR)
+    # Database (Local PG17 + optional Neon Singapore DR)
     database_url: str = Field(
         default="postgresql+asyncpg://jarvis:jarvis@postgres:5432/jarvis",
         alias="DATABASE_URL",
@@ -47,6 +41,7 @@ class Settings(BaseSettings):
     neon_backup_url: str = Field(default="", alias="NEON_BACKUP_URL")
     db_failover_mode: bool = Field(default=False, alias="DB_FAILOVER_MODE")
     db_hard_cap_bytes: int = Field(default=1_073_741_824, alias="DB_HARD_CAP_BYTES")
+    saas_mode: bool = Field(default=False, alias="SAAS_MODE")
 
     # Local Redis 7
     redis_url: str = Field(default="redis://redis:6379/0", alias="REDIS_URL")
@@ -61,34 +56,29 @@ class Settings(BaseSettings):
     b2_key_id: str = Field(default="", alias="B2_KEY_ID")
     b2_app_key: str = Field(default="", alias="B2_APP_KEY")
 
-    # Telegram Alerting (DB ProviderSecret overrides env)
+    # Telegram (from .env only - compulsory)
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
+    telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")
     my_telegram_chat_id: str = Field(default="", alias="MY_TELEGRAM_CHAT_ID")
+    telegram_webhook_secret: str = Field(default="", alias="TELEGRAM_WEBHOOK_SECRET")
 
-    # Expanded v11 LLM Providers
-    local_llm_url: str = Field(default="", alias="LOCAL_LLM_URL")
-
-    # v12 Multi-Tenant SaaS & Billing (Stripe + Razorpay)
-    saas_mode: bool = Field(default=False, alias="SAAS_MODE")
-    stripe_secret_key: str = Field(default="", alias="STRIPE_SECRET_KEY")
-    stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
-    stripe_price_pro: str = Field(default="", alias="STRIPE_PRICE_PRO")
-    stripe_price_ultra: str = Field(default="", alias="STRIPE_PRICE_ULTRA")
-    stripe_price_overflow: str = Field(default="", alias="STRIPE_PRICE_OVERFLOW")
-    razorpay_key_id: str = Field(default="", alias="RAZORPAY_KEY_ID")
-    razorpay_key_secret: str = Field(default="", alias="RAZORPAY_KEY_SECRET")
-    razorpay_webhook_secret: str = Field(default="", alias="RAZORPAY_WEBHOOK_SECRET")
-
-    # v13 Three-Plane Hostnames, Key Separation & Cloudflare Access
-    public_host: str = Field(default="divyesh.mezudion.com", alias="PUBLIC_HOST")
-    app_host: str = Field(default="jarvis.mezudion.com", alias="APP_HOST")
-    hq_host: str = Field(default="hq.mezudion.com", alias="HQ_HOST")
+    # Session signing. Empty values fall back to AUTH_SECRET where callers allow it.
     tenant_jwt_key: str = Field(default="", alias="TENANT_JWT_KEY")
     owner_jwt_key: str = Field(default="", alias="OWNER_JWT_KEY")
-    tenant_hkdf_root: str = Field(default="", alias="TENANT_HKDF_ROOT")
-    platform_kek: str = Field(default="", alias="PLATFORM_KEK")
-    cf_access_team_domain: str = Field(default="", alias="CF_ACCESS_TEAM_DOMAIN")
     cf_access_aud: str = Field(default="", alias="CF_ACCESS_AUD")
+
+    # Google OAuth (from .env only - NOT from database)
+    google_client_id: str = Field(default="", alias="GOOGLE_CLIENT_ID")
+    google_client_secret: str = Field(default="", alias="GOOGLE_CLIENT_SECRET")
+    google_redirect_uri: str = Field(default="", alias="GOOGLE_REDIRECT_URI")
+
+    # Admin credentials (for portfolio email/password login)
+    admin_email: str = Field(default="", alias="ADMIN_EMAIL")
+    admin_password: str = Field(default="", alias="ADMIN_PASSWORD")
+
+    # Hosts
+    public_host: str = Field(default="divyesh.mezudion.com", alias="PUBLIC_HOST")
+    jarvis_host: str = Field(default="jarvis.mezudion.com", alias="JARVIS_HOST")
 
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""
@@ -100,17 +90,19 @@ class Settings(BaseSettings):
             return to_sync_pg_url(self.database_url_sync)
         return to_sync_pg_url(self.database_url)
 
-    def normalized_neon_async_url(self) -> str | None:
-        """Return asyncpg URL for Neon DR if configured."""
-        if not self.neon_backup_url.strip():
-            return None
-        return to_asyncpg_url(self.neon_backup_url.strip())
+    def normalized_neon_async_url(self) -> str:
+        """Return an asyncpg DSN for Neon DR, or an empty string when unset."""
+        raw = self.neon_backup_url.strip()
+        if not raw:
+            return ""
+        return to_asyncpg_url(raw)
 
-    def normalized_neon_sync_url(self) -> str | None:
-        """Return libpq/psycopg URL for Neon DR if configured."""
-        if not self.neon_backup_url.strip():
-            return None
-        return to_sync_pg_url(self.neon_backup_url.strip())
+    def normalized_neon_sync_url(self) -> str:
+        """Return a sync DSN for Neon DR, or an empty string when unset."""
+        raw = self.neon_backup_url.strip()
+        if not raw:
+            return ""
+        return to_sync_pg_url(raw)
 
 
 def to_asyncpg_url(url: str) -> str:

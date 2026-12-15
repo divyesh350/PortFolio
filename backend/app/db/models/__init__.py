@@ -1,15 +1,7 @@
-"""SQLAlchemy ORM models exporting exact v10 Prisma relational parity."""
+"""SQLAlchemy ORM models for single-user Portfolio + JARVIS Platform."""
 
 from app.db.models.base import Base
-from app.db.models.billing_v13 import (
-    BillingEvent,
-    CreditLedger,
-    Plan,
-    PlanVersion,
-    Subscription,
-)
 from app.db.models.cms import (
-    AdminUser,
     Experience,
     Project,
     ResumeDocument,
@@ -17,29 +9,18 @@ from app.db.models.cms import (
     SkillMarqueeRow,
 )
 from app.db.models.jarvis import (
-    AgentFeedback,
     BrowserProviderConfig,
     BrowserSession,
     BrowserSiteConfig,
-    CronRunLog,
     JarvisMessage,
     JarvisProposal,
     JarvisSettings,
-    JobApplication,
     KnowledgeEmbedding,
-    LlmUsageLog,
-    OnboardingDraft,
     PersonaConfig,
-    PersonaRule,
-    ProviderSecret,
     SessionVaultEntry,
     SiteConnection,
-    TrainingArtifact,
-    TurnFailure,
-    VoiceTwin,
 )
 from app.db.models.life_os import (
-    BriefingDispatch,
     FinanceBudget,
     FinanceEntry,
     HabitDefinition,
@@ -54,66 +35,25 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
-from app.db.models.owner_ops import (
-    OwnerDashboardConfig,
-    OwnerOpsArtifact,
-    OwnerOpsSkill,
-)
-from app.db.models.platform import (
-    FeatureFlag,
-    Invite,
-    OwnerAuditLog,
-    PlatformAdmin,
-    PlatformSecret,
-    PlatformSetting,
-    PortfolioExperience,
-    PortfolioProject,
-    PortfolioResume,
-    PortfolioSkillGroup,
-    TenantCost,
-    TenantHealth,
-    TenantUsageDaily,
-)
+from app.db.models.obsidian import ObsidianNoteIndex
+from app.db.models.settings import AppSettings
 from app.db.models.skills_artifacts import (
     JarvisArtifact,
     JarvisSkill,
     JarvisSkillRun,
 )
-from app.db.models.telegram import TelegramLink, TelegramLinkCode
-from app.db.models.tenant import Session, Tenant
-from app.db.models.trust import SupportGrant, TenantAccessLog, UserConsent
-from app.db.models.v11 import (
-    CandidateApplyProfile,
-    LlmUsageDailySummary,
-    ObsidianNoteIndex,
-)
-from app.db.models.v15_flagship import (
-    JarvisApiToken,
-    LiveVoiceSession,
-    OwnerTerminalSession,
-    WikiSourceSync,
-)
 
 __all__ = [
-    "AdminUser",
-    "AgentFeedback",
+    "AppSettings",
     "Base",
-    "BillingEvent",
-    "BriefingDispatch",
     "BrowserProviderConfig",
     "BrowserSession",
     "BrowserSiteConfig",
-    "CandidateApplyProfile",
-    "CreditLedger",
-    "CronRunLog",
     "Experience",
-    "FeatureFlag",
     "FinanceBudget",
     "FinanceEntry",
     "HabitDefinition",
     "HabitLog",
-    "Invite",
-    "JarvisApiToken",
     "JarvisArtifact",
     "JarvisMessage",
     "JarvisNotification",
@@ -122,56 +62,20 @@ __all__ = [
     "JarvisSkill",
     "JarvisSkillRun",
     "JarvisTask",
-    "JobApplication",
     "KnowledgeEmbedding",
     "LifeArea",
     "LifeGoal",
-    "LiveVoiceSession",
-    "LlmUsageDailySummary",
-    "LlmUsageLog",
     "ObsidianNoteIndex",
-    "OnboardingDraft",
-    "OwnerAuditLog",
-    "OwnerDashboardConfig",
-    "OwnerOpsArtifact",
-    "OwnerOpsSkill",
-    "OwnerTerminalSession",
     "PersonaConfig",
-    "PersonaRule",
-    "Plan",
-    "PlanVersion",
-    "PlatformAdmin",
-    "PlatformSecret",
-    "PlatformSetting",
-    "PortfolioExperience",
-    "PortfolioProject",
-    "PortfolioResume",
-    "PortfolioSkillGroup",
     "Project",
-    "ProviderSecret",
     "RecurringCommitment",
     "Reminder",
     "ResumeDocument",
     "ScheduleWindow",
-    "Session",
     "SessionVaultEntry",
     "SiteConnection",
     "SkillGroup",
     "SkillMarqueeRow",
-    "Subscription",
-    "SupportGrant",
     "TaskSubtask",
-    "TelegramLink",
-    "TelegramLinkCode",
-    "Tenant",
-    "TenantAccessLog",
-    "TenantCost",
-    "TenantHealth",
-    "TenantUsageDaily",
-    "TrainingArtifact",
-    "TurnFailure",
-    "UserConsent",
-    "VoiceTwin",
-    "WikiSourceSync",
     "WorkspaceProject",
 ]

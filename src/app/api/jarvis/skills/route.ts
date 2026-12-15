@@ -1,38 +1,30 @@
-import { getFastApiBaseUrl } from "@/lib/fastapi-bridge";
-import { getPrisma } from "@/server/db/prisma";
-import {
-  jsonNoStore,
-  proxyLifeOsToFastApi,
-  requireLifeOsAdmin,
-} from "@/server/jarvis/life-os/api-helpers";
+import { fetchFastApiJson } from "@/lib/fastapi-bridge";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function GET() {
-  const unauthorized = await requireLifeOsAdmin();
-  if (unauthorized) return unauthorized;
-
-  if (getFastApiBaseUrl()) {
-    return proxyLifeOsToFastApi({
-      path: "/api/jarvis/skills",
-      method: "GET",
-      contextLabel: "GET /api/jarvis/skills",
+export async function GET(request: NextRequest) {
+  try {
+    const data = await fetchFastApiJson("/api/jarvis/skills", {
+      headers: { cookie: request.headers.get("cookie") || "" },
     });
+    return NextResponse.json(data);
+  } catch {
+    return NextResponse.json({ error: "Failed" }, { status: 500 });
   }
+}
 
-  const prisma = getPrisma();
-  const skills = await prisma.jarvisSkill.findMany({
-    orderBy: [{ isPinnedToDeck: "desc" }, { name: "asc" }],
-  });
-  return jsonNoStore({
-    skills: skills.map((s) => ({
-      slug: s.slug,
-      name: s.name,
-      description: s.description,
-      category: s.category,
-      defaultModel: s.defaultModel,
-      defaultEffort: s.defaultEffort,
-      lastRunAt: s.lastRunAt?.toISOString() ?? null,
-      lastRunStatus: s.lastRunStatus,
-      isPinnedToDeck: s.isPinnedToDeck,
-    })),
-  });
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const data = await fetchFastApiJson("/api/jarvis/skills", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: request.headers.get("cookie") || "",
+      },
+      body: JSON.stringify(body),
+    });
+    return NextResponse.json(data, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: "Failed" }, { status: 500 });
+  }
 }

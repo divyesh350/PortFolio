@@ -1,18 +1,9 @@
 """
 File: health.py
-Description: Healthcheck endpoint preserving v10 `/api/health` contract with M1 failover & Redis telemetry.
-
-Responsibilities:
-    - Return HTTP 200 `{ "status": "ok", "database": "connected", ... }` when DB is healthy.
-    - Return HTTP 503 `{ "status": "degraded", "database": "unavailable", ... }` when DB is unreachable.
-    - Report Redis connectivity and active DB failover target without leaking secrets.
-
-Dependencies:
-    - fastapi
-    - redis.asyncio
+Description: Healthcheck endpoint for single-user Portfolio + JARVIS Platform.
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
@@ -28,7 +19,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/api/health")
 async def healthcheck(request: Request) -> JSONResponse:
-    """Verify database and Redis readiness, triggering Neon failover if local PG fails."""
+    """Verify database and Redis readiness."""
     db_mgr = get_db_manager()
     db_status = await db_mgr.check_health_and_route()
 
@@ -47,7 +38,6 @@ async def healthcheck(request: Request) -> JSONResponse:
                 "status": "degraded",
                 "database": "unavailable",
                 "target": db_status.active_target,
-                "failoverMode": db_status.failover_mode,
                 "redis": "connected" if redis_ok else "unavailable",
             },
         )
@@ -58,7 +48,6 @@ async def healthcheck(request: Request) -> JSONResponse:
             "status": "ok",
             "database": "connected",
             "target": db_status.active_target,
-            "failoverMode": db_status.failover_mode,
             "redis": "connected" if redis_ok else "unavailable",
         },
     )

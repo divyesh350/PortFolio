@@ -15,7 +15,6 @@ const SHARED_SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
-  /* config options here */
   output: process.env.NEXT_STANDALONE === "1" ? "standalone" : undefined,
   cacheComponents: true,
   partialPrefetching: true,
@@ -25,32 +24,13 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: SHARED_SECURITY_HEADERS,
       },
-      {
-        source: "/((?!admin).*)",
-        headers: [
-          {
-            key: "Content-Security-Policy",
-            value: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-          },
-        ],
-      },
-      {
-        source: "/admin/:path*",
-        headers: [
-          {
-            key: "Content-Security-Policy",
-            value:
-              "frame-src 'self' https://production-sfo.browserless.io https://production-lon.browserless.io https://production-ams.browserless.io https://*.browserless.io https://*.onkernel.com https://*.kernel.sh https://*.anchorbrowser.io; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-          },
-        ],
-      },
     ];
   },
   async redirects() {
     return [
       {
         source: "/admin/jarvis",
-        destination: "/admin/chat",
+        destination: "/admin",
         permanent: true,
       },
       {

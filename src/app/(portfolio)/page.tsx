@@ -6,7 +6,6 @@ import { SiteFooter } from "@/components/sections/site-footer";
 import { SiteHeader } from "@/components/sections/site-header";
 import { SkillsSection } from "@/components/sections/skills-section";
 import { WorkSection } from "@/components/sections/work-section";
-import { RecruiterAiWidget } from "@/components/portfolio/recruiter-ai-widget";
 import { FALLBACK_PORTFOLIO } from "@/config/fallback-portfolio";
 import {
   getPortfolioContent,
@@ -48,7 +47,6 @@ export default async function PortfolioPage() {
         <ContactSection hasResume={hasResume} />
       </main>
       <SiteFooter />
-      <RecruiterAiWidget hasResume={hasResume} />
     </>
   );
 }

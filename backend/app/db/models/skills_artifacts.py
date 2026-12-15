@@ -1,4 +1,4 @@
-"""SQLAlchemy models for JARVIS v13 Skills Deck and unified Artifacts pipeline."""
+"""SQLAlchemy models for JARVIS Skills Deck and unified Artifacts pipeline (single-user)."""
 
 from __future__ import annotations
 
@@ -22,12 +22,9 @@ from app.db.models.base import Base, new_id, utc_now
 
 class JarvisSkill(Base):
     __tablename__ = "JarvisSkill"
-    __table_args__ = (UniqueConstraint("tenantId", "slug", name="JarvisSkill_tenantId_slug_key"),)
+    __table_args__ = (UniqueConstraint("slug", name="JarvisSkill_slug_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     slug: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -83,9 +80,6 @@ class JarvisSkillRun(Base):
     __tablename__ = "JarvisSkillRun"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     skillId: Mapped[str] = mapped_column(
         "skillId", ForeignKey("JarvisSkill.id", ondelete="CASCADE"), nullable=False
     )
@@ -116,9 +110,6 @@ class JarvisArtifact(Base):
     __tablename__ = "JarvisArtifact"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     sourceType: Mapped[str] = mapped_column("sourceType", String, nullable=False)

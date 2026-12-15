@@ -1,4 +1,4 @@
-"""Tests for FastAPI `/api/health` endpoint and failover status reporting."""
+"""Tests for FastAPI `/api/health` endpoint."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from app.main import create_app
 from tests.fakes import FakeRedis
 
 
-def test_health_endpoint_ok_and_failover_and_degraded(monkeypatch: object) -> None:
+def test_health_endpoint_ok_and_degraded(monkeypatch: object) -> None:
     app = create_app()
     client = TestClient(app)
 
@@ -20,7 +20,7 @@ def test_health_endpoint_ok_and_failover_and_degraded(monkeypatch: object) -> No
         return DatabaseStatus(
             active_target="local",
             local_healthy=True,
-            neon_configured=True,
+            neon_configured=False,
             failover_mode=False,
         )
 
@@ -34,23 +34,8 @@ def test_health_endpoint_ok_and_failover_and_degraded(monkeypatch: object) -> No
         "status": "ok",
         "database": "connected",
         "target": "local",
-        "failoverMode": False,
         "redis": "connected",
     }
-
-    async def fake_check_failover() -> DatabaseStatus:
-        return DatabaseStatus(
-            active_target="neon_failover",
-            local_healthy=False,
-            neon_configured=True,
-            failover_mode=True,
-        )
-
-    fake_mgr.check_health_and_route = fake_check_failover
-    resp_failover = client.get("/api/health")
-    assert resp_failover.status_code == 200
-    assert resp_failover.json()["target"] == "neon_failover"
-    assert resp_failover.json()["failoverMode"] is True
 
     async def fake_check_down() -> DatabaseStatus:
         return DatabaseStatus(

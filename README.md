@@ -110,23 +110,20 @@ docker compose exec api python -m app.core.storage_guard report
 cp .env.example .env
 docker compose -f docker-compose.dev.yml up -d   # optional local pgvector PG17
 
-# Frontend (port 3000)
 pnpm install
 pnpm db:generate
 pnpm db:migrate
 pnpm db:seed
-pnpm dev
+cd backend && uv sync --frozen --extra dev && uv run alembic upgrade head
 
-# FastAPI Backend (port 8000, in separate terminal)
-cd backend
-uv sync --frozen --extra dev
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
+# Next.js (:3000) + tenant API (:8000) + owner API (:8001). Ctrl+C stops all.
+pnpm dev:local
 ```
 
 - Portfolio: [http://localhost:3000](http://localhost:3000)
 - Admin: [http://localhost:3000/admin/login](http://localhost:3000/admin/login)
-- FastAPI Health: [http://localhost:8000/api/health](http://localhost:8000/api/health)
+- FastAPI health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
+- Owner API health: [http://127.0.0.1:8001/api/owner/health](http://127.0.0.1:8001/api/owner/health)
 
 ### Isolated MacBook / VM Job Runner (`scripts/job-runner/`)
 
@@ -144,6 +141,7 @@ Full runner and worker notes: [scripts/job-runner/README.md](./scripts/job-runne
 ```bash
 # Frontend & Database
 pnpm dev                       # Next.js dev server
+pnpm dev:local                 # Next.js + FastAPI :8000 + owner API :8001
 pnpm build                     # Production build
 pnpm lint                      # ESLint (--max-warnings=0)
 pnpm typecheck                 # TypeScript check (root)

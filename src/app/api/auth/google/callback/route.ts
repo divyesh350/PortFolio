@@ -1,12 +1,21 @@
-/**
- * @file route.ts
- * @description Handles Google OAuth 2.0 callback, PKCE verification, .env ADMIN_EMAIL
- *              gate, Workspace refresh token persistence, and waitlist capture.
- */
-
-import type { NextRequest } from "next/server";
-import { handleGoogleOAuthCallback } from "@/server/auth/google-sso";
+import { fetchFastApiJson } from "@/lib/fastapi-bridge";
+import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
-  return handleGoogleOAuthCallback(request);
+  try {
+    const searchParams = request.nextUrl.searchParams;
+    const code = searchParams.get("code");
+    const state = searchParams.get("state");
+    const error = searchParams.get("error");
+
+    const data = await fetchFastApiJson(
+      `/api/auth/google/callback?${new URLSearchParams({ code: code || "", state: state || "", error: error || "" })}`,
+      { headers: { cookie: request.headers.get("cookie") || "" } },
+    );
+    return NextResponse.json(data);
+  } catch {
+    return NextResponse.redirect(
+      new URL("/jarvis/login?error=oauth_failed", request.url),
+    );
+  }
 }

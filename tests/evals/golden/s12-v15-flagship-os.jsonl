@@ -1,5 +1,0 @@
-{"id":"V15-01","suite":"S12","module":"tier1_fast_read","kind":"tier1_fast_read","input":{"text":"read today's brief"},"expected":{"bail":false,"matchesBrief":true}}
-{"id":"V15-02","suite":"S12","module":"tier1_fast_read","kind":"tier1_fast_read","input":{"text":"why is spend up this month"},"expected":{"bail":true,"matchesBrief":false}}
-{"id":"V15-03","suite":"S12","module":"tier1_fast_read","kind":"tier1_fast_read","input":{"text":"add a task and log expense"},"expected":{"bail":true}}
-{"id":"V15-04","suite":"S12","module":"approval_gating","kind":"approval_risk","input":{"kind":"void_loan_history"},"expected":{"risk":"HIGH"}}
-{"id":"V15-05","suite":"S12","module":"pre_route","kind":"pre_route","input":{"text":"hello","channel":"voice"},"expected":{"entry":"pre_router_voice","agent":"VoiceAgent"}}

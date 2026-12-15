@@ -1,94 +1,85 @@
 """
 File: auth.py
-Description: Admin authentication endpoints (`/api/admin/auth/login`, `/logout`, `/me`).
+Description: Authentication endpoints for single-user Portfolio + JARVIS Platform.
 
-Responsibilities:
-    - Validate login payload, enforce distributed rate limit (`5` per 15m),
-      verify scrypt password in constant time, and set `portfolio_admin_session` HttpOnly cookie.
-    - Preserve exact JSON shapes expected by `login-form.tsx` and `Sidebar.tsx`.
+Routes:
+    - POST /api/auth/login          - Portfolio admin login (email/password)
+    - POST /api/auth/logout         - Clear session cookie
+    - GET  /api/auth/me             - Get current session
+    - GET  /api/auth/google/login   - Initiate Google OAuth (JARVIS)
+    - GET  /api/auth/google/callback - Google OAuth callback (JARVIS)
 
 Dependencies:
     - fastapi
-    - sqlalchemy
+    - httpx (for Google OAuth)
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
 
+import secrets
 from typing import Annotated
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import (
-    check_distributed_rate_limit,
-    get_current_admin,
-    get_trusted_client_ip,
-)
+from app.core.auth import get_current_admin
 from app.core.config import get_settings
 from app.core.security import (
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
     AdminSessionPayload,
     create_session_token,
-    verify_password_constant_time,
 )
-from app.db.models.cms import AdminUser
 from app.db.session import get_db_session
 
-router = APIRouter(prefix="/api/admin/auth", tags=["auth"])
-obsidian_auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+OAUTH_STATE_COOKIE = "oauth_state"
 
 
 class LoginRequest(BaseModel):
-    """Login request body matching `loginSchema`."""
+    """Login request body for portfolio admin."""
 
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=512)
 
 
 @router.post("/login")
-async def login(
+async def portfolio_login(
     payload: LoginRequest,
     request: Request,
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    db: Annotated[object, Depends(get_db_session)],  # db session for future use
 ) -> Response:
-    """Authenticate AdminUser and issue `portfolio_admin_session` cookie."""
-    email = payload.email.strip().lower()
-    ip = get_trusted_client_ip(request)
-    allowed, _ = await check_distributed_rate_limit(request, f"login:{ip}:{email}")
-    if not allowed:
-        return JSONResponse(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            content={"error": "Too many login attempts. Try again later."},
-        )
+    """Authenticate portfolio admin via email/password from .env."""
+    settings = get_settings()
 
-    admin = (
-        await db.execute(select(AdminUser).where(func.lower(AdminUser.email) == email))
-    ).scalar_one_or_none()
-    valid = verify_password_constant_time(
-        payload.password,
-        admin.passwordHash if admin else None,
-    )
-    if admin is None or not valid:
+    email = payload.email.strip().lower()
+    password = payload.password
+
+    # Verify against .env ADMIN_EMAIL and ADMIN_PASSWORD
+    if email != settings.admin_email.lower() or password != settings.admin_password:
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
             content={"error": "Invalid email or password"},
         )
 
-    settings = get_settings()
     token = create_session_token(
-        AdminSessionPayload(sub=admin.id, email=admin.email, name=admin.name),
+        AdminSessionPayload(
+            sub="admin",
+            email=settings.admin_email,
+            name="Admin",
+            role="owner",
+        ),
         secret_override=settings.auth_secret or None,
     )
     response = JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"user": {"id": admin.id, "email": admin.email, "name": admin.name}},
+        content={"user": {"id": "admin", "email": settings.admin_email, "name": "Admin"}},
     )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -104,7 +95,7 @@ async def login(
 
 @router.post("/logout")
 async def logout() -> Response:
-    """Clear `portfolio_admin_session` cookie."""
+    """Clear session cookie."""
     response = JSONResponse(status_code=status.HTTP_200_OK, content={"success": True})
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
     return response
@@ -114,35 +105,161 @@ async def logout() -> Response:
 async def me(
     session: Annotated[AdminSessionPayload | None, Depends(get_current_admin)],
 ) -> Response:
-    """Return active admin session claims or HTTP 401."""
+    """Return active session claims or HTTP 401."""
     if session is None:
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED, content={"error": "Unauthorized"}
         )
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"user": {"sub": session.sub, "email": session.email, "name": session.name}},
+        content={
+            "user": {
+                "sub": session.sub,
+                "email": session.email,
+                "name": session.name,
+                "role": session.role,
+            }
+        },
     )
 
 
-@obsidian_auth_router.get("/obsidian-check")
-async def obsidian_check(
-    request: Request,
-    session: Annotated[AdminSessionPayload | None, Depends(get_current_admin)],
-) -> Response:
-    """Caddy forward_auth gate for `/obsidian/*` using the JARVIS admin session cookie."""
-    if session is None:
-        accept = request.headers.get("accept", "")
-        if "text/html" in accept:
-            return Response(
-                status_code=status.HTTP_302_FOUND,
-                headers={"Location": "/admin/login"},
-            )
+# Google OAuth for JARVIS Platform
+@router.get("/google/login")
+async def google_login(request: Request) -> Response:
+    """Initiate Google OAuth flow."""
+    settings = get_settings()
+
+    if not settings.google_client_id or not settings.google_redirect_uri:
         return JSONResponse(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            content={"error": "Unauthorized"},
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"error": "Google OAuth not configured"},
         )
-    return Response(
-        status_code=status.HTTP_200_OK,
-        headers={"X-Admin-User": session.email},
+
+    # Generate state for CSRF protection
+    state = secrets.token_urlsafe(32)
+    redirect_uri = settings.google_redirect_uri
+
+    google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
+    params = {
+        "client_id": settings.google_client_id,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": state,
+    }
+
+    response = RedirectResponse(
+        url=f"{google_auth_url}?{urlencode(params)}",
+        status_code=status.HTTP_302_FOUND,
     )
+    response.set_cookie(
+        key=OAUTH_STATE_COOKIE,
+        value=state,
+        httponly=True,
+        secure=(settings.node_env == "production"),
+        samesite="lax",
+        max_age=600,  # 10 minutes
+        path="/",
+    )
+    return response
+
+
+@router.get("/google/callback")
+async def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> Response:
+    """Handle Google OAuth callback."""
+    settings = get_settings()
+
+    # Verify state
+    stored_state = request.cookies.get(OAUTH_STATE_COOKIE)
+    if not stored_state or state != stored_state:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "Invalid OAuth state"},
+        )
+
+    if error:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": f"OAuth error: {error}"},
+        )
+
+    if not code:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": "Missing authorization code"},
+        )
+
+    # Exchange code for tokens
+    import httpx
+
+    token_url = "https://oauth2.googleapis.com/token"
+    token_data = {
+        "client_id": settings.google_client_id,
+        "client_secret": settings.google_client_secret,
+        "code": code,
+        "grant_type": "authorization_code",
+        "redirect_uri": settings.google_redirect_uri,
+    }
+
+    async with httpx.AsyncClient() as client:
+        token_response = await client.post(token_url, data=token_data)
+        if token_response.status_code != 200:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": "Failed to exchange code for tokens"},
+            )
+        tokens = token_response.json()
+
+        # Get user info
+        userinfo_response = await client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        if userinfo_response.status_code != 200:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": "Failed to get user info"},
+            )
+        userinfo = userinfo_response.json()
+
+    # Verify email matches ADMIN_EMAIL from .env
+    user_email = userinfo.get("email", "").lower()
+    if user_email != settings.admin_email.lower():
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"error": "Access denied. Email not authorized."},
+        )
+
+    # Create session
+    token = create_session_token(
+        AdminSessionPayload(
+            sub=userinfo.get("sub", "user"),
+            email=user_email,
+            name=userinfo.get("name", "User"),
+            role="owner",
+        ),
+        secret_override=settings.auth_secret or None,
+    )
+
+    response = RedirectResponse(
+        url=f"https://{settings.jarvis_host}/chat",
+        status_code=status.HTTP_302_FOUND,
+    )
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=(settings.node_env == "production"),
+        samesite="lax",
+        max_age=SESSION_MAX_AGE_SECONDS,
+        path="/",
+    )
+    response.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+    return response

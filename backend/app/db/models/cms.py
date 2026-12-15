@@ -1,13 +1,13 @@
 """
 File: cms.py
-Description: SQLAlchemy ORM models for AdminUser, Portfolio CMS (Project, SkillGroup,
-             SkillMarqueeRow, Experience), and ResumeDocument with exact Prisma schema parity.
+Description: SQLAlchemy ORM models for Portfolio CMS (Project, SkillGroup,
+             SkillMarqueeRow, Experience), and ResumeDocument with single-user schema.
 
 Dependencies:
     - sqlalchemy
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
@@ -29,26 +29,6 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.models.base import Base, new_id, utc_now
-
-
-class AdminUser(Base):
-    """Administrator account table (`AdminUser`)."""
-
-    __tablename__ = "AdminUser"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
-    passwordHash: Mapped[str] = mapped_column("passwordHash", String, nullable=False)
-    name: Mapped[str] = mapped_column(String, nullable=False)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
 
 
 class Project(Base):
@@ -157,13 +137,10 @@ class ResumeDocument(Base):
     __tablename__ = "ResumeDocument"
     __table_args__ = (
         Index("ResumeDocument_isActive_idx", "isActive"),
-        UniqueConstraint("tenantId", "version", name="ResumeDocument_tenantId_version_key"),
+        UniqueConstraint("version", name="ResumeDocument_version_key"),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     fileName: Mapped[str] = mapped_column("fileName", String, nullable=False)
     mimeType: Mapped[str] = mapped_column(

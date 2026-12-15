@@ -24,14 +24,12 @@ jobs:
           cache: pnpm
       - name: Install root dependencies
         run: pnpm install --frozen-lockfile
-      - name: Install job-runner dependencies
-        run: pnpm --dir scripts/job-runner install --frozen-lockfile
       - name: Prettier format check
         run: pnpm format:check
       - name: ESLint check
         run: pnpm lint
       - name: TypeScript typecheck
-        run: pnpm typecheck && pnpm --dir scripts/job-runner exec tsc --noEmit
+        run: pnpm typecheck
       - name: Unit & eval suites
         run: pnpm test:evals && pnpm test
 

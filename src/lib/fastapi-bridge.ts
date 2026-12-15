@@ -1,18 +1,8 @@
 /**
  * @file fastapi-bridge.ts
- * @description Server-side HTTP bridge from Next.js 16 Thin Frontend to FastAPI JARVIS v11 backend.
- *              Forwards the `portfolio_admin_session` cookie when running behind Caddy / Docker
+ * @description Server-side HTTP bridge from Next.js to FastAPI backend.
+ *              Forwards the session cookie when running behind Caddy / Docker
  *              with `FASTAPI_INTERNAL_URL` set (e.g. `http://api:8000`).
- *
- * @responsibilities
- * - Detect whether FastAPI backend routing is active via `FASTAPI_INTERNAL_URL`.
- * - Forward session cookies safely in Server Components with `cache: "no-store"`.
- *
- * @dependencies
- * - next/headers: cookies
- *
- * @author Divyesh
- * @created 2026-12-07
  */
 
 import { cookies } from "next/headers";
@@ -61,4 +51,61 @@ export async function fetchFastApiJson<T>(
   }
 
   return (await response.json()) as T;
+}
+
+// Admin CMS specific helpers
+export async function fetchAdminCmsJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/admin${path}`, init);
+}
+
+export async function fetchJarvisJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/jarvis${path}`, init);
+}
+
+export async function fetchLifeOsJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/life-os${path}`, init);
+}
+
+export async function fetchBrowserJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/browser${path}`, init);
+}
+
+export async function fetchObsidianJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/obsidian${path}`, init);
+}
+
+export async function fetchTelegramJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/telegram${path}`, init);
+}
+
+export async function fetchRecruiterJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/recruiter${path}`, init);
+}
+
+export async function fetchSettingsJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/settings${path}`, init);
 }

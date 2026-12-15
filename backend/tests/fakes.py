@@ -8,9 +8,6 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
-from app.core.security import encrypt_secret
-from app.db.models.jarvis import ProviderSecret
-
 TEST_SECRET = "0123456789abcdef0123456789abcdef"
 
 
@@ -163,15 +160,3 @@ class FakeResult:
 
     def fetchall(self) -> list[Any]:
         return self._rows if self._rows else self._scalars
-
-
-def make_enc_secret(provider: str, plaintext: str, secret: str = TEST_SECRET) -> ProviderSecret:
-    """Construct an encrypted `ProviderSecret` row for unit tests."""
-    enc = encrypt_secret(plaintext, secret)
-    return ProviderSecret(
-        provider=provider,
-        ciphertext=enc.ciphertext,
-        iv=enc.iv,
-        authTag=enc.auth_tag,
-        lastFour=enc.last_four,
-    )

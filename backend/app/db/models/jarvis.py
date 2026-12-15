@@ -1,13 +1,13 @@
 """
 File: jarvis.py
-Description: SQLAlchemy ORM models for JARVIS Brain, Chat, Proposals, Secrets, Usage,
-             Voice/Settings, Browser Automation, Career Jobs, and Self-Training Vault.
+Description: SQLAlchemy ORM models for JARVIS Brain, Chat, Proposals, Settings,
+             Browser Automation, and Knowledge Base (single-user).
 
 Dependencies:
     - sqlalchemy
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,14 +26,9 @@ class PersonaConfig(Base):
     """PersonaConfig table (`PersonaConfig`)."""
 
     __tablename__ = "PersonaConfig"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "version", name="PersonaConfig_tenantId_version_key"),
-    )
+    __table_args__ = (UniqueConstraint("version", name="PersonaConfig_version_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     systemPrompt: Mapped[str] = mapped_column("systemPrompt", Text, nullable=False)
     changeSummary: Mapped[str] = mapped_column("changeSummary", Text, nullable=False)
@@ -49,9 +44,6 @@ class KnowledgeEmbedding(Base):
     __tablename__ = "KnowledgeEmbedding"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str | None] = mapped_column(String, nullable=True)
     autoTitle: Mapped[str | None] = mapped_column("autoTitle", String, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -93,9 +85,6 @@ class JarvisMessage(Base):
     __tablename__ = "JarvisMessage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     role: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     metadataJson: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONB, nullable=True)
@@ -110,9 +99,6 @@ class JarvisProposal(Base):
     __tablename__ = "JarvisProposal"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     source: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
@@ -133,131 +119,12 @@ class JarvisProposal(Base):
     )
 
 
-class JobApplication(Base):
-    """JobApplication table (`JobApplication`)."""
-
-    __tablename__ = "JobApplication"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "urlHash", name="JobApplication_tenantId_urlHash_key"),
-    )
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    company: Mapped[str] = mapped_column(String, nullable=False)
-    role: Mapped[str] = mapped_column(String, nullable=False)
-    status: Mapped[str] = mapped_column(String, default="applied", nullable=False)
-    appliedAt: Mapped[datetime | None] = mapped_column(
-        "appliedAt", DateTime(timezone=True), default=utc_now
-    )
-    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    sourceUrl: Mapped[str | None] = mapped_column("sourceUrl", String, nullable=True)
-    urlHash: Mapped[str | None] = mapped_column("urlHash", String, nullable=True)
-    atsPlatform: Mapped[str | None] = mapped_column("atsPlatform", String, nullable=True)
-    location: Mapped[str | None] = mapped_column(String, nullable=True)
-    compensationText: Mapped[str | None] = mapped_column("compensationText", String, nullable=True)
-    matchScore: Mapped[int | None] = mapped_column("matchScore", Integer, nullable=True)
-    jdSummary: Mapped[str | None] = mapped_column("jdSummary", Text, nullable=True)
-    draftAnswersJson: Mapped[Any | None] = mapped_column("draftAnswersJson", JSONB, nullable=True)
-    prepKitJson: Mapped[Any | None] = mapped_column("prepKitJson", JSONB, nullable=True)
-    applyStatus: Mapped[str] = mapped_column(
-        "applyStatus", String, default="manual", nullable=False
-    )
-    applyNotes: Mapped[str | None] = mapped_column("applyNotes", Text, nullable=True)
-    proofScreenshotBase64: Mapped[str | None] = mapped_column(
-        "proofScreenshotBase64", Text, nullable=True
-    )
-    proofB2Key: Mapped[str | None] = mapped_column("proofB2Key", String, nullable=True)
-    submittedAt: Mapped[datetime | None] = mapped_column(
-        "submittedAt", DateTime(timezone=True), nullable=True
-    )
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class ProviderSecret(Base):
-    """Encrypted secrets table (`ProviderSecret`)."""
-
-    __tablename__ = "ProviderSecret"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "provider", name="ProviderSecret_tenantId_provider_key"),
-    )
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    provider: Mapped[str] = mapped_column(String, nullable=False)
-    ciphertext: Mapped[str] = mapped_column(Text, nullable=False)
-    iv: Mapped[str] = mapped_column(String, nullable=False)
-    authTag: Mapped[str] = mapped_column("authTag", String, nullable=False)
-    lastFour: Mapped[str] = mapped_column("lastFour", String, nullable=False)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class LlmUsageLog(Base):
-    """LlmUsageLog telemetry table (`LlmUsageLog`)."""
-
-    __tablename__ = "LlmUsageLog"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    surface: Mapped[str] = mapped_column(String, default="chat", nullable=False)
-    operation: Mapped[str] = mapped_column(String, default="completion", nullable=False)
-    backend: Mapped[str] = mapped_column(String, default="provider", nullable=False)
-    provider: Mapped[str] = mapped_column(String, nullable=False)
-    model: Mapped[str] = mapped_column(String, nullable=False)
-    tier: Mapped[str] = mapped_column(String, nullable=False)
-    agentName: Mapped[str | None] = mapped_column("agentName", String, nullable=True)
-    thinkingLevel: Mapped[str | None] = mapped_column("thinkingLevel", String, nullable=True)
-    inputTokens: Mapped[int | None] = mapped_column("inputTokens", Integer, nullable=True)
-    outputTokens: Mapped[int | None] = mapped_column("outputTokens", Integer, nullable=True)
-    promptTokens: Mapped[int] = mapped_column("promptTokens", Integer, default=0, nullable=False)
-    completionTokens: Mapped[int] = mapped_column(
-        "completionTokens", Integer, default=0, nullable=False
-    )
-    totalTokens: Mapped[int] = mapped_column("totalTokens", Integer, default=0, nullable=False)
-    latencyMs: Mapped[int] = mapped_column("latencyMs", Integer, nullable=False)
-    statusCode: Mapped[int] = mapped_column("statusCode", Integer, nullable=False)
-    errorKind: Mapped[str | None] = mapped_column("errorKind", String, nullable=True)
-    errorMessage: Mapped[str | None] = mapped_column("errorMessage", Text, nullable=True)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-
-
-class VoiceTwin(Base):
-    """VoiceTwin table (`VoiceTwin`)."""
-
-    __tablename__ = "VoiceTwin"
-
-    murfVoiceId: Mapped[str] = mapped_column("murfVoiceId", String, primary_key=True)
-    edgeVoiceId: Mapped[str] = mapped_column("edgeVoiceId", String, nullable=False)
-    gender: Mapped[str] = mapped_column(String, nullable=False)
-    locale: Mapped[str] = mapped_column(String, nullable=False)
-
-
 class JarvisSettings(Base):
     """Singleton JarvisSettings table (`JarvisSettings`)."""
 
     __tablename__ = "JarvisSettings"
 
-    id: Mapped[str] = mapped_column(String, primary_key=True, default="default")
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", unique=True, nullable=False
-    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default="singleton")
     activeVoiceProvider: Mapped[str] = mapped_column(
         "activeVoiceProvider", String, default="edge", nullable=False
     )
@@ -322,8 +189,6 @@ class JarvisSettings(Base):
     googleCloudProjectId: Mapped[str | None] = mapped_column(
         "googleCloudProjectId", String, nullable=True
     )
-    # M3: SaaS mode & AI behavior preference columns
-    aiKeyMode: Mapped[str] = mapped_column("aiKeyMode", String, default="byok", nullable=False)
     behaviorStyleTone: Mapped[str] = mapped_column(
         "behaviorStyleTone", String, default="efficient", nullable=False
     )
@@ -386,9 +251,6 @@ class BrowserSession(Base):
     __tablename__ = "BrowserSession"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     provider: Mapped[str] = mapped_column(String, nullable=False)
     providerUsed: Mapped[str | None] = mapped_column("provider_used", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
@@ -407,12 +269,6 @@ class BrowserSession(Base):
     )
     costMicros: Mapped[int | None] = mapped_column("costMicros", Integer, nullable=True)
     siteConnectionId: Mapped[str | None] = mapped_column("siteConnectionId", String, nullable=True)
-    jobApplicationId: Mapped[str | None] = mapped_column(
-        "jobApplicationId",
-        String,
-        ForeignKey("JobApplication.id", ondelete="SET NULL"),
-        nullable=True,
-    )
     status: Mapped[str] = mapped_column(String, nullable=False)
     stage: Mapped[str | None] = mapped_column(String, nullable=True)
     profileName: Mapped[str | None] = mapped_column("profileName", String, nullable=True)
@@ -441,14 +297,9 @@ class BrowserSiteConfig(Base):
     """BrowserSiteConfig table (`BrowserSiteConfig`)."""
 
     __tablename__ = "BrowserSiteConfig"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "site", name="BrowserSiteConfig_tenantId_site_key"),
-    )
+    __table_args__ = (UniqueConstraint("site", name="BrowserSiteConfig_site_key"),)
 
     site: Mapped[str] = mapped_column(String, primary_key=True)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     mode: Mapped[str] = mapped_column(String, default="off", nullable=False)
     dailyCap: Mapped[int] = mapped_column("dailyCap", Integer, default=5, nullable=False)
     provider: Mapped[str] = mapped_column(String, default="browserless", nullable=False)
@@ -469,16 +320,9 @@ class BrowserProviderConfig(Base):
     """BrowserProviderConfig table (`BrowserProviderConfig`)."""
 
     __tablename__ = "BrowserProviderConfig"
-    __table_args__ = (
-        UniqueConstraint(
-            "tenantId", "provider", name="BrowserProviderConfig_tenantId_provider_key"
-        ),
-    )
+    __table_args__ = (UniqueConstraint("provider", name="BrowserProviderConfig_provider_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     provider: Mapped[str] = mapped_column(String, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
@@ -505,14 +349,9 @@ class SiteConnection(Base):
     """SiteConnection table (`SiteConnection`)."""
 
     __tablename__ = "SiteConnection"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "site", name="SiteConnection_tenantId_site_key"),
-    )
+    __table_args__ = (UniqueConstraint("site", name="SiteConnection_site_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     site: Mapped[str] = mapped_column(String, nullable=False)
     loginState: Mapped[str] = mapped_column(
         "loginState", String, default="unconfigured", nullable=False
@@ -545,9 +384,6 @@ class SessionVaultEntry(Base):
     __tablename__ = "SessionVaultEntry"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     site: Mapped[str] = mapped_column(String, nullable=False)
     siteConnectionId: Mapped[str | None] = mapped_column("siteConnectionId", String, nullable=True)
     domainFilter: Mapped[str] = mapped_column("domainFilter", String, nullable=False)
@@ -567,154 +403,6 @@ class SessionVaultEntry(Base):
     )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class CronRunLog(Base):
-    """CronRunLog table (`CronRunLog`)."""
-
-    __tablename__ = "CronRunLog"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    jobKey: Mapped[str] = mapped_column("jobKey", String, nullable=False)
-    jobKind: Mapped[str] = mapped_column("jobKind", String, nullable=False)
-    engine: Mapped[str] = mapped_column(String, default="arq", nullable=False)
-    status: Mapped[str] = mapped_column(String, nullable=False)
-    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
-    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
-    ranAt: Mapped[datetime] = mapped_column(
-        "ranAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-
-
-class PersonaRule(Base):
-    """PersonaRule table (`PersonaRule`)."""
-
-    __tablename__ = "PersonaRule"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    ruleText: Mapped[str] = mapped_column("ruleText", Text, nullable=False)
-    scope: Mapped[str] = mapped_column(String, default="global", nullable=False)
-    sourceMessageId: Mapped[str | None] = mapped_column("sourceMessageId", String, nullable=True)
-    isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
-    supersededById: Mapped[str | None] = mapped_column("supersededById", String, nullable=True)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class AgentFeedback(Base):
-    """AgentFeedback table (`AgentFeedback`)."""
-
-    __tablename__ = "AgentFeedback"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    messageId: Mapped[str] = mapped_column("messageId", String, nullable=False)
-    agentName: Mapped[str] = mapped_column("agentName", String, nullable=False)
-    rating: Mapped[int] = mapped_column(Integer, nullable=False)
-    correction: Mapped[str | None] = mapped_column(Text, nullable=True)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-
-
-class TrainingArtifact(Base):
-    """TrainingArtifact table (`TrainingArtifact`)."""
-
-    __tablename__ = "TrainingArtifact"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "version", name="TrainingArtifact_tenantId_version_key"),
-    )
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    version: Mapped[int] = mapped_column(Integer, nullable=False)
-    dossierB2Key: Mapped[str | None] = mapped_column("dossierB2Key", String, nullable=True)
-    sftB2Key: Mapped[str | None] = mapped_column("sftB2Key", String, nullable=True)
-    dpoB2Key: Mapped[str | None] = mapped_column("dpoB2Key", String, nullable=True)
-    dossierTokenCount: Mapped[int] = mapped_column("dossierTokenCount", Integer, nullable=False)
-    sftExampleCount: Mapped[int] = mapped_column("sftExampleCount", Integer, nullable=False)
-    dpoPairCount: Mapped[int] = mapped_column("dpoPairCount", Integer, nullable=False)
-    dossierText: Mapped[str] = mapped_column("dossierText", Text, nullable=False)
-    isLatest: Mapped[bool] = mapped_column("isLatest", Boolean, default=False, nullable=False)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-
-
-class TurnFailure(Base):
-    """TurnFailure table (`TurnFailure`)."""
-
-    __tablename__ = "TurnFailure"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    channel: Mapped[str] = mapped_column(String, nullable=False)
-    userInput: Mapped[str] = mapped_column("userInput", Text, nullable=False)
-    assistantReply: Mapped[str | None] = mapped_column("assistantReply", Text, nullable=True)
-    routeClass: Mapped[str | None] = mapped_column("routeClass", String, nullable=True)
-    agentName: Mapped[str | None] = mapped_column("agentName", String, nullable=True)
-    provider: Mapped[str | None] = mapped_column(String, nullable=True)
-    model: Mapped[str | None] = mapped_column(String, nullable=True)
-    errorKind: Mapped[str] = mapped_column("errorKind", String, nullable=False)
-    errorMessage: Mapped[str | None] = mapped_column("errorMessage", Text, nullable=True)
-    rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    correction: Mapped[str | None] = mapped_column(Text, nullable=True)
-    stateSnapshotJson: Mapped[Any | None] = mapped_column("stateSnapshotJson", JSONB, nullable=True)
-    toolReceiptsJson: Mapped[Any | None] = mapped_column("toolReceiptsJson", JSONB, nullable=True)
-    voiceTranscriptMeta: Mapped[Any | None] = mapped_column(
-        "voiceTranscriptMeta", JSONB, nullable=True
-    )
-    status: Mapped[str] = mapped_column(String, default="open", nullable=False)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    updatedAt: Mapped[datetime] = mapped_column(
-        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class OnboardingDraft(Base):
-    """Persistent 5-stage onboarding wizard draft (`OnboardingDraft`). M3."""
-
-    __tablename__ = "OnboardingDraft"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", unique=True, nullable=False
-    )
-    userId: Mapped[str] = mapped_column("userId", String, unique=True, nullable=False)
-    currentStage: Mapped[int] = mapped_column("currentStage", Integer, default=1, nullable=False)
-    keysVerifiedJson: Mapped[dict[str, Any]] = mapped_column(
-        "keysVerifiedJson", JSONB, default=dict, nullable=False
-    )
-    behaviorPrefsJson: Mapped[dict[str, Any]] = mapped_column(
-        "behaviorPrefsJson", JSONB, default=dict, nullable=False
-    )
-    jobPrefsJson: Mapped[dict[str, Any]] = mapped_column(
-        "jobPrefsJson", JSONB, default=dict, nullable=False
-    )
-    lifeSetupJson: Mapped[dict[str, Any]] = mapped_column(
-        "lifeSetupJson", JSONB, default=dict, nullable=False
     )
     updatedAt: Mapped[datetime] = mapped_column(
         "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

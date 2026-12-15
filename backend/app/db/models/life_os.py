@@ -1,13 +1,13 @@
 """
 File: life_os.py
 Description: SQLAlchemy ORM models for Life OS (Areas, Goals, Projects, Tasks, Subtasks,
-             Habits, Finance, Schedules, Reminders, Notifications, BriefingDispatch).
+             Habits, Finance, Schedules, Reminders, Notifications) single-user.
 
 Dependencies:
     - sqlalchemy
 
 Author: Divyesh
-Created: 2026-12-07
+Created: 2026-12-14
 """
 
 from __future__ import annotations
@@ -36,12 +36,9 @@ class LifeArea(Base):
     """LifeArea table (`LifeArea`)."""
 
     __tablename__ = "LifeArea"
-    __table_args__ = (UniqueConstraint("tenantId", "slug", name="LifeArea_tenantId_slug_key"),)
+    __table_args__ = (UniqueConstraint("slug", name="LifeArea_slug_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     slug: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     icon: Mapped[str] = mapped_column(String, default="compass", nullable=False)
@@ -63,9 +60,6 @@ class LifeGoal(Base):
     __tablename__ = "LifeGoal"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     target: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -98,9 +92,6 @@ class WorkspaceProject(Base):
     __tablename__ = "WorkspaceProject"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, default="active", nullable=False)
@@ -126,14 +117,9 @@ class HabitDefinition(Base):
     """HabitDefinition table (`HabitDefinition`)."""
 
     __tablename__ = "HabitDefinition"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "name", name="HabitDefinition_tenantId_name_key"),
-    )
+    __table_args__ = (UniqueConstraint("name", name="HabitDefinition_name_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     targetDays: Mapped[int] = mapped_column("targetDays", Integer, default=7, nullable=False)
@@ -162,14 +148,9 @@ class ScheduleWindow(Base):
     """ScheduleWindow table (`ScheduleWindow`)."""
 
     __tablename__ = "ScheduleWindow"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "name", name="ScheduleWindow_tenantId_name_key"),
-    )
+    __table_args__ = (UniqueConstraint("name", name="ScheduleWindow_name_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     name: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     weekdays: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
@@ -201,9 +182,6 @@ class JarvisTask(Base):
     __tablename__ = "JarvisTask"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
@@ -253,9 +231,6 @@ class TaskSubtask(Base):
     __tablename__ = "TaskSubtask"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     taskId: Mapped[str] = mapped_column(
         "taskId", String, ForeignKey("JarvisTask.id", ondelete="CASCADE"), nullable=False
     )
@@ -272,14 +247,9 @@ class FinanceBudget(Base):
     """FinanceBudget table (`FinanceBudget`)."""
 
     __tablename__ = "FinanceBudget"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "category", name="FinanceBudget_tenantId_category_key"),
-    )
+    __table_args__ = (UniqueConstraint("category", name="FinanceBudget_category_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     category: Mapped[str] = mapped_column(String, nullable=False)
     monthlyLimitPaise: Mapped[int] = mapped_column("monthlyLimitPaise", Integer, nullable=False)
     isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
@@ -297,9 +267,6 @@ class RecurringCommitment(Base):
     __tablename__ = "RecurringCommitment"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     category: Mapped[str] = mapped_column(String, nullable=False)
     amountPaise: Mapped[int] = mapped_column("amountPaise", Integer, nullable=False)
@@ -319,15 +286,10 @@ class HabitLog(Base):
 
     __tablename__ = "HabitLog"
     __table_args__ = (
-        UniqueConstraint(
-            "tenantId", "habitName", "logDate", name="HabitLog_tenantId_habitName_logDate_key"
-        ),
+        UniqueConstraint("habitName", "logDate", name="HabitLog_habitName_logDate_key"),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     habitName: Mapped[str] = mapped_column("habitName", String, nullable=False)
     logDate: Mapped[date] = mapped_column("logDate", Date, nullable=False)
     date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -347,9 +309,6 @@ class FinanceEntry(Base):
     __tablename__ = "FinanceEntry"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     amountPaise: Mapped[int] = mapped_column("amountPaise", Integer, default=0, nullable=False)
     type: Mapped[str] = mapped_column(String, nullable=False)
@@ -374,9 +333,6 @@ class Reminder(Base):
     __tablename__ = "Reminder"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     title: Mapped[str] = mapped_column(String, nullable=False)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     dueAt: Mapped[datetime] = mapped_column("dueAt", DateTime(timezone=True), nullable=False)
@@ -404,14 +360,9 @@ class JarvisNotification(Base):
     """JarvisNotification table (`JarvisNotification`)."""
 
     __tablename__ = "JarvisNotification"
-    __table_args__ = (
-        UniqueConstraint("tenantId", "dedupeKey", name="JarvisNotification_tenantId_dedupeKey_key"),
-    )
+    __table_args__ = (UniqueConstraint("dedupeKey", name="JarvisNotification_dedupeKey_key"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
     dedupeKey: Mapped[str] = mapped_column("dedupeKey", String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
@@ -437,32 +388,4 @@ class JarvisNotification(Base):
     )
     updatedAt: Mapped[datetime] = mapped_column(
         "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
-    )
-
-
-class BriefingDispatch(Base):
-    """BriefingDispatch table (`BriefingDispatch`)."""
-
-    __tablename__ = "BriefingDispatch"
-    __table_args__ = (
-        UniqueConstraint(
-            "tenantId",
-            "windowId",
-            "dispatchDate",
-            name="BriefingDispatch_tenantId_windowId_dispatchDate_key",
-        ),
-    )
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
-    tenantId: Mapped[str] = mapped_column(
-        "tenantId", String, default="default", nullable=False, index=True
-    )
-    windowId: Mapped[str] = mapped_column("windowId", String, nullable=False)
-    dispatchDate: Mapped[date] = mapped_column("dispatchDate", Date, nullable=False)
-    sentAt: Mapped[datetime] = mapped_column(
-        "sentAt", DateTime(timezone=True), default=utc_now, nullable=False
-    )
-    payload: Mapped[str | None] = mapped_column(Text, nullable=True)
-    createdAt: Mapped[datetime] = mapped_column(
-        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
