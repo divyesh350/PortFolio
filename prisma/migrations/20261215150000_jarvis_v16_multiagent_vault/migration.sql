@@ -10,7 +10,9 @@ ALTER TABLE "JarvisSettings"
   ADD COLUMN IF NOT EXISTS "requireApprovalForCrud" BOOLEAN NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS "defaultBrowserProvider" TEXT NOT NULL DEFAULT 'ask';
 
--- CreateTable
+-- ProviderSecret already exists from 20261124030000_provider_secrets
+-- (provider, ciphertext). CREATE TABLE IF NOT EXISTS is a no-op on that
+-- table, so add the v16 columns and copy legacy rows before indexing keyName.
 CREATE TABLE IF NOT EXISTS "ProviderSecret" (
     "id" TEXT NOT NULL,
     "keyName" TEXT NOT NULL,
@@ -28,6 +30,84 @@ CREATE TABLE IF NOT EXISTS "ProviderSecret" (
 
     CONSTRAINT "ProviderSecret_pkey" PRIMARY KEY ("id")
 );
+
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "keyName" TEXT;
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "category" TEXT;
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "label" TEXT;
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "encryptedValue" TEXT;
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "lastTestedAt" TIMESTAMP(3);
+ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "lastTestStatus" TEXT;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'ProviderSecret'
+      AND column_name = 'provider'
+  ) THEN
+    EXECUTE $upd$
+      UPDATE "ProviderSecret"
+      SET
+        "keyName" = COALESCE("keyName", "provider"),
+        "label" = COALESCE("label", "provider"),
+        "category" = COALESCE("category", 'legacy')
+    $upd$;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'ProviderSecret'
+      AND column_name = 'ciphertext'
+  ) THEN
+    EXECUTE $upd$
+      UPDATE "ProviderSecret"
+      SET "encryptedValue" = COALESCE("encryptedValue", "ciphertext")
+    $upd$;
+  END IF;
+END $$;
+
+UPDATE "ProviderSecret"
+SET "keyName" = 'legacy-' || "id"
+WHERE "keyName" IS NULL;
+
+UPDATE "ProviderSecret"
+SET
+  "category" = COALESCE("category", 'legacy'),
+  "label" = COALESCE("label", "keyName"),
+  "isActive" = COALESCE("isActive", true)
+WHERE "category" IS NULL OR "label" IS NULL OR "isActive" IS NULL;
+
+WITH ranked AS (
+  SELECT
+    "id",
+    ROW_NUMBER() OVER (PARTITION BY "keyName" ORDER BY "createdAt", "id") AS rn
+  FROM "ProviderSecret"
+)
+UPDATE "ProviderSecret" AS p
+SET "keyName" = p."keyName" || ':' || p."id"
+FROM ranked AS r
+WHERE p."id" = r."id"
+  AND r.rn > 1;
+
+ALTER TABLE "ProviderSecret" ALTER COLUMN "keyName" SET NOT NULL;
+ALTER TABLE "ProviderSecret" ALTER COLUMN "category" SET NOT NULL;
+ALTER TABLE "ProviderSecret" ALTER COLUMN "label" SET NOT NULL;
+ALTER TABLE "ProviderSecret" ALTER COLUMN "encryptedValue" SET NOT NULL;
+ALTER TABLE "ProviderSecret" ALTER COLUMN "isActive" SET NOT NULL;
+ALTER TABLE "ProviderSecret" ALTER COLUMN "isActive" SET DEFAULT true;
+
+ALTER TABLE "ProviderSecret" DROP CONSTRAINT IF EXISTS "ProviderSecret_provider_key";
+ALTER TABLE "ProviderSecret" DROP CONSTRAINT IF EXISTS "ProviderSecret_tenantId_provider_key";
+DROP INDEX IF EXISTS "ProviderSecret_provider_key";
+DROP INDEX IF EXISTS "ProviderSecret_provider_idx";
+DROP INDEX IF EXISTS "ProviderSecret_tenantId_provider_key";
+ALTER TABLE "ProviderSecret" DROP COLUMN IF EXISTS "provider";
+ALTER TABLE "ProviderSecret" DROP COLUMN IF EXISTS "ciphertext";
 
 -- CreateTable
 CREATE TABLE IF NOT EXISTS "GoogleOAuthCredential" (

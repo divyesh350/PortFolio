@@ -169,20 +169,21 @@ def resolve_b2_credentials(
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    SELECT provider, ciphertext, iv, "authTag"
+                    SELECT "keyName", "encryptedValue", iv, "authTag"
                     FROM "ProviderSecret"
-                    WHERE provider = ANY(%s)
+                    WHERE "keyName" = ANY(%s)
+                      AND "isActive" IS DISTINCT FROM false
                     """,
                     (list(resolved.keys()),),
                 )
-                for provider, ciphertext, iv, auth_tag in cur.fetchall():
+                for key_name, encrypted_value, iv, auth_tag in cur.fetchall():
                     try:
-                        resolved[provider] = decrypt_secret(
-                            ciphertext, iv, auth_tag, secret_override=cfg.auth_secret
+                        resolved[key_name] = decrypt_secret(
+                            encrypted_value, iv, auth_tag, secret_override=cfg.auth_secret
                         )
                     except (InvalidTag, ValueError) as exc:
                         logger.warning(
-                            "Failed to decrypt %s from ProviderSecret: %s", provider, exc
+                            "Failed to decrypt %s from ProviderSecret: %s", key_name, exc
                         )
         except psycopg.Error as exc:
             logger.warning("ProviderSecret lookup skipped: %s", exc)

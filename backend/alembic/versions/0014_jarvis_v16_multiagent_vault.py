@@ -44,6 +44,74 @@ def upgrade() -> None:
           "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "keyName" TEXT;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "category" TEXT;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "label" TEXT;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "encryptedValue" TEXT;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "lastTestedAt" TIMESTAMPTZ;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "lastTestStatus" TEXT;
+
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'ProviderSecret' AND column_name = 'provider'
+          ) THEN
+            EXECUTE $upd$
+              UPDATE "ProviderSecret"
+              SET
+                "keyName" = COALESCE("keyName", "provider"),
+                "label" = COALESCE("label", "provider"),
+                "category" = COALESCE("category", 'legacy')
+            $upd$;
+          END IF;
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'ProviderSecret' AND column_name = 'ciphertext'
+          ) THEN
+            EXECUTE $upd$
+              UPDATE "ProviderSecret"
+              SET "encryptedValue" = COALESCE("encryptedValue", "ciphertext")
+            $upd$;
+          END IF;
+        END $$;
+
+        UPDATE "ProviderSecret" SET "keyName" = 'legacy-' || "id" WHERE "keyName" IS NULL;
+        UPDATE "ProviderSecret"
+        SET
+          "category" = COALESCE("category", 'legacy'),
+          "label" = COALESCE("label", "keyName"),
+          "isActive" = COALESCE("isActive", true)
+        WHERE "category" IS NULL OR "label" IS NULL OR "isActive" IS NULL;
+
+        WITH ranked AS (
+          SELECT "id", ROW_NUMBER() OVER (PARTITION BY "keyName" ORDER BY "createdAt", "id") AS rn
+          FROM "ProviderSecret"
+        )
+        UPDATE "ProviderSecret" AS p
+        SET "keyName" = p."keyName" || ':' || p."id"
+        FROM ranked AS r
+        WHERE p."id" = r."id" AND r.rn > 1;
+
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "keyName" SET NOT NULL;
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "category" SET NOT NULL;
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "label" SET NOT NULL;
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "encryptedValue" SET NOT NULL;
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "isActive" SET NOT NULL;
+        ALTER TABLE "ProviderSecret" ALTER COLUMN "isActive" SET DEFAULT true;
+
+        ALTER TABLE "ProviderSecret" DROP CONSTRAINT IF EXISTS "ProviderSecret_provider_key";
+        ALTER TABLE "ProviderSecret" DROP CONSTRAINT IF EXISTS "ProviderSecret_tenantId_provider_key";
+        DROP INDEX IF EXISTS "ProviderSecret_provider_key";
+        DROP INDEX IF EXISTS "ProviderSecret_provider_idx";
+        DROP INDEX IF EXISTS "ProviderSecret_tenantId_provider_key";
+        ALTER TABLE "ProviderSecret" DROP COLUMN IF EXISTS "provider";
+        ALTER TABLE "ProviderSecret" DROP COLUMN IF EXISTS "ciphertext";
+
+        CREATE UNIQUE INDEX IF NOT EXISTS "ProviderSecret_keyName_key"
+          ON "ProviderSecret" ("keyName");
         CREATE INDEX IF NOT EXISTS "ProviderSecret_category_idx"
           ON "ProviderSecret" ("category");
 
@@ -112,7 +180,26 @@ def downgrade() -> None:
         DROP TABLE IF EXISTS "CandidateApplyProfile";
         DROP TABLE IF EXISTS "GmailTriageItem";
         DROP TABLE IF EXISTS "GoogleOAuthCredential";
-        DROP TABLE IF EXISTS "ProviderSecret";
+
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "provider" TEXT;
+        ALTER TABLE "ProviderSecret" ADD COLUMN IF NOT EXISTS "ciphertext" TEXT;
+        UPDATE "ProviderSecret"
+        SET
+          "provider" = COALESCE("provider", "keyName"),
+          "ciphertext" = COALESCE("ciphertext", "encryptedValue");
+        ALTER TABLE "ProviderSecret" DROP CONSTRAINT IF EXISTS "ProviderSecret_keyName_key";
+        DROP INDEX IF EXISTS "ProviderSecret_keyName_key";
+        DROP INDEX IF EXISTS "ProviderSecret_category_idx";
+        ALTER TABLE "ProviderSecret"
+          DROP COLUMN IF EXISTS "keyName",
+          DROP COLUMN IF EXISTS "category",
+          DROP COLUMN IF EXISTS "label",
+          DROP COLUMN IF EXISTS "encryptedValue",
+          DROP COLUMN IF EXISTS "isActive",
+          DROP COLUMN IF EXISTS "lastTestedAt",
+          DROP COLUMN IF EXISTS "lastTestStatus";
+        CREATE UNIQUE INDEX IF NOT EXISTS "ProviderSecret_provider_key"
+          ON "ProviderSecret" ("provider");
         ALTER TABLE "JarvisSettings"
           DROP COLUMN IF EXISTS "defaultBrowserProvider",
           DROP COLUMN IF EXISTS "requireApprovalForCrud",
