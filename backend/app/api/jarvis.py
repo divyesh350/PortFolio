@@ -29,24 +29,55 @@ Created: 2026-12-14
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import contextlib
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
+    JarvisExecutionRun,
     JarvisMessage,
     JarvisProposal,
     JarvisSettings,
+    KnowledgeEmbedding,
     PersonaConfig,
 )
-from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
+from app.db.models.life_os import (
+    FinanceBudget,
+    FinanceEntry,
+    HabitDefinition,
+    HabitLog,
+    JarvisTask,
+    ScheduleWindow,
+)
+from app.db.models.obsidian import ObsidianNoteIndex
+from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.db.session import get_db_session
+from app.services.orchestrator import (
+    decide_proposal_with_side_effect,
+    execute_skill_run,
+    run_neural_turn,
+)
+from app.services.telemetry_bus import (
+    LIVE_EVENTS_CHANNEL,
+    load_recent_snapshot,
+    serialize_event,
+    serialize_run,
+)
+from app.services.tool_registry import build_connected_tools_snapshot
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 router = APIRouter(prefix="/api/jarvis", tags=["jarvis"])
 
@@ -124,6 +155,534 @@ class ArtifactUpdate(BaseModel):
 class ProposalDecision(BaseModel):
     action: str  # "approve" | "reject"
     reason: str | None = None
+
+
+class TurnRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=4000)
+    saveMessages: bool = True
+
+
+def _get_redis(request: Request) -> Any:
+    return getattr(request.app.state, "redis", None)
+
+
+@router.get("/tools")
+async def get_connected_tools(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return live status and 24h run telemetry for every connected JARVIS tool."""
+    return await build_connected_tools_snapshot(db)
+
+
+@router.get("/runs")
+async def list_execution_runs(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: int = Query(default=20, ge=1, le=100),
+) -> list[dict[str, Any]]:
+    """List recent Neural Core execution runs with nested events."""
+    runs = (
+        (
+            await db.execute(
+                select(JarvisExecutionRun).order_by(desc(JarvisExecutionRun.startedAt)).limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    out: list[dict[str, Any]] = []
+    for run in runs:
+        await db.refresh(run, ["events"])
+        out.append(
+            {
+                **serialize_run(run),
+                "events": [
+                    serialize_event(ev) for ev in sorted(run.events, key=lambda e: e.sequence)
+                ],
+            }
+        )
+    return out
+
+
+@router.get("/events/stream")
+async def stream_telemetry_events(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> StreamingResponse:
+    """Stream live Neural Core tool & execution events via SSE."""
+    snapshot = await load_recent_snapshot(db, limit_events=40)
+    redis_client = _get_redis(request)
+
+    async def event_generator() -> AsyncIterator[str]:
+        yield f"event: snapshot\ndata: {json.dumps(snapshot, default=str)}\n\n"
+        if redis_client is None:
+            return
+
+        pubsub = redis_client.pubsub()
+        try:
+            await pubsub.subscribe(LIVE_EVENTS_CHANNEL)
+            while True:
+                if await request.is_disconnected():
+                    break
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if msg and isinstance(msg.get("data"), str):
+                    yield f"event: telemetry\ndata: {msg['data']}\n\n"
+                else:
+                    yield ": ping\n\n"
+                    await asyncio.sleep(0.5)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                await pubsub.unsubscribe(LIVE_EVENTS_CHANNEL)
+                await pubsub.aclose()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/turn")
+async def execute_neural_turn(
+    payload: TurnRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Run one Neural Core turn through routing, tools, and live telemetry."""
+    return await run_neural_turn(
+        db,
+        _get_redis(request),
+        prompt=payload.prompt,
+        save_messages=payload.saveMessages,
+    )
+
+
+@router.get("/today")
+async def get_today_overview(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return unified Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
+    now_ist = datetime.now(IST)
+    today_date = now_ist.date()
+    month_start = now_ist.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
+
+    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    tasks_all = (await db.execute(select(JarvisTask).limit(200))).scalars().all()
+    tasks_total = len(tasks_all)
+    tasks_done = sum(1 for t in tasks_all if t.status == "completed")
+
+    habits_active = (
+        (await db.execute(select(HabitDefinition).where(HabitDefinition.isActive.is_(True))))
+        .scalars()
+        .all()
+    )
+    habit_logs_today = (
+        (
+            await db.execute(
+                select(HabitLog).where(HabitLog.logDate == today_date, HabitLog.completed.is_(True))
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    budgets = (
+        (await db.execute(select(FinanceBudget).where(FinanceBudget.isActive.is_(True))))
+        .scalars()
+        .all()
+    )
+    budget_limit_paise = sum(b.monthlyLimitPaise for b in budgets)
+    month_spent_paise = int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(FinanceEntry.amountPaise), 0)).where(
+                    FinanceEntry.voidedAt.is_(None),
+                    FinanceEntry.type == "expense",
+                    FinanceEntry.date >= month_start,
+                )
+            )
+        ).scalar()
+        or 0
+    )
+
+    active_memories = int(
+        (
+            await db.execute(
+                select(func.count(KnowledgeEmbedding.id)).where(
+                    KnowledgeEmbedding.isActive.is_(True)
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    indexed_notes = int((await db.execute(select(func.count(ObsidianNoteIndex.id)))).scalar() or 0)
+    pending_proposals_rows = (
+        (
+            await db.execute(
+                select(JarvisProposal)
+                .where(JarvisProposal.status == "pending")
+                .order_by(desc(JarvisProposal.createdAt))
+                .limit(10)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    schedules = (
+        (await db.execute(select(ScheduleWindow).where(ScheduleWindow.isActive.is_(True))))
+        .scalars()
+        .all()
+    )
+    routines: list[dict[str, Any]] = [
+        {
+            "id": "sys-storage-guard",
+            "name": "Storage Guard",
+            "timeIst": "02:15",
+            "kind": "system",
+            "isSystem": True,
+            "skillSlug": None,
+            "lastRunAt": None,
+            "lastRunStatus": None,
+        },
+        {
+            "id": "sys-memory-compactor",
+            "name": "Memory Compactor",
+            "timeIst": "02:30",
+            "kind": "system",
+            "isSystem": True,
+            "skillSlug": None,
+            "lastRunAt": None,
+            "lastRunStatus": None,
+        },
+        {
+            "id": "sys-b2-backup",
+            "name": "Nightly B2 Backup",
+            "timeIst": "03:30",
+            "kind": "system",
+            "isSystem": True,
+            "skillSlug": None,
+            "lastRunAt": None,
+            "lastRunStatus": None,
+        },
+    ]
+    for sch in schedules:
+        routines.append(
+            {
+                "id": sch.id,
+                "name": sch.name,
+                "timeIst": sch.startTime,
+                "kind": sch.kind,
+                "isSystem": False,
+                "skillSlug": sch.skillSlug,
+                "lastRunAt": sch.lastRunAt.isoformat() if sch.lastRunAt else None,
+                "lastRunStatus": sch.lastRunStatus,
+            }
+        )
+    routines.sort(key=lambda r: r["timeIst"])
+
+    pinned_skills = (
+        (
+            await db.execute(
+                select(JarvisSkill)
+                .where(JarvisSkill.isPinnedToDeck.is_(True))
+                .order_by(JarvisSkill.createdAt.desc())
+                .limit(12)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    active_resume = (
+        await db.execute(
+            select(ResumeDocument)
+            .where(ResumeDocument.isActive.is_(True))
+            .order_by(ResumeDocument.version.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    recent_artifacts = (
+        (
+            await db.execute(
+                select(JarvisArtifact)
+                .where(JarvisArtifact.isArchived.is_(False))
+                .order_by(desc(JarvisArtifact.createdAt))
+                .limit(6)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    tools_snapshot = await build_connected_tools_snapshot(db)
+    telemetry_snapshot = await load_recent_snapshot(db, limit_events=40)
+
+    orbit_items: list[dict[str, Any]] = [
+        {
+            "id": "vault",
+            "label": "Vault",
+            "title": "Obsidian Vault",
+            "category": "Knowledge",
+            "description": f"{indexed_notes} indexed Markdown notes with wikilinks & watchdog.",
+            "href": "/obsidian",
+            "toolId": "obsidian",
+            "actionKind": "vault_sync",
+            "branches": [
+                {"label": "Index", "items": [f"{indexed_notes} notes", "Watchdog live"]},
+                {"label": "Tools", "items": ["Capture thought", "Daily journal", "Search"]},
+                {"label": "Links", "items": ["Brain graph", "Obsidian viewer"]},
+            ],
+        },
+        {
+            "id": "brain",
+            "label": "Brain",
+            "title": "Memory & RAG Graph",
+            "category": "Memory",
+            "description": f"{active_memories} active memories with pgvector + FTS hybrid links.",
+            "href": "/brain",
+            "toolId": "brain_rag",
+            "actionKind": "brain_compact",
+            "branches": [
+                {"label": "Vectors", "items": [f"{active_memories} active", "gemini-embedding-2"]},
+                {"label": "Edges", "items": ["Provenance refs", "Wikilinks", "Cosine >= 0.74"]},
+                {"label": "Actions", "items": ["Explore graph", "Test retrieval"]},
+            ],
+        },
+        {
+            "id": "tasks",
+            "label": "Tasks",
+            "title": "Life OS & Routines",
+            "category": "Operations",
+            "description": f"{tasks_done}/{tasks_total} tasks complete · {len(habit_logs_today)}/{len(habits_active)} habits today.",
+            "href": "/life-os",
+            "toolId": "life_os",
+            "actionKind": None,
+            "branches": [
+                {
+                    "label": "Today",
+                    "items": [
+                        f"{tasks_total - tasks_done} open tasks",
+                        f"{len(habits_active)} habits",
+                    ],
+                },
+                {"label": "Routines", "items": [f"{len(routines)} scheduled IST"]},
+                {"label": "Workspace", "items": ["Open Life OS"]},
+            ],
+        },
+        {
+            "id": "money",
+            "label": "Money",
+            "title": "Finance & Approvals",
+            "category": "Finance",
+            "description": f"{len(pending_proposals_rows)} pending proposals · ₹{month_spent_paise / 100:,.0f} spent this month.",
+            "href": "/life-os",
+            "toolId": "finance",
+            "actionKind": None,
+            "branches": [
+                {
+                    "label": "Month",
+                    "items": [f"₹{month_spent_paise / 100:,.0f} spent", f"{len(budgets)} budgets"],
+                },
+                {
+                    "label": "Guard",
+                    "items": [f"{len(pending_proposals_rows)} pending", "24h expiry"],
+                },
+                {"label": "Ledger", "items": ["Proposal-gated writes"]},
+            ],
+        },
+        {
+            "id": "browser",
+            "label": "Browser",
+            "title": "Browser Automation",
+            "category": "Execution",
+            "description": "Playwright / cloud browser sessions & site health checks.",
+            "href": "/browser",
+            "toolId": "browser",
+            "actionKind": None,
+            "branches": [
+                {"label": "Runtime", "items": ["CDP & Cloud providers", "SSRF guarded"]},
+                {"label": "Vault", "items": ["Encrypted cookies", "Submit gated"]},
+                {"label": "Console", "items": ["Open Browser Dock"]},
+            ],
+        },
+        {
+            "id": "resume",
+            "label": "Resume",
+            "title": f"Resume v{active_resume.version}" if active_resume else "Resume Studio",
+            "category": "Career",
+            "description": "Active portfolio resume synced with CMS and Recruiter AI.",
+            "href": "/recruiter",
+            "toolId": "providers",
+            "actionKind": None,
+            "branches": [
+                {
+                    "label": "Version",
+                    "items": [
+                        f"v{active_resume.version} active" if active_resume else "No active PDF"
+                    ],
+                },
+                {"label": "Used By", "items": ["Recruiter AI", "Portfolio download"]},
+                {"label": "Manage", "items": ["Test Recruiter AI"]},
+            ],
+        },
+        {
+            "id": "google",
+            "label": "Google",
+            "title": "Google Workspace",
+            "category": "Integrations",
+            "description": (
+                f"Connected as {settings_row.googleConnectedEmail}"
+                if settings_row and settings_row.googleConnectedEmail
+                else "Google SSO, Calendar & Tasks sync."
+            ),
+            "href": "/settings",
+            "toolId": "google",
+            "actionKind": None,
+            "branches": [
+                {
+                    "label": "Account",
+                    "items": [
+                        settings_row.googleConnectedEmail
+                        if settings_row and settings_row.googleConnectedEmail
+                        else "SSO OAuth"
+                    ],
+                },
+                {"label": "Sync", "items": ["Tasks two-way", "Calendar ID"]},
+                {"label": "Config", "items": ["Open Settings"]},
+            ],
+        },
+        {
+            "id": "telegram",
+            "label": "Telegram",
+            "title": "Telegram Channel",
+            "category": "Channels",
+            "description": "Bot webhook & outbound briefings to your personal chat.",
+            "href": "/settings",
+            "toolId": "telegram",
+            "actionKind": None,
+            "branches": [
+                {"label": "Transport", "items": ["Bot API", "Webhook secret"]},
+                {"label": "Alerts", "items": ["Briefings", "Approvals"]},
+                {"label": "Status", "items": ["Check settings"]},
+            ],
+        },
+        {
+            "id": "skills",
+            "label": "Skills",
+            "title": "Skills & Artifacts",
+            "category": "Automation",
+            "description": f"{len(pinned_skills)} pinned skills · {len(recent_artifacts)} recent artifacts.",
+            "href": "/skills",
+            "toolId": "skills",
+            "actionKind": None,
+            "branches": [
+                {
+                    "label": "Pinned",
+                    "items": [s.name for s in pinned_skills[:3]] or ["No pinned skills"],
+                },
+                {
+                    "label": "Outputs",
+                    "items": [a.title[:26] for a in recent_artifacts[:3]] or ["No artifacts yet"],
+                },
+                {"label": "Studio", "items": ["Open Skills"]},
+            ],
+        },
+        {
+            "id": "models",
+            "label": "Models",
+            "title": "AI & Search Providers",
+            "category": "Compute",
+            "description": "Configured LLM, embedding, voice, and web search keys.",
+            "href": "/settings",
+            "toolId": "providers",
+            "actionKind": None,
+            "branches": [
+                {"label": "Models", "items": ["Gemini Flash", "Groq / OpenRouter"]},
+                {"label": "Embeddings", "items": ["gemini-embedding-2 768d"]},
+                {"label": "Search", "items": ["Firecrawl web"]},
+            ],
+        },
+        {
+            "id": "backup",
+            "label": "Backup",
+            "title": "B2 Storage & Neon DR",
+            "category": "Infrastructure",
+            "description": "Nightly 02:15 storage guard & 03:30 Backblaze B2 / Neon DR.",
+            "href": "/settings",
+            "toolId": "backup_infra",
+            "actionKind": None,
+            "branches": [
+                {"label": "Schedule", "items": ["02:15 Storage Guard", "03:30 B2 Backup"]},
+                {"label": "Policy", "items": ["<= 1 GB Postgres cap"]},
+                {"label": "Target", "items": ["Backblaze B2", "Neon DR"]},
+            ],
+        },
+    ]
+
+    return {
+        "assistantName": settings_row.assistantName if settings_row else "JARVIS",
+        "timezones": (
+            settings_row.dashboardTimezonesJson
+            if settings_row and isinstance(settings_row.dashboardTimezonesJson, list)
+            else ["Asia/Kolkata", "America/Los_Angeles", "America/New_York", "Europe/London"]
+        ),
+        "pulse": {
+            "tasks": {"completed": tasks_done, "total": tasks_total},
+            "habits": {"completed": len(habit_logs_today), "total": len(habits_active)},
+            "budget": {
+                "spentPaise": month_spent_paise,
+                "limitPaise": budget_limit_paise,
+                "percent": (
+                    min(100, round(month_spent_paise / budget_limit_paise * 100))
+                    if budget_limit_paise > 0
+                    else 0
+                ),
+            },
+            "memory": {
+                "activeMemories": active_memories,
+                "indexedNotes": indexed_notes,
+                "pendingProposals": len(pending_proposals_rows),
+            },
+        },
+        "routines": routines,
+        "tools": tools_snapshot,
+        "skills": [
+            {
+                "id": s.id,
+                "slug": s.slug,
+                "name": s.name,
+                "category": s.category,
+                "description": s.description,
+                "lastRunAt": s.lastRunAt.isoformat() if s.lastRunAt else None,
+                "lastRunStatus": s.lastRunStatus,
+            }
+            for s in pinned_skills
+        ],
+        "pendingProposals": [
+            {
+                "id": p.id,
+                "source": p.source,
+                "kind": p.kind,
+                "summary": p.summary,
+                "status": p.status,
+                "expiresAt": p.expiresAt.isoformat() if p.expiresAt else None,
+                "createdAt": p.createdAt.isoformat() if p.createdAt else None,
+            }
+            for p in pending_proposals_rows
+        ],
+        "orbitItems": orbit_items,
+        "telemetry": telemetry_snapshot,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +883,7 @@ async def delete_skill(
 async def run_skill(
     slug: str,
     payload: SkillRunRequest,
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
@@ -333,27 +893,14 @@ async def run_skill(
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
 
-    # Create skill run record
-    run = JarvisSkillRun(
-        skillId=skill.id,
-        triggerSource="manual",
-        modelRequested=payload.model,
-        effortLevel=payload.effort,
-        inputParamsJson=payload.inputParams,
-        status="running",
+    return await execute_skill_run(
+        db,
+        _get_redis(request),
+        skill=skill,
+        model_requested=payload.model,
+        effort=payload.effort,
+        input_params=payload.inputParams,
     )
-    db.add(run)
-    await db.commit()
-    await db.refresh(run)
-
-    # TODO: Actually execute the skill via ARQ/LLM
-    # For now, return the run record
-    return {
-        "runId": run.id,
-        "skillId": skill.id,
-        "status": "running",
-        "message": "Skill execution queued",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +1068,7 @@ async def list_proposals(
 async def decide_proposal(
     proposal_id: str,
     payload: ProposalDecision,
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
@@ -531,17 +1079,15 @@ async def decide_proposal(
         raise HTTPException(status_code=404, detail="Proposal not found")
     if proposal.status != "pending":
         raise HTTPException(status_code=400, detail=f"Proposal already {proposal.status}")
-
-    if payload.action == "approve":
-        proposal.status = "approved"
-    elif payload.action == "reject":
-        proposal.status = "rejected"
-    else:
+    if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
 
-    proposal.resolvedAt = datetime.now()
-    await db.commit()
-    return {"success": True, "proposalId": proposal.id, "status": proposal.status}
+    return await decide_proposal_with_side_effect(
+        db,
+        _get_redis(request),
+        proposal=proposal,
+        action=payload.action,
+    )
 
 
 # ---------------------------------------------------------------------------

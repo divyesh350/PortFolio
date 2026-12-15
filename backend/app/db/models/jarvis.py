@@ -15,9 +15,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Enum, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, VectorType, new_id, utc_now
 
@@ -91,6 +91,57 @@ class JarvisMessage(Base):
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
+
+
+class JarvisExecutionRun(Base):
+    """Persisted Neural Core execution run across chat, skills, schedules, browser, and vault."""
+
+    __tablename__ = "JarvisExecutionRun"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    triggerType: Mapped[str] = mapped_column("triggerType", String, nullable=False)
+    triggerRefId: Mapped[str | None] = mapped_column("triggerRefId", String, nullable=True)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, default="running", nullable=False)
+    activeRegion: Mapped[str | None] = mapped_column("activeRegion", String, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
+    startedAt: Mapped[datetime] = mapped_column(
+        "startedAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    endedAt: Mapped[datetime | None] = mapped_column(
+        "endedAt", DateTime(timezone=True), nullable=True
+    )
+
+    events: Mapped[list[JarvisToolCallEvent]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class JarvisToolCallEvent(Base):
+    """Individual Neural Core step / tool call event streamed over SSE."""
+
+    __tablename__ = "JarvisToolCallEvent"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    runId: Mapped[str] = mapped_column(
+        "runId", ForeignKey("JarvisExecutionRun.id", ondelete="CASCADE"), nullable=False
+    )
+    sequence: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    eventType: Mapped[str] = mapped_column("eventType", String, nullable=False)
+    regionId: Mapped[str] = mapped_column("regionId", String, nullable=False)
+    toolId: Mapped[str | None] = mapped_column("toolId", String, nullable=True)
+    toolName: Mapped[str | None] = mapped_column("toolName", String, nullable=True)
+    orbitId: Mapped[str | None] = mapped_column("orbitId", String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="ok", nullable=False)
+    summary: Mapped[str] = mapped_column(String, nullable=False)
+    payloadJson: Mapped[dict[str, Any] | None] = mapped_column("payloadJson", JSONB, nullable=True)
+    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    run: Mapped[JarvisExecutionRun] = relationship(back_populates="events")
 
 
 class JarvisProposal(Base):

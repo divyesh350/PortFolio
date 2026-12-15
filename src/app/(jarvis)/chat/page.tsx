@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
-import { LogoutButton } from "@/components/admin/logout-button";
+import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
 
 interface Message {
   id: string;
@@ -80,35 +80,26 @@ export default function JarvisChatPage() {
     ]);
 
     try {
-      const res = await fetch("/api/jarvis/messages", {
+      const res = await fetch("/api/jarvis/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role: "user", content: userMessage }),
+        body: JSON.stringify({ prompt: userMessage, saveMessages: true }),
       });
 
       if (res.ok) {
-        const data = await res.json();
-        // Replace temp message with actual message
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempId
-              ? { ...m, id: data.id, createdAt: data.createdAt }
-              : m,
-          ),
-        );
-
-        // If assistant responds, we'd normally get it via streaming or polling
-        // For now, simulate a response
-        setTimeout(() => {
-          const assistantMsg = {
-            id: `assistant-${Date.now()}`,
-            role: "assistant" as const,
-            content:
-              "I'm processing your request. This is a placeholder response from JARVIS.",
+        const data = (await res.json()) as {
+          messageId?: string;
+          reply: string;
+        };
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: data.messageId ?? `assistant-${Date.now()}`,
+            role: "assistant",
+            content: data.reply,
             createdAt: new Date().toISOString(),
-          };
-          setMessages((prev) => [...prev, assistantMsg]);
-        }, 500);
+          },
+        ]);
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         alert("Failed to send message");
@@ -129,62 +120,17 @@ export default function JarvisChatPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-950 text-gray-100">
+    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
       {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/80 backdrop-blur-sm">
-        <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Link href="/chat" className="text-xl font-bold text-white">
-                {assistantName}
-              </Link>
-              <nav className="hidden items-center gap-6 text-sm md:flex">
-                <Link href="/chat" className="font-medium text-blue-400">
-                  Chat
-                </Link>
-                <Link href="/skills" className="text-gray-400 hover:text-white">
-                  Skills
-                </Link>
-                <Link
-                  href="/artifacts"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Artifacts
-                </Link>
-                <Link
-                  href="/life-os"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Life OS
-                </Link>
-                <Link
-                  href="/obsidian"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Obsidian
-                </Link>
-                <Link
-                  href="/browser"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Browser
-                </Link>
-                <Link
-                  href="/recruiter"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Recruiter
-                </Link>
-                <Link
-                  href="/settings"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Settings
-                </Link>
-              </nav>
-            </div>
-            <LogoutButton redirectTo="/login" compact />
-          </div>
+      <header className="sticky top-0 z-10 border-b border-cd-line bg-cd-surface/85 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <Link
+            href="/today"
+            className="font-mono text-sm font-semibold tracking-[0.16em] text-cd-text uppercase no-underline"
+          >
+            {assistantName}
+          </Link>
+          <JarvisHudNav />
         </div>
       </header>
 
@@ -226,11 +172,11 @@ export default function JarvisChatPage() {
                   className={`max-w-[75%] ${msg.role === "user" ? "order-2" : "order-1"}`}
                 >
                   <div
-                    className={`rounded-2xl px-4 py-2.5 ${msg.role === "user" ? "rounded-tr-sm bg-blue-600 text-white" : "rounded-tl-sm bg-gray-800 text-gray-100"}`}
+                    className={`rounded-2xl border px-4 py-2.5 ${msg.role === "user" ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink" : "rounded-tl-sm border-cd-line bg-cd-surface text-cd-text"}`}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
                   </div>
-                  <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
+                  <div className="mt-1 flex items-center gap-1 font-mono text-3xs text-cd-muted">
                     <span>{msg.role === "user" ? "You" : assistantName}</span>
                     <span>•</span>
                     <span>
@@ -247,7 +193,7 @@ export default function JarvisChatPage() {
         </div>
 
         {/* Input Area */}
-        <div className="border-t border-gray-800 bg-gray-900/50 p-4 backdrop-blur-sm">
+        <div className="border-t border-cd-line bg-cd-surface/70 p-4 backdrop-blur-md">
           <form onSubmit={handleSubmit} className="flex gap-3">
             <textarea
               ref={inputRef}
@@ -257,12 +203,12 @@ export default function JarvisChatPage() {
               placeholder={`Message ${assistantName}...`}
               disabled={isLoading}
               rows={1}
-              className="max-h-32 flex-1 resize-none rounded-xl border border-gray-700 bg-gray-800 px-4 py-3 text-white placeholder-gray-500 focus:border-transparent focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              className="max-h-32 flex-1 resize-none rounded-xl border border-cd-line bg-cd-bg px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
             />
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
-              className="rounded-xl bg-blue-600 px-6 py-3 font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-xl bg-cd-btn-bg px-6 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isLoading ? "Sending..." : "Send"}
             </button>

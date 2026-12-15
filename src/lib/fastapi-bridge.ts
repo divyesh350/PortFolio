@@ -130,11 +130,49 @@ export async function proxyRequestToFastApi(
     });
   }
 
+  if (contentType?.includes("text/event-stream") && upstream.body) {
+    responseHeaders.set("cache-control", "no-cache, no-transform");
+    responseHeaders.set("x-accel-buffering", "no");
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
+  }
+
   const upstreamBody = await upstream.arrayBuffer();
   return new NextResponse(upstreamBody, {
     status: upstream.status,
     headers: responseHeaders,
   });
+}
+
+/**
+ * Build standard Next.js App Router HTTP handlers that forward `/api/<prefix>/[...path]`
+ * directly to the FastAPI backend.
+ */
+export function createFastApiCatchAllHandlers(prefix: string) {
+  const normalizedPrefix = prefix.replace(/^\/+|\/+$/g, "");
+
+  async function forward(
+    request: NextRequest,
+    context: { params: Promise<{ path?: string[] }> },
+  ) {
+    const resolved = await context.params;
+    const segments = resolved.path ?? [];
+    const suffix = segments.length > 0 ? `/${segments.join("/")}` : "";
+    return proxyRequestToFastApi(
+      request,
+      `/api/${normalizedPrefix}${suffix}${request.nextUrl.search}`,
+    );
+  }
+
+  return {
+    GET: forward,
+    POST: forward,
+    PATCH: forward,
+    PUT: forward,
+    DELETE: forward,
+  };
 }
 
 // Admin CMS specific helpers

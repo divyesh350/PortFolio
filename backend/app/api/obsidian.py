@@ -20,15 +20,19 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
+from app.core.config import get_settings
 from app.core.security import AdminSessionPayload
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.session import get_db_session
+from app.obsidian.vault_service import resolve_safe_vault_path
+from app.obsidian.vault_watcher import sync_full_vault
+from app.services.telemetry_bus import start_run
 
 router = APIRouter(prefix="/api/obsidian", tags=["obsidian"])
 
@@ -37,6 +41,7 @@ class SyncResponse(BaseModel):
     synced: int
     updated: int
     removed: int
+    unchanged: int = 0
     errors: list[str] = []
 
 
@@ -83,6 +88,13 @@ async def get_note(
     ).scalar_one_or_none()
     if not note:
         raise HTTPException(status_code=404, detail="Note not found")
+    content: str | None = None
+    try:
+        vault_path = resolve_safe_vault_path(get_settings().obsidian_vault_path, note.relativePath)
+        if vault_path.is_file():
+            content = vault_path.read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        content = None
     return {
         "id": note.id,
         "relativePath": note.relativePath,
@@ -94,19 +106,52 @@ async def get_note(
         "wikilinks": note.wikilinks,
         "isPublic": note.isPublic,
         "chunkCount": note.chunkCount,
+        "content": content,
         "lastIndexedAt": note.lastIndexedAt.isoformat(),
     }
 
 
 @router.post("/sync")
 async def sync_vault(
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> SyncResponse:
-    """Trigger Obsidian vault sync. Delegates to vault_watcher."""
-    # This would typically trigger the ObsidianVaultWatcher to re-scan
-    # For now, return a placeholder response
-    return SyncResponse(synced=0, updated=0, removed=0, errors=["Sync triggered via vault watcher"])
+    """Trigger full Obsidian vault scan & pgvector re-index with live telemetry."""
+    redis_client = getattr(request.app.state, "redis", None)
+    handle = await start_run(
+        db,
+        redis_client,
+        trigger_type="vault",
+        title="Obsidian Vault · Full Sync",
+        active_region="rag",
+    )
+    await handle.emit(
+        "vault_sync",
+        "rag",
+        "Scanning /vault Markdown files & computing SHA-256 diffs",
+        tool_id="obsidian",
+        tool_name="sync_vault",
+        orbit_id="vault",
+        status="running",
+    )
+    result = await sync_full_vault(db, get_settings().obsidian_vault_path)
+    summary = (
+        f"Synced {result['synced']} · Updated {result['updated']} · "
+        f"Removed {result['removed']} · Unchanged {result['unchanged']}"
+    )
+    await handle.emit(
+        "tool_done",
+        "rag",
+        summary,
+        tool_id="obsidian",
+        tool_name="sync_vault",
+        orbit_id="vault",
+        status="ok" if not result["errors"] else "error",
+        payload=result,
+    )
+    await handle.finish("completed", summary)
+    return SyncResponse(**result)
 
 
 @router.get("/search")

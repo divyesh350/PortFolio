@@ -131,6 +131,44 @@ model JarvisMessage {
   @@index([createdAt])
 }
 
+model JarvisExecutionRun {
+  id           String                @id @default(cuid())
+  triggerType  String
+  triggerRefId String?
+  title        String
+  status       String                @default("running")
+  activeRegion String?
+  summary      String?
+  latencyMs    Int?
+  startedAt    DateTime              @default(now())
+  endedAt      DateTime?
+  events       JarvisToolCallEvent[]
+
+  @@index([status, startedAt(sort: Desc)])
+  @@index([triggerType, startedAt(sort: Desc)])
+}
+
+model JarvisToolCallEvent {
+  id          String             @id @default(cuid())
+  runId       String
+  run         JarvisExecutionRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  sequence    Int                @default(0)
+  eventType   String
+  regionId    String
+  toolId      String?
+  toolName    String?
+  orbitId     String?
+  status      String             @default("ok")
+  summary     String
+  payloadJson Json?
+  latencyMs   Int?
+  createdAt   DateTime           @default(now())
+
+  @@index([runId, sequence])
+  @@index([toolId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+}
+
 model JarvisProposal {
   id          String    @id @default(cuid())
   source      String

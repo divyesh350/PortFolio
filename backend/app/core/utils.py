@@ -186,18 +186,11 @@ async def get_jarvis_settings(
     create_if_missing: bool = False,
     tenant_id: str | None = None,
 ) -> JarvisSettings | None:
-    """Load the tenant's `JarvisSettings` row, optionally staging one."""
-    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
-    row = (
-        await db.execute(select(JarvisSettings).where(JarvisSettings.tenantId == tid))
-    ).scalar_one_or_none()
-    if row is None and tid == "default":
-        row = (
-            await db.execute(select(JarvisSettings).where(JarvisSettings.id == "default"))
-        ).scalar_one_or_none()
+    """Load the singleton `JarvisSettings` row, optionally staging one."""
+    del tenant_id  # Single-user platform; kept for signature compatibility
+    row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
     if row is None and create_if_missing:
-        row_id = "default" if tid == "default" else f"settings_{tid}"
-        row = JarvisSettings(id=row_id, tenantId=tid)
+        row = JarvisSettings(id="singleton")
         db.add(row)
     return row
 

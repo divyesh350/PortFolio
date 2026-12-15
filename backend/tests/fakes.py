@@ -109,6 +109,22 @@ class FakeRedis:
         self.ttls[key] = seconds
         return True
 
+    async def lpush(self, key: str, *values: str) -> int:
+        raw = self.kv.get(key, "")
+        existing = raw.split("\n") if raw else []
+        updated = [*reversed(values), *existing]
+        self.kv[key] = "\n".join(updated)
+        return len(updated)
+
+    async def ltrim(self, key: str, start: int, end: int) -> bool:
+        raw = self.kv.get(key, "")
+        if not raw:
+            return True
+        items = raw.split("\n")
+        sliced = items[start : end + 1] if end >= 0 else items[start:]
+        self.kv[key] = "\n".join(sliced)
+        return True
+
     async def sadd(self, key: str, *members: str) -> int:
         bucket = self.sets.setdefault(key, set())
         before = len(bucket)
@@ -145,6 +161,9 @@ class FakeResult:
         self._scalars = scalars_list if scalars_list is not None else []
         self._rows = rows if rows is not None else []
         self.rowcount = rowcount
+
+    def scalar(self) -> Any:
+        return self._scalar
 
     def scalar_one_or_none(self) -> Any:
         return self._scalar

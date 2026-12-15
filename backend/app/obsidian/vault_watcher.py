@@ -66,22 +66,20 @@ async def delete_note_index(
     tenant_id: str | None = None,
 ) -> int:
     """Soft-delete old vectors and remove ObsidianNoteIndex row for deleted/moved notes."""
-    from app.core.utils import get_current_tenant_id
-
-    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
+    del tenant_id  # Single-user platform
+    norm_rel = relative_path.replace("\\", "/").lstrip("/")
     res = await db.execute(
         update(KnowledgeEmbedding)
         .where(
-            KnowledgeEmbedding.tenantId == tid,
             KnowledgeEmbedding.sourceType == "obsidian",
-            KnowledgeEmbedding.sourceRef == relative_path,
+            KnowledgeEmbedding.sourceRef == norm_rel,
             KnowledgeEmbedding.isActive.is_(True),
         )
         .values(isActive=False)
     )
     await db.execute(
         delete(ObsidianNoteIndex).where(
-            ObsidianNoteIndex.relativePath == relative_path,
+            ObsidianNoteIndex.relativePath == norm_rel,
         )
     )
     await db.commit()
@@ -147,126 +145,191 @@ class VaultEventHandler(FileSystemEventHandler):
         if should_ignore_vault_path(str(relative_path)):
             return
 
+        from app.services.telemetry_bus import start_run
+
         async with self.session_maker() as db:
+            handle = await start_run(
+                db,
+                self.redis_client,
+                trigger_type="vault",
+                title=f"Vault · {event_type} {relative_path.name}",
+                active_region="rag",
+            )
             if event_type in ("created", "modified"):
-                await self._index_note(db, relative_path, full_path)
-            elif event_type == "deleted":
-                await delete_note_index(db, str(relative_path))
-            elif event_type == "moved":
-                # For moved, we'd need dest_path - simplified for now
-                await delete_note_index(db, str(relative_path))
-
-    async def _index_note(
-        self,
-        db: AsyncSession,
-        relative_path: Path,
-        full_path: Path,
-    ) -> dict[str, Any]:
-        """Index a single note into KnowledgeEmbedding."""
-        raw_bytes = full_path.read_bytes()  # noqa: ASYNC240
-        content_hash = hashlib.sha256(raw_bytes).hexdigest()
-        norm_rel = str(relative_path).replace("\\", "/")
-
-        existing_idx = (
-            await db.execute(
-                select(ObsidianNoteIndex).where(
-                    ObsidianNoteIndex.relativePath == norm_rel,
+                res = await index_single_note(db, relative_path, full_path)
+                await handle.emit(
+                    "vault_sync",
+                    "rag",
+                    f"Note {res['status']}: {relative_path.as_posix()} ({res.get('chunks', 0)} chunks)",
+                    tool_id="obsidian",
+                    tool_name="vault_watcher",
+                    orbit_id="vault",
+                    status="ok",
+                    payload=res,
                 )
-            )
-        ).scalar_one_or_none()
+                await handle.finish("completed", f"Indexed {relative_path.as_posix()}")
+            elif event_type in ("deleted", "moved"):
+                removed_chunks = await delete_note_index(db, str(relative_path))
+                await handle.emit(
+                    "vault_sync",
+                    "rag",
+                    f"Removed note index: {relative_path.as_posix()} ({removed_chunks} chunks)",
+                    tool_id="obsidian",
+                    tool_name="vault_watcher",
+                    orbit_id="vault",
+                    status="ok",
+                )
+                await handle.finish("completed", f"Removed {relative_path.as_posix()}")
 
-        if existing_idx is not None and existing_idx.contentHash == content_hash:
-            return {"status": "unchanged", "relative_path": norm_rel, "tokens_used": 0}
 
-        raw_text = raw_bytes.decode("utf-8", errors="replace")
-        parsed = parse_markdown_note(raw_text, fallback_title=full_path.stem)
+async def index_single_note(
+    db: AsyncSession,
+    relative_path: Path,
+    full_path: Path,
+) -> dict[str, Any]:
+    """Index or update a single Obsidian Markdown note into ObsidianNoteIndex & KnowledgeEmbedding."""
+    raw_bytes = full_path.read_bytes()  # noqa: ASYNC240
+    content_hash = hashlib.sha256(raw_bytes).hexdigest()
+    norm_rel = str(relative_path).replace("\\", "/").lstrip("/")
+    folder_str = relative_path.parent.as_posix()
+    if folder_str in (".", ""):
+        folder_str = "/"
 
-        # Simple tag extraction instead of background LLM
-        tags = extract_simple_tags(parsed.title, parsed.body)
-
-        chunks = chunk_markdown_heading_aware(parsed.body, max_chars=800, overlap=120)
-
-        # Soft-delete prior active chunks for this note path
+    existing_idx = (
         await db.execute(
-            update(KnowledgeEmbedding)
-            .where(
-                KnowledgeEmbedding.sourceType == "obsidian",
-                KnowledgeEmbedding.sourceRef == norm_rel,
-                KnowledgeEmbedding.isActive.is_(True),
+            select(ObsidianNoteIndex).where(
+                ObsidianNoteIndex.relativePath == norm_rel,
             )
-            .values(isActive=False)
         )
+    ).scalar_one_or_none()
 
-        # Check vector budget (simplified)
-        total_chunks = (
-            (
-                await db.execute(
-                    select(KnowledgeEmbedding).where(
-                        KnowledgeEmbedding.sourceType == "obsidian",
-                        KnowledgeEmbedding.isActive.is_(True),
-                    )
-                )
-            )
-            .scalars()
-            .all()
+    if existing_idx is not None and existing_idx.contentHash == content_hash:
+        return {"status": "unchanged", "relative_path": norm_rel, "chunks": existing_idx.chunkCount}
+
+    raw_text = raw_bytes.decode("utf-8", errors="replace")
+    parsed = parse_markdown_note(raw_text, fallback_title=full_path.stem)
+    tags = sorted(set(parsed.tags) | set(extract_simple_tags(parsed.title, parsed.body)))[:12]
+    chunks = chunk_markdown_heading_aware(parsed.body, max_chars=800, overlap=120) or [parsed.title]
+
+    # Soft-delete prior active chunks for this note path
+    await db.execute(
+        update(KnowledgeEmbedding)
+        .where(
+            KnowledgeEmbedding.sourceType == "obsidian",
+            KnowledgeEmbedding.sourceRef == norm_rel,
+            KnowledgeEmbedding.isActive.is_(True),
         )
+        .values(isActive=False)
+    )
 
-        max_chunks = 50000  # Simplified cap
-        if len(total_chunks) + len(chunks) > max_chunks:
-            logger.warning("Vector budget exceeded, skipping note: %s", norm_rel)
-            return {"status": "budget_exceeded", "relative_path": norm_rel}
+    for chunk in chunks:
+        embedding = await generate_gemini_embedding(db, chunk)
+        kb = KnowledgeEmbedding(
+            title=parsed.title,
+            autoTitle=parsed.title,
+            content=chunk,
+            category=parsed.category or "obsidian",
+            kind="fact",
+            entityKey=norm_rel,
+            sourceType="obsidian",
+            sourceRef=norm_rel,
+            b2ObjectKey=None,
+            ingestStatus="ready",
+            isPublic=parsed.is_public,
+            embeddingModel=LOCKED_EMBEDDING_MODEL,
+            dimensions=LOCKED_EMBEDDING_DIMS,
+            isActive=True,
+            embedding=embedding,
+        )
+        db.add(kb)
 
-        # Generate embeddings for chunks
-        for _i, chunk in enumerate(chunks):
-            embedding = await generate_gemini_embedding(chunk)
-            kb = KnowledgeEmbedding(
+    if existing_idx:
+        existing_idx.contentHash = content_hash
+        existing_idx.folder = folder_str
+        existing_idx.title = parsed.title
+        existing_idx.frontmatterJson = parsed.frontmatter
+        existing_idx.tags = tags
+        existing_idx.wikilinks = parsed.wikilinks
+        existing_idx.isPublic = parsed.is_public
+        existing_idx.chunkCount = len(chunks)
+        existing_idx.lastIndexedAt = datetime.now(UTC)
+        status = "updated"
+    else:
+        db.add(
+            ObsidianNoteIndex(
+                relativePath=norm_rel,
+                folder=folder_str,
                 title=parsed.title,
-                autoTitle=parsed.title,
-                content=chunk,
-                category="obsidian",
-                kind="fact",
-                entityKey=norm_rel,
-                sourceType="obsidian",
-                sourceRef=norm_rel,
-                b2ObjectKey=None,
-                ingestStatus="ready",
-                isPublic=False,
-                embeddingModel=LOCKED_EMBEDDING_MODEL,
-                dimensions=LOCKED_EMBEDDING_DIMS,
-                isActive=True,
-                embedding=embedding,
+                contentHash=content_hash,
+                frontmatterJson=parsed.frontmatter,
+                tags=tags,
+                wikilinks=parsed.wikilinks,
+                isPublic=parsed.is_public,
+                chunkCount=len(chunks),
+                lastIndexedAt=datetime.now(UTC),
             )
-            db.add(kb)
+        )
+        status = "synced"
 
-        # Upsert ObsidianNoteIndex
-        if existing_idx:
-            existing_idx.contentHash = content_hash
-            existing_idx.folder = str(relative_path.parent)
-            existing_idx.title = parsed.title
-            existing_idx.frontmatterJson = parsed.frontmatter
-            existing_idx.tags = tags
-            existing_idx.wikilinks = parsed.wikilinks
-            existing_idx.isPublic = parsed.is_public
-            existing_idx.chunkCount = len(chunks)
-            existing_idx.lastIndexedAt = datetime.now(UTC)
-        else:
-            db.add(
-                ObsidianNoteIndex(
-                    relativePath=norm_rel,
-                    folder=str(relative_path.parent),
-                    title=parsed.title,
-                    contentHash=content_hash,
-                    frontmatterJson=parsed.frontmatter,
-                    tags=tags,
-                    wikilinks=parsed.wikilinks,
-                    isPublic=parsed.is_public,
-                    chunkCount=len(chunks),
-                    lastIndexedAt=datetime.now(UTC),
-                )
-            )
+    await db.commit()
+    return {"status": status, "relative_path": norm_rel, "chunks": len(chunks)}
 
-        await db.commit()
-        return {"status": "indexed", "relative_path": norm_rel, "chunks": len(chunks)}
+
+async def sync_full_vault(db: AsyncSession, vault_path: str | Path) -> dict[str, Any]:
+    """Scan all Markdown files under `vault_path` and sync ObsidianNoteIndex + embeddings."""
+    root = await asyncio.to_thread(Path(vault_path).resolve)
+    if not await asyncio.to_thread(root.is_dir):
+        return {
+            "synced": 0,
+            "updated": 0,
+            "removed": 0,
+            "unchanged": 0,
+            "errors": ["Vault path missing"],
+        }
+
+    synced = 0
+    updated = 0
+    unchanged = 0
+    removed = 0
+    errors: list[str] = []
+    seen_paths: set[str] = set()
+
+    md_files = await asyncio.to_thread(lambda: sorted(root.rglob("*.md")))
+    for md_file in md_files:
+        try:
+            rel = md_file.relative_to(root)
+        except ValueError:
+            continue
+        norm_rel = str(rel).replace("\\", "/").lstrip("/")
+        if should_ignore_vault_path(norm_rel):
+            continue
+        seen_paths.add(norm_rel)
+        try:
+            res = await index_single_note(db, rel, md_file)
+            st = res.get("status")
+            if st == "synced":
+                synced += 1
+            elif st == "updated":
+                updated += 1
+            else:
+                unchanged += 1
+        except Exception as exc:
+            errors.append(f"{norm_rel}: {exc}")
+
+    # Remove stale DB records whose files no longer exist on disk
+    existing_rows = (await db.execute(select(ObsidianNoteIndex.relativePath))).scalars().all()
+    for rel_path in existing_rows:
+        if rel_path not in seen_paths:
+            await delete_note_index(db, rel_path)
+            removed += 1
+
+    return {
+        "synced": synced,
+        "updated": updated,
+        "removed": removed,
+        "unchanged": unchanged,
+        "errors": errors,
+    }
 
 
 class ObsidianVaultWatcher:

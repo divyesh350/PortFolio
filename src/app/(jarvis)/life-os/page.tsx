@@ -6,8 +6,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
-import { LogoutButton } from "@/components/admin/logout-button";
+import { JarvisPageHeader } from "@/components/jarvis/jarvis-hud-nav";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 interface Goal {
@@ -103,61 +102,8 @@ export default function LifeOsPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-gray-950 text-gray-100">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/80 backdrop-blur-sm">
-        <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <div className="flex items-center gap-4">
-              <Link href="/chat" className="text-xl font-bold text-white">
-                JARVIS
-              </Link>
-              <nav className="hidden items-center gap-6 text-sm md:flex">
-                <Link href="/chat" className="text-gray-400 hover:text-white">
-                  Chat
-                </Link>
-                <Link href="/skills" className="text-gray-400 hover:text-white">
-                  Skills
-                </Link>
-                <Link
-                  href="/artifacts"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Artifacts
-                </Link>
-                <Link href="/life-os" className="font-medium text-emerald-400">
-                  Life OS
-                </Link>
-                <Link
-                  href="/obsidian"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Obsidian
-                </Link>
-                <Link
-                  href="/browser"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Browser
-                </Link>
-                <Link
-                  href="/recruiter"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Recruiter
-                </Link>
-                <Link
-                  href="/settings"
-                  className="text-gray-400 hover:text-white"
-                >
-                  Settings
-                </Link>
-              </nav>
-            </div>
-            <LogoutButton redirectTo="/login" compact />
-          </div>
-        </div>
-      </header>
+    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
+      <JarvisPageHeader />
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">

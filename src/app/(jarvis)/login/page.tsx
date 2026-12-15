@@ -98,7 +98,7 @@ function JarvisLoginContent() {
 
           <Button variant="primary" size="lg" className="w-full" asChild>
             <a
-              href="/api/auth/google/login?next=/chat"
+              href="/api/auth/google/login?next=/today"
               className="no-underline"
             >
               <GoogleMark />

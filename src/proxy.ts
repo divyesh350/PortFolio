@@ -11,6 +11,8 @@ const SESSION_COOKIE = "portfolio_admin_session";
 const TENANT_SESSION_COOKIE = "__Host-jv_t";
 
 const JARVIS_PROTECTED_PREFIXES = [
+  "/today",
+  "/brain",
   "/chat",
   "/skills",
   "/artifacts",
@@ -79,18 +81,18 @@ export async function proxy(request: NextRequest) {
   if (host === jarvisHost) {
     if (pathname === "/") {
       return NextResponse.redirect(
-        new URL(authenticated ? "/chat" : "/login", request.url),
+        new URL(authenticated ? "/today" : "/login", request.url),
       );
     }
     if (pathname === "/login") {
       if (authenticated) {
-        return NextResponse.redirect(new URL("/chat", request.url));
+        return NextResponse.redirect(new URL("/today", request.url));
       }
       return NextResponse.next();
     }
     if (pathname.startsWith("/admin")) {
       return NextResponse.redirect(
-        new URL(authenticated ? "/chat" : "/login", request.url),
+        new URL(authenticated ? "/today" : "/login", request.url),
       );
     }
     if (isJarvisProtectedPath(pathname) && !authenticated) {
@@ -113,7 +115,7 @@ export async function proxy(request: NextRequest) {
 
   if (pathname === "/login") {
     if (authenticated) {
-      return NextResponse.redirect(new URL("/chat", request.url));
+      return NextResponse.redirect(new URL("/today", request.url));
     }
     return NextResponse.next();
   }

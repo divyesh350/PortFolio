@@ -169,14 +169,14 @@ def _resolve_return_to(
             return candidate
 
     if hostname == _extract_hostname(settings.jarvis_host):
-        return f"{origin}/chat"
+        return f"{origin}/today"
     if hostname == _extract_hostname(settings.public_host):
         return f"{origin}/admin"
 
     referer = request.headers.get("referer", "")
     if "/admin" in referer:
         return f"{origin}/admin"
-    return f"{origin}/chat"
+    return f"{origin}/today"
 
 
 def _resolve_login_error_url(
@@ -412,7 +412,7 @@ async def google_callback(
     stored_state = request.cookies.get(OAUTH_STATE_COOKIE)
     return_to = (
         _decode_oauth_state_return_to(state or stored_state, settings)
-        or f"https://{settings.jarvis_host}/chat"
+        or f"https://{settings.jarvis_host}/today"
     )
 
     def error_redirect(code_name: str) -> RedirectResponse:

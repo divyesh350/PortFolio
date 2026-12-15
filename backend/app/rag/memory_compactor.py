@@ -113,10 +113,9 @@ async def run_memory_compactor(db: AsyncSession) -> dict[str, Any]:
             merged_clusters += 1
 
     try:
-        from app.core.utils import get_current_tenant_id
         from app.obsidian.router_index import rebuild_vault_routers
 
-        await rebuild_vault_routers(db, tenant_id=get_current_tenant_id())
+        await rebuild_vault_routers(db)
     except (OSError, ValueError, RuntimeError):
         pass
 

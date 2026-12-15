@@ -1,0 +1,263 @@
+/**
+ * @file types.ts
+ * @description Shared TypeScript contracts for JARVIS Neural Core Today HUD,
+ *              Live SSE Telemetry, Connected Tools Registry, and Brain Memory Graph.
+ *
+ * @author Divyesh
+ * @created 2026-12-15
+ */
+
+export type BrainRegionId =
+  | "router"
+  | "planner"
+  | "strategy"
+  | "ops"
+  | "finance"
+  | "voice"
+  | "synth"
+  | "research"
+  | "rag"
+  | "tools";
+
+export interface ExecutionRunDto {
+  id: string;
+  triggerType: string;
+  triggerRefId: string | null;
+  title: string;
+  status: "running" | "completed" | "failed" | "awaiting_approval" | string;
+  activeRegion: BrainRegionId | string | null;
+  summary: string | null;
+  latencyMs: number | null;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface ToolCallEventDto {
+  id: string;
+  runId: string;
+  sequence: number;
+  eventType: string;
+  regionId: BrainRegionId | string;
+  toolId: string | null;
+  toolName: string | null;
+  orbitId: string | null;
+  status: string;
+  summary: string;
+  payload?: Record<string, unknown> | null;
+  latencyMs: number | null;
+  createdAt: string | null;
+}
+
+export interface SubToolSpec {
+  name: string;
+  kind: string;
+  approval: boolean;
+}
+
+export interface ConnectedToolDto {
+  id: string;
+  name: string;
+  category: string;
+  regionId: BrainRegionId | string;
+  orbitId: string;
+  orbitLabel: string;
+  status: "connected" | "running" | "degraded" | "unconfigured" | string;
+  isRunning: boolean;
+  healthDetail: string;
+  metricLabel: string;
+  href: string;
+  tools: SubToolSpec[];
+  activeToolName: string | null;
+  activeSummary: string | null;
+  runsToday: number;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  lastSummary: string | null;
+}
+
+export interface ConnectedToolsSnapshot {
+  connectors: ConnectedToolDto[];
+  summary: {
+    total: number;
+    connected: number;
+    running: number;
+    degraded: number;
+    unconfigured: number;
+    runsTodayTotal: number;
+  };
+}
+
+export interface OrbitBranchGroup {
+  label: string;
+  items: string[];
+}
+
+export interface OrbitItemDto {
+  id: string;
+  label: string;
+  title: string;
+  category: string;
+  description: string;
+  href: string;
+  toolId: string;
+  actionKind: string | null;
+  branches: OrbitBranchGroup[];
+}
+
+export interface TodayRoutineDto {
+  id: string;
+  name: string;
+  timeIst: string;
+  kind: string;
+  isSystem: boolean;
+  skillSlug: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+}
+
+export interface TodaySkillDto {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+}
+
+export interface PendingProposalDto {
+  id: string;
+  source: string;
+  kind: string;
+  summary: string;
+  status: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface TodaySnapshotDto {
+  assistantName: string;
+  timezones: string[];
+  pulse: {
+    tasks: { completed: number; total: number };
+    habits: { completed: number; total: number };
+    budget: { spentPaise: number; limitPaise: number; percent: number };
+    memory: {
+      activeMemories: number;
+      indexedNotes: number;
+      pendingProposals: number;
+    };
+  };
+  routines: TodayRoutineDto[];
+  tools: ConnectedToolsSnapshot;
+  skills: TodaySkillDto[];
+  pendingProposals: PendingProposalDto[];
+  orbitItems: OrbitItemDto[];
+  telemetry: {
+    activeRuns: ExecutionRunDto[];
+    recentEvents: ToolCallEventDto[];
+  };
+}
+
+export interface BrainNodeDto {
+  id: string;
+  rawId?: string;
+  nodeType: "memory" | "note" | "source" | "life" | "hub" | "ghost";
+  subType: string;
+  label: string;
+  sublabel?: string;
+  content?: string;
+  category: string;
+  kind: string;
+  entityKey?: string | null;
+  sourceType?: string;
+  sourceRef?: string | null;
+  isPublic: boolean;
+  isActive: boolean;
+  supersededById?: string | null;
+  hasEmbedding?: boolean;
+  tags?: string[];
+  wikilinks?: string[];
+  chunkCount?: number;
+  degree?: number;
+  createdAt?: string;
+}
+
+export interface BrainEdgeDto {
+  id: string;
+  source: string;
+  target: string;
+  edgeType:
+    | "sourced_from"
+    | "wikilink"
+    | "supersedes"
+    | "shared_entity"
+    | "tagged_with"
+    | "semantic_similarity"
+    | "life_hierarchy";
+  label: string;
+  weight: number;
+  directed: boolean;
+}
+
+export interface BrainGraphDto {
+  nodes: BrainNodeDto[];
+  edges: BrainEdgeDto[];
+  stats: {
+    totalNodes: number;
+    totalEdges: number;
+    memoriesCount: number;
+    notesCount: number;
+    sourcesCount: number;
+    lifeCount: number;
+    hubsCount: number;
+    edgeCounts: Record<string, number>;
+  };
+}
+
+export interface BrainNodeReferenceDto {
+  kind: string;
+  title: string;
+  pathOrId: string;
+  excerpt: string;
+  href: string | null;
+}
+
+export interface BrainNodeLinkDto {
+  direction: "inbound" | "outbound";
+  edgeType: BrainEdgeDto["edgeType"];
+  label: string;
+  weight: number;
+  node: {
+    id: string;
+    nodeType: BrainNodeDto["nodeType"];
+    label: string;
+    sublabel?: string;
+  };
+}
+
+export interface BrainNodeDetailDto {
+  node: BrainNodeDto & {
+    embeddingModel?: string;
+    dimensions?: number;
+    expiresAt?: string | null;
+  };
+  references: BrainNodeReferenceDto[];
+  links: BrainNodeLinkDto[];
+}
+
+export interface BrainRetrieveResultDto {
+  query: string;
+  matchedNodeIds: string[];
+  results: Array<{
+    nodeId: string;
+    id: string;
+    title: string | null;
+    content: string;
+    category: string;
+    sourceType: string;
+    sourceRef: string | null;
+    score: number;
+    isPublic: boolean;
+  }>;
+}

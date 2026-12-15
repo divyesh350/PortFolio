@@ -8,17 +8,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.db.models.base import new_id
-from app.db.models.v15_flagship import WikiSourceSync
+from app.obsidian.vault_watcher import index_single_note
 
 
-def _tenant_vault_root(tenant_id: str) -> Path:
-    base = Path(get_settings().obsidian_vault_path)
-    return base / "tenants" / tenant_id
+def _vault_root() -> Path:
+    return Path(get_settings().obsidian_vault_path).resolve()
 
 
 def _sha256_text(text: str) -> str:
@@ -28,10 +25,12 @@ def _sha256_text(text: str) -> str:
 async def compile_wiki_incremental(
     db: AsyncSession,
     *,
-    tenant_id: str,
+    tenant_id: str | None = None,
     max_files: int = 15,
 ) -> dict[str, Any]:
-    root = _tenant_vault_root(tenant_id)
+    """Compile raw notes in `10-Raw/` into living wiki pages in `20-Wiki/`."""
+    del tenant_id  # Single-user platform
+    root = _vault_root()
     raw_dir = root / "10-Raw"
     wiki_dir = root / "20-Wiki"
     wiki_dir.mkdir(parents=True, exist_ok=True)
@@ -47,50 +46,25 @@ async def compile_wiki_incremental(
         rel = f"10-Raw/{path.name}"
         text = path.read_text(encoding="utf-8", errors="ignore")
         digest = _sha256_text(text)
-        existing = (
-            await db.execute(
-                select(WikiSourceSync).where(
-                    WikiSourceSync.tenantId == tenant_id,
-                    WikiSourceSync.rawVaultPath == rel,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing and existing.contentSha256 == digest and existing.status == "compiled":
-            skipped += 1
-            continue
 
         topic = re.sub(r"\.md$", "", path.name)
         topic_slug = re.sub(r"[^a-z0-9-]+", "-", topic.lower()).strip("-") or "topic"
-        target_rel = f"20-Wiki/{topic_slug}.md"
+        target_rel = Path(f"20-Wiki/{topic_slug}.md")
         target = wiki_dir / f"{topic_slug}.md"
+        if target.is_file():
+            head = target.read_text(encoding="utf-8", errors="ignore")[:240]
+            if f'source_sha256: "{digest}"' in head or "---\nupdated_at:" not in head:
+                skipped += 1
+                continue
         body = (
             f"---\nupdated_at: {datetime.now(UTC).isoformat()}\n"
+            f'source_sha256: "{digest}"\n'
             f'sources: ["[[{rel}]]"]\nconfidence: 0.72\n---\n\n'
             f"# {topic.replace('-', ' ').title()}\n\n"
             f"Compiled from [[{rel}]].\n\n{text[:4000]}\n"
         )
-        if target.is_file() and "---\nupdated_at:" not in target.read_text(encoding="utf-8")[:80]:
-            skipped += 1
-            continue
         target.write_text(body, encoding="utf-8")
-
-        if existing:
-            existing.contentSha256 = digest
-            existing.targetWikiPath = target_rel
-            existing.status = "compiled"
-            existing.compiledAt = datetime.now(UTC)
-        else:
-            db.add(
-                WikiSourceSync(
-                    id=new_id(),
-                    tenantId=tenant_id,
-                    rawVaultPath=rel,
-                    contentSha256=digest,
-                    targetWikiPath=target_rel,
-                    status="compiled",
-                    compiledAt=datetime.now(UTC),
-                )
-            )
+        await index_single_note(db, target_rel, target)
         compiled += 1
 
     index_path = wiki_dir / "index.md"
@@ -99,5 +73,4 @@ async def compile_wiki_incremental(
         "# Wiki index\n\n" + "\n".join(f"- [[{t}]]" for t in topics) + "\n",
         encoding="utf-8",
     )
-    await db.commit()
     return {"compiled": compiled, "skipped": skipped}

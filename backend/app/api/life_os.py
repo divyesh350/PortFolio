@@ -26,7 +26,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1348,6 +1348,24 @@ async def delete_schedule(
     await db.delete(schedule)
     await db.commit()
     return {"success": True}
+
+
+@router.post("/schedules/{schedule_id}/run")
+async def trigger_schedule_now(
+    schedule_id: str,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Trigger a `ScheduleWindow` immediately with live Neural Core telemetry."""
+    from app.services.orchestrator import run_schedule_window
+
+    schedule = (
+        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+    ).scalar_one_or_none()
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return await run_schedule_window(db, getattr(request.app.state, "redis", None), schedule)
 
 
 # ---------------------------------------------------------------------------

@@ -29,8 +29,6 @@ from typing import Any
 import yaml
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
-from app.core.utils import get_current_tenant_id
 from app.rag.hybrid_retriever import hybrid_retrieve
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -75,12 +73,9 @@ def resolve_tenant_vault_root(
     base_vault_root: str | Path,
     tenant_id: str | None = None,
 ) -> Path:
-    """Return `/vault/tenants/{tenantId}` for SaaS/non-default tenants, or `/vault` for default."""
-    tid = (tenant_id or get_current_tenant_id()).strip() or "default"
-    base = Path(base_vault_root)
-    if tid != "default" or get_settings().saas_mode:
-        return base / "tenants" / tid
-    return base
+    """Return single-user vault root path (kept signature for compatibility)."""
+    del tenant_id
+    return Path(base_vault_root)
 
 
 def resolve_safe_vault_path(vault_root: str | Path, relative_path: str) -> Path:

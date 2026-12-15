@@ -38,12 +38,15 @@ interface OverviewCounts {
 
 export default function AdminDashboardPage() {
   const [counts, setCounts] = useState<OverviewCounts | null>(null);
-  const [jarvisUrl, setJarvisUrl] = useState("/chat");
+  const [jarvisUrl, setJarvisUrl] = useState("/today");
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const resolvedJarvis = resolveJarvisAppUrl(window.location.host, "/chat");
+      const resolvedJarvis = resolveJarvisAppUrl(
+        window.location.host,
+        "/today",
+      );
       try {
         const [projRes, expRes, groupRes, marqueeRes, resumeRes] =
           await Promise.all([
@@ -176,7 +179,7 @@ export default function AdminDashboardPage() {
     },
   ] as const;
 
-  const jarvisBase = jarvisUrl.replace(/\/chat$/, "");
+  const jarvisBase = jarvisUrl.replace(/\/(?:chat|today)$/, "");
 
   return (
     <div className="space-y-6">

@@ -31,6 +31,7 @@ from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
+from app.api.brain import router as brain_router
 from app.api.browser import router as browser_router
 from app.api.cms import router as cms_router
 from app.api.health import router as health_router
@@ -49,29 +50,117 @@ from app.db.neon_sync import run_nightly_b2_backup
 from app.db.session import get_db_manager
 from app.obsidian.vault_watcher import ObsidianVaultWatcher
 from app.rag.memory_compactor import run_memory_compactor
+from app.services.telemetry_bus import start_run
 
 logger = logging.getLogger(__name__)
 
 
-async def _scheduled_storage_guard() -> None:
+async def _scheduled_storage_guard(redis_client: Redis | None = None) -> None:
+    maker = get_db_manager().get_active_session_maker()
     try:
-        await check_and_enforce_storage_budget(enforce=True)
+        async with maker() as session:
+            handle = await start_run(
+                session,
+                redis_client,
+                trigger_type="schedule",
+                trigger_ref_id="sys-storage-guard",
+                title="Routine · Storage Guard",
+                active_region="tools",
+            )
+            await handle.emit(
+                "schedule_fired",
+                "tools",
+                "Storage guard check started",
+                tool_id="backup_infra",
+                tool_name="storage_guard",
+                orbit_id="backup",
+                status="running",
+            )
+            res = await check_and_enforce_storage_budget(enforce=True)
+            await handle.emit(
+                "tool_done",
+                "tools",
+                "Storage guard check complete",
+                tool_id="backup_infra",
+                tool_name="storage_guard",
+                orbit_id="backup",
+                status="ok",
+                payload=res if isinstance(res, dict) else None,
+            )
+            await handle.finish("completed", "Storage guard complete")
     except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
         logger.error("Scheduled storage_guard failed: %s", exc)
 
 
-async def _scheduled_b2_backup() -> None:
+async def _scheduled_b2_backup(redis_client: Redis | None = None) -> None:
+    maker = get_db_manager().get_active_session_maker()
     try:
-        await asyncio.to_thread(run_nightly_b2_backup)
+        async with maker() as session:
+            handle = await start_run(
+                session,
+                redis_client,
+                trigger_type="schedule",
+                trigger_ref_id="sys-b2-backup",
+                title="Routine · Nightly B2 Backup",
+                active_region="tools",
+            )
+            await handle.emit(
+                "schedule_fired",
+                "tools",
+                "Running pg_dump + Backblaze B2 upload",
+                tool_id="backup_infra",
+                tool_name="nightly_b2_backup",
+                orbit_id="backup",
+                status="running",
+            )
+            await asyncio.to_thread(run_nightly_b2_backup)
+            await handle.emit(
+                "tool_done",
+                "tools",
+                "Nightly B2 backup completed",
+                tool_id="backup_infra",
+                tool_name="nightly_b2_backup",
+                orbit_id="backup",
+                status="ok",
+            )
+            await handle.finish("completed", "Nightly B2 backup completed")
     except (psycopg.Error, OSError, RuntimeError) as exc:
         logger.error("Scheduled B2 backup failed: %s", exc)
 
 
-async def _scheduled_memory_compactor() -> None:
+async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None:
     try:
         maker = get_db_manager().get_active_session_maker()
         async with maker() as session:
-            await run_memory_compactor(session)
+            handle = await start_run(
+                session,
+                redis_client,
+                trigger_type="schedule",
+                trigger_ref_id="sys-memory-compactor",
+                title="Routine · Memory Compactor",
+                active_region="rag",
+            )
+            await handle.emit(
+                "schedule_fired",
+                "rag",
+                "Compacting near-duplicate memory clusters (>= 0.82 cosine)",
+                tool_id="brain_rag",
+                tool_name="memory_compactor",
+                orbit_id="brain",
+                status="running",
+            )
+            res = await run_memory_compactor(session)
+            await handle.emit(
+                "tool_done",
+                "rag",
+                f"Merged {res.get('merged_clusters', 0)} clusters · superseded {res.get('superseded_chunks', 0)}",
+                tool_id="brain_rag",
+                tool_name="memory_compactor",
+                orbit_id="brain",
+                status="ok",
+                payload=res,
+            )
+            await handle.finish("completed", "Memory compactor finished")
     except (SQLAlchemyError, OSError, RuntimeError) as exc:
         logger.error("Scheduled memory compactor failed: %s", exc)
 
@@ -88,18 +177,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     scheduler.add_job(
         _scheduled_storage_guard,
         CronTrigger(hour=2, minute=15, timezone="Asia/Kolkata"),
+        args=[redis_client],
         id="storage_guard_daily",
         replace_existing=True,
     )
     scheduler.add_job(
         _scheduled_b2_backup,
         CronTrigger(hour=3, minute=30, timezone="Asia/Kolkata"),
+        args=[redis_client],
         id="nightly_b2_backup",
         replace_existing=True,
     )
     scheduler.add_job(
         _scheduled_memory_compactor,
         CronTrigger(hour=2, minute=30, timezone="Asia/Kolkata"),
+        args=[redis_client],
         id="memory_compactor_nightly",
         replace_existing=True,
     )
@@ -140,6 +232,7 @@ def create_app() -> FastAPI:
     application.include_router(resume_router)
     # JARVIS Platform
     application.include_router(jarvis_router)
+    application.include_router(brain_router)
     application.include_router(settings_router)
     application.include_router(life_os_router)
     application.include_router(browser_router)

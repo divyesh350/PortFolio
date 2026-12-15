@@ -48,7 +48,7 @@ async function AdminShellBoundary({ children }: { children: React.ReactNode }) {
   const reqHeaders = await headers();
   const host =
     reqHeaders.get("x-forwarded-host") || reqHeaders.get("host") || "";
-  const jarvisUrl = resolveJarvisAppUrl(host, "/chat");
+  const jarvisUrl = resolveJarvisAppUrl(host, "/today");
   const user = await readSessionUser();
 
   return (

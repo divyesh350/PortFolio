@@ -1,0 +1,1000 @@
+/**
+ * @file today-hud-client.tsx
+ * @description Spatial Neural Core Today HUD mirroring `JARVIS · Neural Core`
+ *              with real-time Connected Tools matrix, live SSE Glass-box trace,
+ *              Today Pulse, IST Routines, Orbital Loom, and live Command Dock.
+ *
+ * @author Divyesh
+ * @created 2026-12-15
+ */
+
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  Check,
+  Loader2,
+  Play,
+  RefreshCw,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
+import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-panel";
+import {
+  BRAIN_REGIONS,
+  NeuralCoreCanvas,
+  type BrainRegionSpec,
+  type LoomLeafSelection,
+  type NeuralCoreHandle,
+} from "@/components/jarvis/today/neural-core-canvas";
+import type {
+  BrainRegionId,
+  ConnectedToolDto,
+  TodaySnapshotDto,
+  ToolCallEventDto,
+} from "@/components/jarvis/types";
+import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { cn } from "@/lib/cn";
+import { formatIstTime } from "@/lib/ist-format";
+
+type InspectorState =
+  | { kind: "region"; region: BrainRegionSpec }
+  | { kind: "tool"; tool: ConnectedToolDto }
+  | { kind: "loom"; loom: LoomLeafSelection }
+  | { kind: "event"; event: ToolCallEventDto };
+
+const QUICK_PROMPTS = [
+  "Log ₹500 lunch and remind me to hit the gym",
+  "What do you remember about my resume?",
+  "Show my open tasks and habits",
+  "Hey Jarvis",
+] as const;
+
+const DEFAULT_REGION: BrainRegionSpec = BRAIN_REGIONS[1] ?? {
+  id: "planner",
+  name: "Planner",
+  anatomy: "Prefrontal cortex",
+  x: 0,
+  y: 0.45,
+  z: 0.89,
+  description:
+    "Structured multi-region fan-out splitting complex turns into parallel tasks.",
+};
+
+function formatClock(timeZone: string, withSeconds: boolean): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      second: withSeconds ? "2-digit" : undefined,
+      hour12: false,
+    }).format(new Date());
+  } catch {
+    return "--:--";
+  }
+}
+
+export function TodayHudClient() {
+  const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [promptInput, setPromptInput] = useState("");
+  const [turning, setTurning] = useState(false);
+  const [lastReply, setLastReply] = useState<{
+    reply: string;
+    model: string;
+    regions: string[];
+  } | null>(null);
+  const [mobilePane, setMobilePane] = useState<"core" | "left" | "right">(
+    "core",
+  );
+  const [clocks, setClocks] = useState({
+    ist: "--:--:--",
+    istShort: "--:--",
+    pt: "--:--",
+    et: "--:--",
+    ldn: "--:--",
+  });
+  const [inspector, setInspector] = useState<InspectorState>({
+    kind: "region",
+    region: DEFAULT_REGION,
+  });
+
+  const coreRef = useRef<NeuralCoreHandle | null>(null);
+  const traceEndRef = useRef<HTMLDivElement | null>(null);
+
+  const {
+    activeRuns,
+    events,
+    connected,
+    activeToolIds,
+    activeOrbitIds,
+    subscribeSignals,
+    seedSnapshot,
+  } = useJarvisLiveStream();
+
+  const fetchToday = useCallback(
+    async (seedTelemetry = false) => {
+      try {
+        const res = await fetch("/api/jarvis/today", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as TodaySnapshotDto;
+        setSnapshot(data);
+        if (seedTelemetry && data.telemetry) {
+          seedSnapshot(
+            data.telemetry.activeRuns ?? [],
+            data.telemetry.recentEvents ?? [],
+          );
+        }
+      } catch (err) {
+        console.error("Failed to fetch /api/jarvis/today:", err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [seedSnapshot],
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/jarvis/today", { cache: "no-store" })
+      .then((res) =>
+        res.ok ? (res.json() as Promise<TodaySnapshotDto>) : null,
+      )
+      .then((data) => {
+        if (!active || !data) return;
+        setSnapshot(data);
+        if (data.telemetry) {
+          seedSnapshot(
+            data.telemetry.activeRuns ?? [],
+            data.telemetry.recentEvents ?? [],
+          );
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch /api/jarvis/today:", err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [seedSnapshot]);
+
+  // Refresh pulse/tool counts when runs complete
+  const prevActiveCount = useRef(0);
+  useEffect(() => {
+    if (prevActiveCount.current > 0 && activeRuns.length === 0) {
+      void fetchToday(false);
+    }
+    prevActiveCount.current = activeRuns.length;
+  }, [activeRuns.length, fetchToday]);
+
+  // Live IST + World clocks
+  useEffect(() => {
+    const tick = () => {
+      setClocks({
+        ist: formatClock("Asia/Kolkata", true),
+        istShort: formatClock("Asia/Kolkata", false),
+        pt: formatClock("America/Los_Angeles", false),
+        et: formatClock("America/New_York", false),
+        ldn: formatClock("Europe/London", false),
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Auto-scroll SSE trace
+  useEffect(() => {
+    traceEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [events.length]);
+
+  const currentIstMinutes = useMemo(() => {
+    const parts = clocks.istShort.split(":");
+    if (parts.length !== 2) return -1;
+    const h = Number(parts[0]);
+    const m = Number(parts[1]);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : -1;
+  }, [clocks.istShort]);
+
+  const routinesWithState = useMemo(() => {
+    const items = snapshot?.routines ?? [];
+    let foundNext = false;
+    return items.map((r) => {
+      const [hh = NaN, mm = NaN] = r.timeIst.split(":").map(Number);
+      const mins =
+        Number.isFinite(hh) && Number.isFinite(mm) ? hh * 60 + mm : 0;
+      const isRunning = activeRuns.some((run) => run.triggerRefId === r.id);
+      let state: "running" | "fired" | "next" | "queued" = "queued";
+      if (isRunning) {
+        state = "running";
+      } else if (currentIstMinutes >= 0 && mins <= currentIstMinutes) {
+        state = "fired";
+      } else if (!foundNext) {
+        foundNext = true;
+        state = "next";
+      }
+      return { ...r, state };
+    });
+  }, [snapshot?.routines, activeRuns, currentIstMinutes]);
+
+  const handleTurn = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
+    if (!prompt || turning) return;
+    setTurning(true);
+    setPromptInput("");
+    coreRef.current?.pulseRegion("router", null, 1800);
+
+    try {
+      const res = await fetch("/api/jarvis/turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, saveMessages: true }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          reply: string;
+          model: string;
+          regions: string[];
+        };
+        setLastReply({
+          reply: data.reply,
+          model: data.model,
+          regions: data.regions ?? [],
+        });
+        await fetchToday(false);
+      }
+    } catch (err) {
+      console.error("Turn failed:", err);
+    } finally {
+      setTurning(false);
+    }
+  };
+
+  const handleRunSkill = async (slug: string) => {
+    coreRef.current?.pulseRegion("planner", "router", 2400);
+    try {
+      await fetch(`/api/jarvis/skills/${slug}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "auto", effort: "medium" }),
+      });
+      await fetchToday(false);
+    } catch (err) {
+      console.error("Skill run failed:", err);
+    }
+  };
+
+  const handleTriggerAction = async (kind: string | null) => {
+    if (kind === "vault_sync") {
+      coreRef.current?.pulseRegion("rag", "router", 2400);
+      await fetch("/api/obsidian/sync", { method: "POST" });
+      await fetchToday(false);
+    } else if (kind === "brain_compact") {
+      coreRef.current?.pulseRegion("rag", "router", 2400);
+      await fetch("/api/brain/compact", { method: "POST" });
+      await fetchToday(false);
+    }
+  };
+
+  const handleRunRoutine = async (routineId: string, isSystem: boolean) => {
+    if (isSystem) {
+      if (routineId === "sys-memory-compactor") {
+        await handleTriggerAction("brain_compact");
+      } else {
+        await handleTriggerAction("vault_sync");
+      }
+      return;
+    }
+    coreRef.current?.pulseRegion("ops", "router", 2200);
+    await fetch(`/api/life-os/schedules/${routineId}/run`, { method: "POST" });
+    await fetchToday(false);
+  };
+
+  const handleDecideProposal = async (
+    proposalId: string,
+    action: "approve" | "reject",
+  ) => {
+    coreRef.current?.pulseRegion("finance", "router", 2000);
+    await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    await fetchToday(false);
+  };
+
+  const selectedRegionId: BrainRegionId | null =
+    inspector.kind === "region"
+      ? inspector.region.id
+      : inspector.kind === "tool"
+        ? (inspector.tool.regionId as BrainRegionId)
+        : inspector.kind === "event"
+          ? (inspector.event.regionId as BrainRegionId)
+          : null;
+
+  const statusText = useMemo(() => {
+    if (turning) return "Thinking · routing turn";
+    if (activeRuns.length > 0 && activeRuns[0]) {
+      return `Running · ${activeRuns[0].title}`;
+    }
+    const sum = snapshot?.tools.summary;
+    if (sum) {
+      return `Idle · ${sum.connected}/${sum.total} tools connected · ${
+        connected ? "SSE live" : "reconnecting"
+      }`;
+    }
+    return loading ? "Connecting Neural Core…" : "Idle · listening";
+  }, [turning, activeRuns, snapshot?.tools.summary, connected, loading]);
+
+  const pulse = snapshot?.pulse;
+  const taskPct =
+    pulse && pulse.tasks.total > 0
+      ? Math.round((pulse.tasks.completed / pulse.tasks.total) * 100)
+      : 0;
+  const habitPct =
+    pulse && pulse.habits.total > 0
+      ? Math.round((pulse.habits.completed / pulse.habits.total) * 100)
+      : 0;
+  const budgetPct = pulse?.budget.percent ?? 0;
+  const memCount = pulse?.memory.activeMemories ?? 0;
+  const memPct = Math.min(100, Math.round((memCount / 100) * 100));
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text">
+      {/* Interactive 3D Point-Cloud Neural Core Canvas */}
+      <NeuralCoreCanvas
+        ref={coreRef}
+        orbitItems={snapshot?.orbitItems ?? []}
+        selectedRegionId={selectedRegionId}
+        activeToolIds={activeToolIds}
+        activeOrbitIds={activeOrbitIds}
+        subscribeSignals={subscribeSignals}
+        onSelectRegion={(region) => setInspector({ kind: "region", region })}
+        onSelectOrbitLoom={(loom) => {
+          if (loom) {
+            setInspector({ kind: "loom", loom });
+          } else {
+            setInspector({ kind: "region", region: DEFAULT_REGION });
+          }
+        }}
+      />
+
+      {/* Top Center Header & Status Chip */}
+      <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+        <JarvisHudNav compact />
+        <div className="text-center">
+          <h1 className="text-xl font-semibold tracking-[0.16em] text-cd-text uppercase">
+            {snapshot?.assistantName || "JARVIS"}
+          </h1>
+          <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Neural core · live reasoning &amp; connected tools
+          </p>
+          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md">
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                activeRuns.length > 0 || turning
+                  ? "animate-ping bg-cd-ok"
+                  : connected
+                    ? "animate-pulse bg-cd-text"
+                    : "bg-cd-warn",
+              )}
+            />
+            <span className="max-w-[340px] truncate">{statusText}</span>
+          </div>
+        </div>
+
+        {/* Mobile pane switcher */}
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
+          {(
+            [
+              ["core", "Core"],
+              ["left", "Pulse & Routines"],
+              ["right", "Tools & Trace"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMobilePane(id)}
+              className={cn(
+                "rounded-full px-3 py-1 font-mono text-3xs tracking-wider uppercase",
+                mobilePane === id
+                  ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                  : "text-cd-muted",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Left Floating Rail */}
+      <aside
+        className={cn(
+          "absolute inset-y-4 left-4 z-20 w-[264px] flex-col gap-2.5 overflow-y-auto",
+          mobilePane === "left"
+            ? "top-36 right-4 bottom-28 flex w-auto lg:inset-y-4 lg:right-auto lg:w-[264px]"
+            : "hidden lg:flex",
+        )}
+      >
+        {/* Micro Apps */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Micro apps
+          </div>
+          <div className="divide-y divide-cd-line/70 text-xs">
+            {[
+              {
+                href: "/brain",
+                name: "Second Brain",
+                hint: "memory graph",
+              },
+              {
+                href: "/life-os",
+                name: "Life OS",
+                hint: "tasks & goals",
+              },
+              {
+                href: "/obsidian",
+                name: "Obsidian Vault",
+                hint: `${pulse?.memory.indexedNotes ?? 0} notes`,
+              },
+              {
+                href: "/browser",
+                name: "Browser Dock",
+                hint: "live CDP",
+              },
+            ].map((app) => (
+              <Link
+                key={app.href}
+                href={app.href}
+                className="flex items-center justify-between py-1.5 text-cd-text no-underline transition-colors hover:text-white"
+              >
+                <span>{app.name}</span>
+                <span className="font-mono text-3xs text-cd-muted uppercase">
+                  {app.hint}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        {/* Calendar · Clocks */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Calendar · clocks
+          </div>
+          <div
+            className="mt-1 font-mono text-2xl font-semibold tracking-tight text-cd-text"
+            suppressHydrationWarning
+          >
+            {clocks.ist}
+          </div>
+          <div className="font-mono text-3xs tracking-wider text-cd-muted uppercase">
+            IST · Bengaluru
+          </div>
+          <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-cd-line/70 pt-2">
+            {[
+              ["PT", clocks.pt],
+              ["ET", clocks.et],
+              ["London", clocks.ldn],
+            ].map(([label, val]) => (
+              <div key={label}>
+                <div className="font-mono text-3xs text-cd-faint uppercase">
+                  {label}
+                </div>
+                <div
+                  className="font-mono text-xs font-semibold text-cd-text"
+                  suppressHydrationWarning
+                >
+                  {val}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Today Pulse */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Today pulse · live DB
+          </div>
+          <div className="space-y-2">
+            {[
+              {
+                label: "Tasks",
+                pct: taskPct,
+                value: `${pulse?.tasks.completed ?? 0}/${pulse?.tasks.total ?? 0}`,
+              },
+              {
+                label: "Habits",
+                pct: habitPct,
+                value: `${pulse?.habits.completed ?? 0}/${pulse?.habits.total ?? 0}`,
+              },
+              {
+                label: "Budget",
+                pct: budgetPct,
+                value: `${budgetPct}%`,
+              },
+              {
+                label: "Memory",
+                pct: memPct,
+                value: `${memCount}`,
+              },
+            ].map((bar) => (
+              <div
+                key={bar.label}
+                className="grid grid-cols-[54px_1fr_42px] items-center gap-2"
+              >
+                <span className="font-mono text-3xs text-cd-muted uppercase">
+                  {bar.label}
+                </span>
+                <div className="h-1 overflow-hidden rounded-full bg-cd-line">
+                  <div
+                    className="h-full bg-cd-text transition-all duration-300"
+                    style={{ width: `${bar.pct}%` }}
+                  />
+                </div>
+                <span className="text-right font-mono text-2xs text-cd-text">
+                  {bar.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Routines · IST */}
+        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+              Routines · IST
+            </span>
+            <span className="font-mono text-3xs text-cd-faint">
+              {routinesWithState.length}
+            </span>
+          </div>
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+            {routinesWithState.map((r) => (
+              <li
+                key={r.id}
+                className={cn(
+                  "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
+                  r.state === "next"
+                    ? "bg-cd-btn-bg font-medium text-cd-btn-ink"
+                    : r.state === "running"
+                      ? "border border-cd-ok/40 bg-cd-ok/15 text-cd-ok"
+                      : "hover:bg-cd-surface-2/70",
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="truncate">{r.name}</div>
+                  <div
+                    className={cn(
+                      "font-mono text-3xs",
+                      r.state === "next"
+                        ? "text-cd-btn-ink/75"
+                        : "text-cd-faint",
+                    )}
+                  >
+                    {r.timeIst} IST
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    title={`Run ${r.name} now`}
+                    onClick={() => void handleRunRoutine(r.id, r.isSystem)}
+                    className={cn(
+                      "hidden rounded-sm p-1 group-hover:inline-flex",
+                      r.state === "next"
+                        ? "hover:bg-black/15"
+                        : "hover:bg-cd-line",
+                    )}
+                  >
+                    <Play className="size-3" aria-hidden="true" />
+                  </button>
+                  <span
+                    className={cn(
+                      "font-mono text-3xs uppercase",
+                      r.state === "next"
+                        ? "text-cd-btn-ink"
+                        : r.state === "running"
+                          ? "font-semibold text-cd-ok"
+                          : "text-cd-muted",
+                    )}
+                  >
+                    {r.state}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </aside>
+
+      {/* Right Floating Rail */}
+      <aside
+        className={cn(
+          "absolute inset-y-4 right-4 z-20 w-[316px] flex-col gap-2.5 overflow-hidden",
+          mobilePane === "right"
+            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-[316px]"
+            : "hidden lg:flex",
+        )}
+      >
+        {/* Dynamic Inspector Box */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          {inspector.kind === "region" ? (
+            <>
+              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                Selected region
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.region.name}
+              </h2>
+              <div className="font-mono text-3xs text-cd-muted uppercase">
+                {inspector.region.anatomy}
+              </div>
+              <p className="mt-1.5 text-xs text-cd-muted">
+                {inspector.region.description}
+              </p>
+            </>
+          ) : inspector.kind === "tool" ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                  Tool · {inspector.tool.category}
+                </span>
+                <span className="font-mono text-3xs text-cd-text uppercase">
+                  {inspector.tool.status}
+                </span>
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.tool.name}
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                {inspector.tool.healthDetail}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {inspector.tool.tools.map((sub) => (
+                  <span
+                    key={sub.name}
+                    className="rounded-sm border border-cd-line bg-cd-bg/60 px-1.5 py-0.5 font-mono text-3xs text-cd-text-soft"
+                  >
+                    {sub.name}
+                    {sub.approval ? " · gated" : ""}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-2 flex gap-1.5">
+                <Link
+                  href={inspector.tool.href}
+                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
+                >
+                  Open
+                </Link>
+                {inspector.tool.id === "obsidian" ||
+                inspector.tool.id === "brain_rag" ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleTriggerAction(
+                        inspector.tool.id === "obsidian"
+                          ? "vault_sync"
+                          : "brain_compact",
+                      )
+                    }
+                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
+                  >
+                    {inspector.tool.id === "obsidian"
+                      ? "Sync now"
+                      : "Compact now"}
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : inspector.kind === "loom" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                  Orbit · {inspector.loom.orbitItem.category}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => coreRef.current?.closeLoom()}
+                  className="text-cd-muted hover:text-cd-text"
+                  aria-label="Close orbit branch"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.loom.leafLabel || inspector.loom.orbitItem.title}
+              </h2>
+              <div className="font-mono text-3xs text-cd-muted">
+                {inspector.loom.orbitItem.title} › {inspector.loom.groupLabel}
+                {inspector.loom.leafLabel
+                  ? ` › ${inspector.loom.leafLabel}`
+                  : ""}
+              </div>
+              <p className="mt-1.5 text-xs text-cd-muted">
+                {inspector.loom.orbitItem.description}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <Link
+                  href={inspector.loom.orbitItem.href}
+                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
+                >
+                  Open
+                </Link>
+                {inspector.loom.orbitItem.actionKind ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleTriggerAction(
+                        inspector.loom.orbitItem.actionKind,
+                      )
+                    }
+                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
+                  >
+                    Re-run
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                Trace event · {inspector.event.eventType}
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.event.toolName || inspector.event.regionId}
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                {inspector.event.summary}
+              </p>
+              {inspector.event.payload ? (
+                <pre className="mt-2 max-h-20 overflow-auto rounded-sm bg-cd-bg/80 p-1.5 font-mono text-3xs text-cd-text-soft">
+                  {JSON.stringify(inspector.event.payload, null, 2)}
+                </pre>
+              ) : null}
+            </>
+          )}
+        </section>
+
+        {/* Pending Approvals Banner (when any exist) */}
+        {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
+          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
+                Approvals required
+              </span>
+              <span className="text-cd-warn font-mono text-3xs">
+                {snapshot?.pendingProposals.length}
+              </span>
+            </div>
+            <div className="max-h-28 space-y-1.5 overflow-y-auto">
+              {snapshot?.pendingProposals.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="truncate text-cd-text">{p.summary}</span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleDecideProposal(p.id, "approve")}
+                      className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                    >
+                      <Check className="inline size-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDecideProposal(p.id, "reject")}
+                      className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
+                    >
+                      <X className="inline size-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {/* Connected Tools Matrix */}
+        <ConnectedToolsPanel
+          connectors={snapshot?.tools.connectors ?? []}
+          activeToolIds={activeToolIds}
+          recentEvents={events}
+          selectedToolId={inspector.kind === "tool" ? inspector.tool.id : null}
+          onSelectTool={(tool) => {
+            setInspector({ kind: "tool", tool });
+            coreRef.current?.pulseRegion(tool.regionId, null, 2000);
+          }}
+        />
+
+        {/* Skills Deck · Tap to Run */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+              Skills deck · tap to run
+            </span>
+            <Link
+              href="/skills"
+              className="font-mono text-3xs text-cd-faint no-underline hover:text-cd-text"
+            >
+              Manage
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(snapshot?.skills ?? []).map((sk) => (
+              <button
+                key={sk.slug}
+                type="button"
+                onClick={() => void handleRunSkill(sk.slug)}
+                className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+              >
+                ▶ {sk.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("vault_sync")}
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+            >
+              <RefreshCw className="size-2.5" aria-hidden="true" />
+              sync-vault
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("brain_compact")}
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+            >
+              <Sparkles className="size-2.5" aria-hidden="true" />
+              compact-memory
+            </button>
+          </div>
+        </section>
+
+        {/* Glass-box Trace · SSE */}
+        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+              Glass-box trace · SSE
+            </span>
+            <span className="font-mono text-3xs text-cd-faint">
+              {events.length} events
+            </span>
+          </div>
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+            {events.length === 0 ? (
+              <p className="py-4 text-center font-mono text-2xs text-cd-faint">
+                Run a prompt, skill, or vault sync to watch live traces.
+              </p>
+            ) : (
+              events.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    setInspector({ kind: "event", event: ev });
+                    coreRef.current?.pulseRegion(ev.regionId, null, 2000);
+                  }}
+                  className={cn(
+                    "grid w-full grid-cols-[54px_1fr] gap-2 border-l-2 px-2 py-1.5 text-left transition-colors",
+                    ev.status === "error"
+                      ? "border-cd-bad bg-cd-bad/10"
+                      : ev.status === "running"
+                        ? "border-cd-ok bg-cd-ok/10"
+                        : ev.status === "pending_approval"
+                          ? "border-cd-warn bg-cd-warn/10"
+                          : "border-cd-text bg-cd-surface-2/60 hover:bg-cd-surface-2",
+                  )}
+                >
+                  <span className="font-mono text-3xs text-cd-muted">
+                    {ev.latencyMs != null
+                      ? `${(ev.latencyMs / 1000).toFixed(1)}s`
+                      : formatIstTime(ev.createdAt) || "live"}
+                  </span>
+                  <span className="min-w-0">
+                    <em className="block truncate font-mono text-3xs text-cd-muted uppercase not-italic">
+                      {ev.eventType}
+                      {ev.toolName ? ` · ${ev.toolName}` : ` · ${ev.regionId}`}
+                    </em>
+                    <span className="block truncate text-xs text-cd-text">
+                      {ev.summary}
+                    </span>
+                  </span>
+                </button>
+              ))
+            )}
+            <div ref={traceEndRef} />
+          </div>
+        </section>
+      </aside>
+
+      {/* Bottom Center Command Dock */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+        {lastReply ? (
+          <div className="pointer-events-auto w-full max-w-[580px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                {lastReply.model} · {lastReply.regions.join(" → ")}
+              </span>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/chat"
+                  className="font-mono text-3xs text-cd-text no-underline underline-offset-2 hover:underline"
+                >
+                  Open Chat
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setLastReply(null)}
+                  className="text-cd-muted hover:text-cd-text"
+                  aria-label="Dismiss reply"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            </div>
+            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-cd-text">
+              {lastReply.reply}
+            </p>
+          </div>
+        ) : null}
+
+        <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => void handleTurn(q)}
+              className="rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
+            >
+              {q.length > 28 ? `${q.slice(0, 26)}…` : q}
+            </button>
+          ))}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleTurn(promptInput);
+          }}
+          className="pointer-events-auto flex w-full max-w-[580px] gap-2"
+        >
+          <input
+            type="text"
+            value={promptInput}
+            onChange={(e) => setPromptInput(e.target.value)}
+            placeholder="Ask JARVIS… e.g. log ₹500 lunch and remind me to hit the gym"
+            autoComplete="off"
+            className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
+          />
+          <button
+            type="submit"
+            disabled={turning || !promptInput.trim()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
+          >
+            {turning ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="size-3.5" aria-hidden="true" />
+            )}
+            <span>Think</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,255 @@
+"""
+File: telemetry_bus.py
+Description: Real-time execution telemetry bus for JARVIS Neural Core.
+             Persists runs/events in Postgres and broadcasts over Redis Pub/Sub + SSE.
+
+Responsibilities:
+    - Start/finish `JarvisExecutionRun` records with redacted payloads.
+    - Emit `JarvisToolCallEvent` records and publish JSON frames to `jarvis:live:events`.
+    - Maintain a bounded recent-events cache in Redis (`jarvis:live:recent`) for fast SSE hydration.
+
+Dependencies:
+    - redis.asyncio
+    - sqlalchemy
+
+Used by:
+    - backend/app/services/orchestrator.py
+    - backend/app/api/jarvis.py
+    - backend/app/api/obsidian.py
+    - backend/app/api/life_os.py
+    - backend/app/main.py
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.redaction import redact_secrets
+from app.db.models.jarvis import JarvisExecutionRun, JarvisToolCallEvent
+
+logger = logging.getLogger(__name__)
+
+LIVE_EVENTS_CHANNEL = "jarvis:live:events"
+LIVE_RECENT_KEY = "jarvis:live:recent"
+MAX_RECENT_EVENTS = 100
+
+
+def redact_payload(value: Any) -> Any:
+    """Recursively redact secrets, tokens, URIs, and live browser URLs from JSON values."""
+    if isinstance(value, str):
+        return redact_secrets(value)[:4000]
+    if isinstance(value, dict):
+        return {str(k): redact_payload(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_payload(v) for v in value[:50]]
+    return value
+
+
+def serialize_run(run: JarvisExecutionRun) -> dict[str, Any]:
+    """Serialize a `JarvisExecutionRun` row for REST and SSE snapshots."""
+    return {
+        "id": run.id,
+        "triggerType": run.triggerType,
+        "triggerRefId": run.triggerRefId,
+        "title": run.title,
+        "status": run.status,
+        "activeRegion": run.activeRegion,
+        "summary": run.summary,
+        "latencyMs": run.latencyMs,
+        "startedAt": run.startedAt.isoformat() if run.startedAt else None,
+        "endedAt": run.endedAt.isoformat() if run.endedAt else None,
+    }
+
+
+def serialize_event(event: JarvisToolCallEvent) -> dict[str, Any]:
+    """Serialize a `JarvisToolCallEvent` row for REST and SSE frames."""
+    return {
+        "id": event.id,
+        "runId": event.runId,
+        "sequence": event.sequence,
+        "eventType": event.eventType,
+        "regionId": event.regionId,
+        "toolId": event.toolId,
+        "toolName": event.toolName,
+        "orbitId": event.orbitId,
+        "status": event.status,
+        "summary": event.summary,
+        "payload": event.payloadJson,
+        "latencyMs": event.latencyMs,
+        "createdAt": event.createdAt.isoformat() if event.createdAt else None,
+    }
+
+
+async def _publish_live_frame(
+    redis_client: Redis | None,
+    frame: dict[str, Any],
+    *,
+    cache_in_recent: bool = True,
+) -> None:
+    if redis_client is None:
+        return
+    raw = json.dumps(frame, default=str)
+    with contextlib.suppress(RedisError, OSError):
+        await redis_client.publish(LIVE_EVENTS_CHANNEL, raw)
+        if cache_in_recent:
+            await redis_client.lpush(LIVE_RECENT_KEY, raw)
+            await redis_client.ltrim(LIVE_RECENT_KEY, 0, MAX_RECENT_EVENTS - 1)
+            await redis_client.expire(LIVE_RECENT_KEY, 86400)
+
+
+class TelemetryRunHandle:
+    """Mutable handle tracking sequence & timing for a single active execution run."""
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        redis_client: Redis | None,
+        run: JarvisExecutionRun,
+    ) -> None:
+        self.db = db
+        self.redis_client = redis_client
+        self.run = run
+        self._sequence = 0
+        self._started_mono = time.monotonic()
+
+    async def emit(
+        self,
+        event_type: str,
+        region_id: str,
+        summary: str,
+        *,
+        tool_id: str | None = None,
+        tool_name: str | None = None,
+        orbit_id: str | None = None,
+        status: str = "ok",
+        payload: dict[str, Any] | None = None,
+        latency_ms: int | None = None,
+    ) -> JarvisToolCallEvent:
+        """Persist and broadcast an individual step/tool event for this run."""
+        self._sequence += 1
+        clean_summary = redact_secrets(summary)[:500]
+        clean_payload = redact_payload(payload) if payload is not None else None
+        event = JarvisToolCallEvent(
+            runId=self.run.id,
+            sequence=self._sequence,
+            eventType=event_type,
+            regionId=region_id,
+            toolId=tool_id,
+            toolName=tool_name,
+            orbitId=orbit_id,
+            status=status,
+            summary=clean_summary,
+            payloadJson=clean_payload,
+            latencyMs=latency_ms,
+        )
+        self.run.activeRegion = region_id
+        self.db.add(event)
+        await self.db.commit()
+        await self.db.refresh(event)
+
+        frame = {
+            "kind": "event",
+            "event": serialize_event(event),
+            "run": serialize_run(self.run),
+        }
+        await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
+        return event
+
+    async def finish(
+        self,
+        status: str = "completed",
+        summary: str | None = None,
+    ) -> JarvisExecutionRun:
+        """Mark the run completed/failed and emit a run-status frame."""
+        elapsed = int((time.monotonic() - self._started_mono) * 1000)
+        self.run.status = status
+        self.run.latencyMs = elapsed
+        self.run.endedAt = datetime.now(UTC)
+        if summary is not None:
+            self.run.summary = redact_secrets(summary)[:1000]
+        await self.db.commit()
+        await self.db.refresh(self.run)
+
+        frame = {
+            "kind": "run_status",
+            "run": serialize_run(self.run),
+        }
+        await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
+        return self.run
+
+
+async def start_run(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    trigger_type: str,
+    title: str,
+    trigger_ref_id: str | None = None,
+    active_region: str = "router",
+) -> TelemetryRunHandle:
+    """Create a `JarvisExecutionRun` row and notify SSE listeners."""
+    run = JarvisExecutionRun(
+        triggerType=trigger_type,
+        triggerRefId=trigger_ref_id,
+        title=redact_secrets(title)[:240],
+        status="running",
+        activeRegion=active_region,
+    )
+    db.add(run)
+    await db.commit()
+    await db.refresh(run)
+
+    await _publish_live_frame(
+        redis_client,
+        {"kind": "run_status", "run": serialize_run(run)},
+        cache_in_recent=False,
+    )
+    return TelemetryRunHandle(db, redis_client, run)
+
+
+async def load_recent_snapshot(
+    db: AsyncSession,
+    *,
+    limit_events: int = 40,
+) -> dict[str, Any]:
+    """Load active runs and recent tool call events directly from PostgreSQL."""
+    active_runs = (
+        (
+            await db.execute(
+                select(JarvisExecutionRun)
+                .where(JarvisExecutionRun.status == "running")
+                .order_by(desc(JarvisExecutionRun.startedAt))
+                .limit(10)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    recent_events = (
+        (
+            await db.execute(
+                select(JarvisToolCallEvent)
+                .order_by(desc(JarvisToolCallEvent.createdAt))
+                .limit(limit_events)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "activeRuns": [serialize_run(r) for r in active_runs],
+        "recentEvents": [serialize_event(e) for e in reversed(recent_events)],
+    }
