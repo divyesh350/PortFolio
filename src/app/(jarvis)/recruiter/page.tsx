@@ -9,6 +9,7 @@
 import { useState, useRef, useEffect } from "react";
 import { Loader2, Send, ShieldCheck } from "lucide-react";
 import { JarvisPageShell } from "@/components/jarvis/jarvis-hud-nav";
+import { BrowserLiveCallPanel } from "@/components/jarvis/voice/browser-live-call-panel";
 import { PageHeader } from "@/components/admin/page-header";
 import { Badge } from "@/components/ui/badge";
 
@@ -124,6 +125,10 @@ export default function RecruiterPage() {
       <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Grounding Snapshot */}
         <aside className="space-y-4 lg:col-span-4">
+          <BrowserLiveCallPanel
+            username="divyesh"
+            title="Recruiter Browser Call"
+          />
           <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md">
             <div className="mb-2 flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
               <ShieldCheck className="size-3.5" aria-hidden="true" />

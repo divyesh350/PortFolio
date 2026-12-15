@@ -1,0 +1,323 @@
+/**
+ * @file audio-dsp.ts
+ * @description Browser Web Audio noise-suppression DSP pipeline and adaptive
+ *              smart-pause Voice Activity Detection (VAD) for live AI voice calls.
+ *
+ * @responsibilities
+ * - Request echo-cancelled, noise-suppressed mono microphone input.
+ * - Apply High-Pass (95 Hz), Low-Pass (7.6 kHz), DynamicsCompressor, and an
+ *   adaptive soft Noise Gate before feeding `MediaRecorder`.
+ * - Focus VAD energy calculations on the human speech band (300 Hz - 3400 Hz).
+ * - Distinguish thinking pauses (e.g. trailing "and", "um", commas) from
+ *   completed instructions so the AI feels natural and responsive.
+ *
+ * @author Divyesh
+ * @created 2026-12-15
+ */
+
+"use client";
+
+export type PausePhase =
+  "calibrating" | "listening" | "speaking" | "thinking_pause" | "commit";
+
+export interface SmartPauseOptions {
+  baseSilenceMs?: number;
+  thinkingSilenceMs?: number;
+  sentenceEndSilenceMs?: number;
+  minSpeechMs?: number;
+  calibrationMs?: number;
+}
+
+export interface SmartPauseSnapshot {
+  phase: PausePhase;
+  voiceEnergy: number;
+  noiseFloor: number;
+  speakingActive: boolean;
+  hasSpoken: boolean;
+}
+
+const TRAILING_HESITATION_RE =
+  /(?:,|\.\.\.|-|\b(?:um|uh|erm|hmm|wait|like|so|and|but|or|because|then|actually|maybe|well))\s*$/i;
+const SENTENCE_END_RE = /[.?!]\s*$/;
+
+export function isThinkingPauseTranscript(transcript: string): boolean {
+  const trimmed = transcript.trim();
+  if (!trimmed) return false;
+  return TRAILING_HESITATION_RE.test(trimmed);
+}
+
+export function isCompletedSentenceTranscript(transcript: string): boolean {
+  const trimmed = transcript.trim();
+  if (!trimmed) return false;
+  return SENTENCE_END_RE.test(trimmed);
+}
+
+/**
+ * Adaptive Voice Activity & Smart Pause Detector with ambient noise-floor
+ * calibration, hysteresis, hangover smoothing, and hesitation awareness.
+ */
+export class SmartPauseDetector {
+  private readonly baseSilenceMs: number;
+  private readonly thinkingSilenceMs: number;
+  private readonly sentenceEndSilenceMs: number;
+  private readonly minSpeechMs: number;
+  private readonly calibrationMs: number;
+
+  private startedAt = 0;
+  private noiseFloor = 0.04;
+  private speakingActive = false;
+  private hasSpoken = false;
+  private speechStartedAt = 0;
+  private totalSpeechMs = 0;
+  private lastSpeechAt = 0;
+  private lastFrameAt = 0;
+
+  constructor(options: SmartPauseOptions = {}) {
+    this.baseSilenceMs = options.baseSilenceMs ?? 1350;
+    this.thinkingSilenceMs = options.thinkingSilenceMs ?? 2150;
+    this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 920;
+    this.minSpeechMs = options.minSpeechMs ?? 240;
+    this.calibrationMs = options.calibrationMs ?? 320;
+    this.reset();
+  }
+
+  reset(now = Date.now()): void {
+    this.startedAt = now;
+    this.noiseFloor = 0.04;
+    this.speakingActive = false;
+    this.hasSpoken = false;
+    this.speechStartedAt = 0;
+    this.totalSpeechMs = 0;
+    this.lastSpeechAt = now;
+    this.lastFrameAt = now;
+  }
+
+  markTranscriptActivity(now = Date.now()): void {
+    this.hasSpoken = true;
+    this.totalSpeechMs = Math.max(this.totalSpeechMs, this.minSpeechMs);
+    this.lastSpeechAt = now;
+  }
+
+  update(
+    voiceEnergy: number,
+    transcript = "",
+    now = Date.now(),
+  ): SmartPauseSnapshot {
+    const dt = Math.max(0, Math.min(250, now - this.lastFrameAt));
+    this.lastFrameAt = now;
+
+    const calibrating = now - this.startedAt < this.calibrationMs;
+    if (calibrating) {
+      this.noiseFloor = this.noiseFloor * 0.8 + voiceEnergy * 0.2;
+      return {
+        phase: "calibrating",
+        voiceEnergy,
+        noiseFloor: this.noiseFloor,
+        speakingActive: false,
+        hasSpoken: false,
+      };
+    }
+
+    const onsetThreshold = Math.max(0.1, this.noiseFloor * 2.15 + 0.045);
+    const sustainThreshold = Math.max(0.07, this.noiseFloor * 1.55 + 0.025);
+
+    if (!this.speakingActive && voiceEnergy >= onsetThreshold) {
+      this.speakingActive = true;
+      this.speechStartedAt = now;
+      this.lastSpeechAt = now;
+    } else if (this.speakingActive && voiceEnergy >= sustainThreshold) {
+      this.lastSpeechAt = now;
+      this.totalSpeechMs += dt;
+      if (
+        this.totalSpeechMs >= this.minSpeechMs ||
+        transcript.trim().length >= 2
+      ) {
+        this.hasSpoken = true;
+      }
+    } else if (this.speakingActive && voiceEnergy < sustainThreshold) {
+      // Allow 220ms hangover before dropping speakingActive so brief consonant gaps stay smooth
+      if (now - this.lastSpeechAt > 220) {
+        this.speakingActive = false;
+        if (this.totalSpeechMs < this.minSpeechMs && !transcript.trim()) {
+          // Transient cough/click ignored
+          this.totalSpeechMs = 0;
+        }
+      }
+    } else if (!this.speakingActive) {
+      // Slowly adapt ambient noise floor while user is silent
+      this.noiseFloor = Math.min(
+        0.22,
+        this.noiseFloor * 0.96 + Math.min(voiceEnergy, onsetThreshold) * 0.04,
+      );
+    }
+
+    if (!this.hasSpoken) {
+      return {
+        phase:
+          this.speakingActive && now - this.speechStartedAt > 40
+            ? "speaking"
+            : "listening",
+        voiceEnergy,
+        noiseFloor: this.noiseFloor,
+        speakingActive: this.speakingActive,
+        hasSpoken: false,
+      };
+    }
+
+    const silenceMs = now - this.lastSpeechAt;
+    if (this.speakingActive || silenceMs < 260) {
+      return {
+        phase: "speaking",
+        voiceEnergy,
+        noiseFloor: this.noiseFloor,
+        speakingActive: true,
+        hasSpoken: true,
+      };
+    }
+
+    const targetSilenceMs = isThinkingPauseTranscript(transcript)
+      ? this.thinkingSilenceMs
+      : isCompletedSentenceTranscript(transcript)
+        ? this.sentenceEndSilenceMs
+        : this.baseSilenceMs;
+
+    if (silenceMs >= targetSilenceMs) {
+      return {
+        phase: "commit",
+        voiceEnergy,
+        noiseFloor: this.noiseFloor,
+        speakingActive: false,
+        hasSpoken: true,
+      };
+    }
+
+    return {
+      phase: "thinking_pause",
+      voiceEnergy,
+      noiseFloor: this.noiseFloor,
+      speakingActive: false,
+      hasSpoken: true,
+    };
+  }
+}
+
+export async function requestCleanMicStream(): Promise<MediaStream> {
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
+    },
+  });
+}
+
+export interface CleanedAudioPipeline {
+  context: AudioContext;
+  cleanedStream: MediaStream;
+  sampleSpeechBands: (barsOut?: number[]) => {
+    voiceEnergy: number;
+    bars: number[];
+  };
+  applyNoiseGate: (speechActive: boolean, noiseFloor: number) => void;
+  close: () => void;
+}
+
+/**
+ * Build a Web Audio DSP chain (High-Pass -> Low-Pass -> Compressor -> Soft Noise Gate)
+ * producing both a cleaned MediaStream for STT/MediaRecorder and speech-band FFT metrics.
+ */
+export function createNoiseCleanedAudioPipeline(
+  rawStream: MediaStream,
+): CleanedAudioPipeline {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  const ctx = new AudioCtx();
+  const source = ctx.createMediaStreamSource(rawStream);
+
+  // Strip sub-95Hz AC hum, mic thumps, and desk rumble
+  const highPass = ctx.createBiquadFilter();
+  highPass.type = "highpass";
+  highPass.frequency.value = 95;
+  highPass.Q.value = 0.7;
+
+  // Attenuate >7.6kHz hiss while preserving vocal consonants
+  const lowPass = ctx.createBiquadFilter();
+  lowPass.type = "lowpass";
+  lowPass.frequency.value = 7600;
+  lowPass.Q.value = 0.7;
+
+  // Even out quiet vs loud speech before STT
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -26;
+  compressor.knee.value = 18;
+  compressor.ratio.value = 3.5;
+  compressor.attack.value = 0.004;
+  compressor.release.value = 0.18;
+
+  // Soft noise gate reducing background hiss during pauses
+  const gate = ctx.createGain();
+  gate.gain.value = 1.0;
+
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 256;
+  analyser.smoothingTimeConstant = 0.45;
+
+  const dest = ctx.createMediaStreamDestination();
+
+  source.connect(highPass);
+  highPass.connect(lowPass);
+  lowPass.connect(compressor);
+  compressor.connect(analyser);
+  compressor.connect(gate);
+  gate.connect(dest);
+
+  const freqData = new Uint8Array(analyser.frequencyBinCount);
+  // Compute FFT bin range corresponding to human vocal band (~250Hz - 3600Hz)
+  const binHz = ctx.sampleRate / analyser.fftSize;
+  const minBin = Math.max(1, Math.floor(250 / binHz));
+  const maxBin = Math.min(freqData.length - 1, Math.ceil(3600 / binHz));
+
+  return {
+    context: ctx,
+    cleanedStream: dest.stream,
+    sampleSpeechBands: (barsOut) => {
+      analyser.getByteFrequencyData(freqData);
+
+      let voiceSum = 0;
+      let voiceCount = 0;
+      for (let b = minBin; b <= maxBin; b += 1) {
+        voiceSum += (freqData[b] ?? 0) / 255;
+        voiceCount += 1;
+      }
+      const voiceEnergy = Math.min(
+        1,
+        (voiceSum / Math.max(1, voiceCount)) * 1.55,
+      );
+
+      const bars = barsOut ?? new Array<number>(16);
+      const step = Math.max(1, Math.floor((maxBin - minBin + 1) / 16));
+      for (let i = 0; i < 16; i += 1) {
+        const idx = Math.min(maxBin, minBin + i * step);
+        bars[i] = Math.max(0.08, (freqData[idx] ?? 0) / 255);
+      }
+      return { voiceEnergy, bars };
+    },
+    applyNoiseGate: (speechActive, noiseFloor) => {
+      const targetGain = speechActive ? 1.0 : noiseFloor > 0.12 ? 0.12 : 0.25;
+      const now = ctx.currentTime;
+      gate.gain.setTargetAtTime(targetGain, now, speechActive ? 0.015 : 0.12);
+    },
+    close: () => {
+      try {
+        source.disconnect();
+        gate.disconnect();
+      } catch {
+        // ignore
+      }
+      void ctx.close().catch(() => {});
+    },
+  };
+}

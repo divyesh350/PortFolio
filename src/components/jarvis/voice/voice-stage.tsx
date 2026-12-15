@@ -11,6 +11,7 @@
 
 import { Loader2, Mic, MicOff, Square, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "@/hooks/use-jarvis-voice";
+import type { PausePhase } from "@/lib/audio-dsp";
 import { cn } from "@/lib/cn";
 
 interface VoiceStagePanelProps {
@@ -21,6 +22,9 @@ interface VoiceStagePanelProps {
   error: string | null;
   speakEnabled: boolean;
   liveMode?: boolean;
+  pausePhase?: PausePhase;
+  voiceEngineLabel?: string | null;
+  liveActionLabel?: string | null;
   onToggleSpeak: () => void;
   onToggleLiveMode?: () => void;
   onToggleListening: () => void;
@@ -37,6 +41,9 @@ export function VoiceStagePanel({
   error,
   speakEnabled,
   liveMode = true,
+  pausePhase,
+  voiceEngineLabel,
+  liveActionLabel,
   onToggleSpeak,
   onToggleLiveMode,
   onToggleListening,
@@ -44,17 +51,25 @@ export function VoiceStagePanel({
   onStopAll,
   compact = false,
 }: VoiceStagePanelProps) {
+  const listeningLabel = !liveMode
+    ? "Listening (noise-cleaned) · tap to send"
+    : pausePhase === "calibrating"
+      ? "Calibrating room noise…"
+      : pausePhase === "speaking"
+        ? "Hearing you · noise gate active"
+        : pausePhase === "thinking_pause"
+          ? "Paused — listening if you have more…"
+          : "Live listening · auto-sends on pause";
+
   const statusLabel =
     voiceState === "listening"
-      ? liveMode
-        ? "Live listening · auto-sends on pause"
-        : "Listening · tap to send"
+      ? listeningLabel
       : voiceState === "thinking"
-        ? "Routing & executing…"
+        ? liveActionLabel || "AI agent executing instruction…"
         : voiceState === "speaking"
-          ? "Speaking · tap orb to interrupt"
+          ? `Speaking${voiceEngineLabel ? ` (${voiceEngineLabel})` : ""} · talk or tap to interrupt`
           : liveMode
-            ? "Live Voice ready · tap mic or Orb"
+            ? "Live Voice ready · noise-filtered"
             : "Voice ready · tap mic or Orb";
 
   return (

@@ -83,7 +83,63 @@ SECRET_CATALOG: tuple[SecretSpec, ...] = (
     ),
     # Voice & Audio
     SecretSpec(
+        "fish_audio_tts",
+        "FISH_API_KEY_TTS",
+        "voice",
+        "Fish Audio TTS",
+        "Primary studio TTS, streaming & voice cloning",
+        True,
+    ),
+    SecretSpec(
+        "fish_audio_agents",
+        "FISH_API_KEY_AGENTS",
+        "voice",
+        "Fish Audio Agents",
+        "Duplex voice agents & Recruiter AI sessions",
+        True,
+    ),
+    SecretSpec(
         "murf", "MURF_API_KEY", "voice", "Murf AI TTS", "Optional studio voice synthesis", True
+    ),
+    SecretSpec(
+        "elevenlabs",
+        "ELEVENLABS_API_KEY",
+        "voice",
+        "ElevenLabs TTS",
+        "Fallback neural voices, Scribe STT & ElevenAgents",
+        True,
+    ),
+    SecretSpec(
+        "elevenlabs_agent_id",
+        "ELEVENLABS_AGENT_ID",
+        "voice",
+        "ElevenLabs Agent ID",
+        "Optional ElevenAgents ID for browser live calls",
+        False,
+    ),
+    SecretSpec(
+        "azure_speech",
+        "AZURE_SPEECH_KEY",
+        "voice",
+        "Azure Speech TTS",
+        "Enterprise neural voices API key",
+        True,
+    ),
+    SecretSpec(
+        "azure_speech_region",
+        "AZURE_SPEECH_REGION",
+        "voice",
+        "Azure Speech Region",
+        "Azure region (e.g. eastus, westeurope)",
+        False,
+    ),
+    SecretSpec(
+        "google_tts",
+        "GOOGLE_TTS_API_KEY",
+        "voice",
+        "Google Cloud TTS",
+        "WaveNet & Studio voices API key",
+        True,
     ),
     # Research & Search
     SecretSpec(
@@ -218,6 +274,11 @@ _KEY_ALIASES: dict[str, str] = {
     "telegram_bot_token": "telegram_bot",
     "telegram_chat_id": "telegram_chat",
     "telegram_webhook_secret": "telegram_webhook",
+    "fish_api_key_tts": "fish_audio_tts",
+    "fish_api_key_agents": "fish_audio_agents",
+    "elevenlabs_api_key": "elevenlabs",
+    "azure_speech_key": "azure_speech",
+    "google_tts_api_key": "google_tts",
 }
 _DIRECT_ENV_ONLY: dict[str, str] = {
     "admin_email": "ADMIN_EMAIL",
@@ -585,6 +646,41 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 )
                 ok = r.is_success
                 detail = "Murf AI voices verified" if ok else f"HTTP {r.status_code}"
+            elif norm in {"fish_audio_tts", "fish_audio_agents"}:
+                r = await client.get(
+                    "https://api.fish.audio/wallet/self/api-credit",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                if r.status_code in (404, 405):
+                    r = await client.get(
+                        "https://api.fish.audio/model",
+                        headers={"Authorization": f"Bearer {value}"},
+                        params={"page_size": 1},
+                    )
+                ok = r.is_success
+                detail = "Fish Audio key verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "elevenlabs":
+                r = await client.get(
+                    "https://api.elevenlabs.io/v1/user",
+                    headers={"xi-api-key": value},
+                )
+                ok = r.is_success
+                detail = "ElevenLabs key verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "azure_speech":
+                region = (await resolve_secret(db, "azure_speech_region")) or "eastus"
+                r = await client.get(
+                    f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
+                    headers={"Ocp-Apim-Subscription-Key": value},
+                )
+                ok = r.is_success
+                detail = f"Azure Speech ({region}) verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "google_tts":
+                r = await client.get(
+                    "https://texttospeech.googleapis.com/v1/voices",
+                    params={"key": value},
+                )
+                ok = r.is_success
+                detail = "Google Cloud TTS verified" if ok else f"HTTP {r.status_code}"
             else:
                 ok = True
                 detail = "Key present (no ping endpoint)"

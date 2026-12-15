@@ -83,6 +83,7 @@ from app.services.telemetry_bus import (
     serialize_run,
 )
 from app.services.tool_registry import build_connected_tools_snapshot
+from app.services.voice.types import merge_voice_fallback_config
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -1477,6 +1478,9 @@ async def get_settings(
         "requireApprovalForCrud": settings.requireApprovalForCrud,
         "defaultBrowserProvider": settings.defaultBrowserProvider,
         "googleConnectedEmail": settings.googleConnectedEmail,
+        "voiceFallbackConfig": merge_voice_fallback_config(
+            (settings.modelPreferences or {}).get("voice")
+        ),
     }
 
 
@@ -1524,6 +1528,14 @@ async def update_settings(
     for field, val in payload.items():
         if field in allowed_fields:
             setattr(settings, field, val)
+        elif field == "voiceFallbackConfig" and isinstance(val, dict):
+            existing_prefs = (
+                dict(settings.modelPreferences)
+                if isinstance(settings.modelPreferences, dict)
+                else {}
+            )
+            existing_prefs["voice"] = merge_voice_fallback_config(val)
+            settings.modelPreferences = existing_prefs
 
     await db.commit()
     await db.refresh(settings)

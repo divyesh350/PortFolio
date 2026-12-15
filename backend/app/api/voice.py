@@ -17,25 +17,23 @@ Created: 2026-12-15
 from __future__ import annotations
 
 import base64
-import io
 import logging
 import time
 from typing import Annotated, Any
 
-import edge_tts
-import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
-from app.db.models.jarvis import JarvisSettings
+from app.core.utils import get_jarvis_settings, get_redis
 from app.db.session import get_db_session
 from app.services.orchestrator import run_neural_turn
-from app.services.secrets import resolve_secret
+from app.services.secrets import resolve_many_secrets
+from app.services.voice import STTRequest, STTService, TTSRequest, VoiceProviderError, VoiceService
 
 logger = logging.getLogger(__name__)
 
@@ -59,102 +57,64 @@ class VoiceTurnRequest(BaseModel):
 
 
 async def _transcribe_audio_bytes(
-    db: AsyncSession, audio_bytes: bytes, filename: str, content_type: str
+    db: AsyncSession,
+    audio_bytes: bytes,
+    filename: str,
+    content_type: str,
+    *,
+    redis_client: Redis | None = None,
 ) -> tuple[str, str]:
-    groq_key = await resolve_secret(db, "groq")
-    if groq_key:
-        try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(
-                    "https://api.groq.com/openai/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    files={
-                        "file": (
-                            filename or "voice.webm",
-                            audio_bytes,
-                            content_type or "audio/webm",
-                        )
-                    },
-                    data={"model": "whisper-large-v3-turbo", "response_format": "json"},
-                )
-                if resp.is_success:
-                    text = str(resp.json().get("text") or "").strip()
-                    if text:
-                        return text, "groq/whisper-large-v3-turbo"
-        except httpx.HTTPError as exc:
-            logger.warning("Groq Whisper transcription failed: %s", exc)
-
-    gemini_key = await resolve_secret(db, "gemini")
-    if gemini_key:
-        try:
-            b64 = base64.b64encode(audio_bytes).decode("ascii")
-            mime = content_type if content_type.startswith("audio/") else "audio/webm"
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-2.5-flash:generateContent?key={gemini_key}"
+    try:
+        res = await STTService(db, redis_client).transcribe(
+            STTRequest(
+                audio_bytes=audio_bytes,
+                filename=filename,
+                content_type=content_type,
             )
-            body = {
-                "contents": [
-                    {
-                        "role": "user",
-                        "parts": [
-                            {
-                                "text": "Transcribe the user's speech accurately. Return ONLY the transcript text."
-                            },
-                            {"inlineData": {"mimeType": mime, "data": b64}},
-                        ],
-                    }
-                ]
-            }
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(url, json=body)
-                if resp.is_success:
-                    parts = (
-                        resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                    )
-                    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                    if text:
-                        return text, "gemini-2.5-flash-audio"
-        except httpx.HTTPError as exc:
-            logger.warning("Gemini audio transcription failed: %s", exc)
-
-    raise HTTPException(
-        status_code=503,
-        detail="No speech transcription key available (configure Groq or Gemini API key in Settings).",
-    )
+        )
+        return res.text, f"{res.provider}/{res.model}"
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
 
 
 async def _synthesize_speech_mp3(
-    db: AsyncSession, text: str, *, voice_id: str | None = None
+    db: AsyncSession,
+    text: str,
+    *,
+    voice_id: str | None = None,
+    provider: str | None = None,
+    redis_client: Redis | None = None,
 ) -> tuple[bytes, str]:
-    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
-    chosen_voice = (
-        voice_id
-        or (settings_row.pairedEdgeVoiceId if settings_row else None)
-        or "en-US-ChristopherNeural"
+    svc = VoiceService(db, redis_client)
+    res = await svc.synthesize(
+        TTSRequest(
+            text=text,
+            voice_id=voice_id,
+            provider=provider,
+            use_case="tts",
+        )
     )
-    clean_text = text.replace("**", "").replace("`", "")[:1600]
-    comm = edge_tts.Communicate(clean_text, chosen_voice)
-    buf = io.BytesIO()
-    async for chunk in comm.stream():
-        if chunk.get("type") == "audio" and chunk.get("data"):
-            buf.write(chunk["data"])
-    return buf.getvalue(), f"edge-tts:{chosen_voice}"
+    return res.audio, f"{res.provider}:{res.voice_id}"
 
 
 @router.post("/transcribe")
 async def transcribe_voice(
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
     file: Annotated[UploadFile, File()],
 ) -> dict[str, Any]:
-    """Transcribe recorded microphone audio into text."""
+    """Transcribe recorded microphone audio into text via unified STTService."""
     t0 = time.monotonic()
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio upload.")
     text, provider = await _transcribe_audio_bytes(
-        db, raw, file.filename or "audio.webm", file.content_type or "audio/webm"
+        db,
+        raw,
+        file.filename or "audio.webm",
+        file.content_type or "audio/webm",
+        redis_client=get_redis(request),
     )
     return {
         "text": text,
@@ -166,11 +126,21 @@ async def transcribe_voice(
 @router.post("/speak")
 async def speak_text(
     payload: SpeakRequest,
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> Response:
-    """Synthesize spoken MP3 audio for an assistant reply."""
-    audio_bytes, engine = await _synthesize_speech_mp3(db, payload.text, voice_id=payload.voiceId)
+    """Synthesize spoken MP3 audio for an assistant reply via unified VoiceService."""
+    try:
+        audio_bytes, engine = await _synthesize_speech_mp3(
+            db,
+            payload.text,
+            voice_id=payload.voiceId,
+            provider=payload.provider,
+            redis_client=get_redis(request),
+        )
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
     return Response(
         content=audio_bytes,
         media_type="audio/mpeg",
@@ -183,13 +153,42 @@ async def issue_live_voice_token(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    """Provide Live Voice session status (Gemini Live config if available, else Hybrid)."""
-    gemini_key = await resolve_secret(db, "gemini")
-    groq_key = await resolve_secret(db, "groq")
+    """Provide Live Voice session status and configured voice provider readiness."""
+    secrets = await resolve_many_secrets(
+        db,
+        [
+            "gemini",
+            "groq",
+            "fish_audio_tts",
+            "fish_audio_agents",
+            "murf",
+            "elevenlabs",
+            "elevenlabs_agent_id",
+            "openai",
+            "azure_speech",
+            "google_tts",
+        ],
+    )
+    settings_row = await get_jarvis_settings(db, create_if_missing=False)
+    gemini_key = secrets.get("gemini")
+    groq_key = secrets.get("groq")
+    eleven_key = secrets.get("elevenlabs")
+    fish_key = secrets.get("fish_audio_tts") or secrets.get("fish_audio_agents")
     return {
-        "mode": "hybrid" if (groq_key or gemini_key) else "browser_speech",
+        "mode": "hybrid"
+        if (groq_key or gemini_key or eleven_key or fish_key)
+        else "browser_speech",
+        "activeVoiceProvider": settings_row.activeVoiceProvider if settings_row else "edge",
+        "voiceEngineMode": settings_row.voiceEngineMode if settings_row else "classic",
         "geminiConfigured": bool(gemini_key),
         "groqWhisperConfigured": bool(groq_key),
+        "fishConfigured": bool(fish_key),
+        "murfConfigured": bool(secrets.get("murf")),
+        "elevenlabsConfigured": bool(eleven_key),
+        "elevenlabsAgentConfigured": bool(secrets.get("elevenlabs_agent_id")),
+        "openaiConfigured": bool(secrets.get("openai")),
+        "azureConfigured": bool(secrets.get("azure_speech")),
+        "googleTtsConfigured": bool(secrets.get("google_tts")),
         "edgeTtsReady": True,
         "liveCostRatePerMin": {"tier": "free"},
     }
@@ -225,7 +224,9 @@ async def voice_turn(
         and turn_res.get("reply")
     ):
         try:
-            mp3_bytes, voice_engine = await _synthesize_speech_mp3(db, str(turn_res["reply"]))
+            mp3_bytes, voice_engine = await _synthesize_speech_mp3(
+                db, str(turn_res["reply"]), redis_client=redis_client
+            )
             if mp3_bytes:
                 audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
         except Exception as exc:
@@ -255,10 +256,14 @@ async def voice_audio_turn(
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio upload.")
-    transcript, stt_provider = await _transcribe_audio_bytes(
-        db, raw, file.filename or "voice.webm", file.content_type or "audio/webm"
-    )
     redis_client = getattr(request.app.state, "redis", None)
+    transcript, stt_provider = await _transcribe_audio_bytes(
+        db,
+        raw,
+        file.filename or "voice.webm",
+        file.content_type or "audio/webm",
+        redis_client=redis_client,
+    )
     turn_res = await run_neural_turn(
         db,
         redis_client,
@@ -280,7 +285,9 @@ async def voice_audio_turn(
         and turn_res.get("reply")
     ):
         try:
-            mp3_bytes, voice_engine = await _synthesize_speech_mp3(db, str(turn_res["reply"]))
+            mp3_bytes, voice_engine = await _synthesize_speech_mp3(
+                db, str(turn_res["reply"]), redis_client=redis_client
+            )
             if mp3_bytes:
                 audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
         except Exception as exc:

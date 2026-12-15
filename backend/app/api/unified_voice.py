@@ -1,0 +1,542 @@
+"""
+File: unified_voice.py
+Description: Unified VoiceProvider API routes (`/api/voice/*`) with automatic fallback,
+             SSE streaming, realtime WebSocket synthesis, voice cloning, agents, health, usage.
+
+Routes:
+    - POST /api/voice/tts           - Synthesize audio (MP3/WAV or JSON metadata)
+    - POST /api/voice/stream        - Stream audio chunks via SSE (or raw bytes)
+    - WS   /api/voice/realtime/ws   - Duplex realtime WebSocket synthesis
+    - GET  /api/voice/voices        - List voices across configured providers
+    - POST /api/voice/clone         - Clone a voice (Fish Audio / ElevenLabs)
+    - POST /api/voice/agent         - Create hosted voice agent
+    - POST /api/voice/agent/session - Issue short-lived voice agent session token
+    - GET  /api/voice/health        - Health check across all voice providers
+    - GET  /api/voice/usage         - Monthly usage & quota status
+
+Dependencies:
+    - fastapi
+    - sqlalchemy.ext.asyncio
+    - app.services.voice
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from typing import Annotated, Any
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.responses import Response, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import require_admin
+from app.core.config import get_settings
+from app.core.security import (
+    SESSION_COOKIE_NAME,
+    TENANT_SESSION_COOKIE_NAME,
+    AdminSessionPayload,
+    verify_session_token,
+    verify_tenant_token,
+)
+from app.core.utils import get_jarvis_settings, get_redis
+from app.db.session import get_db_session
+from app.services.voice import (
+    STTRequest,
+    STTService,
+    TTSRequest,
+    VoiceAgentConfig,
+    VoiceProviderError,
+    VoiceService,
+    merge_voice_fallback_config,
+)
+
+router = APIRouter(prefix="/api/voice", tags=["unified-voice"])
+
+
+class UnifiedTTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=4000)
+    voiceId: str | None = None
+    model: str | None = None
+    format: str = "mp3"
+    speed: float = Field(default=1.0, ge=0.25, le=4.0)
+    latency: str = "normal"
+    provider: str | None = None
+    useCase: str = "tts"
+    isLiveCall: bool = False
+    responseType: str = "binary"  # "binary" | "json"
+
+
+class CreateAgentRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    systemPrompt: str = Field(..., min_length=1, max_length=8000)
+    voiceId: str = ""
+    model: str = "live-3"
+    tools: list[dict[str, Any]] = []
+    metadata: dict[str, Any] = {}
+
+
+class AgentSessionRequest(BaseModel):
+    agentId: str = Field(..., min_length=1, max_length=200)
+    provider: str | None = None
+
+
+class LiveToolCallRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    arguments: dict[str, Any] = {}
+
+
+def _to_tts_request(payload: UnifiedTTSRequest) -> TTSRequest:
+    uc = (
+        payload.useCase
+        if payload.useCase in ("tts", "streaming", "realtime", "voice-agent")
+        else "tts"
+    )
+    return TTSRequest(
+        text=payload.text,
+        voice_id=payload.voiceId,
+        model=payload.model,
+        format=payload.format,
+        speed=payload.speed,
+        latency=payload.latency,
+        provider=payload.provider,
+        use_case=uc,  # type: ignore[arg-type]
+        is_live_call=payload.isLiveCall,
+    )
+
+
+def _authorize_ws(websocket: WebSocket) -> AdminSessionPayload | None:
+    settings = get_settings()
+    tenant_token = websocket.cookies.get(TENANT_SESSION_COOKIE_NAME)
+    if tenant_token:
+        tenant_key = (settings.tenant_jwt_key or settings.auth_secret).strip()
+        if tenant_key:
+            sess = verify_tenant_token(tenant_token, tenant_key)
+            if sess is not None:
+                return sess
+    token = websocket.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        return verify_session_token(token, secret_override=settings.auth_secret or None)
+    return None
+
+
+@router.post("/tts")
+async def synthesize_tts(
+    payload: UnifiedTTSRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    """Synthesize speech with automatic provider fallback."""
+    svc = VoiceService(db, get_redis(request))
+    try:
+        res = await svc.synthesize(_to_tts_request(payload))
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
+
+    headers = {
+        "X-Voice-Provider": res.provider,
+        "X-Voice-Engine": f"{res.provider}:{res.voice_id}",
+        "X-Voice-Model": res.model,
+        "X-Voice-Latency-Ms": str(res.latency_ms),
+        "X-Voice-Fallback-Count": str(res.fallback_count),
+        "X-Voice-Cached": "1" if res.cached else "0",
+    }
+    if res.trace_id:
+        headers["X-Voice-Trace-Id"] = res.trace_id
+
+    if payload.responseType == "json":
+        body = json.dumps(
+            {
+                "audioBase64": base64.b64encode(res.audio).decode("ascii"),
+                "contentType": res.content_type,
+                "provider": res.provider,
+                "model": res.model,
+                "voiceId": res.voice_id,
+                "latencyMs": res.latency_ms,
+                "fallbackCount": res.fallback_count,
+                "cached": res.cached,
+                "traceId": res.trace_id,
+            }
+        )
+        return Response(content=body, media_type="application/json", headers=headers)
+
+    return Response(content=res.audio, media_type=res.content_type, headers=headers)
+
+
+@router.post("/stream")
+async def stream_tts(
+    payload: UnifiedTTSRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    mode: Annotated[str, Query()] = "sse",
+) -> StreamingResponse:
+    """Stream synthesized audio chunks via SSE (`text/event-stream`) or raw audio bytes."""
+    svc = VoiceService(db, get_redis(request))
+    tts_req = _to_tts_request(payload)
+    tts_req.use_case = "streaming"
+
+    async def sse_gen():
+        sent_meta = False
+        try:
+            async for chunk, provider_name, fallback_count in svc.stream_synthesize(tts_req):
+                if not sent_meta:
+                    meta = json.dumps(
+                        {"type": "meta", "provider": provider_name, "fallbackCount": fallback_count}
+                    )
+                    yield f"data: {meta}\n\n"
+                    sent_meta = True
+                evt = json.dumps(
+                    {
+                        "type": "audio",
+                        "provider": provider_name,
+                        "chunkBase64": base64.b64encode(chunk).decode("ascii"),
+                    }
+                )
+                yield f"data: {evt}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+        except VoiceProviderError as exc:
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+
+    async def raw_gen():
+        async for chunk, _, _ in svc.stream_synthesize(tts_req):
+            yield chunk
+
+    if mode == "raw":
+        return StreamingResponse(raw_gen(), media_type="audio/mpeg")
+    return StreamingResponse(
+        sse_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.websocket("/realtime/ws")
+async def realtime_tts_ws(
+    websocket: WebSocket,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    """Duplex WebSocket endpoint streaming TTS chunks for incoming text segments."""
+    if _authorize_ws(websocket) is None:
+        await websocket.close(code=4401)
+        return
+    await websocket.accept()
+    redis_client = getattr(websocket.app.state, "redis", None)
+    svc = VoiceService(db, redis_client)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                msg = {"type": "text", "text": raw}
+
+            msg_type = msg.get("type", "text")
+            if msg_type == "close":
+                await websocket.close()
+                return
+            if msg_type == "ping":
+                await websocket.send_json({"type": "pong"})
+                continue
+
+            text = str(msg.get("text") or "").strip()
+            if not text:
+                continue
+            tts_req = TTSRequest(
+                text=text,
+                voice_id=msg.get("voiceId"),
+                model=msg.get("model"),
+                provider=msg.get("provider"),
+                use_case="realtime",
+                is_live_call=True,
+                cache_ttl_sec=0,
+            )
+            try:
+                async for chunk, provider_name, fb_count in svc.stream_synthesize(tts_req):
+                    await websocket.send_json(
+                        {
+                            "type": "audio",
+                            "provider": provider_name,
+                            "fallbackCount": fb_count,
+                            "chunkBase64": base64.b64encode(chunk).decode("ascii"),
+                        }
+                    )
+                await websocket.send_json({"type": "flush"})
+            except VoiceProviderError as exc:
+                await websocket.send_json({"type": "error", "detail": str(exc)})
+    except WebSocketDisconnect:
+        return
+
+
+@router.get("/voices")
+async def list_voices(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    provider: Annotated[str | None, Query()] = None,
+) -> dict[str, Any]:
+    """List available voices across configured providers."""
+    svc = VoiceService(db, get_redis(request))
+    voices = await svc.list_voices(provider=provider)
+    return {
+        "voices": [
+            {
+                "id": v.id,
+                "name": v.name,
+                "provider": v.provider,
+                "language": v.language,
+                "gender": v.gender,
+                "previewUrl": v.preview_url,
+                "cloned": v.cloned,
+            }
+            for v in voices
+        ]
+    }
+
+
+@router.post("/clone")
+async def clone_voice(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    name: Annotated[str, Form()],
+    file: Annotated[UploadFile, File()],
+    provider: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form()] = None,
+) -> dict[str, str]:
+    """Clone a voice on Fish Audio or ElevenLabs."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Reference audio file is empty.")
+    svc = VoiceService(db, get_redis(request))
+    try:
+        return await svc.create_voice_clone(name, raw, provider=provider, description=description)
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 400, detail=str(exc)) from exc
+
+
+@router.get("/realtime/token")
+async def get_realtime_token(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    provider: Annotated[str | None, Query()] = None,
+    agentId: Annotated[str | None, Query()] = None,
+) -> dict[str, Any]:
+    """Mint browser-safe live-call WebSocket token / signed URL (Fish Audio -> ElevenLabs -> Hybrid)."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.mint_realtime_token(provider=provider, agent_id=agentId)
+
+
+@router.post("/transcribe")
+async def unified_transcribe(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    file: Annotated[UploadFile, File()],
+    provider: Annotated[str | None, Form()] = None,
+    language: Annotated[str | None, Form()] = None,
+    diarize: Annotated[bool, Form()] = False,
+) -> dict[str, Any]:
+    """Batch speech-to-text with fallback (ElevenLabs Scribe -> Fish ASR -> Groq -> Gemini)."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    stt = STTService(db, get_redis(request))
+    try:
+        res = await stt.transcribe(
+            STTRequest(
+                audio_bytes=raw,
+                filename=file.filename or "voice.webm",
+                content_type=file.content_type or "audio/webm",
+                language=language,
+                diarize=diarize,
+                provider=provider,
+            )
+        )
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
+    return {
+        "text": res.text,
+        "provider": res.provider,
+        "model": res.model,
+        "latencyMs": res.latency_ms,
+        "languageCode": res.language_code,
+        "fallbackCount": res.fallback_count,
+        "speakers": res.speakers,
+    }
+
+
+@router.get("/transcribe/token")
+async def get_realtime_stt_token(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Mint a single-use Scribe Realtime WebSocket token for browser live captions."""
+    stt = STTService(db, get_redis(request))
+    try:
+        return await stt.get_realtime_stt_token()
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
+
+
+@router.post("/live-tool")
+async def execute_live_voice_tool(
+    payload: LiveToolCallRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Execute a live-call tool (read-only portfolio search or approval-gated proposal)."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.execute_live_tool_call(payload.name, payload.arguments)
+
+
+@router.post("/agent")
+async def create_voice_agent(
+    payload: CreateAgentRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, str]:
+    """Create a hosted voice agent (Fish Audio -> ElevenAgents fallback)."""
+    svc = VoiceService(db, get_redis(request))
+    registry, fb, active_provider, _, settings_row = await svc.build_context()
+    preferred = svc._override_for_use_case(settings_row, "voice-agent") or active_provider
+
+    async def _create(prov: Any) -> tuple[str, str]:
+        aid = await prov.create_voice_agent(
+            VoiceAgentConfig(
+                name=payload.name,
+                system_prompt=payload.systemPrompt,
+                voice_id=payload.voiceId,
+                model=payload.model,
+                tools=payload.tools,
+                metadata=payload.metadata,
+            )
+        )
+        return aid, prov.name
+
+    try:
+        (agent_id, used_provider), fb_count = await registry.execute_with_fallback(
+            _create,
+            primary_provider=preferred,
+            fallback_config=fb,
+            use_case="voice-agent",
+        )
+        return {
+            "agentId": agent_id,
+            "provider": used_provider,
+            "fallbackCount": str(fb_count),
+        }
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
+
+
+@router.post("/agent/session")
+async def create_voice_agent_session(
+    payload: AgentSessionRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Issue a short-lived voice agent session token (Fish Audio -> ElevenAgents)."""
+    svc = VoiceService(db, get_redis(request))
+    registry, fb, active_provider, _, settings_row = await svc.build_context()
+    preferred = (
+        payload.provider
+        or svc._override_for_use_case(settings_row, "voice-agent")
+        or active_provider
+    )
+    try:
+        sess, _ = await registry.execute_with_fallback(
+            lambda p: p.create_agent_session(payload.agentId),
+            primary_provider=preferred,
+            fallback_config=fb,
+            use_case="voice-agent",
+        )
+        return {
+            "sessionId": sess.session_id,
+            "agentId": sess.agent_id,
+            "provider": sess.provider,
+            "token": sess.token,
+            "expiresAt": sess.expires_at,
+            "websocketUrl": sess.websocket_url,
+        }
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
+
+
+@router.get("/fallback-config")
+async def get_voice_fallback_config(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return merged voice fallback & per-use-case provider configuration."""
+    settings_row = await get_jarvis_settings(db, create_if_missing=False)
+    raw = (
+        settings_row.modelPreferences.get("voice")
+        if settings_row and isinstance(settings_row.modelPreferences, dict)
+        else None
+    )
+    return merge_voice_fallback_config(raw)
+
+
+@router.post("/fallback-config")
+async def update_voice_fallback_config(
+    payload: dict[str, Any],
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Persist voice fallback & per-use-case provider overrides in JarvisSettings."""
+    settings_row = await get_jarvis_settings(db, create_if_missing=True)
+    assert settings_row is not None
+    existing = (
+        dict(settings_row.modelPreferences)
+        if isinstance(settings_row.modelPreferences, dict)
+        else {}
+    )
+    merged = merge_voice_fallback_config(payload)
+    existing["voice"] = merged
+    settings_row.modelPreferences = existing
+    await db.commit()
+    return merged
+
+
+@router.get("/health")
+async def voice_health(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return readiness & health status for all voice providers."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.health_check_all()
+
+
+@router.get("/usage")
+async def voice_usage(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return monthly character/request usage and Murf quota telemetry."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.get_usage_stats()

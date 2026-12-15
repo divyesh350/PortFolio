@@ -1,0 +1,445 @@
+"""
+File: elevenlabs.py
+Description: ElevenLabs TTS, streaming, voice cloning, ElevenAgents (ConvAI),
+             Scribe STT, and single-use realtime token provider adapter.
+
+Responsibilities:
+    - Synthesize and stream audio via ElevenLabs `/v1/text-to-speech/{voice_id}`.
+    - List voices and clone voices via `/v1/voices/add`.
+    - Create & manage ElevenAgents (`/v1/convai/agents/create`) and mint signed URLs
+      (`/v1/convai/conversation/get-signed-url`) for browser live calls.
+    - Mint single-use tokens (`/v1/single-use-token/realtime_scribe`) and run batch
+      Scribe STT (`/v1/speech-to-text`).
+
+Dependencies:
+    - httpx
+    - app.services.voice.base
+    - app.services.voice.types
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from app.services.voice.base import (
+    BaseVoiceProvider,
+    clean_speech_text,
+    make_traceparent,
+    make_tts_response,
+)
+from app.services.voice.types import (
+    RealtimeTokenResponse,
+    STTRequest,
+    STTResponse,
+    TTSRequest,
+    TTSResponse,
+    VoiceAgentConfig,
+    VoiceAgentSession,
+    VoiceInfo,
+    VoiceProviderError,
+    VoiceProviderHealth,
+)
+
+
+class ElevenLabsProvider(BaseVoiceProvider):
+    """ElevenLabs neural TTS, Scribe STT, Realtime tokens, and ElevenAgents provider."""
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.config.enabled and self.config.api_key)
+
+    def _headers(self, traceparent: str | None = None, json_body: bool = True) -> dict[str, str]:
+        if not self.config.api_key:
+            raise VoiceProviderError(
+                "ElevenLabs API key is not configured.",
+                provider=self.name,
+                authentication_error=True,
+                retryable=False,
+            )
+        hdrs = {"xi-api-key": self.config.api_key}
+        if json_body:
+            hdrs["Content-Type"] = "application/json"
+        if traceparent:
+            hdrs["traceparent"] = traceparent
+        return hdrs
+
+    async def synthesize(self, request: TTSRequest) -> TTSResponse:
+        t0 = time.monotonic()
+        trace_id, traceparent = make_traceparent()
+        model = request.model or self.config.default_model or "eleven_turbo_v2_5"
+        voice_id = request.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        clean = clean_speech_text(request.text, max_chars=4000)
+
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        headers = self._headers(traceparent=traceparent)
+        headers["Accept"] = "audio/mpeg"
+        payload: dict[str, Any] = {
+            "text": clean,
+            "model_id": model,
+            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
+        }
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/text-to-speech/{voice_id}",
+                headers=headers,
+                json=payload,
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+
+        return make_tts_response(
+            audio=resp.content,
+            provider=self.name,
+            model=model,
+            voice_id=voice_id,
+            started_at=t0,
+            content_type="audio/mpeg",
+            trace_id=trace_id,
+        )
+
+    async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
+        trace_id, traceparent = make_traceparent()
+        model = request.model or self.config.default_model or "eleven_turbo_v2_5"
+        voice_id = request.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        clean = clean_speech_text(request.text, max_chars=4000)
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        headers = self._headers(traceparent=traceparent)
+        headers["Accept"] = "audio/mpeg"
+
+        async with (
+            httpx.AsyncClient(timeout=self._timeout()) as client,
+            client.stream(
+                "POST",
+                f"{base_url}/v1/text-to-speech/{voice_id}/stream",
+                headers=headers,
+                json={"text": clean, "model_id": model},
+            ) as resp,
+        ):
+            if not resp.is_success:
+                await resp.aread()
+                raise self._classify_response_error(resp, trace_id=trace_id)
+            async for chunk in resp.aiter_bytes(chunk_size=8192):
+                if chunk:
+                    yield chunk
+
+    async def transcribe_audio(
+        self,
+        request: STTRequest,
+        *,
+        model: str = "scribe_v2",
+    ) -> STTResponse:
+        """Transcribe audio bytes via ElevenLabs Scribe (`/v1/speech-to-text`)."""
+        t0 = time.monotonic()
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        headers = self._headers(traceparent=traceparent, json_body=False)
+
+        form_data: dict[str, str] = {"model_id": model}
+        if request.language:
+            form_data["language_code"] = request.language
+        if request.diarize:
+            form_data["diarize"] = "true"
+
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/speech-to-text",
+                headers=headers,
+                data=form_data,
+                files={
+                    "file": (
+                        request.filename or "voice.webm",
+                        request.audio_bytes,
+                        request.content_type or "audio/webm",
+                    )
+                },
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+
+        payload = resp.json()
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            raise VoiceProviderError(
+                "ElevenLabs Scribe returned empty transcript.",
+                provider=self.name,
+                retryable=True,
+                trace_id=trace_id,
+            )
+
+        words = payload.get("words") if isinstance(payload.get("words"), list) else []
+        speakers: list[dict[str, Any]] = []
+        if request.diarize and words:
+            seen: set[str] = set()
+            for w in words:
+                if isinstance(w, dict) and w.get("speaker_id"):
+                    sid = str(w["speaker_id"])
+                    if sid not in seen:
+                        seen.add(sid)
+                        speakers.append({"speakerId": sid})
+
+        return STTResponse(
+            text=text,
+            provider=self.name,
+            model=model,
+            latency_ms=max(1, int((time.monotonic() - t0) * 1000)),
+            language_code=payload.get("language_code"),
+            speakers=speakers,
+        )
+
+    async def create_stt_realtime_token(self) -> str:
+        """Mint a single-use token for browser WSS Scribe Realtime (`/v1/single-use-token/realtime_scribe`)."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/single-use-token/realtime_scribe",
+                headers=self._headers(traceparent=traceparent, json_body=False),
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+        token = str(resp.json().get("token") or "")
+        if not token:
+            raise VoiceProviderError(
+                "ElevenLabs did not return a realtime_scribe token.",
+                provider=self.name,
+                retryable=True,
+                trace_id=trace_id,
+            )
+        return token
+
+    async def create_voice_agent(self, config: VoiceAgentConfig) -> str:
+        """Create a hosted ElevenAgents conversational AI agent (`/v1/convai/agents/create`)."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        voice_id = config.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        prompt_cfg: dict[str, Any] = {"prompt": config.system_prompt}
+        if config.tools:
+            prompt_cfg["tools"] = config.tools
+        payload: dict[str, Any] = {
+            "name": config.name,
+            "conversation_config": {
+                "agent": {
+                    "prompt": prompt_cfg,
+                    "first_message": config.metadata.get(
+                        "firstMessage",
+                        "Hello! I am JARVIS. How can I help you today?",
+                    ),
+                    "language": config.metadata.get("language", "en"),
+                },
+                "tts": {
+                    "voice_id": voice_id,
+                    "model_id": "eleven_flash_v2_5",
+                },
+            },
+        }
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/convai/agents/create",
+                headers=self._headers(traceparent=traceparent),
+                json=payload,
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+        return str(resp.json().get("agent_id") or "")
+
+    async def update_voice_agent(self, agent_id: str, config: VoiceAgentConfig) -> None:
+        """Update an existing ElevenAgents configuration."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        voice_id = config.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        payload: dict[str, Any] = {
+            "name": config.name,
+            "conversation_config": {
+                "agent": {
+                    "prompt": {"prompt": config.system_prompt},
+                },
+                "tts": {"voice_id": voice_id},
+            },
+        }
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.patch(
+                f"{base_url}/v1/convai/agents/{agent_id}",
+                headers=self._headers(traceparent=traceparent),
+                json=payload,
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+
+    async def create_agent_session(self, agent_id: str) -> VoiceAgentSession:
+        """Issue a short-lived signed WebSocket URL for an ElevenAgents browser call."""
+        trace_id, traceparent = make_traceparent()
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.get(
+                f"{base_url}/v1/convai/conversation/get-signed-url",
+                headers=self._headers(traceparent=traceparent, json_body=False),
+                params={"agent_id": agent_id, "include_conversation_id": "true"},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
+        data = resp.json()
+        signed_url = str(data.get("signed_url") or "")
+        expires_at = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+        return VoiceAgentSession(
+            session_id=str(data.get("conversation_id") or f"el-{agent_id}"),
+            agent_id=agent_id,
+            provider=self.name,
+            token=signed_url,
+            expires_at=expires_at,
+            websocket_url=signed_url,
+        )
+
+    async def mint_realtime_token(
+        self,
+        *,
+        agent_id: str | None = None,
+    ) -> RealtimeTokenResponse:
+        """Mint browser-safe ephemeral WebSocket credentials for ElevenLabs Realtime & Scribe."""
+        configured_agent = agent_id or str(self.config.extra.get("agent_id") or "").strip()
+        stt_token = await self.create_stt_realtime_token()
+        stt_ws = (
+            "wss://api.elevenlabs.io/v1/speech-to-text/realtime"
+            f"?model_id=scribe_v2_realtime&token={stt_token}"
+        )
+        expires_at = (datetime.now(UTC) + timedelta(minutes=10)).isoformat()
+
+        if configured_agent:
+            sess = await self.create_agent_session(configured_agent)
+            return RealtimeTokenResponse(
+                provider=self.name,
+                mode="eleven-convai",
+                websocket_url=sess.websocket_url or "",
+                token=sess.token,
+                agent_id=configured_agent,
+                expires_at=sess.expires_at,
+                stt_token=stt_token,
+                stt_websocket_url=stt_ws,
+            )
+
+        return RealtimeTokenResponse(
+            provider=self.name,
+            mode="eleven-scribe-hybrid",
+            websocket_url="/api/voice/realtime/ws",
+            token=stt_token,
+            expires_at=expires_at,
+            stt_token=stt_token,
+            stt_websocket_url=stt_ws,
+        )
+
+    async def list_voices(self) -> list[VoiceInfo]:
+        if not self.config.api_key:
+            return []
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.get(
+                f"{base_url}/v1/voices",
+                headers={"xi-api-key": self.config.api_key},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp)
+        items = resp.json().get("voices", [])
+        return [
+            VoiceInfo(
+                id=str(v["voice_id"]),
+                name=str(v.get("name") or v["voice_id"]),
+                provider=self.name,
+                language=str((v.get("labels") or {}).get("accent") or "en-US"),
+                gender=(v.get("labels") or {}).get("gender"),
+                preview_url=v.get("preview_url"),
+                cloned=v.get("category") == "cloned",
+            )
+            for v in items
+            if isinstance(v, dict) and v.get("voice_id")
+        ]
+
+    async def create_voice_clone(
+        self,
+        name: str,
+        reference_audio: bytes,
+        *,
+        description: str | None = None,
+    ) -> str:
+        if not self.config.api_key:
+            raise VoiceProviderError(
+                "ElevenLabs key required for voice cloning.",
+                provider=self.name,
+                authentication_error=True,
+                retryable=False,
+            )
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.post(
+                f"{base_url}/v1/voices/add",
+                headers={"xi-api-key": self.config.api_key},
+                data={"name": name, "description": description or f"JARVIS voice clone: {name}"},
+                files={"files": ("reference.mp3", reference_audio, "audio/mpeg")},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp)
+        return str(resp.json().get("voice_id") or "")
+
+    async def delete_voice(self, voice_id: str) -> None:
+        if not self.config.api_key:
+            return
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        async with httpx.AsyncClient(timeout=self._timeout()) as client:
+            resp = await client.delete(
+                f"{base_url}/v1/voices/{voice_id}",
+                headers={"xi-api-key": self.config.api_key},
+            )
+        if not resp.is_success:
+            raise self._classify_response_error(resp)
+
+    async def health_check(self) -> VoiceProviderHealth:
+        t0 = time.monotonic()
+        if not self.is_configured:
+            return VoiceProviderHealth(
+                provider=self.name,
+                healthy=False,
+                configured=False,
+                supports_streaming=True,
+                supports_realtime=True,
+                supports_voice_cloning=True,
+                supports_voice_agents=True,
+                detail="ElevenLabs key not saved in Admin Vault or .env",
+            )
+        base_url = self.config.base_url or "https://api.elevenlabs.io"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"{base_url}/v1/user",
+                    headers={"xi-api-key": self.config.api_key or ""},
+                )
+            return VoiceProviderHealth(
+                provider=self.name,
+                healthy=r.is_success,
+                configured=True,
+                latency_ms=int((time.monotonic() - t0) * 1000),
+                supports_streaming=True,
+                supports_realtime=True,
+                supports_voice_cloning=True,
+                supports_voice_agents=True,
+                detail="ElevenLabs TTS, Scribe & ConvAI ready"
+                if r.is_success
+                else f"HTTP {r.status_code}",
+            )
+        except httpx.HTTPError as exc:
+            return VoiceProviderHealth(
+                provider=self.name,
+                healthy=False,
+                configured=True,
+                latency_ms=int((time.monotonic() - t0) * 1000),
+                supports_streaming=True,
+                supports_realtime=True,
+                supports_voice_cloning=True,
+                supports_voice_agents=True,
+                detail=f"Network error: {exc}",
+            )

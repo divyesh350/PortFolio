@@ -1,0 +1,451 @@
+"""Tests for unified VoiceProvider abstraction layer, DB-first secrets, Murf caps, and fallback."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.auth import require_admin
+from app.core.security import AdminSessionPayload
+from app.db.models.cms import Experience, Project, SkillGroup
+from app.db.models.jarvis import JarvisProposal, JarvisSettings, ProviderSecret
+from app.db.session import get_db_session
+from app.main import create_app
+from app.services.secrets import resolve_secret, upsert_secret
+from app.services.voice.base import BaseVoiceProvider
+from app.services.voice.providers import MurfVoiceProvider
+from app.services.voice.registry import VoiceProviderRegistry
+from app.services.voice.service import VoiceService
+from app.services.voice.stt import STTService
+from app.services.voice.types import (
+    FallbackConfig,
+    RealtimeTokenResponse,
+    STTRequest,
+    STTResponse,
+    TTSRequest,
+    TTSResponse,
+    VoiceProviderConfig,
+    VoiceProviderError,
+)
+from tests.fakes import TEST_SECRET, FakeRedis, FakeResult
+
+
+class _InMemVoiceSession:
+    """Lightweight async session double supporting ProviderSecret and JarvisSettings queries."""
+
+    def __init__(self, rows: dict[type[Any], list[Any]] | None = None) -> None:
+        self.rows = rows or {}
+        self.added: list[Any] = []
+
+    def add(self, obj: Any) -> None:
+        if getattr(obj, "id", None) is None:
+            obj.id = f"id-{len(self.added) + 1}"
+        if hasattr(obj, "createdAt") and getattr(obj, "createdAt", None) is None:
+            obj.createdAt = datetime.now(UTC)
+        if hasattr(obj, "updatedAt") and getattr(obj, "updatedAt", None) is None:
+            obj.updatedAt = datetime.now(UTC)
+        self.rows.setdefault(type(obj), []).append(obj)
+        self.added.append(obj)
+
+    async def flush(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def refresh(self, obj: Any) -> None:
+        del obj
+        return None
+
+    async def execute(self, stmt: Any, params: Any = None) -> FakeResult:
+        del params
+        col_desc = getattr(stmt, "column_descriptions", None) or []
+        if not col_desc:
+            return FakeResult(scalar=None, scalars_list=[])
+        entity = col_desc[0].get("entity")
+        items = list(self.rows.get(entity, []))
+
+        if entity is ProviderSecret:
+            where = getattr(stmt, "_where_criteria", ())
+            target_key: str | None = None
+            for crit in where:
+                right = getattr(crit, "right", None)
+                val = getattr(right, "value", None)
+                if isinstance(val, str):
+                    target_key = val
+                    break
+            if target_key is not None:
+                items = [r for r in items if r.keyName == target_key and r.isActive]
+
+        return FakeResult(scalar=items[0] if items else None, scalars_list=items)
+
+
+class _StubProvider(BaseVoiceProvider):
+    """Test double provider returning bytes or raising a configured VoiceProviderError."""
+
+    def __init__(
+        self,
+        name: str,
+        priority: int,
+        *,
+        fail_with: VoiceProviderError | None = None,
+        audio: bytes = b"mp3-bytes",
+        supports_agents: bool = False,
+    ) -> None:
+        super().__init__(
+            VoiceProviderConfig(
+                name=name,
+                priority=priority,
+                enabled=True,
+                api_key="test-key",
+                supports_streaming=True,
+                supports_voice_agents=supports_agents,
+            )
+        )
+        self.fail_with = fail_with
+        self.audio = audio
+        self.calls = 0
+
+    async def synthesize(self, request: TTSRequest) -> TTSResponse:
+        del request
+        self.calls += 1
+        if self.fail_with is not None:
+            raise self.fail_with
+        return TTSResponse(
+            audio=self.audio,
+            provider=self.name,
+            model="stub",
+            voice_id="stub-voice",
+            latency_ms=10,
+        )
+
+
+async def test_db_vault_secrets_without_env_vars(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    for env_key in (
+        "FISH_API_KEY_TTS",
+        "FISH_API_KEY_AGENTS",
+        "MURF_API_KEY",
+        "ELEVENLABS_API_KEY",
+        "AZURE_SPEECH_KEY",
+        "AZURE_SPEECH_REGION",
+        "GOOGLE_TTS_API_KEY",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    db = _InMemVoiceSession()
+    await upsert_secret(db, "fish_audio_tts", "fish_db_key_1111")  # type: ignore[arg-type]
+    await upsert_secret(db, "murf", "murf_db_key_2222")  # type: ignore[arg-type]
+    await upsert_secret(db, "elevenlabs", "el_db_key_3333")  # type: ignore[arg-type]
+    await upsert_secret(db, "azure_speech", "az_db_key_4444")  # type: ignore[arg-type]
+    await upsert_secret(db, "azure_speech_region", "westeurope")  # type: ignore[arg-type]
+
+    assert await resolve_secret(db, "fish_audio_tts") == "fish_db_key_1111"  # type: ignore[arg-type]
+    assert await resolve_secret(db, "murf") == "murf_db_key_2222"  # type: ignore[arg-type]
+    assert await resolve_secret(db, "elevenlabs") == "el_db_key_3333"  # type: ignore[arg-type]
+    assert await resolve_secret(db, "azure_speech") == "az_db_key_4444"  # type: ignore[arg-type]
+    assert await resolve_secret(db, "azure_speech_region") == "westeurope"  # type: ignore[arg-type]
+
+    svc = VoiceService(db, FakeRedis())  # type: ignore[arg-type]
+    health = await svc.health_check_all()
+    assert health["providers"]["fish-audio"]["configured"] is True
+    assert health["providers"]["fish-audio"]["secret_source"] == "db"
+    assert health["providers"]["murf"]["configured"] is True
+    assert health["providers"]["murf"]["secret_source"] == "db"
+    assert health["providers"]["edge-tts"]["healthy"] is True
+
+
+async def test_registry_fallback_on_rate_limit_and_quota() -> None:
+    redis = FakeRedis()
+    registry = VoiceProviderRegistry(redis_client=redis)  # type: ignore[arg-type]
+    p1 = _StubProvider(
+        "fish-audio",
+        1,
+        fail_with=VoiceProviderError(
+            "429", provider="fish-audio", status_code=429, rate_limited=True
+        ),
+    )
+    p2 = _StubProvider(
+        "murf",
+        2,
+        fail_with=VoiceProviderError("402", provider="murf", status_code=402, quota_exceeded=True),
+    )
+    p3 = _StubProvider("elevenlabs", 3, audio=b"elevenlabs-audio")
+
+    registry.register_provider(p1)
+    registry.register_provider(p2)
+    registry.register_provider(p3)
+
+    res, fb_count = await registry.execute_with_fallback(
+        lambda p: p.synthesize(TTSRequest(text="Hello JARVIS")),
+        fallback_config=FallbackConfig(),
+    )
+    assert res.provider == "elevenlabs"
+    assert res.audio == b"elevenlabs-audio"
+    assert fb_count == 2
+    assert p1.calls == 1
+    assert p2.calls == 1
+    assert p3.calls == 1
+
+    # Circuit breaker opened for rate-limited p1, so next call skips straight to p3
+    res2, fb2 = await registry.execute_with_fallback(
+        lambda p: p.synthesize(TTSRequest(text="Second call")),
+        fallback_config=FallbackConfig(),
+    )
+    assert res2.provider == "elevenlabs"
+    assert fb2 == 0
+
+
+async def test_registry_does_not_fallback_on_auth_error() -> None:
+    registry = VoiceProviderRegistry()
+    p1 = _StubProvider(
+        "fish-audio",
+        1,
+        fail_with=VoiceProviderError(
+            "401",
+            provider="fish-audio",
+            status_code=401,
+            retryable=False,
+            authentication_error=True,
+        ),
+    )
+    p2 = _StubProvider("murf", 2)
+    registry.register_provider(p1)
+    registry.register_provider(p2)
+
+    with pytest.raises(VoiceProviderError) as exc_info:
+        await registry.execute_with_fallback(
+            lambda p: p.synthesize(TTSRequest(text="Auth failure")),
+            fallback_config=FallbackConfig(authentication_error=False),
+        )
+    assert exc_info.value.status_code == 401
+    assert p2.calls == 0
+
+
+async def test_murf_monthly_cap_and_live_call_reservation() -> None:
+    murf = MurfVoiceProvider(
+        VoiceProviderConfig(
+            name="murf",
+            priority=2,
+            enabled=True,
+            api_key="murf_key",
+            extra={
+                "monthly_char_cap": 100,
+                "monthly_chars_used": 95,
+                "reserve_for_live_call": False,
+            },
+        )
+    )
+    with pytest.raises(VoiceProviderError) as cap_err:
+        await murf.synthesize(TTSRequest(text="More than 5 characters"))
+    assert cap_err.value.quota_exceeded is True
+
+    murf_reserved = MurfVoiceProvider(
+        VoiceProviderConfig(
+            name="murf",
+            priority=2,
+            enabled=True,
+            api_key="murf_key",
+            extra={
+                "monthly_char_cap": 100000,
+                "monthly_chars_used": 0,
+                "reserve_for_live_call": True,
+            },
+        )
+    )
+    with pytest.raises(VoiceProviderError) as live_err:
+        await murf_reserved.synthesize(TTSRequest(text="Standard turn", is_live_call=False))
+    assert live_err.value.quota_exceeded is True
+
+
+async def test_voice_service_caches_in_redis_and_tracks_usage(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    redis = FakeRedis()
+    svc = VoiceService(db, redis)  # type: ignore[arg-type]
+
+    synth_calls = 0
+
+    async def fake_edge_synthesize(self: Any, request: TTSRequest) -> TTSResponse:
+        nonlocal synth_calls
+        del self, request
+        synth_calls += 1
+        return TTSResponse(
+            audio=b"ID3-mock-mp3",
+            provider="edge-tts",
+            model="edge",
+            voice_id="en-US-ChristopherNeural",
+            latency_ms=12,
+        )
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.edge.EdgeTTSProvider.synthesize",
+        fake_edge_synthesize,
+    )
+
+    first = await svc.synthesize(TTSRequest(text="Hello portfolio"))
+    second = await svc.synthesize(TTSRequest(text="Hello portfolio"))
+    assert first.audio == b"ID3-mock-mp3"
+    assert first.cached is False
+    assert second.cached is True
+    assert synth_calls == 1
+
+    usage = await svc.get_usage_stats()
+    assert usage["providers"]["edge-tts"]["requestsMonth"] == 1
+
+
+def test_unified_voice_http_routes(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    app = create_app()
+    app.state.redis = FakeRedis()
+    app.dependency_overrides[require_admin] = lambda: AdminSessionPayload(
+        sub="admin", email="admin@example.com", name="Admin", role="admin", sid="sid-1"
+    )
+
+    async def _override_db() -> Any:
+        yield db
+
+    app.dependency_overrides[get_db_session] = _override_db
+
+    async def fake_edge(self: Any, request: TTSRequest) -> TTSResponse:
+        del self, request
+        return TTSResponse(
+            audio=b"mock-audio",
+            provider="edge-tts",
+            model="edge",
+            voice_id="en-US-ChristopherNeural",
+            latency_ms=9,
+        )
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.edge.EdgeTTSProvider.synthesize",
+        fake_edge,
+    )
+
+    client = TestClient(app)
+    tts_res = client.post("/api/voice/tts", json={"text": "Hello test"})
+    assert tts_res.status_code == 200
+    assert tts_res.headers["x-voice-provider"] == "edge-tts"
+    assert tts_res.content == b"mock-audio"
+
+    legacy_res = client.post("/api/jarvis/voice/speak", json={"text": "Legacy route"})
+    assert legacy_res.status_code == 200
+    assert legacy_res.headers["x-voice-engine"].startswith("edge-tts:")
+
+    health_res = client.get("/api/voice/health")
+    assert health_res.status_code == 200
+    assert "murf" in health_res.json()["providers"]
+    assert "fish-audio" in health_res.json()["providers"]
+
+    usage_res = client.get("/api/voice/usage")
+    assert usage_res.status_code == 200
+    assert usage_res.json()["providers"]["edge-tts"]["requestsMonth"] >= 1
+
+    recruiter_res = client.post("/api/recruiter/voice-session", json={"username": "divyesh"})
+    assert recruiter_res.status_code == 200
+    assert recruiter_res.json()["mode"] in ("voice-agent", "unified-tts")
+
+    rt_res = client.get("/api/voice/realtime/token")
+    assert rt_res.status_code == 200
+    assert rt_res.json()["websocketUrl"] == "/api/voice/realtime/ws"
+
+    fb_get = client.get("/api/voice/fallback-config")
+    assert fb_get.status_code == 200
+    assert "sttOrder" in fb_get.json()
+
+
+async def test_stt_fallback_from_elevenlabs_scribe_to_groq(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    await upsert_secret(db, "elevenlabs", "el_stt_key_1234")  # type: ignore[arg-type]
+    await upsert_secret(db, "groq", "gsk_stt_key_5678")  # type: ignore[arg-type]
+
+    async def fail_scribe(self: Any, request: STTRequest, *, model: str = "scribe_v2") -> Any:
+        del self, request, model
+        raise VoiceProviderError("429", provider="elevenlabs", status_code=429, rate_limited=True)
+
+    async def ok_groq(self: Any, api_key: str, request: STTRequest) -> STTResponse:
+        del self, api_key, request
+        return STTResponse(
+            text="Transcribed via Groq fallback",
+            provider="groq",
+            model="whisper-large-v3-turbo",
+            latency_ms=15,
+        )
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.elevenlabs.ElevenLabsProvider.transcribe_audio",
+        fail_scribe,
+    )
+    monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_groq", ok_groq)
+
+    stt = STTService(db, FakeRedis())  # type: ignore[arg-type]
+    res = await stt.transcribe(STTRequest(audio_bytes=b"webm-audio"))
+    assert res.provider == "groq"
+    assert res.fallback_count == 1
+    assert res.text == "Transcribed via Groq fallback"
+
+
+async def test_elevenlabs_realtime_token_and_live_call_tools(monkeypatch: Any) -> None:
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession(
+        {
+            JarvisSettings: [JarvisSettings(id="singleton")],
+            Project: [
+                Project(
+                    id="p1",
+                    slug="jarvis-os",
+                    title="JARVIS OS",
+                    summary="Multi-agent AI platform",
+                    techStack=["FastAPI", "Next.js"],
+                    isPublished=True,
+                )
+            ],
+            Experience: [],
+            SkillGroup: [],
+        }
+    )
+    await upsert_secret(db, "elevenlabs", "el_live_key_9999")  # type: ignore[arg-type]
+    await upsert_secret(db, "elevenlabs_agent_id", "agent_test_123")  # type: ignore[arg-type]
+
+    async def fake_mint_token(self: Any, *, agent_id: str | None = None) -> RealtimeTokenResponse:
+        del self
+        return RealtimeTokenResponse(
+            provider="elevenlabs",
+            mode="eleven-convai",
+            websocket_url="wss://api.elevenlabs.io/v1/convai/conversation?signed=1",
+            token="wss://api.elevenlabs.io/v1/convai/conversation?signed=1",
+            agent_id=agent_id or "agent_test_123",
+            expires_at="2026-12-15T23:00:00Z",
+            stt_token="scribe_single_use_tok",
+            stt_websocket_url="wss://api.elevenlabs.io/v1/speech-to-text/realtime?token=scribe_single_use_tok",
+        )
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.elevenlabs.ElevenLabsProvider.mint_realtime_token",
+        fake_mint_token,
+    )
+
+    svc = VoiceService(db, FakeRedis())  # type: ignore[arg-type]
+    tok = await svc.mint_realtime_token(provider="elevenlabs")
+    assert tok["provider"] == "elevenlabs"
+    assert tok["mode"] == "eleven-convai"
+    assert tok["agentId"] == "agent_test_123"
+    assert tok["sttToken"] == "scribe_single_use_tok"
+
+    # Read-only portfolio search executes immediately
+    search_res = await svc.execute_live_tool_call("search_portfolio", {"query": "jarvis"})
+    assert search_res["ok"] is True
+    assert len(search_res["projects"]) == 1
+
+    # Write/email action is gated via JarvisProposal approval
+    prop_res = await svc.execute_live_tool_call(
+        "send_resume", {"email": "recruiter@example.com", "format": "pdf"}
+    )
+    assert prop_res["ok"] is True
+    assert prop_res["approvalRequired"] is True
+    assert len(db.rows.get(JarvisProposal, [])) == 1

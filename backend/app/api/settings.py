@@ -37,6 +37,7 @@ from app.services.secrets import (
     test_secret,
     upsert_secret,
 )
+from app.services.voice.types import merge_voice_fallback_config
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -70,6 +71,7 @@ class SettingsUpdate(BaseModel):
     gmailPollMinutes: int | None = None
     requireApprovalForCrud: bool | None = None
     defaultBrowserProvider: str | None = None
+    voiceFallbackConfig: dict[str, Any] | None = None
 
 
 class AssistantNameUpdate(BaseModel):
@@ -131,6 +133,9 @@ async def get_settings(
         "gmailPollMinutes": jarvis_settings.gmailPollMinutes,
         "requireApprovalForCrud": jarvis_settings.requireApprovalForCrud,
         "defaultBrowserProvider": jarvis_settings.defaultBrowserProvider,
+        "voiceFallbackConfig": merge_voice_fallback_config(
+            (jarvis_settings.modelPreferences or {}).get("voice")
+        ),
         "appAssistantName": app_settings.assistantName,
     }
 
@@ -185,6 +190,14 @@ async def update_settings(
     for field, val in payload.model_dump(exclude_unset=True).items():
         if field in jarvis_fields:
             setattr(jarvis_settings, field, val)
+        elif field == "voiceFallbackConfig" and isinstance(val, dict):
+            existing_prefs = (
+                dict(jarvis_settings.modelPreferences)
+                if isinstance(jarvis_settings.modelPreferences, dict)
+                else {}
+            )
+            existing_prefs["voice"] = merge_voice_fallback_config(val)
+            jarvis_settings.modelPreferences = existing_prefs
         elif field == "assistantName":
             setattr(jarvis_settings, field, val)
             setattr(app_settings, field, val)

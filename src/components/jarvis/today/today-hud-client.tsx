@@ -1194,6 +1194,18 @@ export function TodayHudClient() {
               error={voice.error}
               speakEnabled={voice.speakEnabled}
               liveMode={voice.liveMode}
+              pausePhase={voice.pausePhase}
+              voiceEngineLabel={voice.voiceEngineLabel}
+              liveActionLabel={
+                activeRuns.length > 0 && events.length > 0
+                  ? (() => {
+                      const latest = events[events.length - 1];
+                      return latest?.toolName
+                        ? `Executing ${latest.toolName} · ${latest.summary}`
+                        : latest?.summary || null;
+                    })()
+                  : null
+              }
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
               onToggleListening={voice.toggleListening}

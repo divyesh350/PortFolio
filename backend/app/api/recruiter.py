@@ -18,15 +18,17 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import get_redis
 from app.db.models.cms import Experience, Project, ResumeDocument, SkillGroup
 from app.db.session import get_db_session
+from app.services.voice import VoiceService
 
 router = APIRouter(prefix="/api/recruiter", tags=["recruiter"])
 
@@ -208,3 +210,35 @@ async def get_recruiter_profile(
         ],
         "skills": [{"title": s.title, "items": s.items} for s in skills],
     }
+
+
+class RecruiterVoiceSessionRequest(BaseModel):
+    username: str = Field(default="divyesh", min_length=1, max_length=64)
+    provider: str | None = None
+
+
+@router.get("/voice-session")
+async def get_recruiter_voice_session(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    username: str = "divyesh",
+    provider: str | None = None,
+) -> dict[str, Any]:
+    """Get or mint a Recruiter AI browser voice session."""
+    svc = VoiceService(db, get_redis(request))
+    return await svc.create_recruiter_session(username=username, provider=provider)
+
+
+@router.post("/voice-session")
+async def create_recruiter_voice_session(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    payload: RecruiterVoiceSessionRequest | None = None,
+) -> dict[str, Any]:
+    """Create a Recruiter AI browser voice session (Fish Audio Agent -> ElevenAgents -> unified TTS)."""
+    username = payload.username if payload else "divyesh"
+    provider = payload.provider if payload else None
+    svc = VoiceService(db, get_redis(request))
+    return await svc.create_recruiter_session(username=username, provider=provider)

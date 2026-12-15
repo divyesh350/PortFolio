@@ -127,6 +127,19 @@ export async function proxyRequestToFastApi(
   const location = upstream.headers.get("location");
   if (location) responseHeaders.set("location", location);
 
+  for (const headerName of [
+    "x-voice-provider",
+    "x-voice-engine",
+    "x-voice-model",
+    "x-voice-latency-ms",
+    "x-voice-fallback-count",
+    "x-voice-cached",
+    "x-voice-trace-id",
+  ]) {
+    const val = upstream.headers.get(headerName);
+    if (val) responseHeaders.set(headerName, val);
+  }
+
   const setCookies =
     typeof upstream.headers.getSetCookie === "function"
       ? upstream.headers.getSetCookie()
@@ -235,6 +248,13 @@ export async function fetchRecruiterJson<T>(
   init: RequestInit = {},
 ): Promise<T> {
   return fetchFastApiJson<T>(`/api/recruiter${path}`, init);
+}
+
+export async function fetchVoiceJson<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  return fetchFastApiJson<T>(`/api/voice${path}`, init);
 }
 
 export async function fetchSettingsJson<T>(

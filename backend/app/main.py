@@ -45,6 +45,7 @@ from app.api.recruiter import router as recruiter_router
 from app.api.resume import router as resume_router
 from app.api.settings import router as settings_router
 from app.api.telegram import router as telegram_router
+from app.api.unified_voice import router as unified_voice_router
 from app.api.voice import router as voice_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
@@ -258,6 +259,7 @@ def create_app() -> FastAPI:
     # JARVIS Platform
     application.include_router(jarvis_router)
     application.include_router(voice_router)
+    application.include_router(unified_voice_router)
     application.include_router(brain_router)
     application.include_router(settings_router)
     application.include_router(life_os_router)
