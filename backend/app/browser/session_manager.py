@@ -133,9 +133,7 @@ async def publish_screencast_frame(
         }
     )
     with contextlib.suppress(RedisError, OSError):
-        await redis_set_str(
-            redis_client, browser_latest_frame_key(session_id), data_b64, ttl_sec=300
-        )
+        await redis_set_str(redis_client, browser_latest_frame_key(session_id), data_b64, ex=300)
         await redis_client.publish(browser_frames_channel(session_id), frame_doc)
 
 
@@ -366,7 +364,7 @@ async def send_session_command(
 
     act = action.strip().lower()
     if act == "takeover":
-        await redis_set_str(redis_client, browser_lock_key(session_id), "takeover", ttl_sec=600)
+        await redis_set_str(redis_client, browser_lock_key(session_id), "takeover", ex=600)
         session_row.status = "takeover"
         session_row.stage = "user_takeover"
         append_step_log(session_row, "User took over live browser control")
@@ -378,7 +376,7 @@ async def send_session_command(
         append_step_log(session_row, "Resumed AI control")
         await db.commit()
     elif act == "pause":
-        await redis_set_str(redis_client, browser_lock_key(session_id), "paused", ttl_sec=600)
+        await redis_set_str(redis_client, browser_lock_key(session_id), "paused", ex=600)
         session_row.status = "paused"
         await db.commit()
     elif act in ("kill", "stop"):

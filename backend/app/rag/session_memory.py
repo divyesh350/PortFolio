@@ -121,7 +121,7 @@ async def distill_turn_memory(
                         title=f"Session {session_id[:8]} Context",
                         content=turn_snippet,
                         category="session",
-                        kind="summary",
+                        kind="state",
                         sourceType="chat_session",
                         sourceRef=session_id,
                         isPublic=False,
@@ -134,6 +134,7 @@ async def distill_turn_memory(
             await db.commit()
             saved_session = True
         except Exception as exc:
+            await db.rollback()
             logger.debug("Session memory distillation skipped: %s", exc)
 
     # 2. Global Major Memory (`sourceType="major_memory"`) shared across all chat sessions
@@ -156,7 +157,7 @@ async def distill_turn_memory(
                     title=title[:140],
                     content=content,
                     category=category,
-                    kind="memory",
+                    kind="preference" if category == "preference" else "fact",
                     sourceType="major_memory",
                     sourceRef=session_id,
                     isPublic=False,
@@ -169,6 +170,7 @@ async def distill_turn_memory(
             await db.commit()
             saved_major = True
         except Exception as exc:
+            await db.rollback()
             logger.debug("Major memory promotion skipped: %s", exc)
 
     return {"sessionContextSaved": saved_session, "majorMemorySaved": saved_major}

@@ -172,7 +172,7 @@ async def _index_note_as_ai_memory(
             title=title[:140],
             content=excerpt,
             category="obsidian",
-            kind="note",
+            kind="fact",
             sourceType="obsidian_note",
             sourceRef=rel_path,
             isPublic=False,
