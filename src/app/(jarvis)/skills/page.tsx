@@ -1,12 +1,27 @@
 /**
  * @file page.tsx
- * @description JARVIS Skills Management.
+ * @description JARVIS Skills Management — monochrome Command Deck workspace
+ *              for creating, pinning, and executing skills with live telemetry.
  */
 
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { JarvisPageHeader } from "@/components/jarvis/jarvis-hud-nav";
+import Link from "next/link";
+import { Pencil, Play, Plus, Star, Trash2, Zap } from "lucide-react";
+import {
+  JarvisPageShell,
+  JarvisStatusBanner,
+  type JarvisBannerNotice,
+} from "@/components/jarvis/jarvis-hud-nav";
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatStrip, type StatStripItem } from "@/components/ui/stat-strip";
+import { formatIstDateTime } from "@/lib/ist-format";
 
 interface Skill {
   id: string;
@@ -14,6 +29,7 @@ interface Skill {
   name: string;
   description: string;
   category: string;
+  vaultPath?: string;
   isPinnedToDeck: boolean;
   lifecycleStage: string;
   lastRunAt: string | null;
@@ -25,6 +41,8 @@ export default function SkillsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
+  const [runningSlug, setRunningSlug] = useState<string | null>(null);
+  const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [formData, setFormData] = useState({
     slug: "",
     name: "",
@@ -36,99 +54,34 @@ export default function SkillsPage() {
 
   const fetchSkills = useCallback(async () => {
     try {
-      const res = await fetch("/api/jarvis/skills");
+      const res = await fetch("/api/jarvis/skills", { cache: "no-store" });
       if (res.ok) {
-        const data = await res.json();
-        setSkills(data);
+        setSkills((await res.json()) as Skill[]);
       }
-    } catch (error) {
-      console.error("Failed to fetch skills:", error);
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to fetch skills." });
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    (async () => {
-      await fetchSkills();
-    })();
-  }, [fetchSkills]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const url = editingSkill
-      ? `/api/jarvis/skills/${editingSkill.slug}`
-      : "/api/jarvis/skills";
-    const method = editingSkill ? "PATCH" : "POST";
-
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+    let active = true;
+    fetch("/api/jarvis/skills", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<Skill[]>) : null))
+      .then((data) => {
+        if (active && data) setSkills(data);
+      })
+      .catch(() => {
+        if (active) setNotice({ tone: "bad", text: "Failed to fetch skills." });
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
       });
-
-      if (res.ok) {
-        setShowForm(false);
-        setEditingSkill(null);
-        resetForm();
-        fetchSkills();
-      } else {
-        const error = await res.json();
-        alert(error.error || "Failed to save");
-      }
-    } catch {
-      alert("An error occurred");
-    }
-  };
-
-  const handleEdit = (skill: Skill) => {
-    setEditingSkill(skill);
-    setFormData({
-      slug: skill.slug,
-      name: skill.name,
-      description: skill.description,
-      category: skill.category,
-      vaultPath: "",
-      isPinnedToDeck: skill.isPinnedToDeck,
-    });
-    setShowForm(true);
-  };
-
-  const handleRun = async (slug: string) => {
-    try {
-      const res = await fetch(`/api/jarvis/skills/${slug}/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: "auto",
-          effort: "medium",
-          inputParams: {},
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        alert(`Skill run queued: ${data.runId}`);
-      } else {
-        alert("Failed to run skill");
-      }
-    } catch {
-      alert("An error occurred");
-    }
-  };
-
-  const handleDelete = async (slug: string) => {
-    if (!confirm("Delete this skill?")) return;
-    try {
-      const res = await fetch(`/api/jarvis/skills/${slug}`, {
-        method: "DELETE",
-      });
-      if (res.ok) fetchSkills();
-      else alert("Failed to delete");
-    } catch {
-      alert("An error occurred");
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const resetForm = () => {
     setFormData({
@@ -141,287 +94,387 @@ export default function SkillsPage() {
     });
   };
 
-  const handleCancel = () => {
-    setShowForm(false);
-    setEditingSkill(null);
-    resetForm();
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = editingSkill
+      ? `/api/jarvis/skills/${editingSkill.slug}`
+      : "/api/jarvis/skills";
+    const method = editingSkill ? "PATCH" : "POST";
+
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(formData),
+    });
+
+    if (res.ok) {
+      setShowForm(false);
+      setEditingSkill(null);
+      resetForm();
+      setNotice({
+        tone: "ok",
+        text: editingSkill ? "Skill updated." : "Skill created.",
+      });
+      await fetchSkills();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { detail?: string };
+      setNotice({
+        tone: "bad",
+        text: err.detail || "Failed to save skill.",
+      });
+    }
   };
 
-  return (
-    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      <JarvisPageHeader />
+  const handleEdit = (skill: Skill) => {
+    setEditingSkill(skill);
+    setFormData({
+      slug: skill.slug,
+      name: skill.name,
+      description: skill.description,
+      category: skill.category,
+      vaultPath: skill.vaultPath || "",
+      isPinnedToDeck: skill.isPinnedToDeck,
+    });
+    setShowForm(true);
+  };
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-white">Skills</h1>
-            <p className="mt-1 text-gray-400">
-              Manage JARVIS skills and automations
-            </p>
-          </div>
-          <button
+  const handleRun = async (slug: string) => {
+    setRunningSlug(slug);
+    try {
+      const res = await fetch(`/api/jarvis/skills/${slug}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "auto", effort: "medium" }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { status: string; summary?: string };
+        setNotice({
+          tone: "ok",
+          text: `Skill '${slug}' ${data.status}. Artifact saved & broadcasted to Today.`,
+        });
+        await fetchSkills();
+      } else {
+        setNotice({ tone: "bad", text: `Failed to run skill '${slug}'.` });
+      }
+    } finally {
+      setRunningSlug(null);
+    }
+  };
+
+  const handleDelete = async (slug: string) => {
+    const res = await fetch(`/api/jarvis/skills/${slug}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      setNotice({ tone: "ok", text: `Deleted skill '${slug}'.` });
+      await fetchSkills();
+    } else {
+      setNotice({ tone: "bad", text: "Failed to delete skill." });
+    }
+  };
+
+  const pinnedCount = skills.filter((s) => s.isPinnedToDeck).length;
+  const provenCount = skills.filter(
+    (s) => s.lifecycleStage === "proven" || s.lastRunStatus === "completed",
+  ).length;
+
+  const stats: StatStripItem[] = [
+    { id: "total", label: "Skills", value: skills.length, sublabel: "Total" },
+    {
+      id: "pinned",
+      label: "Pinned to Deck",
+      value: pinnedCount,
+      sublabel: "Shown on Today",
+      href: "/today",
+    },
+    {
+      id: "proven",
+      label: "Executed",
+      value: provenCount,
+      sublabel: "Completed / proven",
+      tone: provenCount > 0 ? "ok" : "default",
+    },
+    {
+      id: "artifacts",
+      label: "Outputs",
+      value: "View",
+      sublabel: "Open Artifacts",
+      href: "/artifacts",
+    },
+  ];
+
+  return (
+    <JarvisPageShell>
+      <PageHeader
+        eyebrow="JARVIS · Automation"
+        title="Skills Deck"
+        description="Define reusable JARVIS skills backed by Obsidian instructions and trigger live runs."
+        actions={
+          <Button
+            variant="primary"
             onClick={() => {
               setEditingSkill(null);
               resetForm();
               setShowForm(true);
             }}
-            className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700"
           >
-            + Add Skill
-          </button>
-        </div>
+            <Plus className="size-3.5" aria-hidden="true" />
+            <span>Add Skill</span>
+          </Button>
+        }
+      />
 
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-          {isLoading ? (
-            <div className="p-8 text-center text-gray-400">Loading...</div>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="border-b border-gray-800 bg-gray-950">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Name
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Slug
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Category
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Status
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Last Run
-                      </th>
-                      <th className="px-6 py-3 text-right text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {skills.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-6 py-12 text-center text-gray-400"
-                        >
-                          No skills yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      skills.map((skill) => (
-                        <tr key={skill.id} className="hover:bg-gray-950">
-                          <td className="px-6 py-4">
-                            <div className="font-medium text-white">
-                              {skill.name}
-                            </div>
-                            <div className="max-w-xs truncate text-sm text-gray-400">
-                              {skill.description}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 font-mono text-sm text-gray-300">
-                            {skill.slug}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex rounded-sm bg-gray-800 px-2 py-1 text-xs text-gray-300">
-                              {skill.category}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${
-                                  skill.lifecycleStage === "proven"
-                                    ? "bg-green-900/30 text-green-400"
-                                    : skill.lifecycleStage === "automated"
-                                      ? "bg-blue-900/30 text-blue-400"
-                                      : "bg-yellow-900/30 text-yellow-400"
-                                }`}
-                              >
-                                {skill.lifecycleStage}
-                              </span>
-                              {skill.isPinnedToDeck && (
-                                <span className="text-xs text-yellow-400">
-                                  ★
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-400">
-                            {skill.lastRunAt
-                              ? new Date(skill.lastRunAt).toLocaleDateString()
-                              : "Never"}
-                            {skill.lastRunStatus && (
-                              <span className="ml-2 text-xs text-gray-500">
-                                ({skill.lastRunStatus})
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => handleRun(skill.slug)}
-                                className="text-sm font-medium text-green-400 hover:text-green-300"
-                              >
-                                Run
-                              </button>
-                              <button
-                                onClick={() => handleEdit(skill)}
-                                className="text-sm font-medium text-blue-400 hover:text-blue-300"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={() => handleDelete(skill.slug)}
-                                className="text-sm font-medium text-red-400 hover:text-red-300"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </div>
+      <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
-        {/* Add/Edit Form Modal */}
-        {showForm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-900">
-              <div className="flex items-center justify-between border-b border-gray-800 p-6">
-                <h2 className="text-xl font-bold text-white">
-                  {editingSkill ? "Edit Skill" : "Add Skill"}
-                </h2>
-                <button
-                  onClick={handleCancel}
-                  className="text-2xl text-gray-400 hover:text-white"
+      <StatStrip items={stats} className="mb-6" />
+
+      <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+        {isLoading ? (
+          <div className="p-8 text-center font-mono text-xs text-cd-muted">
+            Loading skills…
+          </div>
+        ) : skills.length === 0 ? (
+          <div className="p-6">
+            <EmptyState
+              icon={<Zap className="size-4" aria-hidden="true" />}
+              title="No skills configured yet"
+              description="Add a skill to pin it to Today's Neural Core deck and run it on demand."
+              action={
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setEditingSkill(null);
+                    resetForm();
+                    setShowForm(true);
+                  }}
                 >
-                  &times;
-                </button>
-              </div>
-              <form onSubmit={handleSubmit} className="space-y-4 p-6">
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Slug *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.slug}
-                    onChange={(e) =>
-                      setFormData({ ...formData, slug: e.target.value })
-                    }
-                    disabled={!!editingSkill}
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
-                    placeholder="my-skill"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.name}
-                    onChange={(e) =>
-                      setFormData({ ...formData, name: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Description *
-                  </label>
-                  <textarea
-                    required
-                    rows={3}
-                    value={formData.description}
-                    onChange={(e) =>
-                      setFormData({ ...formData, description: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Category
-                    </label>
-                    <select
-                      value={formData.category}
-                      onChange={(e) =>
-                        setFormData({ ...formData, category: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
-                    >
-                      <option value="ops">Operations</option>
-                      <option value="dev">Development</option>
-                      <option value="research">Research</option>
-                      <option value="writing">Writing</option>
-                      <option value="analysis">Analysis</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Vault Path
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.vaultPath}
-                      onChange={(e) =>
-                        setFormData({ ...formData, vaultPath: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-purple-500 focus:outline-none"
-                      placeholder="/path/to/skill.md"
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 text-sm text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={formData.isPinnedToDeck}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          isPinnedToDeck: e.target.checked,
-                        })
-                      }
-                      className="rounded-sm border-gray-700 text-purple-600 focus:ring-purple-500"
-                    />
-                    Pinned to Deck
-                  </label>
-                </div>
-                <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-700"
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>Create first skill</span>
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="border-b border-cd-line bg-cd-bg/60 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                <tr>
+                  <th className="px-5 py-3">Skill</th>
+                  <th className="px-5 py-3">Category</th>
+                  <th className="px-5 py-3">Stage</th>
+                  <th className="px-5 py-3">Last Run</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-cd-line text-sm">
+                {skills.map((skill) => (
+                  <tr
+                    key={skill.id}
+                    className="transition-colors hover:bg-cd-surface-2/60"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700"
-                  >
-                    {editingSkill ? "Update" : "Create"}
-                  </button>
-                </div>
-              </form>
-            </div>
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-cd-text">
+                          {skill.name}
+                        </span>
+                        {skill.isPinnedToDeck ? (
+                          <Star
+                            className="size-3 text-cd-text"
+                            aria-label="Pinned to Today deck"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="font-mono text-3xs text-cd-muted">
+                        /{skill.slug} · {skill.description}
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <Badge>{skill.category}</Badge>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <Badge
+                        dot
+                        tone={
+                          skill.lifecycleStage === "proven"
+                            ? "ok"
+                            : skill.lifecycleStage === "automated"
+                              ? "signal"
+                              : "default"
+                        }
+                      >
+                        {skill.lifecycleStage}
+                      </Badge>
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
+                      {skill.lastRunAt
+                        ? formatIstDateTime(skill.lastRunAt) || "Recent"
+                        : "Never"}
+                      {skill.lastRunStatus ? ` (${skill.lastRunStatus})` : ""}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={runningSlug === skill.slug}
+                          onClick={() => void handleRun(skill.slug)}
+                        >
+                          <Play className="size-3" aria-hidden="true" />
+                          <span>
+                            {runningSlug === skill.slug ? "Running…" : "Run"}
+                          </span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleEdit(skill)}
+                          aria-label={`Edit ${skill.name}`}
+                        >
+                          <Pencil className="size-3.5" aria-hidden="true" />
+                        </Button>
+                        <ConfirmDialog
+                          title="Delete skill"
+                          description={`Delete skill "${skill.name}"?`}
+                          onConfirm={() => void handleDelete(skill.slug)}
+                          trigger={
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Delete ${skill.name}`}
+                            >
+                              <Trash2 className="size-3.5 text-cd-muted hover:text-cd-bad" />
+                            </Button>
+                          }
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-      </main>
-    </div>
+      </div>
+
+      <div className="mt-4 flex justify-end">
+        <Link
+          href="/today"
+          className="font-mono text-3xs text-cd-muted uppercase no-underline hover:text-cd-text"
+        >
+          Watch live runs on Today Neural Core →
+        </Link>
+      </div>
+
+      <Dialog open={showForm} onOpenChange={setShowForm}>
+        <DialogContent title={editingSkill ? "Edit Skill" : "Add Skill"}>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Slug *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formData.slug}
+                  onChange={(e) =>
+                    setFormData({ ...formData, slug: e.target.value })
+                  }
+                  disabled={!!editingSkill}
+                  placeholder="daily-brief"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text disabled:opacity-60"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={(e) =>
+                    setFormData({ ...formData, name: e.target.value })
+                  }
+                  placeholder="Daily Brief"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-xs text-cd-text outline-none focus:border-cd-text"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Description *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={formData.description}
+                onChange={(e) =>
+                  setFormData({ ...formData, description: e.target.value })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-xs text-cd-text outline-none focus:border-cd-text"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Category
+                </label>
+                <select
+                  value={formData.category}
+                  onChange={(e) =>
+                    setFormData({ ...formData, category: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                >
+                  <option value="ops">Operations</option>
+                  <option value="dev">Development</option>
+                  <option value="research">Research</option>
+                  <option value="writing">Writing</option>
+                  <option value="analysis">Analysis</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Obsidian Skill Path
+                </label>
+                <input
+                  type="text"
+                  value={formData.vaultPath}
+                  onChange={(e) =>
+                    setFormData({ ...formData, vaultPath: e.target.value })
+                  }
+                  placeholder="90-Skills/daily-brief.md"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 font-mono text-xs text-cd-muted">
+              <input
+                type="checkbox"
+                checked={formData.isPinnedToDeck}
+                onChange={(e) =>
+                  setFormData({ ...formData, isPinnedToDeck: e.target.checked })
+                }
+                className="accent-white"
+              />
+              <span>Pin to Today Neural Core deck</span>
+            </label>
+            <div className="flex justify-end gap-2 border-t border-cd-line pt-4">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary">
+                {editingSkill ? "Save Changes" : "Create Skill"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </JarvisPageShell>
   );
 }

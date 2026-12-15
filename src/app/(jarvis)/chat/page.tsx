@@ -1,74 +1,102 @@
 /**
  * @file page.tsx
- * @description JARVIS Chat Interface.
+ * @description JARVIS Chat Interface styled with the Neural Core Command Deck
+ *              aesthetic, live routing metadata pills, and suggestion chips.
  */
 
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
+import {
+  ArrowUpRight,
+  Loader2,
+  MessageSquare,
+  Send,
+  Sparkles,
+} from "lucide-react";
+import {
+  JarvisPageHeader,
+  JarvisStatusBanner,
+  type JarvisBannerNotice,
+} from "@/components/jarvis/jarvis-hud-nav";
+import { Badge } from "@/components/ui/badge";
+import { EmptyState } from "@/components/ui/empty-state";
+import { formatIstTime } from "@/lib/ist-format";
+
+interface MessageMetadata {
+  runId?: string;
+  regions?: string[];
+  model?: string;
+}
 
 interface Message {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  metadata?: MessageMetadata | null;
   createdAt: string;
 }
+
+const CHAT_SUGGESTIONS = [
+  "Summarize my active tasks, habits, and monthly spend",
+  "Log ₹500 lunch and remind me to hit the gym",
+  "What do you remember from my Obsidian vault?",
+  "Plan my priorities for this week",
+] as const;
 
 export default function JarvisChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [assistantName, setAssistantName] = useState("JARVIS");
+  const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  const fetchMessages = useCallback(async () => {
-    try {
-      const res = await fetch("/api/jarvis/messages?limit=100");
-      if (res.ok) {
-        const data = await res.json();
-        setMessages(data);
-      }
-    } catch (error) {
-      console.error("Failed to fetch messages:", error);
-    }
-  }, []);
-
-  const fetchSettings = useCallback(async () => {
-    try {
-      const res = await fetch("/api/jarvis/settings");
-      if (res.ok) {
-        const data = await res.json();
-        setAssistantName(data.assistantName || "JARVIS");
-      }
-    } catch {
-      // Ignore
-    }
-  }, []);
+  const tempSeqRef = useRef(0);
 
   useEffect(() => {
-    (async () => {
-      await fetchMessages();
-      await fetchSettings();
-    })();
-  }, [fetchMessages, fetchSettings]);
+    let active = true;
+    Promise.all([
+      fetch("/api/jarvis/messages?limit=100", { cache: "no-store" }),
+      fetch("/api/jarvis/settings", { cache: "no-store" }),
+    ])
+      .then(async ([msgRes, setRes]) => {
+        if (!active) return;
+        if (msgRes.ok) {
+          setMessages((await msgRes.json()) as Message[]);
+        }
+        if (setRes.ok) {
+          const s = (await setRes.json()) as { assistantName?: string };
+          if (s.assistantName) setAssistantName(s.assistantName);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setNotice({
+            tone: "bad",
+            text: "Failed to load conversation history.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages.length]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || isLoading) return;
+  const sendPrompt = async (rawPrompt: string) => {
+    const userMessage = rawPrompt.trim();
+    if (!userMessage || isLoading) return;
 
-    const userMessage = input.trim();
     setInput("");
     setIsLoading(true);
+    setNotice(null);
 
-    // Add user message immediately
-    const tempId = `temp-${Date.now()}`;
+    tempSeqRef.current += 1;
+    const tempId = `temp-${tempSeqRef.current}`;
     setMessages((prev) => [
       ...prev,
       {
@@ -89,128 +117,186 @@ export default function JarvisChatPage() {
       if (res.ok) {
         const data = (await res.json()) as {
           messageId?: string;
+          runId?: string;
           reply: string;
+          regions?: string[];
+          model?: string;
         };
         setMessages((prev) => [
           ...prev,
           {
-            id: data.messageId ?? `assistant-${Date.now()}`,
+            id: data.messageId ?? `assistant-${tempSeqRef.current}`,
             role: "assistant",
             content: data.reply,
+            metadata: {
+              runId: data.runId,
+              regions: data.regions,
+              model: data.model,
+            },
             createdAt: new Date().toISOString(),
           },
         ]);
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
-        alert("Failed to send message");
+        setNotice({ tone: "bad", text: "Turn execution failed. Try again." });
       }
     } catch {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      alert("An error occurred");
+      setNotice({ tone: "bad", text: "Network error sending message." });
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e);
-    }
-  };
-
   return (
-    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-cd-line bg-cd-surface/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-          <Link
-            href="/today"
-            className="font-mono text-sm font-semibold tracking-[0.16em] text-cd-text uppercase no-underline"
-          >
-            {assistantName}
-          </Link>
-          <JarvisHudNav />
-        </div>
-      </header>
+    <div className="relative flex min-h-screen flex-col bg-cd-bg text-cd-text">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 opacity-20"
+        style={{
+          backgroundImage:
+            "radial-gradient(rgba(233,233,231,0.16) 1px, transparent 1px)",
+          backgroundSize: "24px 24px",
+        }}
+      />
+      <JarvisPageHeader title={assistantName} />
 
-      {/* Chat Area */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6">
-        <div
-          className="flex-1 space-y-4 overflow-y-auto pb-4"
-          ref={messagesEndRef}
-        >
+      <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6 sm:px-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-cd-line pb-3">
+          <div>
+            <p className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
+              Neural Core · Conversation
+            </p>
+            <h1 className="text-xl font-semibold tracking-tight text-cd-text">
+              Command Chat
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge dot tone={isLoading ? "ok" : "signal"}>
+              {isLoading ? "Routing & executing" : "Orchestrator ready"}
+            </Badge>
+            <Link
+              href="/today"
+              className="inline-flex items-center gap-1 rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase no-underline transition-colors hover:border-cd-text"
+            >
+              <span>Neural Core</span>
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+
+        <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
+
+        <div className="flex-1 space-y-4 overflow-y-auto pb-6">
           {messages.length === 0 ? (
-            <div className="flex h-64 flex-col items-center justify-center text-gray-500">
-              <svg
-                className="mb-4 size-16 text-gray-700"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                />
-              </svg>
-              <h3 className="text-lg font-medium text-gray-300">
-                Welcome to {assistantName}
-              </h3>
-              <p className="mt-1 text-sm">
-                Start a conversation by typing a message below.
-              </p>
+            <div className="py-10">
+              <EmptyState
+                icon={<MessageSquare className="size-4" aria-hidden="true" />}
+                title={`Welcome to ${assistantName}`}
+                description="Turns route across your Neural Core regions, Obsidian vault, Life OS, and approval-gated finance ledger."
+              />
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {CHAT_SUGGESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void sendPrompt(q)}
+                    className="rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1.5 font-mono text-3xs tracking-wider text-cd-text uppercase transition-colors hover:border-cd-text"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-              >
+            messages.map((msg) => {
+              const regions = msg.metadata?.regions ?? [];
+              const model = msg.metadata?.model;
+              return (
                 <div
-                  className={`max-w-[75%] ${msg.role === "user" ? "order-2" : "order-1"}`}
+                  key={msg.id}
+                  className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                 >
-                  <div
-                    className={`rounded-2xl border px-4 py-2.5 ${msg.role === "user" ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink" : "rounded-tl-sm border-cd-line bg-cd-surface text-cd-text"}`}
-                  >
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                  </div>
-                  <div className="mt-1 flex items-center gap-1 font-mono text-3xs text-cd-muted">
-                    <span>{msg.role === "user" ? "You" : assistantName}</span>
-                    <span>•</span>
-                    <span>
-                      {new Date(msg.createdAt).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
+                  <div className="max-w-[82%] space-y-1">
+                    <div
+                      className={`rounded-2xl border px-4 py-3 text-sm/relaxed ${
+                        msg.role === "user"
+                          ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                          : "rounded-tl-sm border-cd-line bg-cd-surface/90 text-cd-text backdrop-blur-md"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                    </div>
+                    <div
+                      className={`flex flex-wrap items-center gap-1.5 font-mono text-3xs text-cd-muted ${
+                        msg.role === "user" ? "justify-end" : "justify-start"
+                      }`}
+                    >
+                      <span>{msg.role === "user" ? "You" : assistantName}</span>
+                      <span>·</span>
+                      <span>
+                        {formatIstTime(msg.createdAt) ||
+                          new Date(msg.createdAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                      </span>
+                      {model ? (
+                        <>
+                          <span>·</span>
+                          <span className="rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-text-soft">
+                            {model}
+                          </span>
+                        </>
+                      ) : null}
+                      {regions.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted">
+                          <Sparkles className="size-2.5" aria-hidden="true" />
+                          {regions.join(" → ")}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
+          <div ref={messagesEndRef} />
         </div>
 
-        {/* Input Area */}
-        <div className="border-t border-cd-line bg-cd-surface/70 p-4 backdrop-blur-md">
-          <form onSubmit={handleSubmit} className="flex gap-3">
+        <div className="sticky bottom-0 border-t border-cd-line bg-cd-bg/90 pt-4 pb-2 backdrop-blur-md">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendPrompt(input);
+            }}
+            className="flex gap-2.5"
+          >
             <textarea
-              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={`Message ${assistantName}...`}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendPrompt(input);
+                }
+              }}
+              placeholder={`Message ${assistantName}… (Enter to send, Shift+Enter for newline)`}
               disabled={isLoading}
               rows={1}
-              className="max-h-32 flex-1 resize-none rounded-xl border border-cd-line bg-cd-bg px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
+              className="max-h-36 min-w-0 flex-1 resize-none rounded-xl border border-cd-line bg-cd-surface px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
             />
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
-              className="rounded-xl bg-cd-btn-bg px-6 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-5 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {isLoading ? "Sending..." : "Send"}
+              {isLoading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="size-3.5" aria-hidden="true" />
+              )}
+              <span>{isLoading ? "Thinking" : "Send"}</span>
             </button>
           </form>
         </div>

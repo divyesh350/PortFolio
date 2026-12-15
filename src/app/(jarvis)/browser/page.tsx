@@ -1,13 +1,26 @@
 /**
  * @file page.tsx
- * @description JARVIS Browser Automation Control.
+ * @description JARVIS Browser Automation Control — monochrome Command Deck
+ *              workspace for sessions, site configs, providers, and site connections.
  */
 
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { JarvisPageHeader } from "@/components/jarvis/jarvis-hud-nav";
+import { Globe, ShieldCheck } from "lucide-react";
+import {
+  JarvisPageShell,
+  JarvisStatusBanner,
+  type JarvisBannerNotice,
+} from "@/components/jarvis/jarvis-hud-nav";
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatStrip, type StatStripItem } from "@/components/ui/stat-strip";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { formatIstDateTime } from "@/lib/ist-format";
 
 interface Session {
   id: string;
@@ -34,287 +47,366 @@ interface ProviderConfig {
   spentMicros: number;
 }
 
+interface SiteConnection {
+  id: string;
+  site: string;
+  loginState: string;
+  authMode: string;
+  accountLabel: string | null;
+}
+
 export default function BrowserPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
   const [providerConfigs, setProviderConfigs] = useState<ProviderConfig[]>([]);
+  const [connections, setConnections] = useState<SiteConnection[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "sessions" | "sites" | "providers"
+    "sessions" | "sites" | "providers" | "connections"
   >("sessions");
 
   const fetchData = useCallback(async () => {
     try {
-      const [sessionsRes, sitesRes, providersRes] = await Promise.all([
-        fetch("/api/browser/sessions"),
-        fetch("/api/browser/sites"),
-        fetch("/api/browser/providers"),
+      const [sRes, scRes, pRes, cRes] = await Promise.all([
+        fetch("/api/browser/sessions", { cache: "no-store" }),
+        fetch("/api/browser/sites", { cache: "no-store" }),
+        fetch("/api/browser/providers", { cache: "no-store" }),
+        fetch("/api/browser/connections", { cache: "no-store" }),
       ]);
-      if (sessionsRes.ok) setSessions(await sessionsRes.json());
-      if (sitesRes.ok) setSiteConfigs(await sitesRes.json());
-      if (providersRes.ok) setProviderConfigs(await providersRes.json());
-    } catch (error) {
-      console.error("Failed to fetch browser data:", error);
+      if (sRes.ok) setSessions((await sRes.json()) as Session[]);
+      if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
+      if (pRes.ok) setProviderConfigs((await pRes.json()) as ProviderConfig[]);
+      if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Failed to load browser automation data.",
+      });
     } finally {
       setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    (async () => {
-      await fetchData();
-    })();
-  }, [fetchData]);
+    let active = true;
+    Promise.all([
+      fetch("/api/browser/sessions", { cache: "no-store" }),
+      fetch("/api/browser/sites", { cache: "no-store" }),
+      fetch("/api/browser/providers", { cache: "no-store" }),
+      fetch("/api/browser/connections", { cache: "no-store" }),
+    ])
+      .then(async ([sRes, scRes, pRes, cRes]) => {
+        if (!active) return;
+        if (sRes.ok) setSessions((await sRes.json()) as Session[]);
+        if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
+        if (pRes.ok)
+          setProviderConfigs((await pRes.json()) as ProviderConfig[]);
+        if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
+      })
+      .catch(() => {
+        if (active) {
+          setNotice({
+            tone: "bad",
+            text: "Failed to load browser automation data.",
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "completed":
-        return "bg-green-900/30 text-green-400";
-      case "running":
-        return "bg-blue-900/30 text-blue-400";
-      case "pending":
-        return "bg-yellow-900/30 text-yellow-400";
-      case "failed":
-        return "bg-red-900/30 text-red-400";
-      default:
-        return "bg-gray-700 text-gray-400";
+  const toggleProvider = async (provider: ProviderConfig) => {
+    const res = await fetch(`/api/browser/providers/${provider.provider}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !provider.enabled }),
+    });
+    if (res.ok) {
+      setNotice({
+        tone: "ok",
+        text: `Provider '${provider.provider}' ${!provider.enabled ? "enabled" : "disabled"}.`,
+      });
+      await fetchData();
     }
   };
 
+  const toggleSiteMode = async (cfg: SiteConfig) => {
+    const nextMode = cfg.mode === "off" ? "assist" : "off";
+    const res = await fetch(
+      `/api/browser/sites/${encodeURIComponent(cfg.site)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: nextMode }),
+      },
+    );
+    if (res.ok) {
+      setNotice({
+        tone: "ok",
+        text: `Site '${cfg.site}' set to ${nextMode}.`,
+      });
+      await fetchData();
+    }
+  };
+
+  const runningCount = sessions.filter((s) => s.status === "running").length;
+  const enabledProviders = providerConfigs.filter((p) => p.enabled).length;
+
+  const stats: StatStripItem[] = [
+    {
+      id: "sessions",
+      label: "Sessions",
+      value: sessions.length,
+      sublabel: `${runningCount} running now`,
+      tone: runningCount > 0 ? "ok" : "default",
+    },
+    {
+      id: "sites",
+      label: "Site Rules",
+      value: siteConfigs.length,
+      sublabel: `${siteConfigs.filter((s) => s.mode !== "off").length} active`,
+    },
+    {
+      id: "providers",
+      label: "Providers",
+      value: `${enabledProviders}/${providerConfigs.length}`,
+      sublabel: "Cloud & local CDP",
+    },
+    {
+      id: "connections",
+      label: "Site Auth",
+      value: connections.length,
+      sublabel: "Tracked logins",
+    },
+  ];
+
+  const statusTone = (status: string) => {
+    if (status === "completed" || status === "running") return "ok";
+    if (status === "failed") return "bad";
+    if (status === "pending") return "signal";
+    return "default";
+  };
+
   return (
-    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      <JarvisPageHeader />
+    <JarvisPageShell>
+      <PageHeader
+        eyebrow="JARVIS · Execution"
+        title="Browser Automation"
+        description="Inspect CDP / cloud browser sessions, site guardrails, provider budgets, and session vault connections."
+      />
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white">Browser Automation</h1>
-          <p className="mt-1 text-gray-400">
-            Manage browser sessions, site configs, and providers
-          </p>
-        </div>
+      <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
-        <Tabs
-          value={activeTab}
-          onValueChange={(v) =>
-            setActiveTab(v as "sessions" | "sites" | "providers")
-          }
-        >
-          <TabsList className="mb-6 grid w-full grid-cols-3">
-            <TabsTrigger value="sessions">Sessions</TabsTrigger>
-            <TabsTrigger value="sites">Site Configs</TabsTrigger>
-            <TabsTrigger value="providers">Providers</TabsTrigger>
-          </TabsList>
+      <StatStrip items={stats} className="mb-6" />
 
-          {/* Sessions */}
-          <TabsContent value="sessions">
-            <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-              {isLoading ? (
-                <div className="p-8 text-center text-gray-400">Loading...</div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead className="border-b border-gray-800 bg-gray-950">
-                      <tr>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Site
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Provider
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Status
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Started
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Ended
-                        </th>
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) =>
+          setActiveTab(v as "sessions" | "sites" | "providers" | "connections")
+        }
+      >
+        <TabsList className="mb-6">
+          <TabsTrigger value="sessions">
+            Sessions ({sessions.length})
+          </TabsTrigger>
+          <TabsTrigger value="sites">
+            Site Configs ({siteConfigs.length})
+          </TabsTrigger>
+          <TabsTrigger value="providers">
+            Providers ({providerConfigs.length})
+          </TabsTrigger>
+          <TabsTrigger value="connections">
+            Connections ({connections.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="sessions">
+          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+            {isLoading ? (
+              <div className="p-8 text-center font-mono text-xs text-cd-muted">
+                Loading sessions…
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<Globe className="size-4" aria-hidden="true" />}
+                  title="No browser sessions recorded"
+                  description="Sessions initiated by JARVIS browser tools will stream and appear here."
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead className="border-b border-cd-line bg-cd-bg/60 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                    <tr>
+                      <th className="px-5 py-3">Site</th>
+                      <th className="px-5 py-3">Provider</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3">Started</th>
+                      <th className="px-5 py-3">Ended</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cd-line text-sm">
+                    {sessions.map((s) => (
+                      <tr key={s.id} className="hover:bg-cd-surface-2/60">
+                        <td className="px-5 py-3.5 font-medium text-cd-text">
+                          {s.site}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
+                          {s.provider}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <Badge dot tone={statusTone(s.status)}>
+                            {s.status}
+                          </Badge>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
+                          {formatIstDateTime(s.startedAt) ?? s.startedAt}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
+                          {s.endedAt
+                            ? (formatIstDateTime(s.endedAt) ?? s.endedAt)
+                            : "—"}
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-800">
-                      {sessions.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={5}
-                            className="px-6 py-12 text-center text-gray-400"
-                          >
-                            No sessions yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        sessions.map((session) => (
-                          <tr key={session.id} className="hover:bg-gray-950">
-                            <td className="px-6 py-4">
-                              <div className="font-medium text-white">
-                                {session.site}
-                              </div>
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              {session.provider}
-                            </td>
-                            <td className="px-6 py-4">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${getStatusColor(session.status)}`}
-                              >
-                                {session.status}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-400">
-                              {new Date(session.startedAt).toLocaleString()}
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-400">
-                              {session.endedAt
-                                ? new Date(session.endedAt).toLocaleString()
-                                : "—"}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </TabsContent>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </TabsContent>
 
-          {/* Site Configs */}
-          <TabsContent value="sites">
-            <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-              {isLoading ? (
-                <div className="p-8 text-center text-gray-400">Loading...</div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead className="border-b border-gray-800 bg-gray-950">
-                      <tr>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Site
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Mode
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Daily Cap
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Provider
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-800">
-                      {siteConfigs.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={4}
-                            className="px-6 py-12 text-center text-gray-400"
-                          >
-                            No site configs yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        siteConfigs.map((config) => (
-                          <tr key={config.site} className="hover:bg-gray-950">
-                            <td className="px-6 py-4 font-medium text-white">
-                              {config.site}
-                            </td>
-                            <td className="px-6 py-4">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${config.mode === "on" ? "bg-green-900/30 text-green-400" : "bg-gray-700 text-gray-400"}`}
-                              >
-                                {config.mode}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              {config.dailyCap}
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              {config.provider}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </TabsContent>
+        <TabsContent value="sites">
+          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+            {siteConfigs.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  icon={<ShieldCheck className="size-4" aria-hidden="true" />}
+                  title="No site policies configured"
+                  description="Site allowlist modes and daily caps protect automated runs."
+                />
+              </div>
+            ) : (
+              <div className="divide-y divide-cd-line">
+                {siteConfigs.map((cfg) => (
+                  <div
+                    key={cfg.site}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-cd-text">
+                        {cfg.site}
+                      </div>
+                      <div className="font-mono text-3xs text-cd-muted">
+                        Provider: {cfg.provider} · Daily cap: {cfg.dailyCap}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge dot tone={cfg.mode !== "off" ? "ok" : "default"}>
+                        {cfg.mode}
+                      </Badge>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void toggleSiteMode(cfg)}
+                      >
+                        {cfg.mode === "off" ? "Enable assist" : "Turn off"}
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </TabsContent>
 
-          {/* Providers */}
-          <TabsContent value="providers">
-            <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-              {isLoading ? (
-                <div className="p-8 text-center text-gray-400">Loading...</div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full">
-                    <thead className="border-b border-gray-800 bg-gray-950">
-                      <tr>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Provider
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Enabled
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Priority
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Budget
-                        </th>
-                        <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                          Spent
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-800">
-                      {providerConfigs.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={5}
-                            className="px-6 py-12 text-center text-gray-400"
-                          >
-                            No providers configured.
-                          </td>
-                        </tr>
-                      ) : (
-                        providerConfigs.map((provider) => (
-                          <tr key={provider.id} className="hover:bg-gray-950">
-                            <td className="px-6 py-4 font-medium text-white">
-                              {provider.provider}
-                            </td>
-                            <td className="px-6 py-4">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${provider.enabled ? "bg-green-900/30 text-green-400" : "bg-gray-700 text-gray-400"}`}
-                              >
-                                {provider.enabled ? "Enabled" : "Disabled"}
-                              </span>
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              {provider.priority}
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              $
-                              {(
-                                provider.monthlyBudgetMicros / 1_000_000
-                              ).toFixed(2)}
-                            </td>
-                            <td className="px-6 py-4 text-sm text-gray-300">
-                              ${(provider.spentMicros / 1_000_000).toFixed(2)}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </TabsContent>
-        </Tabs>
-      </main>
-    </div>
+        <TabsContent value="providers">
+          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+            {providerConfigs.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  title="No providers configured"
+                  description="Configure Browserless, Kernel, Anchor, or Playwright providers."
+                />
+              </div>
+            ) : (
+              <div className="divide-y divide-cd-line">
+                {providerConfigs.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-cd-text">
+                        {p.provider}
+                      </div>
+                      <div className="font-mono text-3xs text-cd-muted">
+                        Priority {p.priority} · Spent $
+                        {(p.spentMicros / 1_000_000).toFixed(2)} / $
+                        {(p.monthlyBudgetMicros / 1_000_000).toFixed(2)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <Badge dot tone={p.enabled ? "ok" : "default"}>
+                        {p.enabled ? "Enabled" : "Disabled"}
+                      </Badge>
+                      <Switch
+                        checked={p.enabled}
+                        onCheckedChange={() => void toggleProvider(p)}
+                        aria-label={`Toggle ${p.provider}`}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        <TabsContent value="connections">
+          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+            {connections.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  title="No site connections saved"
+                  description="Authenticated site login states appear here once verified."
+                />
+              </div>
+            ) : (
+              <div className="divide-y divide-cd-line">
+                {connections.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5"
+                  >
+                    <div>
+                      <div className="text-sm font-medium text-cd-text">
+                        {c.site}
+                      </div>
+                      <div className="font-mono text-3xs text-cd-muted">
+                        {c.authMode}
+                        {c.accountLabel ? ` · ${c.accountLabel}` : ""}
+                      </div>
+                    </div>
+                    <Badge
+                      dot
+                      tone={c.loginState === "verified" ? "ok" : "default"}
+                    >
+                      {c.loginState}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+      </Tabs>
+    </JarvisPageShell>
   );
 }

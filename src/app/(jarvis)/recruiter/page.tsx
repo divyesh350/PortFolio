@@ -1,171 +1,264 @@
 /**
  * @file page.tsx
- * @description JARVIS Recruiter AI.
+ * @description JARVIS Recruiter AI — monochrome Command Deck simulator paired
+ *              with live public portfolio grounding data.
  */
 
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { JarvisPageHeader } from "@/components/jarvis/jarvis-hud-nav";
+import { Loader2, Send, ShieldCheck } from "lucide-react";
+import { JarvisPageShell } from "@/components/jarvis/jarvis-hud-nav";
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
 
 interface Message {
   role: "user" | "assistant";
   content: string;
+  sources?: string[];
 }
+
+interface RecruiterProfile {
+  resume: Record<string, unknown> | null;
+  projects: Array<{ title: string; summary: string; techStack: string[] }>;
+  experiences: Array<{ role: string; company: string; period: string }>;
+  skills: Array<{ title: string; items: string[] }>;
+}
+
+const SUGGESTED_QUESTIONS = [
+  "What are Divyesh's key skills?",
+  "Tell me about Divyesh's work experience",
+  "What projects has Divyesh built?",
+  "How can I contact Divyesh?",
+] as const;
 
 export default function RecruiterPage() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
       content:
-        "Hello! I'm the Recruiter AI. Ask me anything about Divyesh's portfolio, experience, skills, or background.",
+        "Hello! Ask anything about Divyesh's published portfolio, experience, skills, or active resume.",
+      sources: ["portfolio", "resume"],
     },
   ]);
+  const [profile, setProfile] = useState<RecruiterProfile | null>(null);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let active = true;
+    fetch("/api/recruiter/profile", { cache: "no-store" })
+      .then((res) =>
+        res.ok ? (res.json() as Promise<RecruiterProfile>) : null,
+      )
+      .then((data) => {
+        if (active && data) setProfile(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages.length]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!input.trim() || isLoading) return;
+  const askQuestion = async (raw: string) => {
+    const question = raw.trim();
+    if (!question || isLoading) return;
 
-    const userMessage = input.trim();
     setInput("");
     setIsLoading(true);
-
-    setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
+    setMessages((prev) => [...prev, { role: "user", content: question }]);
 
     try {
       const res = await fetch("/api/recruiter/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: userMessage }),
+        body: JSON.stringify({ question }),
       });
 
       if (res.ok) {
-        const data = await res.json();
+        const data = (await res.json()) as {
+          answer: string;
+          sources?: string[];
+        };
         setMessages((prev) => [
           ...prev,
-          { role: "assistant", content: data.answer },
+          { role: "assistant", content: data.answer, sources: data.sources },
         ]);
       } else {
         setMessages((prev) => [
           ...prev,
           {
             role: "assistant",
-            content: "Sorry, I encountered an error. Please try again.",
+            content: "Error generating recruiter response.",
           },
         ]);
       }
     } catch {
       setMessages((prev) => [
         ...prev,
-        {
-          role: "assistant",
-          content: "Sorry, I encountered an error. Please try again.",
-        },
+        { role: "assistant", content: "Network error reaching Recruiter AI." },
       ]);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit(e);
-    }
-  };
-
-  const suggestedQuestions = [
-    "What are Divyesh's key skills?",
-    "Tell me about Divyesh's work experience",
-    "What projects has Divyesh built?",
-    "What is Divyesh's current role?",
-    "How can I contact Divyesh?",
-  ];
-
   return (
-    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      <JarvisPageHeader />
+    <JarvisPageShell className="flex flex-col">
+      <PageHeader
+        eyebrow="JARVIS · Public Firewall"
+        title="Recruiter AI"
+        description="Test how the public Recruiter assistant answers questions using only published CMS and public-safe resume data."
+        actions={
+          <Badge dot tone="ok">
+            isPublic firewall active
+          </Badge>
+        }
+      />
 
-      {/* Chat Area */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6">
-        <div
-          className="flex-1 space-y-4 overflow-y-auto pb-4"
-          ref={messagesEndRef}
-        >
-          {messages.map((msg, i) => (
-            <div
-              key={i}
-              className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-            >
-              <div
-                className={`max-w-[75%] ${msg.role === "user" ? "order-2" : "order-1"}`}
-              >
-                <div
-                  className={`rounded-2xl px-4 py-2.5 ${msg.role === "user" ? "rounded-tr-sm bg-pink-600 text-white" : "rounded-tl-sm bg-gray-800 text-gray-100"}`}
-                >
-                  <p className="whitespace-pre-wrap">{msg.content}</p>
+      <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Grounding Snapshot */}
+        <aside className="space-y-4 lg:col-span-4">
+          <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md">
+            <div className="mb-2 flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              <span>Public Grounding Context</span>
+            </div>
+            {!profile ? (
+              <p className="font-mono text-xs text-cd-faint">
+                Loading public profile…
+              </p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between border-b border-cd-line pb-2">
+                  <span className="text-cd-muted">Active Resume</span>
+                  <Badge tone={profile.resume ? "ok" : "default"}>
+                    {profile.resume ? "Indexed" : "None"}
+                  </Badge>
                 </div>
-                <div className="mt-1 flex items-center gap-1 text-xs text-gray-500">
-                  <span>{msg.role === "user" ? "You" : "Recruiter AI"}</span>
+                <div>
+                  <div className="mb-1 font-mono text-3xs text-cd-faint uppercase">
+                    Published Projects ({profile.projects.length})
+                  </div>
+                  <ul className="space-y-1 text-cd-text-soft">
+                    {profile.projects.slice(0, 4).map((p) => (
+                      <li key={p.title} className="truncate">
+                        · {p.title}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <div className="mb-1 font-mono text-3xs text-cd-faint uppercase">
+                    Experience ({profile.experiences.length})
+                  </div>
+                  <ul className="space-y-1 text-cd-text-soft">
+                    {profile.experiences.slice(0, 4).map((e) => (
+                      <li key={`${e.role}-${e.company}`} className="truncate">
+                        · {e.role} @ {e.company}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <div className="mb-1 font-mono text-3xs text-cd-faint uppercase">
+                    Skill Groups ({profile.skills.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {profile.skills.map((s) => (
+                      <Badge key={s.title}>{s.title}</Badge>
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-          <div ref={messagesEndRef} />
-        </div>
+            )}
+          </section>
+        </aside>
 
-        {/* Suggested Questions */}
-        {messages.length === 1 && (
-          <div className="px-4 pb-4">
-            <p className="mb-3 text-sm text-gray-500">Suggested questions:</p>
-            <div className="flex flex-wrap gap-2">
-              {suggestedQuestions.map((q, i) => (
+        {/* Chat Area */}
+        <section className="flex min-h-[500px] flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-8">
+          <div className="flex-1 space-y-4 overflow-y-auto pb-4">
+            {messages.map((msg, idx) => (
+              <div
+                key={idx}
+                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                <div className="max-w-[82%] space-y-1">
+                  <div
+                    className={`rounded-2xl border px-4 py-2.5 text-sm ${
+                      msg.role === "user"
+                        ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                        : "rounded-tl-sm border-cd-line bg-cd-bg/80 text-cd-text"
+                    }`}
+                  >
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                  </div>
+                  <div
+                    className={`flex items-center gap-1.5 font-mono text-3xs text-cd-muted ${
+                      msg.role === "user" ? "justify-end" : "justify-start"
+                    }`}
+                  >
+                    <span>{msg.role === "user" ? "You" : "Recruiter AI"}</span>
+                    {msg.sources?.length ? (
+                      <span>· sources: {msg.sources.join(", ")}</span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            ))}
+            <div ref={messagesEndRef} />
+          </div>
+
+          {messages.length === 1 ? (
+            <div className="mb-3 flex flex-wrap gap-1.5 border-t border-cd-line pt-3">
+              {SUGGESTED_QUESTIONS.map((q) => (
                 <button
-                  key={i}
-                  onClick={() => {
-                    setInput(q);
-                    handleSubmit({
-                      preventDefault: () => {},
-                    } as React.FormEvent);
-                  }}
-                  className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
+                  key={q}
+                  type="button"
+                  onClick={() => void askQuestion(q)}
+                  className="rounded-full border border-cd-line bg-cd-bg px-3 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text"
                 >
                   {q}
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          ) : null}
 
-        {/* Input Area */}
-        <div className="border-t border-gray-800 bg-gray-900/50 p-4 backdrop-blur-sm">
-          <form onSubmit={handleSubmit} className="flex gap-3">
-            <textarea
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void askQuestion(input);
+            }}
+            className="flex gap-2 border-t border-cd-line pt-3"
+          >
+            <input
+              type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Ask about Divyesh's portfolio, skills, experience..."
+              placeholder="Ask about Divyesh's skills, projects, or experience…"
               disabled={isLoading}
-              rows={1}
-              className="max-h-32 flex-1 resize-none rounded-xl border border-gray-700 bg-gray-800 px-4 py-3 text-white placeholder-gray-500 focus:border-transparent focus:ring-2 focus:ring-pink-500 focus:outline-none"
+              className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-bg px-3.5 py-2.5 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
             />
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
-              className="rounded-xl bg-pink-600 px-6 py-3 font-medium text-white transition-colors hover:bg-pink-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink hover:bg-cd-btn-bg-hover disabled:opacity-50"
             >
-              {isLoading ? "Thinking..." : "Ask"}
+              {isLoading ? (
+                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="size-3.5" aria-hidden="true" />
+              )}
+              <span>Ask</span>
             </button>
           </form>
-        </div>
-      </main>
-    </div>
+        </section>
+      </div>
+    </JarvisPageShell>
   );
 }

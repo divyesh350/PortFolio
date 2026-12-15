@@ -1,12 +1,35 @@
 /**
  * @file page.tsx
- * @description JARVIS Artifacts Management.
+ * @description JARVIS Artifacts Workspace — split-pane artifact browser,
+ *              Markdown previewer, pinning, and archival controls.
  */
 
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { JarvisPageHeader } from "@/components/jarvis/jarvis-hud-nav";
+import {
+  Archive,
+  FileCode2,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Star,
+  Trash2,
+} from "lucide-react";
+import {
+  JarvisPageShell,
+  JarvisStatusBanner,
+  type JarvisBannerNotice,
+} from "@/components/jarvis/jarvis-hud-nav";
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { StatStrip, type StatStripItem } from "@/components/ui/stat-strip";
+import { cn } from "@/lib/cn";
+import { formatIstDate } from "@/lib/ist-format";
 
 interface Artifact {
   id: string;
@@ -14,6 +37,7 @@ interface Artifact {
   kind: string;
   sourceType: string;
   summary: string | null;
+  contentText?: string | null;
   isPinnedApp: boolean;
   isArchived: boolean;
   createdAt: string;
@@ -21,10 +45,12 @@ interface Artifact {
 
 export default function ArtifactsPage() {
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [selected, setSelected] = useState<Artifact | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingArtifact, setEditingArtifact] = useState<Artifact | null>(null);
+  const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [formData, setFormData] = useState({
     title: "",
     kind: "note",
@@ -36,90 +62,40 @@ export default function ArtifactsPage() {
 
   const fetchArtifacts = useCallback(async () => {
     try {
-      const res = await fetch(`/api/jarvis/artifacts?archived=${showArchived}`);
+      const res = await fetch(
+        `/api/jarvis/artifacts?archived=${showArchived}`,
+        { cache: "no-store" },
+      );
       if (res.ok) {
-        const data = await res.json();
-        setArtifacts(data);
+        setArtifacts((await res.json()) as Artifact[]);
       }
-    } catch (error) {
-      console.error("Failed to fetch artifacts:", error);
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to load artifacts." });
     } finally {
       setIsLoading(false);
     }
   }, [showArchived]);
 
   useEffect(() => {
-    (async () => {
-      await fetchArtifacts();
-    })();
-  }, [fetchArtifacts]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const url = editingArtifact
-      ? `/api/jarvis/artifacts/${editingArtifact.id}`
-      : "/api/jarvis/artifacts";
-    const method = editingArtifact ? "PATCH" : "POST";
-
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+    let active = true;
+    fetch(`/api/jarvis/artifacts?archived=${showArchived}`, {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<Artifact[]>) : null))
+      .then((data) => {
+        if (active && data) setArtifacts(data);
+      })
+      .catch(() => {
+        if (active)
+          setNotice({ tone: "bad", text: "Failed to load artifacts." });
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
       });
-
-      if (res.ok) {
-        setShowForm(false);
-        setEditingArtifact(null);
-        resetForm();
-        fetchArtifacts();
-      } else {
-        const error = await res.json();
-        alert(error.error || "Failed to save");
-      }
-    } catch {
-      alert("An error occurred");
-    }
-  };
-
-  const handleEdit = (artifact: Artifact) => {
-    setEditingArtifact(artifact);
-    setFormData({
-      title: artifact.title,
-      kind: artifact.kind,
-      sourceType: artifact.sourceType,
-      summary: artifact.summary || "",
-      contentText: "",
-      isPinnedApp: artifact.isPinnedApp,
-    });
-    setShowForm(true);
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this artifact?")) return;
-    try {
-      const res = await fetch(`/api/jarvis/artifacts/${id}`, {
-        method: "DELETE",
-      });
-      if (res.ok) fetchArtifacts();
-      else alert("Failed to delete");
-    } catch {
-      alert("An error occurred");
-    }
-  };
-
-  const handleToggleArchive = async (artifact: Artifact) => {
-    try {
-      const res = await fetch(`/api/jarvis/artifacts/${artifact.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isArchived: !artifact.isArchived }),
-      });
-      if (res.ok) fetchArtifacts();
-    } catch {
-      alert("An error occurred");
-    }
-  };
+    return () => {
+      active = false;
+    };
+  }, [showArchived]);
 
   const resetForm = () => {
     setFormData({
@@ -132,296 +108,371 @@ export default function ArtifactsPage() {
     });
   };
 
-  const handleCancel = () => {
-    setShowForm(false);
-    setEditingArtifact(null);
-    resetForm();
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const url = editingArtifact
+      ? `/api/jarvis/artifacts/${editingArtifact.id}`
+      : "/api/jarvis/artifacts";
+    const method = editingArtifact ? "PATCH" : "POST";
+
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(formData),
+    });
+
+    if (res.ok) {
+      setShowForm(false);
+      setEditingArtifact(null);
+      resetForm();
+      setNotice({
+        tone: "ok",
+        text: editingArtifact ? "Artifact updated." : "Artifact created.",
+      });
+      await fetchArtifacts();
+    } else {
+      setNotice({ tone: "bad", text: "Failed to save artifact." });
+    }
   };
 
-  return (
-    <div className="flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      <JarvisPageHeader />
+  const handleEdit = (artifact: Artifact) => {
+    setEditingArtifact(artifact);
+    setFormData({
+      title: artifact.title,
+      kind: artifact.kind,
+      sourceType: artifact.sourceType,
+      summary: artifact.summary || "",
+      contentText: artifact.contentText || "",
+      isPinnedApp: artifact.isPinnedApp,
+    });
+    setShowForm(true);
+  };
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-white">Artifacts</h1>
-            <p className="mt-1 text-gray-400">
-              Generated outputs, notes, and documents
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 text-sm text-gray-300">
-              <input
-                type="checkbox"
-                checked={showArchived}
-                onChange={(e) => setShowArchived(e.target.checked)}
-                className="rounded-sm border-gray-700 text-orange-600 focus:ring-orange-500"
-              />
-              Show Archived
-            </label>
-            <button
+  const handleDelete = async (id: string) => {
+    const res = await fetch(`/api/jarvis/artifacts/${id}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      if (selected?.id === id) setSelected(null);
+      setNotice({ tone: "ok", text: "Artifact deleted." });
+      await fetchArtifacts();
+    } else {
+      setNotice({ tone: "bad", text: "Failed to delete artifact." });
+    }
+  };
+
+  const handleToggleArchive = async (artifact: Artifact) => {
+    const res = await fetch(`/api/jarvis/artifacts/${artifact.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isArchived: !artifact.isArchived }),
+    });
+    if (res.ok) {
+      setNotice({
+        tone: "ok",
+        text: artifact.isArchived ? "Artifact restored." : "Artifact archived.",
+      });
+      await fetchArtifacts();
+    }
+  };
+
+  const pinnedCount = artifacts.filter((a) => a.isPinnedApp).length;
+  const stats: StatStripItem[] = [
+    {
+      id: "count",
+      label: showArchived ? "Archived" : "Active Artifacts",
+      value: artifacts.length,
+      sublabel: "Skill & chat outputs",
+    },
+    {
+      id: "pinned",
+      label: "Pinned",
+      value: pinnedCount,
+      sublabel: "Quick access",
+    },
+    {
+      id: "skills",
+      label: "Skill Outputs",
+      value: artifacts.filter((a) => a.sourceType === "skill").length,
+      sublabel: "Generated runs",
+      href: "/skills",
+    },
+    {
+      id: "brain",
+      label: "Memory Links",
+      value: "Explore",
+      sublabel: "Open Brain graph",
+      href: "/brain",
+    },
+  ];
+
+  return (
+    <JarvisPageShell>
+      <PageHeader
+        eyebrow="JARVIS · Outputs"
+        title="Artifacts"
+        description="Inspect generated skill reports, Markdown notes, analyses, and documents."
+        actions={
+          <>
+            <Button
+              variant={showArchived ? "primary" : "outline"}
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              <Archive className="size-3.5" aria-hidden="true" />
+              <span>{showArchived ? "Showing Archived" : "Show Archived"}</span>
+            </Button>
+            <Button
+              variant="primary"
               onClick={() => {
                 setEditingArtifact(null);
                 resetForm();
                 setShowForm(true);
               }}
-              className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-orange-700"
             >
-              + Add Artifact
-            </button>
-          </div>
-        </div>
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>Add Artifact</span>
+            </Button>
+          </>
+        }
+      />
 
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+      <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
+
+      <StatStrip items={stats} className="mb-6" />
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md lg:col-span-5">
           {isLoading ? (
-            <div className="p-8 text-center text-gray-400">Loading...</div>
+            <div className="p-8 text-center font-mono text-xs text-cd-muted">
+              Loading artifacts…
+            </div>
+          ) : artifacts.length === 0 ? (
+            <div className="p-4">
+              <EmptyState
+                icon={<FileCode2 className="size-4" aria-hidden="true" />}
+                title="No artifacts yet"
+                description="Run a skill or create an artifact to inspect outputs here."
+              />
+            </div>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="border-b border-gray-800 bg-gray-950">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Title
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Kind
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Source
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Status
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Created
-                      </th>
-                      <th className="px-6 py-3 text-right text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {artifacts.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-6 py-12 text-center text-gray-400"
-                        >
-                          No artifacts yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      artifacts.map((artifact) => (
-                        <tr key={artifact.id} className="hover:bg-gray-950">
-                          <td className="px-6 py-4">
-                            <div className="font-medium text-white">
-                              {artifact.title}
-                            </div>
-                            {artifact.summary && (
-                              <div className="max-w-xs truncate text-sm text-gray-400">
-                                {artifact.summary}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span className="inline-flex rounded-sm bg-gray-800 px-2 py-1 text-xs text-gray-300">
-                              {artifact.kind}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">
-                            {artifact.sourceType}
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${artifact.isArchived ? "bg-gray-700 text-gray-400" : "bg-green-900/30 text-green-400"}`}
-                              >
-                                {artifact.isArchived ? "Archived" : "Active"}
-                              </span>
-                              {artifact.isPinnedApp && (
-                                <span className="text-xs text-yellow-400">
-                                  ★
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-400">
-                            {new Date(artifact.createdAt).toLocaleDateString()}
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {!artifact.isArchived && (
-                                <button
-                                  onClick={() => handleToggleArchive(artifact)}
-                                  className="text-sm font-medium text-gray-400 hover:text-gray-300"
-                                >
-                                  Archive
-                                </button>
-                              )}
-                              {artifact.isArchived && (
-                                <button
-                                  onClick={() => handleToggleArchive(artifact)}
-                                  className="text-sm font-medium text-green-400 hover:text-green-300"
-                                >
-                                  Restore
-                                </button>
-                              )}
-                              <button
-                                onClick={() => handleEdit(artifact)}
-                                className="text-sm font-medium text-blue-400 hover:text-blue-300"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={() => handleDelete(artifact.id)}
-                                className="text-sm font-medium text-red-400 hover:text-red-300"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+            <ul className="max-h-[580px] divide-y divide-cd-line overflow-y-auto">
+              {artifacts.map((artifact) => (
+                <li key={artifact.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelected(artifact)}
+                    className={cn(
+                      "w-full px-4 py-3 text-left transition-colors",
+                      selected?.id === artifact.id
+                        ? "bg-cd-surface-2"
+                        : "hover:bg-cd-surface-2/60",
                     )}
-                  </tbody>
-                </table>
-              </div>
-            </>
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-cd-text">
+                        {artifact.title}
+                      </span>
+                      {artifact.isPinnedApp ? (
+                        <Star className="size-3 shrink-0 text-cd-text" />
+                      ) : null}
+                    </div>
+                    {artifact.summary ? (
+                      <p className="mt-1 truncate text-xs text-cd-muted">
+                        {artifact.summary}
+                      </p>
+                    ) : null}
+                    <div className="mt-2 flex items-center gap-2 font-mono text-3xs text-cd-faint uppercase">
+                      <Badge>{artifact.kind}</Badge>
+                      <span>{artifact.sourceType}</span>
+                      <span className="ml-auto">
+                        {formatIstDate(artifact.createdAt) ?? ""}
+                      </span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
 
-        {/* Add/Edit Form Modal */}
-        {showForm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-900">
-              <div className="flex items-center justify-between border-b border-gray-800 p-6">
-                <h2 className="text-xl font-bold text-white">
-                  {editingArtifact ? "Edit Artifact" : "Add Artifact"}
-                </h2>
-                <button
-                  onClick={handleCancel}
-                  className="text-2xl text-gray-400 hover:text-white"
-                >
-                  &times;
-                </button>
+        <div className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md lg:col-span-7">
+          {!selected ? (
+            <EmptyState
+              icon={<FileCode2 className="size-4" aria-hidden="true" />}
+              title="Select an artifact to preview"
+              description="View its generated Markdown content, edit metadata, or archive it."
+              className="h-full min-h-[320px]"
+            />
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-cd-line pb-3">
+                <div>
+                  <span className="font-mono text-3xs text-cd-muted uppercase">
+                    {selected.kind} · {selected.sourceType}
+                  </span>
+                  <h2 className="mt-0.5 text-lg font-semibold text-cd-text">
+                    {selected.title}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleToggleArchive(selected)}
+                  >
+                    {selected.isArchived ? (
+                      <>
+                        <RotateCcw className="size-3" />
+                        <span>Restore</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="size-3" />
+                        <span>Archive</span>
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleEdit(selected)}
+                  >
+                    <Pencil className="size-3" />
+                    <span>Edit</span>
+                  </Button>
+                  <ConfirmDialog
+                    title="Delete artifact"
+                    description={`Delete "${selected.title}" permanently?`}
+                    onConfirm={() => void handleDelete(selected.id)}
+                    trigger={
+                      <Button variant="danger" size="sm">
+                        <Trash2 className="size-3" />
+                      </Button>
+                    }
+                  />
+                </div>
               </div>
-              <form onSubmit={handleSubmit} className="space-y-4 p-6">
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Title *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.title}
-                    onChange={(e) =>
-                      setFormData({ ...formData, title: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Kind
-                    </label>
-                    <select
-                      value={formData.kind}
-                      onChange={(e) =>
-                        setFormData({ ...formData, kind: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                    >
-                      <option value="note">Note</option>
-                      <option value="code">Code</option>
-                      <option value="document">Document</option>
-                      <option value="analysis">Analysis</option>
-                      <option value="report">Report</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Source Type
-                    </label>
-                    <select
-                      value={formData.sourceType}
-                      onChange={(e) =>
-                        setFormData({ ...formData, sourceType: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                    >
-                      <option value="manual">Manual</option>
-                      <option value="skill">Skill Output</option>
-                      <option value="chat">Chat Message</option>
-                      <option value="import">Imported</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Summary
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={formData.summary}
-                    onChange={(e) =>
-                      setFormData({ ...formData, summary: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Content (Markdown)
-                  </label>
-                  <textarea
-                    rows={8}
-                    value={formData.contentText}
-                    onChange={(e) =>
-                      setFormData({ ...formData, contentText: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 font-mono text-sm text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                  />
-                </div>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 text-sm text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={formData.isPinnedApp}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          isPinnedApp: e.target.checked,
-                        })
-                      }
-                      className="rounded-sm border-gray-700 text-orange-600 focus:ring-orange-500"
-                    />
-                    Pinned as App
-                  </label>
-                </div>
-                <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-700"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-orange-700"
-                  >
-                    {editingArtifact ? "Update" : "Create"}
-                  </button>
-                </div>
-              </form>
+
+              {selected.summary ? (
+                <p className="text-sm text-cd-muted">{selected.summary}</p>
+              ) : null}
+
+              <pre className="max-h-[420px] overflow-auto rounded-lg border border-cd-line bg-cd-bg/80 p-3.5 font-mono text-xs/relaxed whitespace-pre-wrap text-cd-text-soft">
+                {selected.contentText || "No body content stored."}
+              </pre>
             </div>
-          </div>
-        )}
-      </main>
-    </div>
+          )}
+        </div>
+      </div>
+
+      <Dialog open={showForm} onOpenChange={setShowForm}>
+        <DialogContent
+          title={editingArtifact ? "Edit Artifact" : "Add Artifact"}
+        >
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Title *
+              </label>
+              <input
+                type="text"
+                required
+                value={formData.title}
+                onChange={(e) =>
+                  setFormData({ ...formData, title: e.target.value })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-xs text-cd-text outline-none focus:border-cd-text"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Kind
+                </label>
+                <select
+                  value={formData.kind}
+                  onChange={(e) =>
+                    setFormData({ ...formData, kind: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                >
+                  <option value="note">Note</option>
+                  <option value="code">Code</option>
+                  <option value="document">Document</option>
+                  <option value="analysis">Analysis</option>
+                  <option value="report">Report</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Source
+                </label>
+                <select
+                  value={formData.sourceType}
+                  onChange={(e) =>
+                    setFormData({ ...formData, sourceType: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                >
+                  <option value="manual">Manual</option>
+                  <option value="skill">Skill Output</option>
+                  <option value="chat">Chat Message</option>
+                  <option value="import">Imported</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Summary
+              </label>
+              <textarea
+                rows={2}
+                value={formData.summary}
+                onChange={(e) =>
+                  setFormData({ ...formData, summary: e.target.value })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-xs text-cd-text outline-none focus:border-cd-text"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Content (Markdown)
+              </label>
+              <textarea
+                rows={6}
+                value={formData.contentText}
+                onChange={(e) =>
+                  setFormData({ ...formData, contentText: e.target.value })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+              />
+            </div>
+            <label className="flex items-center gap-2 font-mono text-xs text-cd-muted">
+              <input
+                type="checkbox"
+                checked={formData.isPinnedApp}
+                onChange={(e) =>
+                  setFormData({ ...formData, isPinnedApp: e.target.checked })
+                }
+                className="accent-white"
+              />
+              <span>Pin artifact</span>
+            </label>
+            <div className="flex justify-end gap-2 border-t border-cd-line pt-4">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary">
+                {editingArtifact ? "Save Changes" : "Create Artifact"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </JarvisPageShell>
   );
 }
