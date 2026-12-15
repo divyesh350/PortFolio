@@ -100,13 +100,25 @@ export async function proxyRequestToFastApi(
       ? undefined
       : await request.arrayBuffer();
 
-  const upstream = await fetch(`${baseUrl}${targetPath}`, {
-    method,
-    headers,
-    body,
-    redirect: "manual",
-    cache: "no-store",
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${baseUrl}${targetPath}`, {
+      method,
+      headers,
+      body,
+      redirect: "manual",
+      cache: "no-store",
+      signal: request.signal,
+    });
+  } catch (err) {
+    if (
+      request.signal.aborted ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      return NextResponse.json({ cancelled: true }, { status: 499 });
+    }
+    throw err;
+  }
 
   const responseHeaders = new Headers();
   const contentType = upstream.headers.get("content-type");

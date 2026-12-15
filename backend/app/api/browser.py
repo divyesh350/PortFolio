@@ -564,6 +564,8 @@ async def launch_browser(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Create and enqueue a live browser session on the chosen provider."""
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     try:
         return await create_browser_session(
@@ -588,6 +590,8 @@ async def control_browser_session(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Send Take Over, Resume, Pause, Stop, input relay, or browser_act commands."""
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     extra: dict[str, Any] = {}
     if payload.act:
@@ -619,6 +623,8 @@ async def capture_session_cookies(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Capture cookies from an active browser session into the portable encrypted Vault."""
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     return await send_session_command(
         db,
@@ -644,6 +650,8 @@ async def stream_browser_session(
     if session_row is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
 
@@ -700,6 +708,8 @@ async def get_browser_session_frame(
     if session_row is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
     if not latest_b64 and session_row.proofScreenshotBase64:
@@ -731,6 +741,8 @@ async def browser_copilot_turn(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Execute natural-language browser instructions or ask for missing details."""
+    if await request.is_disconnected():
+        return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     try:
         return await run_browser_copilot_turn(

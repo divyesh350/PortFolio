@@ -6,9 +6,9 @@
 
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
-import { Pencil, Play, Plus, Star, Trash2, Zap } from "lucide-react";
+import { Pencil, Play, Plus, Square, Star, Trash2, Zap } from "lucide-react";
 import {
   JarvisPageShell,
   JarvisStatusBanner,
@@ -42,6 +42,7 @@ export default function SkillsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [runningSlug, setRunningSlug] = useState<string | null>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [formData, setFormData] = useState({
     slug: "",
@@ -138,16 +139,35 @@ export default function SkillsPage() {
     setShowForm(true);
   };
 
+  const handleStopRun = () => {
+    runAbortRef.current?.abort();
+    runAbortRef.current = null;
+    setRunningSlug(null);
+    setNotice({ tone: "ok", text: "Skill execution stopped." });
+    void fetch("/api/jarvis/runs/cancel-active", { method: "POST" }).catch(
+      () => {},
+    );
+  };
+
   const handleRun = async (slug: string) => {
     setRunningSlug(slug);
+    runAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    runAbortRef.current = ctrl;
     try {
       const res = await fetch(`/api/jarvis/skills/${slug}/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: "auto", effort: "medium" }),
+        signal: ctrl.signal,
       });
       if (res.ok) {
-        const data = (await res.json()) as { status: string; summary?: string };
+        const data = (await res.json()) as {
+          status: string;
+          cancelled?: boolean;
+          summary?: string;
+        };
+        if (data.cancelled || ctrl.signal.aborted) return;
         setNotice({
           tone: "ok",
           text: `Skill '${slug}' ${data.status}. Artifact saved & broadcasted to Today.`,
@@ -156,7 +176,18 @@ export default function SkillsPage() {
       } else {
         setNotice({ tone: "bad", text: `Failed to run skill '${slug}'.` });
       }
+    } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
+      setNotice({ tone: "bad", text: `Failed to run skill '${slug}'.` });
     } finally {
+      if (runAbortRef.current === ctrl) {
+        runAbortRef.current = null;
+      }
       setRunningSlug(null);
     }
   };
@@ -313,17 +344,28 @@ export default function SkillsPage() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={runningSlug === skill.slug}
-                          onClick={() => void handleRun(skill.slug)}
-                        >
-                          <Play className="size-3" aria-hidden="true" />
-                          <span>
-                            {runningSlug === skill.slug ? "Running…" : "Run"}
-                          </span>
-                        </Button>
+                        {runningSlug === skill.slug ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={handleStopRun}
+                          >
+                            <Square
+                              className="size-3 fill-current"
+                              aria-hidden="true"
+                            />
+                            <span>Stop</span>
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleRun(skill.slug)}
+                          >
+                            <Play className="size-3" aria-hidden="true" />
+                            <span>Run</span>
+                          </Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="sm"

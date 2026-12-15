@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Check,
-  Loader2,
   Mail,
   Mic,
   MicOff,
@@ -22,6 +21,7 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Square,
   X,
 } from "lucide-react";
 import {
@@ -120,6 +120,8 @@ export function TodayHudClient() {
     Record<string, string>
   >({});
   const decidedProposalsRef = useRef<Record<string, string>>({});
+  const turnAbortRef = useRef<AbortController | null>(null);
+  const skillAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     decidedProposalsRef.current = decidedProposals;
   }, [decidedProposals]);
@@ -284,6 +286,10 @@ export function TodayHudClient() {
     coreRef.current?.pulseRegion("router", null, 1800);
     const { providerOverride, modelOverride } = splitModelSelection(modelValue);
 
+    turnAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    turnAbortRef.current = ctrl;
+
     try {
       const res = await fetch("/api/jarvis/turn", {
         method: "POST",
@@ -295,10 +301,12 @@ export function TodayHudClient() {
           providerOverride,
           modelOverride,
         }),
+        signal: ctrl.signal,
       });
       if (res.ok) {
         const data = (await res.json()) as {
           reply: string;
+          cancelled?: boolean;
           model: string;
           agents?: string[];
           regions: string[];
@@ -309,6 +317,7 @@ export function TodayHudClient() {
           notesSaved?: SavedNoteDto[];
           skillSuggestion?: SkillSuggestionDto | null;
         };
+        if (data.cancelled || ctrl.signal.aborted) return;
         setLastReply({
           reply: data.reply,
           model: data.model,
@@ -324,8 +333,17 @@ export function TodayHudClient() {
         await fetchToday(false);
       }
     } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
       console.error("Turn failed:", err);
     } finally {
+      if (turnAbortRef.current === ctrl) {
+        turnAbortRef.current = null;
+      }
       setTurning(false);
     }
   };
@@ -401,17 +419,57 @@ export function TodayHudClient() {
 
   const handleRunSkill = async (slug: string) => {
     coreRef.current?.pulseRegion("planner", "router", 2400);
+    skillAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    skillAbortRef.current = ctrl;
     try {
       await fetch(`/api/jarvis/skills/${slug}/run`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ model: "auto", effort: "medium" }),
+        signal: ctrl.signal,
       });
       await fetchToday(false);
     } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
       console.error("Skill run failed:", err);
+    } finally {
+      if (skillAbortRef.current === ctrl) {
+        skillAbortRef.current = null;
+      }
     }
   };
+
+  const stopExecution = useCallback(() => {
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    skillAbortRef.current?.abort();
+    skillAbortRef.current = null;
+    setTurning(false);
+    voice.stopAll();
+    void fetch("/api/jarvis/runs/cancel-active", { method: "POST" })
+      .then(() => fetchToday(false))
+      .catch(() => {});
+  }, [fetchToday, voice]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        (turning || activeRuns.length > 0 || voice.voiceState !== "idle")
+      ) {
+        e.preventDefault();
+        stopExecution();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeRuns.length, stopExecution, turning, voice.voiceState]);
 
   const handleTriggerAction = async (kind: string | null) => {
     if (kind === "vault_sync") {
@@ -1140,6 +1198,7 @@ export function TodayHudClient() {
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
               onToggleListening={voice.toggleListening}
               onStopPlayback={voice.stopPlayback}
+              onStopAll={voice.stopAll}
             />
           </div>
         ) : null}
@@ -1289,18 +1348,26 @@ export function TodayHudClient() {
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
-          <button
-            type="submit"
-            disabled={turning || !promptInput.trim()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
-          >
-            {turning ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : (
+          {turning || activeRuns.length > 0 ? (
+            <button
+              type="button"
+              onClick={stopExecution}
+              title="Stop AI execution (Esc)"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
+            >
+              <Square className="size-3.5 fill-current" aria-hidden="true" />
+              <span>Stop</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!promptInput.trim()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
+            >
               <Send className="size-3.5" aria-hidden="true" />
-            )}
-            <span>Think</span>
-          </button>
+              <span>Think</span>
+            </button>
+          )}
         </form>
       </div>
     </div>

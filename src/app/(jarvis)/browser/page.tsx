@@ -156,6 +156,7 @@ export default function BrowserPage() {
   const [copilotInput, setCopilotInput] = useState("");
   const [copilotBusy, setCopilotBusy] = useState(false);
   const copilotEndRef = useRef<HTMLDivElement | null>(null);
+  const copilotAbortRef = useRef<AbortController | null>(null);
 
   // Desktop Cookie Importer
   const [importSite, setImportSite] = useState("linkedin.com");
@@ -386,6 +387,20 @@ export default function BrowserPage() {
     copilotEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [copilotMessages]);
 
+  const handleCopilotStop = () => {
+    copilotAbortRef.current?.abort();
+    copilotAbortRef.current = null;
+    setCopilotBusy(false);
+    setCopilotMessages((prev) => [
+      ...prev,
+      {
+        id: `s-${Date.now()}`,
+        role: "assistant",
+        content: "Stopped by user.",
+      },
+    ]);
+  };
+
   const handleCopilotSend = async (rawText?: string) => {
     const msg = (rawText ?? copilotInput).trim();
     if (!msg || copilotBusy) return;
@@ -403,6 +418,10 @@ export default function BrowserPage() {
     setCopilotMessages((prev) => [...prev, userMsg]);
     setCopilotBusy(true);
 
+    copilotAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    copilotAbortRef.current = ctrl;
+
     try {
       const res = await fetch("/api/browser/copilot", {
         method: "POST",
@@ -413,6 +432,7 @@ export default function BrowserPage() {
           provider: launchProvider,
           history: nextHistory,
         }),
+        signal: ctrl.signal,
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -458,6 +478,12 @@ export default function BrowserPage() {
         ]);
       }
     } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
       setCopilotMessages((prev) => [
         ...prev,
         {
@@ -1073,15 +1099,30 @@ export default function BrowserPage() {
                   placeholder="Tell JARVIS what to open, click, search, or fill…"
                   className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
                 />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  disabled={copilotBusy || !copilotInput.trim()}
-                >
-                  <Send className="size-3.5" aria-hidden="true" />
-                  <span>Run</span>
-                </Button>
+                {copilotBusy ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopilotStop}
+                  >
+                    <Square
+                      className="size-3 fill-current"
+                      aria-hidden="true"
+                    />
+                    <span>Stop</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={!copilotInput.trim()}
+                  >
+                    <Send className="size-3.5" aria-hidden="true" />
+                    <span>Run</span>
+                  </Button>
+                )}
               </form>
             </div>
           </div>

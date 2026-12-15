@@ -25,6 +25,7 @@ interface VoiceStagePanelProps {
   onToggleLiveMode?: () => void;
   onToggleListening: () => void;
   onStopPlayback: () => void;
+  onStopAll?: () => void;
   compact?: boolean;
 }
 
@@ -40,6 +41,7 @@ export function VoiceStagePanel({
   onToggleLiveMode,
   onToggleListening,
   onStopPlayback,
+  onStopAll,
   compact = false,
 }: VoiceStagePanelProps) {
   const statusLabel =
@@ -68,9 +70,14 @@ export function VoiceStagePanel({
           <button
             type="button"
             onClick={onToggleListening}
-            disabled={voiceState === "thinking"}
             aria-label={
-              voiceState === "listening" ? "Stop and send" : "Start voice input"
+              voiceState === "listening"
+                ? "Stop and send"
+                : voiceState === "thinking"
+                  ? "Stop voice execution"
+                  : voiceState === "speaking"
+                    ? "Interrupt and listen"
+                    : "Start voice input"
             }
             className={cn(
               "relative flex size-9 shrink-0 items-center justify-center rounded-full border transition-all",
@@ -158,13 +165,19 @@ export function VoiceStagePanel({
             </button>
           ) : null}
 
-          {voiceState === "speaking" ? (
+          {voiceState !== "idle" ? (
             <button
               type="button"
-              onClick={onStopPlayback}
-              className="rounded-lg border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
+              onClick={onStopAll ?? onStopPlayback}
+              title={
+                voiceState === "listening"
+                  ? "Cancel listening without sending"
+                  : "Stop AI execution"
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-cd-line bg-cd-bg px-2.5 py-1 font-mono text-3xs font-semibold text-cd-text uppercase transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
-              Stop
+              <Square className="size-2.5 fill-current" aria-hidden="true" />
+              <span>Stop</span>
             </button>
           ) : null}
 

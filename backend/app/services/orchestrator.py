@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -77,9 +78,32 @@ from app.services.skill_architect import (
     materialize_skill_from_proposal,
     maybe_suggest_skill_from_turn,
 )
-from app.services.telemetry_bus import TelemetryRunHandle, start_run
+from app.services.telemetry_bus import TelemetryRunHandle, is_run_cancelled, start_run
 
 logger = logging.getLogger(__name__)
+
+
+class RunCancelledError(Exception):
+    """Raised when an active execution run is cancelled by the user or client disconnect."""
+
+
+async def _assert_not_cancelled(
+    redis_client: Redis | None,
+    handle: TelemetryRunHandle,
+    disconnect_check: Callable[[], Awaitable[bool]] | None = None,
+) -> None:
+    """Raise `RunCancelledError` if the run was cancelled in Redis or the client disconnected."""
+    if await is_run_cancelled(redis_client, handle.run.id, handle.started_epoch):
+        raise RunCancelledError("Execution cancelled by user")
+    if disconnect_check is not None:
+        try:
+            if await disconnect_check():
+                raise RunCancelledError("Client disconnected")
+        except RunCancelledError:
+            raise
+        except Exception:
+            pass
+
 
 _KEYWORDS: dict[str, re.Pattern[str]] = {
     "finance": re.compile(
@@ -878,6 +902,7 @@ async def run_neural_turn(
     model_override: str | None = None,
     browser_provider: str | None = None,
     session_id: str | None = None,
+    disconnect_check: Callable[[], Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
     """Execute one full multi-agent Neural Core turn with tool calling, UI approvals & SSE."""
     clean_prompt = prompt.strip()
@@ -1008,9 +1033,11 @@ async def run_neural_turn(
         notes_saved: list[dict[str, Any]] = []
 
         # Tool-calling agent loop (max 3 rounds)
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         loop_prompt = (
             f"Background Brain & Obsidian context:\n{rag_context}\n\nUser request:\n{clean_prompt}"
         )
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         llm_res = await call_llm(
             db,
             redis_client,
@@ -1039,10 +1066,12 @@ async def run_neural_turn(
             tool_transcript: list[dict[str, Any]] = []
             max_rounds = 4
             for step_idx in range(max_rounds):
+                await _assert_not_cancelled(redis_client, handle, disconnect_check)
                 calls = llm_res.get("tool_calls") or []
                 if not calls:
                     break
                 for tc in calls:
+                    await _assert_not_cancelled(redis_client, handle, disconnect_check)
                     tname = str(tc.get("name") or "")
                     targs = dict(tc.get("arguments") or {})
                     tres = await _execute_tool_call(
@@ -1065,7 +1094,9 @@ async def run_neural_turn(
                             browser_launched_card = tres["browserLaunch"]
                         if tres.get("noteSaved"):
                             notes_saved.append(tres)
+                    await _assert_not_cancelled(redis_client, handle, disconnect_check)
 
+                await _assert_not_cancelled(redis_client, handle, disconnect_check)
                 allow_more_tools = step_idx < (max_rounds - 1)
                 llm_res = await call_llm(
                     db,
@@ -1114,6 +1145,7 @@ async def run_neural_turn(
                 assistant_name, clean_prompt, regions, tool_outputs
             )
 
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         # Self-creating skill suggestion after complex multi-step workflows
         skill_suggestion = await maybe_suggest_skill_from_turn(
             db,
@@ -1157,6 +1189,7 @@ async def run_neural_turn(
             "skillSuggestion": skill_suggestion,
         }
 
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         assistant_msg_id: str | None = None
         if save_messages:
             assistant_msg = JarvisMessage(
@@ -1203,6 +1236,23 @@ async def run_neural_turn(
             "skillSuggestion": skill_suggestion,
             "needsClarification": needs_clarification,
             "clarificationOptions": clarification_options,
+            "latencyMs": finished.latencyMs,
+        }
+    except RunCancelledError:
+        await handle.emit(
+            "run_cancelled",
+            primary_region,
+            "Execution stopped by user",
+            status="cancelled",
+        )
+        finished = await handle.finish("cancelled", "Stopped by user")
+        return {
+            "runId": finished.id,
+            "sessionId": session_id,
+            "cancelled": True,
+            "reply": "",
+            "agents": active_agents,
+            "regions": regions,
             "latencyMs": finished.latencyMs,
         }
     except Exception as exc:
@@ -1363,6 +1413,7 @@ async def execute_skill_run(
     model_requested: str = "auto",
     effort: str = "medium",
     input_params: dict[str, Any] | None = None,
+    disconnect_check: Callable[[], Awaitable[bool]] | None = None,
 ) -> dict[str, Any]:
     """Execute a `JarvisSkill` with Obsidian SKILL.md instructions, real tools, and artifact saving."""
     run = JarvisSkillRun(
@@ -1417,6 +1468,7 @@ async def execute_skill_run(
             "vaultHits": vault_hits,
         }
 
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         llm_res = await call_llm(
             db,
             redis_client,
@@ -1436,6 +1488,7 @@ async def execute_skill_run(
         if llm_res.get("tool_calls"):
             tool_results = []
             for tc in llm_res["tool_calls"][:4]:
+                await _assert_not_cancelled(redis_client, handle, disconnect_check)
                 res = await _execute_tool_call(
                     db,
                     redis_client,
@@ -1445,6 +1498,7 @@ async def execute_skill_run(
                     prompt=skill.description,
                 )
                 tool_results.append({"tool": tc.get("name"), "result": res})
+            await _assert_not_cancelled(redis_client, handle, disconnect_check)
             synth = await call_llm(
                 db,
                 redis_client,
@@ -1461,6 +1515,7 @@ async def execute_skill_run(
                 f"Matched {len(rag_chunks)} memories and {len(vault_hits)} vault notes."
             )
 
+        await _assert_not_cancelled(redis_client, handle, disconnect_check)
         artifact = JarvisArtifact(
             title=f"{skill.name} · {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')}",
             kind=skill.outputKind or "markdown",
@@ -1508,6 +1563,32 @@ async def execute_skill_run(
             "artifactId": artifact.id,
             "status": "completed",
             "summary": output_text[:300],
+            "latencyMs": dt,
+        }
+    except RunCancelledError:
+        dt = int((time.monotonic() - t0) * 1000)
+        run.status = "cancelled"
+        run.latencyMs = dt
+        run.completedAt = datetime.now(UTC)
+        skill.lastRunAt = datetime.now(UTC)
+        skill.lastRunStatus = "cancelled"
+        await db.commit()
+        await handle.emit(
+            "run_cancelled",
+            "planner",
+            f"Skill '{skill.slug}' stopped by user",
+            tool_id="skills",
+            tool_name=f"skill:{skill.slug}",
+            orbit_id="skills",
+            status="cancelled",
+        )
+        await handle.finish("cancelled", "Stopped by user")
+        return {
+            "runId": run.id,
+            "telemetryRunId": handle.run.id,
+            "skillId": skill.id,
+            "status": "cancelled",
+            "cancelled": True,
             "latencyMs": dt,
         }
     except Exception as exc:

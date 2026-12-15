@@ -44,7 +44,13 @@ logger = logging.getLogger(__name__)
 
 LIVE_EVENTS_CHANNEL = "jarvis:live:events"
 LIVE_RECENT_KEY = "jarvis:live:recent"
+CANCEL_ALL_KEY = "jarvis:run:cancel:all"
 MAX_RECENT_EVENTS = 100
+
+
+def cancel_run_key(run_id: str) -> str:
+    """Return the Redis key flagging an individual execution run as cancelled."""
+    return f"jarvis:run:cancel:{run_id}"
 
 
 def redact_payload(value: Any) -> Any:
@@ -124,6 +130,7 @@ class TelemetryRunHandle:
         self.run = run
         self._sequence = 0
         self._started_mono = time.monotonic()
+        self.started_epoch = time.time()
 
     async def emit(
         self,
@@ -253,3 +260,71 @@ async def load_recent_snapshot(
         "activeRuns": [serialize_run(r) for r in active_runs],
         "recentEvents": [serialize_event(e) for e in reversed(recent_events)],
     }
+
+
+async def is_run_cancelled(
+    redis_client: Redis | None,
+    run_id: str,
+    started_epoch: float = 0.0,
+) -> bool:
+    """Return True if this specific run or all prior runs were cancelled via Redis."""
+    if redis_client is None:
+        return False
+    with contextlib.suppress(RedisError, OSError, ValueError):
+        if await redis_client.get(cancel_run_key(run_id)):
+            return True
+        cancel_all_raw = await redis_client.get(CANCEL_ALL_KEY)
+        if cancel_all_raw is not None:
+            cancel_ts = float(
+                cancel_all_raw.decode()
+                if isinstance(cancel_all_raw, (bytes, bytearray))
+                else cancel_all_raw
+            )
+            if started_epoch <= 0.0 or cancel_ts >= started_epoch:
+                return True
+    return False
+
+
+async def request_run_cancel(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    run_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Cancel a specific running `JarvisExecutionRun` or all currently running runs."""
+    now = datetime.now(UTC)
+    now_ts = str(time.time())
+
+    if redis_client is not None:
+        with contextlib.suppress(RedisError, OSError):
+            if run_id:
+                await redis_client.set(cancel_run_key(run_id), now_ts, ex=300)
+            else:
+                await redis_client.set(CANCEL_ALL_KEY, now_ts, ex=60)
+
+    stmt = select(JarvisExecutionRun).where(JarvisExecutionRun.status == "running")
+    if run_id:
+        stmt = stmt.where(JarvisExecutionRun.id == run_id)
+    runs = list((await db.execute(stmt)).scalars().all())
+
+    cancelled: list[dict[str, Any]] = []
+    for run in runs:
+        run.status = "cancelled"
+        run.endedAt = now
+        if not run.summary:
+            run.summary = "Cancelled by user"
+        if redis_client is not None:
+            with contextlib.suppress(RedisError, OSError):
+                await redis_client.set(cancel_run_key(run.id), now_ts, ex=300)
+        cancelled.append(serialize_run(run))
+
+    if runs:
+        await db.commit()
+        for run in runs:
+            await db.refresh(run)
+            await _publish_live_frame(
+                redis_client,
+                {"kind": "run_status", "run": serialize_run(run)},
+                cache_in_recent=False,
+            )
+
+    return cancelled

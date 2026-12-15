@@ -213,11 +213,17 @@ async def voice_turn(
         provider_override=payload.providerOverride,
         model_override=payload.modelOverride,
         session_id=payload.sessionId,
+        disconnect_check=request.is_disconnected,
     )
 
     audio_b64: str | None = None
     voice_engine: str | None = None
-    if payload.speakReply and turn_res.get("reply"):
+    if (
+        not turn_res.get("cancelled")
+        and not await request.is_disconnected()
+        and payload.speakReply
+        and turn_res.get("reply")
+    ):
         try:
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(db, str(turn_res["reply"]))
             if mp3_bytes:
@@ -262,11 +268,17 @@ async def voice_audio_turn(
         provider_override=providerOverride,
         model_override=modelOverride,
         session_id=sessionId,
+        disconnect_check=request.is_disconnected,
     )
 
     audio_b64: str | None = None
     voice_engine: str | None = None
-    if speakReply and turn_res.get("reply"):
+    if (
+        not turn_res.get("cancelled")
+        and not await request.is_disconnected()
+        and speakReply
+        and turn_res.get("reply")
+    ):
         try:
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(db, str(turn_res["reply"]))
             if mp3_bytes:

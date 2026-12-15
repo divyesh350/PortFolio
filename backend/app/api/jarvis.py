@@ -78,6 +78,7 @@ from app.services.orchestrator import (
 from app.services.telemetry_bus import (
     LIVE_EVENTS_CHANNEL,
     load_recent_snapshot,
+    request_run_cancel,
     serialize_event,
     serialize_run,
 )
@@ -233,6 +234,29 @@ async def list_execution_runs(
     return out
 
 
+@router.post("/runs/cancel-active")
+async def cancel_active_runs(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Cancel all currently running JARVIS execution runs."""
+    cancelled = await request_run_cancel(db, _get_redis(request), run_id=None)
+    return {"ok": True, "cancelledCount": len(cancelled), "runs": cancelled}
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run_by_id(
+    run_id: str,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Cancel a specific active JARVIS execution run by ID."""
+    cancelled = await request_run_cancel(db, _get_redis(request), run_id=run_id)
+    return {"ok": True, "runId": run_id, "cancelled": len(cancelled) > 0, "runs": cancelled}
+
+
 @router.get("/events/stream")
 async def stream_telemetry_events(
     request: Request,
@@ -296,6 +320,7 @@ async def execute_neural_turn(
         model_override=payload.modelOverride,
         browser_provider=payload.browserProvider,
         session_id=payload.sessionId,
+        disconnect_check=request.is_disconnected,
     )
 
 
@@ -1192,6 +1217,7 @@ async def run_skill(
         model_requested=payload.model,
         effort=payload.effort,
         input_params=payload.inputParams,
+        disconnect_check=request.is_disconnected,
     )
 
 

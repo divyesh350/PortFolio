@@ -13,7 +13,6 @@ import {
   ArrowUpRight,
   BookOpen,
   Check,
-  Loader2,
   MessageSquare,
   Mic,
   MicOff,
@@ -25,6 +24,7 @@ import {
   Search,
   Send,
   Sparkles,
+  Square,
   Trash2,
   Volume2,
   X,
@@ -122,6 +122,7 @@ export default function JarvisChatPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const tempSeqRef = useRef(0);
+  const turnAbortRef = useRef<AbortController | null>(null);
 
   const {
     activeRuns,
@@ -327,6 +328,31 @@ export default function JarvisChatPage() {
     },
   });
 
+  const stopExecution = useCallback(() => {
+    const hadTurn = Boolean(turnAbortRef.current);
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    voice.stopAll();
+    if (hadTurn) {
+      setIsLoading(false);
+      setNotice({ tone: "ok", text: "Execution stopped." });
+      void fetch("/api/jarvis/runs/cancel-active", { method: "POST" }).catch(
+        () => {},
+      );
+    }
+  }, [voice]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (isLoading || voice.voiceState !== "idle")) {
+        e.preventDefault();
+        stopExecution();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isLoading, stopExecution, voice.voiceState]);
+
   const sendPrompt = async (rawPrompt: string) => {
     const userMessage = rawPrompt.trim();
     if (!userMessage || isLoading) return;
@@ -353,6 +379,10 @@ export default function JarvisChatPage() {
       },
     ]);
 
+    turnAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    turnAbortRef.current = ctrl;
+
     try {
       const res = await fetch("/api/jarvis/turn", {
         method: "POST",
@@ -365,6 +395,7 @@ export default function JarvisChatPage() {
           providerOverride,
           modelOverride,
         }),
+        signal: ctrl.signal,
       });
 
       if (res.ok) {
@@ -372,6 +403,7 @@ export default function JarvisChatPage() {
           messageId?: string;
           runId?: string;
           reply: string;
+          cancelled?: boolean;
           agents?: string[];
           regions?: string[];
           model?: string;
@@ -383,6 +415,9 @@ export default function JarvisChatPage() {
           notesSaved?: SavedNoteDto[];
           skillSuggestion?: SkillSuggestionDto | null;
         };
+        if (data.cancelled || ctrl.signal.aborted) {
+          return;
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -410,10 +445,19 @@ export default function JarvisChatPage() {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setNotice({ tone: "bad", text: "Turn execution failed. Try again." });
       }
-    } catch {
+    } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       setNotice({ tone: "bad", text: "Network error sending message." });
     } finally {
+      if (turnAbortRef.current === ctrl) {
+        turnAbortRef.current = null;
+      }
       setIsLoading(false);
     }
   };
@@ -683,6 +727,7 @@ export default function JarvisChatPage() {
                 onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
                 onToggleListening={voice.toggleListening}
                 onStopPlayback={voice.stopPlayback}
+                onStopAll={voice.stopAll}
               />
             </div>
           ) : null}
@@ -911,21 +956,29 @@ export default function JarvisChatPage() {
                 rows={1}
                 className="max-h-36 min-w-0 flex-1 resize-none rounded-xl border border-cd-line bg-cd-surface px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={!input.trim() || isLoading}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-5 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isLoading ? (
-                  <Loader2
-                    className="size-3.5 animate-spin"
+              {isLoading ? (
+                <button
+                  type="button"
+                  onClick={stopExecution}
+                  title="Stop AI execution (Esc)"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-5 py-3 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
+                >
+                  <Square
+                    className="size-3.5 fill-current"
                     aria-hidden="true"
                   />
-                ) : (
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-5 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+                >
                   <Send className="size-3.5" aria-hidden="true" />
-                )}
-                <span>{isLoading ? "Thinking" : "Send"}</span>
-              </button>
+                  <span>Send</span>
+                </button>
+              )}
             </form>
           </div>
         </main>
