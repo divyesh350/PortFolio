@@ -42,7 +42,6 @@ from app.core.security import (
     AdminSessionPayload,
     create_session_token,
 )
-from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -78,8 +77,13 @@ def _extract_hostname(host_header: str) -> str:
     return cleaned.split(":", 1)[0]
 
 
+def _is_loopback_dev_host(hostname: str) -> bool:
+    """True only for the local dev server, not every raw IP."""
+    return hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 def _is_local_hostname(hostname: str) -> bool:
-    if not hostname or hostname in ("localhost", "127.0.0.1", "::1"):
+    if not hostname or _is_loopback_dev_host(hostname):
         return True
     try:
         ipaddress.ip_address(hostname)
@@ -258,7 +262,6 @@ def _clear_auth_cookies(
 async def portfolio_login(
     payload: LoginRequest,
     request: Request,
-    db: Annotated[object, Depends(get_db_session)],  # db session for future use
 ) -> Response:
     """Authenticate portfolio admin via email/password from .env."""
     settings = get_settings()
@@ -362,6 +365,14 @@ async def google_login(
 ) -> Response:
     """Initiate Google OAuth flow (SSO or incremental Google Workspace Gmail/Calendar/Tasks)."""
     settings = get_settings()
+    hostname = _extract_hostname(_extract_request_host(request, settings))
+
+    if not workspace and _is_loopback_dev_host(hostname):
+        return_to = _resolve_return_to(request, settings, next)
+        return RedirectResponse(
+            url=_resolve_login_error_url(request, settings, return_to, "password_required"),
+            status_code=status.HTTP_302_FOUND,
+        )
 
     if not settings.google_client_id or not settings.google_redirect_uri:
         return JSONResponse(

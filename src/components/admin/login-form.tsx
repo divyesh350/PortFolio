@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export function LoginForm() {
+interface LoginFormProps {
+  redirectTo?: string;
+}
+
+export function LoginForm({ redirectTo = "/admin" }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -19,7 +23,7 @@ export function LoginForm() {
     setIsPending(true);
 
     try {
-      const response = await fetch("/api/admin/auth/login", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -33,7 +37,7 @@ export function LoginForm() {
         return;
       }
 
-      router.push("/admin");
+      router.push(redirectTo);
       router.refresh();
     } catch {
       setErrorMessage("Unable to sign in right now. Please try again.");
@@ -43,9 +47,12 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mx-auto w-full max-w-md space-y-4">
+    <form onSubmit={handleSubmit} className="w-full space-y-4">
       <div>
-        <label htmlFor="email" className="mb-1 block text-sm text-mute">
+        <label
+          htmlFor="email"
+          className="mb-1 block text-xs font-medium text-cd-muted"
+        >
           Email
         </label>
         <Input
@@ -53,13 +60,17 @@ export function LoginForm() {
           name="email"
           type="email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(event) => setEmail(event.target.value)}
           required
           autoComplete="username"
+          autoFocus
         />
       </div>
       <div>
-        <label htmlFor="password" className="mb-1 block text-sm text-mute">
+        <label
+          htmlFor="password"
+          className="mb-1 block text-xs font-medium text-cd-muted"
+        >
           Password
         </label>
         <Input
@@ -67,19 +78,20 @@ export function LoginForm() {
           name="password"
           type="password"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          onChange={(event) => setPassword(event.target.value)}
           required
           autoComplete="current-password"
         />
       </div>
       {errorMessage ? (
-        <p className="text-sm text-red" role="alert">
+        <p className="text-xs text-cd-bad" role="alert">
           {errorMessage}
         </p>
       ) : null}
       <Button
         type="submit"
         variant="primary"
+        size="lg"
         className="w-full"
         disabled={isPending}
       >

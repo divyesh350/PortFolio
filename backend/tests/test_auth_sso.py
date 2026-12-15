@@ -143,6 +143,51 @@ def test_google_sso_unauthorized_email_redirects_to_login(monkeypatch: object) -
     )
 
 
+def test_local_google_login_stays_on_password_form(monkeypatch: object) -> None:
+    app = create_app()
+    client = TestClient(app)
+    settings = _make_test_settings()
+    monkeypatch.setattr(auth_module, "get_settings", lambda: settings)  # type: ignore[attr-defined]
+
+    login_resp = client.get(
+        "/api/auth/google/login?next=/admin",
+        headers={"host": "localhost:3000", "x-forwarded-proto": "http"},
+        follow_redirects=False,
+    )
+    assert login_resp.status_code == 302
+    assert (
+        login_resp.headers["location"]
+        == "http://localhost:3000/admin/login?error=password_required"
+    )
+    assert "accounts.google.com" not in login_resp.headers["location"]
+
+
+def test_password_login_issues_admin_session(monkeypatch: object) -> None:
+    app = create_app()
+    client = TestClient(app)
+    settings = _make_test_settings()
+    settings.admin_password = "local-admin-secret"
+    monkeypatch.setattr(auth_module, "get_settings", lambda: settings)  # type: ignore[attr-defined]
+
+    denied = client.post(
+        "/api/auth/login",
+        json={"email": "owner@mezudion.com", "password": "wrong-password"},
+        headers={"host": "localhost:3000"},
+    )
+    assert denied.status_code == 401
+
+    ok = client.post(
+        "/api/auth/login",
+        json={"email": "Owner@Mezudion.com", "password": "local-admin-secret"},
+        headers={"host": "localhost:3000"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["user"]["email"] == "owner@mezudion.com"
+    assert any(
+        cookie.startswith(f"{SESSION_COOKIE_NAME}=") for cookie in ok.headers.get_list("set-cookie")
+    )
+
+
 def test_logout_clears_shared_cookie_for_json_and_form(monkeypatch: object) -> None:
     app = create_app()
     client = TestClient(app)
