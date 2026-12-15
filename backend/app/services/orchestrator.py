@@ -13,6 +13,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -1257,8 +1258,11 @@ async def run_neural_turn(
         }
     except Exception as exc:
         logger.exception("Neural turn failed")
-        await handle.emit("error", "tools", f"Turn error: {exc}", status="error")
-        await handle.finish("failed", str(exc))
+        with contextlib.suppress(Exception):
+            await db.rollback()
+        with contextlib.suppress(Exception):
+            await handle.emit("error", "tools", f"Turn error: {exc}", status="error")
+            await handle.finish("failed", str(exc))
         raise
 
 

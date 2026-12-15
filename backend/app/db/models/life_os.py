@@ -72,7 +72,6 @@ class LifeGoal(Base):
     targetDate: Mapped[datetime | None] = mapped_column(
         "targetDate", DateTime(timezone=True), nullable=True
     )
-    obsidianPath: Mapped[str | None] = mapped_column("obsidianPath", String, nullable=True)
     areaId: Mapped[str | None] = mapped_column(
         "areaId", String, ForeignKey("LifeArea.id", ondelete="SET NULL"), nullable=True
     )
