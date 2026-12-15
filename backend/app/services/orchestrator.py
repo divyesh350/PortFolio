@@ -33,6 +33,7 @@ from app.browser.session_manager import (
 )
 from app.core.config import get_settings
 from app.db.models.jarvis import (
+    JarvisChatSession,
     JarvisMessage,
     JarvisProposal,
     JarvisSettings,
@@ -42,7 +43,8 @@ from app.db.models.life_os import FinanceEntry, ScheduleWindow
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
 from app.obsidian import vault_service
 from app.obsidian.wiki_compiler import compile_wiki_incremental
-from app.rag.hybrid_retriever import hybrid_retrieve
+from app.rag.hybrid_retriever import hybrid_retrieve, retrieve_context_for_turn
+from app.rag.session_memory import distill_turn_memory
 from app.services.agent_registry import AGENT_MAP, route_prompt_to_agents
 from app.services.gmail_monitor import (
     execute_gmail_send_proposal,
@@ -60,7 +62,11 @@ from app.services.obsidian_tools import (
     link_note_to_project,
     save_brainstorm_or_research_note,
 )
-from app.services.research_router import ResearchContext, unified_research
+from app.services.research_router import (
+    ResearchContext,
+    check_research_clarification,
+    unified_research,
+)
 from app.services.research_tools import (
     find_businesses_without_website,
     scrape_website_deep,
@@ -778,15 +784,22 @@ async def _run_deterministic_fallback(
         )
 
     if "research" in agents:
-        # Use unified research router for all research queries
-        outputs["research"] = await _execute_tool_call(
-            db,
-            redis_client,
-            handle,
-            name="research",
-            args={"query": prompt},
-            prompt=prompt,
-        )
+        clarification = check_research_clarification(prompt)
+        if clarification:
+            outputs["clarification"] = {
+                "question": clarification,
+                "intent": "research",
+            }
+        else:
+            # Use unified research router for all research queries
+            outputs["research"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="research",
+                args={"query": prompt},
+                prompt=prompt,
+            )
 
     if "obsidian" in agents:
         chunks = await hybrid_retrieve(db, prompt, top_k=4)
@@ -863,6 +876,7 @@ async def run_neural_turn(
     provider_override: str | None = None,
     model_override: str | None = None,
     browser_provider: str | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute one full multi-agent Neural Core turn with tool calling, UI approvals & SSE."""
     clean_prompt = prompt.strip()
@@ -882,6 +896,7 @@ async def run_neural_turn(
         if save_messages:
             db.add(
                 JarvisMessage(
+                    sessionId=session_id,
                     role="user",
                     content=clean_prompt,
                     metadataJson={
@@ -891,6 +906,15 @@ async def run_neural_turn(
                     },
                 )
             )
+            if session_id:
+                chat_session = await db.get(JarvisChatSession, session_id)
+                if chat_session:
+                    chat_session.lastMessageAt = datetime.now(UTC)
+                    if chat_session.title == "New Chat":
+                        auto_title = clean_prompt.replace("\n", " ").strip()[:56]
+                        if len(clean_prompt.strip()) > 56:
+                            auto_title = auto_title.rstrip() + "…"
+                        chat_session.title = auto_title or "New Chat"
             await db.commit()
 
         await handle.emit(
@@ -910,12 +934,11 @@ async def run_neural_turn(
         assistant_name = settings_row.assistantName if settings_row else "JARVIS"
         active_browser = await get_active_browser_session(db)
 
+        msg_stmt = select(JarvisMessage)
+        if session_id:
+            msg_stmt = msg_stmt.where(JarvisMessage.sessionId == session_id)
         recent_msgs = (
-            (
-                await db.execute(
-                    select(JarvisMessage).order_by(desc(JarvisMessage.createdAt)).limit(8)
-                )
-            )
+            (await db.execute(msg_stmt.order_by(desc(JarvisMessage.createdAt)).limit(8)))
             .scalars()
             .all()
         )
@@ -945,13 +968,26 @@ async def run_neural_turn(
             )
         )
 
-        # Retrieve lightweight RAG + Vault context automatically for memory-aware answers
-        rag_chunks = await hybrid_retrieve(db, clean_prompt, top_k=3)
+        # Two-tier RAG: isolated session memory + shared major memory & Obsidian vault
+        rag_tiers = await retrieve_context_for_turn(
+            db, clean_prompt, session_id=session_id, session_top_k=2, global_top_k=4
+        )
+        session_chunks = rag_tiers["session"]
+        rag_chunks = rag_tiers["global"]
         vault_hits = await vault_service.search_obsidian_vault(db, clean_prompt, top_k=3)
         rag_context = json.dumps(
             {
-                "memories": [
-                    {"title": c.title or c.category, "excerpt": c.content[:220]} for c in rag_chunks
+                "sessionContext": [
+                    {"title": c.title or "session", "excerpt": c.content[:400]}
+                    for c in session_chunks
+                ],
+                "majorMemories": [
+                    {
+                        "title": c.title or c.category,
+                        "source": c.source_type,
+                        "excerpt": c.content[:260],
+                    }
+                    for c in rag_chunks
                 ],
                 "vaultHits": vault_hits,
             },
@@ -959,7 +995,11 @@ async def run_neural_turn(
         )
 
         tool_outputs: dict[str, Any] = {
-            "rag": {"memories": len(rag_chunks), "vaultHits": len(vault_hits)}
+            "rag": {
+                "sessionMemories": len(session_chunks),
+                "memories": len(rag_chunks),
+                "vaultHits": len(vault_hits),
+            }
         }
         queued_proposals: list[dict[str, Any]] = []
         browser_choice_card: dict[str, Any] | None = None
@@ -1085,11 +1125,14 @@ async def run_neural_turn(
             payload={"model": model_used, "agents": active_agents, "chars": len(reply_text)},
         )
 
+        needs_clarification = "clarification" in tool_outputs
+
         metadata_payload = {
             "runId": handle.run.id,
             "agents": active_agents,
             "regions": regions,
             "model": model_used,
+            "needsClarification": needs_clarification,
             "proposals": queued_proposals,
             "browserChoice": browser_choice_card,
             "browserLaunched": browser_launched_card,
@@ -1100,14 +1143,26 @@ async def run_neural_turn(
         assistant_msg_id: str | None = None
         if save_messages:
             assistant_msg = JarvisMessage(
+                sessionId=session_id,
                 role="assistant",
                 content=reply_text,
                 metadataJson=metadata_payload,
             )
             db.add(assistant_msg)
+            if session_id:
+                chat_session = await db.get(JarvisChatSession, session_id)
+                if chat_session:
+                    chat_session.lastMessageAt = datetime.now(UTC)
             await db.commit()
             await db.refresh(assistant_msg)
             assistant_msg_id = assistant_msg.id
+            await distill_turn_memory(
+                db,
+                session_id=session_id,
+                user_prompt=clean_prompt,
+                assistant_reply=reply_text,
+                tool_outputs=tool_outputs,
+            )
 
         await handle.emit(
             "done",
@@ -1118,6 +1173,7 @@ async def run_neural_turn(
         finished = await handle.finish("completed", reply_text[:240])
         return {
             "runId": finished.id,
+            "sessionId": session_id,
             "messageId": assistant_msg_id,
             "reply": reply_text,
             "agents": active_agents,
@@ -1128,6 +1184,7 @@ async def run_neural_turn(
             "browserLaunched": browser_launched_card,
             "notesSaved": notes_saved,
             "skillSuggestion": skill_suggestion,
+            "needsClarification": needs_clarification,
             "latencyMs": finished.latencyMs,
         }
     except Exception as exc:
@@ -1147,6 +1204,8 @@ def _build_deterministic_reply(
         return f"{assistant_name} online. All multi-agent tools and voice pipelines are ready."
 
     lines: list[str] = []
+    if "clarification" in tool_outputs:
+        return str(tool_outputs["clarification"]["question"])
     if "browser" in tool_outputs:
         b = tool_outputs["browser"]
         if b.get("browserLaunchChoice"):
@@ -1186,20 +1245,56 @@ def _build_deterministic_reply(
 
             # Handle different data shapes from various providers
             if isinstance(data, dict):
-                # Local business leads
-                if data.get("leadsWithoutWebsite"):
-                    lines.append(
-                        f"Found {len(data['leadsWithoutWebsite'])} businesses without a website:"
-                    )
-                    for biz in data["leadsWithoutWebsite"][:5]:
+                # Local business leads (Google Places or web directory fallback)
+                if "leadsWithoutWebsite" in data or "webLeads" in data:
+                    q_label = data.get("query") or "your search"
+                    leads_no_site = data.get("leadsWithoutWebsite") or []
+                    sample_with_site = data.get("sampleWithWebsite") or []
+                    web_leads = data.get("webLeads") or []
+
+                    if leads_no_site:
                         lines.append(
-                            f"- **{biz['name']}** — {biz['address']} ({biz.get('phone') or 'no phone'})"
+                            f"Found **{len(leads_no_site)}** businesses without a website for **{q_label}**:"
+                        )
+                        lines.append("")
+                        lines.append("| Business | Address | Phone | Rating |")
+                        lines.append("|---|---|---|---|")
+                        for biz in leads_no_site[:10]:
+                            name = str(biz.get("name") or "Unknown").replace("|", "/")
+                            addr = str(biz.get("address") or "—").replace("|", "/")
+                            phone = str(biz.get("phone") or "—").replace("|", "/")
+                            rating = biz.get("rating")
+                            rating_str = f"{rating}" if rating is not None else "—"
+                            lines.append(f"| **{name}** | {addr} | {phone} | {rating_str} |")
+                    elif sample_with_site:
+                        with_count = data.get("withWebsiteCount", len(sample_with_site))
+                        lines.append(
+                            f"Found **0** businesses without a website for **{q_label}** "
+                            f"({with_count} businesses had websites listed):"
+                        )
+                        for biz in sample_with_site[:5]:
+                            site = biz.get("websiteUri") or "website listed"
+                            lines.append(
+                                f"- **{biz.get('name', 'Unknown')}** — {biz.get('address', '')} ({site})"
+                            )
+                    elif web_leads:
+                        lines.append(f"Directory results for **{q_label}**:")
+                        for item in web_leads[:5]:
+                            lines.append(
+                                f"- [{item.get('title', 'Result')}]({item.get('url', '')})"
+                            )
+                        if data.get("note"):
+                            lines.append(f"\n> {data['note']}")
+                    else:
+                        lines.append(
+                            f"No matching businesses were found for **{q_label}**. "
+                            "Try specifying a clearer business category and city/neighborhood."
                         )
                 # Web search results
                 elif data.get("results"):
                     lines.append("Results:")
                     for item in data["results"][:4]:
-                        lines.append(f"- {item['title']} ({item['url']})")
+                        lines.append(f"- [{item['title']}]({item['url']})")
                 # Academic papers
                 elif data.get("papers"):
                     lines.append(f"Found {len(data['papers'])} papers:")
@@ -1223,11 +1318,20 @@ def _build_deterministic_reply(
                         for f in agent_data["founders"][:3]:
                             lines.append(f"- {f.get('name')} ({f.get('role', '')})")
                     elif isinstance(agent_data, dict):
-                        lines.append(f"Agent result: {json.dumps(agent_data)[:200]}")
+                        for k, v in list(agent_data.items())[:5]:
+                            lines.append(f"- **{k}**: {str(v)[:160]}")
                     else:
                         lines.append(f"Result: {str(agent_data)[:200]}")
                 else:
-                    lines.append(f"Data keys: {list(data.keys())[:5]}")
+                    summary_items = [
+                        f"- **{k}**: {str(v)[:140]}"
+                        for k, v in data.items()
+                        if v not in (None, "", [], {})
+                    ][:5]
+                    if summary_items:
+                        lines.extend(summary_items)
+                    else:
+                        lines.append("No results were returned for that query.")
     if not lines:
         lines.append(f"Processed '{prompt[:80]}' across regions: {', '.join(regions)}.")
     return "\n".join(lines)

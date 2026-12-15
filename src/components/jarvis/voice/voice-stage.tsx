@@ -20,7 +20,9 @@ interface VoiceStagePanelProps {
   lastTranscript: string;
   error: string | null;
   speakEnabled: boolean;
+  liveMode?: boolean;
   onToggleSpeak: () => void;
+  onToggleLiveMode?: () => void;
   onToggleListening: () => void;
   onStopPlayback: () => void;
   compact?: boolean;
@@ -33,19 +35,25 @@ export function VoiceStagePanel({
   lastTranscript,
   error,
   speakEnabled,
+  liveMode = true,
   onToggleSpeak,
+  onToggleLiveMode,
   onToggleListening,
   onStopPlayback,
   compact = false,
 }: VoiceStagePanelProps) {
   const statusLabel =
     voiceState === "listening"
-      ? "Listening · tap to send"
+      ? liveMode
+        ? "Live listening · auto-sends on pause"
+        : "Listening · tap to send"
       : voiceState === "thinking"
         ? "Routing & executing…"
         : voiceState === "speaking"
-          ? "Speaking · tap to interrupt"
-          : "Voice ready · tap mic or Orb";
+          ? "Speaking · tap orb to interrupt"
+          : liveMode
+            ? "Live Voice ready · tap mic or Orb"
+            : "Voice ready · tap mic or Orb";
 
   return (
     <div
@@ -129,6 +137,26 @@ export function VoiceStagePanel({
               />
             ))}
           </div>
+
+          {onToggleLiveMode ? (
+            <button
+              type="button"
+              onClick={onToggleLiveMode}
+              title={
+                liveMode
+                  ? "Live hands-free mode ON (auto-send on pause & auto-listen)"
+                  : "Manual push-to-talk mode"
+              }
+              className={cn(
+                "rounded-lg border px-2 py-1 font-mono text-3xs uppercase transition-colors",
+                liveMode
+                  ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                  : "border-cd-line bg-cd-bg text-cd-muted hover:text-cd-text",
+              )}
+            >
+              {liveMode ? "Live" : "Manual"}
+            </button>
+          ) : null}
 
           {voiceState === "speaking" ? (
             <button

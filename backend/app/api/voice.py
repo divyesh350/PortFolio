@@ -55,6 +55,7 @@ class VoiceTurnRequest(BaseModel):
     modelOverride: str | None = None
     speakReply: bool = True
     saveMessages: bool = True
+    sessionId: str | None = None
 
 
 async def _transcribe_audio_bytes(
@@ -211,6 +212,7 @@ async def voice_turn(
         agent_id=payload.agentId,
         provider_override=payload.providerOverride,
         model_override=payload.modelOverride,
+        session_id=payload.sessionId,
     )
 
     audio_b64: str | None = None
@@ -241,6 +243,7 @@ async def voice_audio_turn(
     providerOverride: Annotated[str | None, Form()] = None,
     modelOverride: Annotated[str | None, Form()] = None,
     speakReply: Annotated[bool, Form()] = True,
+    sessionId: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Single-request audio upload -> STT -> Multi-Agent Orchestrator -> TTS MP3 response."""
     raw = await file.read()
@@ -258,6 +261,7 @@ async def voice_audio_turn(
         agent_id=agentId,
         provider_override=providerOverride,
         model_override=modelOverride,
+        session_id=sessionId,
     )
 
     audio_b64: str | None = None

@@ -38,6 +38,8 @@ import {
   type LoomLeafSelection,
   type NeuralCoreHandle,
 } from "@/components/jarvis/today/neural-core-canvas";
+import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
+import { SaveToObsidianDialog } from "@/components/jarvis/shared/save-to-obsidian-dialog";
 import { VoiceStagePanel } from "@/components/jarvis/voice/voice-stage";
 import type {
   BrainRegionId,
@@ -101,6 +103,7 @@ export function TodayHudClient() {
   const [modelValue, setModelValue] = useState("");
   const [turning, setTurning] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [lastReply, setLastReply] = useState<{
     reply: string;
     model: string;
@@ -1129,7 +1132,9 @@ export function TodayHudClient() {
               lastTranscript={voice.lastTranscript}
               error={voice.error}
               speakEnabled={voice.speakEnabled}
+              liveMode={voice.liveMode}
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
+              onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
               onToggleListening={voice.toggleListening}
               onStopPlayback={voice.stopPlayback}
             />
@@ -1147,6 +1152,13 @@ export function TodayHudClient() {
                 · {lastReply.regions.join(" → ")}
               </span>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSaveDialogOpen(true)}
+                  className="font-mono text-3xs text-cd-muted underline-offset-2 hover:text-cd-text hover:underline"
+                >
+                  Save to Obsidian
+                </button>
                 <Link
                   href="/chat"
                   className="font-mono text-3xs text-cd-text no-underline underline-offset-2 hover:underline"
@@ -1163,9 +1175,9 @@ export function TodayHudClient() {
                 </button>
               </div>
             </div>
-            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-cd-text">
-              {lastReply.reply}
-            </p>
+            <div className="max-h-56 overflow-y-auto text-cd-text">
+              <JarvisMarkdown content={lastReply.reply} compact />
+            </div>
             <TurnActionCards
               proposals={lastReply.proposals}
               resolvedStatuses={decidedProposals}
@@ -1174,6 +1186,30 @@ export function TodayHudClient() {
               notesSaved={lastReply.notesSaved}
               skillSuggestion={lastReply.skillSuggestion}
               onStateUpdated={() => void fetchToday(false)}
+            />
+            <SaveToObsidianDialog
+              open={saveDialogOpen}
+              content={lastReply.reply}
+              onClose={() => setSaveDialogOpen(false)}
+              onSaved={(saved) => {
+                setLastReply((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        notesSaved: [
+                          ...(prev.notesSaved ?? []),
+                          {
+                            relativePath: saved.relativePath,
+                            projectLink: saved.projectTitle
+                              ? { projectTitle: saved.projectTitle }
+                              : null,
+                          },
+                        ],
+                      }
+                    : prev,
+                );
+                void fetchToday(false);
+              }}
             />
           </div>
         ) : null}

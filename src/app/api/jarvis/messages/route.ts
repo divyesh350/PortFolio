@@ -6,8 +6,12 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const limit = searchParams.get("limit") || "50";
     const before = searchParams.get("before") || "";
+    const sessionId = searchParams.get("sessionId") || "";
+    const qs = new URLSearchParams({ limit });
+    if (before) qs.set("before", before);
+    if (sessionId) qs.set("sessionId", sessionId);
     const data = await fetchFastApiJson(
-      `/api/jarvis/messages?limit=${limit}&before=${before}`,
+      `/api/jarvis/messages?${qs.toString()}`,
       {
         headers: { cookie: request.headers.get("cookie") || "" },
       },

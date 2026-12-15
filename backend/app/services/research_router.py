@@ -137,6 +137,73 @@ class FirecrawlTool(ResearchTool):
             raise ToolError(f"Firecrawl search failed: {exc}") from exc
 
 
+_RESEARCH_FILLER_WORDS = {
+    "a",
+    "about",
+    "an",
+    "any",
+    "can",
+    "could",
+    "do",
+    "find",
+    "for",
+    "help",
+    "i",
+    "in",
+    "local",
+    "look",
+    "me",
+    "my",
+    "of",
+    "on",
+    "please",
+    "research",
+    "search",
+    "some",
+    "the",
+    "to",
+    "up",
+    "want",
+    "would",
+    "you",
+    "your",
+}
+
+_GENERIC_BUSINESS_NOUNS = {
+    "business",
+    "businesses",
+    "company",
+    "companies",
+    "lead",
+    "leads",
+    "shop",
+    "shops",
+    "store",
+    "stores",
+}
+
+
+def check_research_clarification(query: str) -> str | None:
+    """Return a concise clarifying question if a research query is too vague to execute."""
+    cleaned = re.sub(r"[^\w\s]", " ", query.lower()).strip()
+    tokens = [t for t in cleaned.split() if t and t not in _RESEARCH_FILLER_WORDS]
+    if not tokens:
+        return "What topic, company, or question would you like me to research?"
+
+    has_location_preposition = bool(re.search(r"\b(?:in|near|at|around)\s+\w+", cleaned))
+    non_generic = [t for t in tokens if t not in _GENERIC_BUSINESS_NOUNS]
+
+    if any(t in _GENERIC_BUSINESS_NOUNS for t in tokens) and (
+        not non_generic or not has_location_preposition
+    ):
+        if not non_generic:
+            return (
+                "What type of businesses would you like me to research, and in which city or area?"
+            )
+        return f"Got it — which city or area should I search for {' '.join(non_generic)}?"
+    return None
+
+
 class GooglePlacesTool(ResearchTool):
     """Google Places API: Local business search, leads without websites."""
 

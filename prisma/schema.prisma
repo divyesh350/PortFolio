@@ -121,14 +121,31 @@ model KnowledgeEmbedding {
   @@index([supersededById])
 }
 
+model JarvisChatSession {
+  id            String          @id @default(cuid())
+  title         String          @default("New Chat")
+  agentId       String          @default("auto")
+  pinned        Boolean         @default(false)
+  archived      Boolean         @default(false)
+  lastMessageAt DateTime        @default(now())
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  messages      JarvisMessage[]
+
+  @@index([archived, pinned, lastMessageAt])
+}
+
 model JarvisMessage {
-  id        String   @id @default(cuid())
+  id        String             @id @default(cuid())
+  sessionId String?
   role      String
   content   String
   metadata  Json?
-  createdAt DateTime @default(now())
+  createdAt DateTime           @default(now())
+  session   JarvisChatSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([createdAt])
+  @@index([sessionId, createdAt])
 }
 
 model JarvisExecutionRun {

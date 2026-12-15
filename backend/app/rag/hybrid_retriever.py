@@ -1,11 +1,13 @@
 """
 File: hybrid_retriever.py
-Description: Hybrid pgvector HNSW cosine + PostgreSQL lexical/trigram RRF retriever.
+Description: Hybrid pgvector HNSW cosine + PostgreSQL weighted lexical/trigram RRF retriever
+             with strict per-session context isolation and cross-session major-memory recall.
 
 Responsibilities:
     - Embed query text once via locked `gemini-embedding-2` (768d).
-    - Run concurrent vector cosine similarity (`<=>`) and lexical `ts_rank`/`similarity()` search.
-    - Fuse via Reciprocal Rank Fusion (`K=60`, cosine floor `0.68`).
+    - Run concurrent vector cosine similarity (`<=>`) and weighted title+content lexical search.
+    - Fuse via Reciprocal Rank Fusion (`K=60`, cosine floor `0.65`) with source-type weighting.
+    - Isolate `chat_session` context per `session_id` while sharing `major_memory` & `obsidian_note`.
     - Enforce `isPublic = true` isolation whenever `public_only=True`.
 
 Dependencies:
@@ -29,7 +31,16 @@ from app.services.resume_service import generate_gemini_embedding
 logger = logging.getLogger(__name__)
 
 RRF_K = 60
-COSINE_SIMILARITY_FLOOR = 0.68
+COSINE_SIMILARITY_FLOOR = 0.65
+
+_SOURCE_PRIORITY: dict[str, float] = {
+    "major_memory": 1.30,
+    "obsidian_note": 1.22,
+    "chat_session": 1.18,
+    "manual": 1.12,
+    "resume": 1.08,
+    "chat": 1.00,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,9 +64,11 @@ async def hybrid_retrieve(
     top_k: int = 4,
     public_only: bool = False,
     source_type_filter: str | None = None,
+    source_ref_filter: str | None = None,
+    exclude_source_types: list[str] | None = None,
     tenant_id: str | None = None,
 ) -> list[RetrievedChunk]:
-    """Execute hybrid vector + lexical RRF retrieval over `KnowledgeEmbedding`."""
+    """Execute hybrid vector + weighted lexical RRF retrieval over `KnowledgeEmbedding`."""
     del tenant_id  # Single-user schema
     clean_query = query.strip()
     if not clean_query:
@@ -68,6 +81,14 @@ async def hybrid_retrieve(
     if source_type_filter:
         where_clauses.append('"sourceType" = :source_type')
         params["source_type"] = source_type_filter
+    if source_ref_filter:
+        where_clauses.append('"sourceRef" = :source_ref')
+        params["source_ref"] = source_ref_filter
+    if exclude_source_types:
+        placeholders = ", ".join(f":excl_{i}" for i in range(len(exclude_source_types)))
+        where_clauses.append(f'"sourceType" NOT IN ({placeholders})')
+        for i, st in enumerate(exclude_source_types):
+            params[f"excl_{i}"] = st
 
     where_sql = " AND ".join(where_clauses)
     scores: dict[str, float] = {}
@@ -97,7 +118,8 @@ async def hybrid_retrieve(
                 sim = float(row.sim or 0.0)
                 if sim < COSINE_SIMILARITY_FLOOR:
                     continue
-                scores[row.id] = scores.get(row.id, 0.0) + 1.0 / (RRF_K + rank)
+                boost = _SOURCE_PRIORITY.get(str(row.sourceType), 1.0)
+                scores[row.id] = scores.get(row.id, 0.0) + (boost / (RRF_K + rank))
                 records[row.id] = RetrievedChunk(
                     id=row.id,
                     title=row.title,
@@ -111,7 +133,7 @@ async def hybrid_retrieve(
         except (SQLAlchemyError, OSError) as exc:
             logger.debug("Vector query skipped: %s", exc)
 
-    # 2. Lexical full-text + trigram search
+    # 2. Weighted title + content full-text + trigram lexical search
     try:
         lex_rows = (
             await db.execute(
@@ -119,14 +141,22 @@ async def hybrid_retrieve(
                     f"""
                     SELECT id, title, content, category, "sourceType", "sourceRef", "isPublic",
                            GREATEST(
-                               ts_rank(to_tsvector('english', content), plainto_tsquery('english', :q)),
-                               COALESCE(similarity(content, :q), 0)
+                               ts_rank(
+                                   setweight(to_tsvector('english', COALESCE(title, '')), 'A')
+                                   || setweight(to_tsvector('english', content), 'B'),
+                                   plainto_tsquery('english', :q)
+                               ),
+                               COALESCE(similarity(COALESCE(title, '') || ' ' || content, :q), 0)
                            ) AS lex_score
                     FROM "KnowledgeEmbedding"
                     WHERE {where_sql}
                       AND (
-                          to_tsvector('english', content) @@ plainto_tsquery('english', :q)
+                          (
+                              setweight(to_tsvector('english', COALESCE(title, '')), 'A')
+                              || setweight(to_tsvector('english', content), 'B')
+                          ) @@ plainto_tsquery('english', :q)
                           OR content ILIKE :like_q
+                          OR COALESCE(title, '') ILIKE :like_q
                       )
                     ORDER BY lex_score DESC
                     LIMIT :limit
@@ -136,7 +166,8 @@ async def hybrid_retrieve(
             )
         ).fetchall()
         for rank, row in enumerate(lex_rows, start=1):
-            scores[row.id] = scores.get(row.id, 0.0) + 1.0 / (RRF_K + rank)
+            boost = _SOURCE_PRIORITY.get(str(row.sourceType), 1.0)
+            scores[row.id] = scores.get(row.id, 0.0) + (boost / (RRF_K + rank))
             if row.id not in records:
                 records[row.id] = RetrievedChunk(
                     id=row.id,
@@ -153,3 +184,31 @@ async def hybrid_retrieve(
 
     ranked_ids = sorted(scores.keys(), key=lambda cid: scores[cid], reverse=True)
     return [records[cid] for cid in ranked_ids[:top_k]]
+
+
+async def retrieve_context_for_turn(
+    db: AsyncSession,
+    query: str,
+    *,
+    session_id: str | None = None,
+    session_top_k: int = 2,
+    global_top_k: int = 4,
+) -> dict[str, list[RetrievedChunk]]:
+    """Two-tier RAG retrieval: isolated session memory + shared major memory/Obsidian."""
+    session_chunks: list[RetrievedChunk] = []
+    if session_id:
+        session_chunks = await hybrid_retrieve(
+            db,
+            query,
+            top_k=session_top_k,
+            source_type_filter="chat_session",
+            source_ref_filter=session_id,
+        )
+
+    global_chunks = await hybrid_retrieve(
+        db,
+        query,
+        top_k=global_top_k,
+        exclude_source_types=["chat_session"],
+    )
+    return {"session": session_chunks, "global": global_chunks}

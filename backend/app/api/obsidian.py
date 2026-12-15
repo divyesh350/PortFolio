@@ -38,6 +38,7 @@ from app.services.obsidian_tools import (
     get_note_backlinks,
     link_note_to_project,
     save_brainstorm_or_research_note,
+    suggest_note_metadata,
 )
 from app.services.telemetry_bus import start_run
 
@@ -193,6 +194,12 @@ class NoteCreateRequest(BaseModel):
     folder: str = "00-Inbox/Thoughts"
     tags: list[str] = []
     projectRef: str | None = None
+    useAsMemory: bool = True
+
+
+class SuggestTitleRequest(BaseModel):
+    content: str
+    prompt: str | None = None
 
 
 class NoteUpdateRequest(BaseModel):
@@ -202,6 +209,15 @@ class NoteUpdateRequest(BaseModel):
 class LinkProjectRequest(BaseModel):
     noteRelPath: str
     projectRef: str
+
+
+@router.post("/suggest-title")
+async def suggest_obsidian_title(
+    payload: SuggestTitleRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+) -> dict[str, str]:
+    """Suggest a clean note title and target folder for an AI reply or research block."""
+    return suggest_note_metadata(payload.content, prompt=payload.prompt)
 
 
 @router.post("/notes", status_code=201)
@@ -218,6 +234,7 @@ async def create_obsidian_note(
         folder=payload.folder,
         tags=payload.tags,
         project_ref=payload.projectRef,
+        use_as_memory=payload.useAsMemory,
     )
 
 

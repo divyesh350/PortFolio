@@ -1,8 +1,8 @@
 /**
  * @file page.tsx
- * @description JARVIS Chat Interface — Multi-Agent Command Chat with Voice AI stage,
- *              Agent & Provider/Model selectors, TTS playback, and inline UI approval,
- *              browser runtime selection, Obsidian note links, and skill creation cards.
+ * @description JARVIS Chat Interface — Multi-Session Command Chat with Markdown rendering,
+ *              Save-to-Obsidian + Project Linking + AI Memory, Live Voice AI stage,
+ *              Agent & Provider/Model selectors, TTS playback, and inline UI action cards.
  */
 
 "use client";
@@ -11,13 +11,23 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
+  BookOpen,
+  Check,
   Loader2,
   MessageSquare,
   Mic,
   MicOff,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Pin,
+  Plus,
+  Search,
   Send,
   Sparkles,
+  Trash2,
   Volume2,
+  X,
 } from "lucide-react";
 import {
   AgentModelBar,
@@ -28,6 +38,8 @@ import {
   JarvisStatusBanner,
   type JarvisBannerNotice,
 } from "@/components/jarvis/jarvis-hud-nav";
+import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
+import { SaveToObsidianDialog } from "@/components/jarvis/shared/save-to-obsidian-dialog";
 import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
 import type {
   BrowserChoiceDto,
@@ -43,11 +55,23 @@ import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 import { formatIstTime } from "@/lib/ist-format";
 
+interface ChatSessionDto {
+  id: string;
+  title: string;
+  agentId: string;
+  pinned: boolean;
+  archived: boolean;
+  messageCount?: number;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
 interface MessageMetadata {
   runId?: string;
   agents?: string[];
   regions?: string[];
   model?: string;
+  needsClarification?: boolean;
   proposals?: TurnProposalDto[];
   browserChoice?: BrowserChoiceDto | null;
   browserLaunched?: BrowserLaunchedDto | null;
@@ -71,6 +95,13 @@ const CHAT_SUGGESTIONS = [
 ] as const;
 
 export default function JarvisChatPage() {
+  const [sessions, setSessions] = useState<ChatSessionDto[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -79,37 +110,89 @@ export default function JarvisChatPage() {
   const [modelValue, setModelValue] = useState("");
   const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
+  const [saveDialogTarget, setSaveDialogTarget] = useState<{
+    messageId: string;
+    content: string;
+    promptHint?: string;
+  } | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const tempSeqRef = useRef(0);
 
-  const loadMessages = useCallback(async () => {
+  const loadSessions = useCallback(async (preferredId?: string | null) => {
     try {
-      const [msgRes, setRes] = await Promise.all([
-        fetch("/api/jarvis/messages?limit=100", { cache: "no-store" }),
-        fetch("/api/jarvis/settings", { cache: "no-store" }),
-      ]);
-      if (msgRes.ok) setMessages((await msgRes.json()) as Message[]);
-      if (setRes.ok) {
-        const s = (await setRes.json()) as { assistantName?: string };
-        if (s.assistantName) setAssistantName(s.assistantName);
-      }
+      const res = await fetch("/api/jarvis/chat/sessions", {
+        cache: "no-store",
+      });
+      if (!res.ok) return null;
+      const list = (await res.json()) as ChatSessionDto[];
+      setSessions(list);
+      const targetId =
+        preferredId && list.some((s) => s.id === preferredId)
+          ? preferredId
+          : (list[0]?.id ?? null);
+      setActiveSessionId((prev) =>
+        prev && list.some((s) => s.id === prev) ? prev : targetId,
+      );
+      return targetId;
     } catch {
-      setNotice({ tone: "bad", text: "Failed to load conversation history." });
+      return null;
     }
   }, []);
+
+  const loadMessages = useCallback(
+    async (sessionIdParam?: string | null) => {
+      const sid = sessionIdParam ?? activeSessionId;
+      try {
+        const qs = new URLSearchParams({ limit: "100" });
+        if (sid) qs.set("sessionId", sid);
+        const msgRes = await fetch(`/api/jarvis/messages?${qs.toString()}`, {
+          cache: "no-store",
+        });
+        if (msgRes.ok) setMessages((await msgRes.json()) as Message[]);
+      } catch {
+        setNotice({
+          tone: "bad",
+          text: "Failed to load conversation history.",
+        });
+      }
+    },
+    [activeSessionId],
+  );
 
   useEffect(() => {
     let active = true;
     Promise.all([
-      fetch("/api/jarvis/messages?limit=100", { cache: "no-store" }),
+      fetch("/api/jarvis/chat/sessions", { cache: "no-store" }),
       fetch("/api/jarvis/settings", { cache: "no-store" }),
     ])
-      .then(async ([msgRes, setRes]) => {
+      .then(async ([sessRes, setRes]) => {
         if (!active) return;
-        if (msgRes.ok) setMessages((await msgRes.json()) as Message[]);
         if (setRes.ok) {
           const s = (await setRes.json()) as { assistantName?: string };
           if (s.assistantName) setAssistantName(s.assistantName);
+        }
+        if (sessRes.ok) {
+          const list = (await sessRes.json()) as ChatSessionDto[];
+          setSessions(list);
+          const first = list[0];
+          if (first) {
+            setActiveSessionId(first.id);
+            const msgRes = await fetch(
+              `/api/jarvis/messages?limit=100&sessionId=${encodeURIComponent(first.id)}`,
+              { cache: "no-store" },
+            );
+            if (active && msgRes.ok) {
+              setMessages((await msgRes.json()) as Message[]);
+            }
+          } else {
+            const msgRes = await fetch("/api/jarvis/messages?limit=100", {
+              cache: "no-store",
+            });
+            if (active && msgRes.ok) {
+              setMessages((await msgRes.json()) as Message[]);
+            }
+          }
         }
       })
       .catch(() => {
@@ -129,15 +212,108 @@ export default function JarvisChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
+  const selectSession = async (session: ChatSessionDto) => {
+    setActiveSessionId(session.id);
+    setAgentId(session.agentId || "auto");
+    await loadMessages(session.id);
+  };
+
+  const handleCreateSession = async (): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/jarvis/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New Chat", agentId }),
+      });
+      if (!res.ok) return null;
+      const created = (await res.json()) as ChatSessionDto;
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      setMessages([]);
+      return created.id;
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to create chat session." });
+      return null;
+    }
+  };
+
+  const handleRenameSession = async (sessionId: string) => {
+    const clean = editingTitle.trim();
+    setEditingSessionId(null);
+    if (!clean) return;
+    try {
+      const res = await fetch(
+        `/api/jarvis/chat/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: clean }),
+        },
+      );
+      if (res.ok) {
+        const updated = (await res.json()) as ChatSessionDto;
+        setSessions((prev) =>
+          prev.map((s) => (s.id === sessionId ? { ...s, ...updated } : s)),
+        );
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to rename session." });
+    }
+  };
+
+  const handleTogglePin = async (session: ChatSessionDto) => {
+    try {
+      const res = await fetch(
+        `/api/jarvis/chat/sessions/${encodeURIComponent(session.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pinned: !session.pinned }),
+        },
+      );
+      if (res.ok) {
+        await loadSessions(activeSessionId);
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to update session." });
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      const res = await fetch(
+        `/api/jarvis/chat/sessions/${encodeURIComponent(sessionId)}`,
+        { method: "DELETE" },
+      );
+      if (res.ok) {
+        const remaining = sessions.filter((s) => s.id !== sessionId);
+        setSessions(remaining);
+        if (activeSessionId === sessionId) {
+          const next = remaining[0] ?? null;
+          setActiveSessionId(next?.id ?? null);
+          if (next) {
+            await loadMessages(next.id);
+          } else {
+            setMessages([]);
+          }
+        }
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to delete session." });
+    }
+  };
+
   const { providerOverride, modelOverride } = splitModelSelection(modelValue);
 
   const voice = useJarvisVoice({
     agentId,
+    sessionId: activeSessionId,
     providerOverride,
     modelOverride,
     autoSpeak: true,
     onTurnResult: () => {
-      void loadMessages();
+      void loadMessages(activeSessionId);
+      void loadSessions(activeSessionId);
     },
   });
 
@@ -148,6 +324,11 @@ export default function JarvisChatPage() {
     setInput("");
     setIsLoading(true);
     setNotice(null);
+
+    let sid = activeSessionId;
+    if (!sid) {
+      sid = await handleCreateSession();
+    }
 
     tempSeqRef.current += 1;
     const tempId = `temp-${tempSeqRef.current}`;
@@ -169,6 +350,7 @@ export default function JarvisChatPage() {
           prompt: userMessage,
           saveMessages: true,
           agentId,
+          sessionId: sid,
           providerOverride,
           modelOverride,
         }),
@@ -182,6 +364,7 @@ export default function JarvisChatPage() {
           agents?: string[];
           regions?: string[];
           model?: string;
+          needsClarification?: boolean;
           proposals?: TurnProposalDto[];
           browserChoice?: BrowserChoiceDto | null;
           browserLaunched?: BrowserLaunchedDto | null;
@@ -199,6 +382,7 @@ export default function JarvisChatPage() {
               agents: data.agents,
               regions: data.regions,
               model: data.model,
+              needsClarification: data.needsClarification,
               proposals: data.proposals,
               browserChoice: data.browserChoice,
               browserLaunched: data.browserLaunched,
@@ -208,6 +392,7 @@ export default function JarvisChatPage() {
             createdAt: new Date().toISOString(),
           },
         ]);
+        void loadSessions(sid);
       } else {
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         setNotice({ tone: "bad", text: "Turn execution failed. Try again." });
@@ -219,6 +404,14 @@ export default function JarvisChatPage() {
       setIsLoading(false);
     }
   };
+
+  const filteredSessions = sessionSearch.trim()
+    ? sessions.filter((s) =>
+        s.title.toLowerCase().includes(sessionSearch.trim().toLowerCase()),
+      )
+    : sessions;
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   return (
     <div className="relative flex min-h-screen flex-col bg-cd-bg text-cd-text">
@@ -233,237 +426,487 @@ export default function JarvisChatPage() {
       />
       <JarvisPageHeader title={assistantName} />
 
-      <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6 sm:px-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-cd-line pb-3">
-          <div>
-            <p className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
-              Neural Core · Multi-Agent Conversation
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight text-cd-text">
-              Command Chat
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <AgentModelBar
-              agentId={agentId}
-              onAgentChange={setAgentId}
-              modelValue={modelValue}
-              onModelChange={setModelValue}
-            />
-            <button
-              type="button"
-              onClick={() => setVoiceDrawerOpen((v) => !v)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-3xs uppercase transition-colors",
-                voiceDrawerOpen || voice.voiceState !== "idle"
-                  ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
-                  : "border-cd-line bg-cd-surface text-cd-text hover:border-cd-text",
-              )}
-            >
-              <Mic className="size-3" aria-hidden="true" />
-              <span>Voice AI</span>
-            </button>
-            <Badge
-              dot
-              tone={
-                isLoading || voice.voiceState === "thinking" ? "ok" : "signal"
-              }
-            >
-              {isLoading || voice.voiceState === "thinking"
-                ? "Routing & executing"
-                : "Ready"}
-            </Badge>
-            <Link
-              href="/today"
-              className="inline-flex items-center gap-1 rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase no-underline transition-colors hover:border-cd-text"
-            >
-              <span>Neural Core</span>
-              <ArrowUpRight className="size-3" aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
-
-        <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
-
-        {voiceDrawerOpen || voice.voiceState !== "idle" ? (
-          <div className="mb-4">
-            <VoiceStagePanel
-              voiceState={voice.voiceState}
-              bars={voice.bars}
-              interimTranscript={voice.interimTranscript}
-              lastTranscript={voice.lastTranscript}
-              error={voice.error}
-              speakEnabled={voice.speakEnabled}
-              onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
-              onToggleListening={voice.toggleListening}
-              onStopPlayback={voice.stopPlayback}
-            />
-          </div>
-        ) : null}
-
-        <div className="flex-1 space-y-4 overflow-y-auto pb-6">
-          {messages.length === 0 ? (
-            <div className="py-10">
-              <EmptyState
-                icon={<MessageSquare className="size-4" aria-hidden="true" />}
-                title={`Welcome to ${assistantName}`}
-                description="Select Auto (Orchestrator) or any specialist sub-agent, speak or type, approve Life OS & Finance changes inline, and launch browsers or Obsidian workflows."
-              />
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                {CHAT_SUGGESTIONS.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => void sendPrompt(q)}
-                    className="rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1.5 font-mono text-3xs tracking-wider text-cd-text uppercase transition-colors hover:border-cd-text"
-                  >
-                    {q}
-                  </button>
-                ))}
+      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 gap-4 px-3 py-4 sm:px-6">
+        {/* Multi-Session Sidebar */}
+        {sidebarOpen ? (
+          <aside className="flex w-64 shrink-0 flex-col rounded-2xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
+                Chat Sessions
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCreateSession()}
+                  title="New Chat"
+                  className="inline-flex items-center gap-1 rounded-lg bg-cd-btn-bg px-2 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                >
+                  <Plus className="size-3" aria-hidden="true" />
+                  <span>New</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Hide sessions sidebar"
+                  className="rounded-lg p-1 text-cd-muted hover:text-cd-text"
+                >
+                  <PanelLeftClose className="size-3.5" aria-hidden="true" />
+                </button>
               </div>
             </div>
-          ) : (
-            messages.map((msg) => {
-              const regions = msg.metadata?.regions ?? [];
-              const agents = msg.metadata?.agents ?? [];
-              const model = msg.metadata?.model;
-              return (
-                <div
-                  key={msg.id}
-                  className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                >
-                  <div className="max-w-[85%] space-y-1">
+
+            <div className="relative mb-2.5">
+              <Search
+                className="pointer-events-none absolute top-2.5 left-2.5 size-3 text-cd-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={sessionSearch}
+                onChange={(e) => setSessionSearch(e.target.value)}
+                placeholder="Search chats…"
+                className="w-full rounded-lg border border-cd-line bg-cd-bg/80 py-1.5 pr-2.5 pl-7 font-mono text-3xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
+              />
+            </div>
+
+            <div className="flex-1 space-y-1 overflow-y-auto pr-0.5">
+              {filteredSessions.length === 0 ? (
+                <p className="px-2 py-6 text-center font-mono text-3xs text-cd-muted">
+                  No chat sessions yet. Click &ldquo;New&rdquo; to start.
+                </p>
+              ) : (
+                filteredSessions.map((s) => {
+                  const isActive = s.id === activeSessionId;
+                  const isEditing = editingSessionId === s.id;
+                  return (
                     <div
-                      className={`rounded-2xl border px-4 py-3 text-sm/relaxed ${
-                        msg.role === "user"
-                          ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
-                          : "rounded-tl-sm border-cd-line bg-cd-surface/90 text-cd-text backdrop-blur-md"
-                      }`}
+                      key={s.id}
+                      className={cn(
+                        "group flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 transition-colors",
+                        isActive
+                          ? "border-cd-text bg-cd-bg/90 text-cd-text"
+                          : "border-transparent text-cd-muted hover:border-cd-line hover:bg-cd-bg/50 hover:text-cd-text",
+                      )}
                     >
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
-                      {msg.role === "assistant" && msg.metadata ? (
-                        <TurnActionCards
-                          proposals={msg.metadata.proposals}
-                          browserChoice={msg.metadata.browserChoice}
-                          browserLaunched={msg.metadata.browserLaunched}
-                          notesSaved={msg.metadata.notesSaved}
-                          skillSuggestion={msg.metadata.skillSuggestion}
-                          onStateUpdated={() => void loadMessages()}
-                        />
-                      ) : null}
-                    </div>
-                    <div
-                      className={`flex flex-wrap items-center gap-1.5 font-mono text-3xs text-cd-muted ${
-                        msg.role === "user" ? "justify-end" : "justify-start"
-                      }`}
-                    >
-                      <span>{msg.role === "user" ? "You" : assistantName}</span>
-                      <span>·</span>
-                      <span>
-                        {formatIstTime(msg.createdAt) ||
-                          new Date(msg.createdAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                      </span>
-                      {agents.length > 0 ? (
-                        <span className="rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-text">
-                          {agents.join(" + ")}
-                        </span>
-                      ) : null}
-                      {model ? (
-                        <span className="rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-text-soft">
-                          {model}
-                        </span>
-                      ) : null}
-                      {regions.length > 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted">
-                          <Sparkles className="size-2.5" aria-hidden="true" />
-                          {regions.join(" → ")}
-                        </span>
-                      ) : null}
-                      {msg.role === "assistant" ? (
-                        <button
-                          type="button"
-                          onClick={() => void voice.speakText(msg.content)}
-                          title="Read aloud"
-                          aria-label="Read reply aloud"
-                          className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted hover:border-cd-text hover:text-cd-text"
+                      {isEditing ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleRenameSession(s.id);
+                          }}
+                          className="flex flex-1 items-center gap-1"
                         >
-                          <Volume2 className="size-2.5" aria-hidden="true" />
-                        </button>
-                      ) : null}
+                          <input
+                            type="text"
+                            value={editingTitle}
+                            onChange={(e) => setEditingTitle(e.target.value)}
+                            autoFocus
+                            className="min-w-0 flex-1 rounded-sm border border-cd-line bg-cd-surface px-1.5 py-0.5 text-xs text-cd-text focus:border-cd-text focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            aria-label="Save title"
+                            className="p-0.5 text-cd-ok"
+                          >
+                            <Check className="size-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSessionId(null)}
+                            aria-label="Cancel rename"
+                            className="p-0.5 text-cd-muted"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void selectSession(s)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              {s.pinned ? (
+                                <Pin
+                                  className="size-2.5 shrink-0 text-cd-text"
+                                  aria-hidden="true"
+                                />
+                              ) : null}
+                              <span className="truncate text-xs font-medium">
+                                {s.title}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5 font-mono text-3xs text-cd-faint">
+                              <span>{s.messageCount ?? 0} msgs</span>
+                              <span>·</span>
+                              <span>
+                                {formatIstTime(s.lastMessageAt) || "recent"}
+                              </span>
+                            </div>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePin(s)}
+                              title={s.pinned ? "Unpin" : "Pin"}
+                              aria-label={s.pinned ? "Unpin" : "Pin"}
+                              className="rounded-sm p-1 text-cd-muted hover:text-cd-text"
+                            >
+                              <Pin className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSessionId(s.id);
+                                setEditingTitle(s.title);
+                              }}
+                              title="Rename"
+                              aria-label="Rename"
+                              className="rounded-sm p-1 text-cd-muted hover:text-cd-text"
+                            >
+                              <Pencil className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSession(s.id)}
+                              title="Delete"
+                              aria-label="Delete"
+                              className="rounded-sm p-1 text-cd-muted hover:text-cd-bad"
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        ) : null}
+
+        {/* Main Chat Pane */}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-cd-line pb-3">
+            <div className="flex items-center gap-2.5">
+              {!sidebarOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  aria-label="Open sessions sidebar"
+                  className="rounded-lg border border-cd-line bg-cd-surface p-1.5 text-cd-text hover:border-cd-text"
+                >
+                  <PanelLeftOpen className="size-4" aria-hidden="true" />
+                </button>
+              ) : null}
+              <div>
+                <p className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
+                  Neural Core · Multi-Agent Conversation
+                </p>
+                <h1 className="text-xl font-semibold tracking-tight text-cd-text">
+                  {activeSession ? activeSession.title : "Command Chat"}
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <AgentModelBar
+                agentId={agentId}
+                onAgentChange={setAgentId}
+                modelValue={modelValue}
+                onModelChange={setModelValue}
+              />
+              <button
+                type="button"
+                onClick={() => setVoiceDrawerOpen((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-3xs uppercase transition-colors",
+                  voiceDrawerOpen || voice.voiceState !== "idle"
+                    ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                    : "border-cd-line bg-cd-surface text-cd-text hover:border-cd-text",
+                )}
+              >
+                <Mic className="size-3" aria-hidden="true" />
+                <span>Voice AI</span>
+              </button>
+              <Badge
+                dot
+                tone={
+                  isLoading || voice.voiceState === "thinking" ? "ok" : "signal"
+                }
+              >
+                {isLoading || voice.voiceState === "thinking"
+                  ? "Routing & executing"
+                  : "Ready"}
+              </Badge>
+              <Link
+                href="/today"
+                className="inline-flex items-center gap-1 rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase no-underline transition-colors hover:border-cd-text"
+              >
+                <span>Neural Core</span>
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <JarvisStatusBanner
+            notice={notice}
+            onDismiss={() => setNotice(null)}
+          />
+
+          {voiceDrawerOpen || voice.voiceState !== "idle" ? (
+            <div className="mb-4">
+              <VoiceStagePanel
+                voiceState={voice.voiceState}
+                bars={voice.bars}
+                interimTranscript={voice.interimTranscript}
+                lastTranscript={voice.lastTranscript}
+                error={voice.error}
+                speakEnabled={voice.speakEnabled}
+                liveMode={voice.liveMode}
+                onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
+                onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
+                onToggleListening={voice.toggleListening}
+                onStopPlayback={voice.stopPlayback}
+              />
+            </div>
+          ) : null}
+
+          <div className="flex-1 space-y-4 overflow-y-auto pb-6">
+            {messages.length === 0 ? (
+              <div className="py-10">
+                <EmptyState
+                  icon={<MessageSquare className="size-4" aria-hidden="true" />}
+                  title={`Welcome to ${assistantName}`}
+                  description="Start a new conversation, speak live hands-free, research businesses or the web, and save any output to Obsidian with project links & AI memory."
+                />
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {CHAT_SUGGESTIONS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => void sendPrompt(q)}
+                      className="rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1.5 font-mono text-3xs tracking-wider text-cd-text uppercase transition-colors hover:border-cd-text"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((msg, idx) => {
+                const regions = msg.metadata?.regions ?? [];
+                const agents = msg.metadata?.agents ?? [];
+                const model = msg.metadata?.model;
+                const prevUserPrompt =
+                  idx > 0 && messages[idx - 1]?.role === "user"
+                    ? messages[idx - 1]?.content
+                    : undefined;
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex gap-3 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div className="max-w-[85%] space-y-1">
+                      <div
+                        className={`rounded-2xl border px-4 py-3 text-sm/relaxed ${
+                          msg.role === "user"
+                            ? "rounded-tr-sm border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                            : "rounded-tl-sm border-cd-line bg-cd-surface/90 text-cd-text backdrop-blur-md"
+                        }`}
+                      >
+                        {msg.role === "user" ? (
+                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                        ) : (
+                          <JarvisMarkdown content={msg.content} />
+                        )}
+                        {msg.role === "assistant" && msg.metadata ? (
+                          <TurnActionCards
+                            proposals={msg.metadata.proposals}
+                            browserChoice={msg.metadata.browserChoice}
+                            browserLaunched={msg.metadata.browserLaunched}
+                            notesSaved={msg.metadata.notesSaved}
+                            skillSuggestion={msg.metadata.skillSuggestion}
+                            onStateUpdated={() =>
+                              void loadMessages(activeSessionId)
+                            }
+                          />
+                        ) : null}
+                      </div>
+                      <div
+                        className={`flex flex-wrap items-center gap-1.5 font-mono text-3xs text-cd-muted ${
+                          msg.role === "user" ? "justify-end" : "justify-start"
+                        }`}
+                      >
+                        <span>
+                          {msg.role === "user" ? "You" : assistantName}
+                        </span>
+                        <span>·</span>
+                        <span>
+                          {formatIstTime(msg.createdAt) ||
+                            new Date(msg.createdAt).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                        </span>
+                        {agents.length > 0 ? (
+                          <span className="rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-text">
+                            {agents.join(" + ")}
+                          </span>
+                        ) : null}
+                        {model ? (
+                          <span className="rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-text-soft">
+                            {model}
+                          </span>
+                        ) : null}
+                        {regions.length > 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted">
+                            <Sparkles className="size-2.5" aria-hidden="true" />
+                            {regions.join(" → ")}
+                          </span>
+                        ) : null}
+                        {msg.role === "assistant" ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void voice.speakText(msg.content)}
+                              title="Read aloud"
+                              aria-label="Read reply aloud"
+                              className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted hover:border-cd-text hover:text-cd-text"
+                            >
+                              <Volume2
+                                className="size-2.5"
+                                aria-hidden="true"
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSaveDialogTarget({
+                                  messageId: msg.id,
+                                  content: msg.content,
+                                  promptHint: prevUserPrompt,
+                                })
+                              }
+                              title="Save to Obsidian & AI Memory"
+                              className="inline-flex items-center gap-1 rounded-sm border border-cd-line px-1.5 py-0.5 text-cd-muted hover:border-cd-text hover:text-cd-text"
+                            >
+                              <BookOpen
+                                className="size-2.5"
+                                aria-hidden="true"
+                              />
+                              <span>Save to Obsidian</span>
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })
-          )}
-          <div ref={messagesEndRef} />
-        </div>
+                );
+              })
+            )}
+            <div ref={messagesEndRef} />
+          </div>
 
-        <div className="sticky bottom-0 border-t border-cd-line bg-cd-bg/90 pt-4 pb-2 backdrop-blur-md">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendPrompt(input);
-            }}
-            className="flex gap-2.5"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setVoiceDrawerOpen(true);
-                voice.toggleListening();
+          <div className="sticky bottom-0 border-t border-cd-line bg-cd-bg/90 pt-4 pb-2 backdrop-blur-md">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void sendPrompt(input);
               }}
-              title={
-                voice.voiceState === "listening"
-                  ? "Stop & send voice"
-                  : "Speak message"
-              }
-              aria-label="Toggle voice recording"
-              className={cn(
-                "inline-flex shrink-0 items-center justify-center rounded-xl border px-3.5 py-3 transition-colors",
-                voice.voiceState === "listening"
-                  ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
-                  : "border-cd-line bg-cd-surface text-cd-text hover:border-cd-text",
-              )}
+              className="flex gap-2.5"
             >
-              {voice.voiceState === "listening" ? (
-                <MicOff className="size-4" aria-hidden="true" />
-              ) : (
-                <Mic className="size-4" aria-hidden="true" />
-              )}
-            </button>
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendPrompt(input);
+              <button
+                type="button"
+                onClick={() => {
+                  setVoiceDrawerOpen(true);
+                  voice.toggleListening();
+                }}
+                title={
+                  voice.voiceState === "listening"
+                    ? "Stop & send voice"
+                    : "Speak message (Live VAD)"
                 }
-              }}
-              placeholder={`Message ${assistantName}… (Enter to send, or tap Mic to speak)`}
-              disabled={isLoading}
-              rows={1}
-              className="max-h-36 min-w-0 flex-1 resize-none rounded-xl border border-cd-line bg-cd-surface px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!input.trim() || isLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-5 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isLoading ? (
-                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Send className="size-3.5" aria-hidden="true" />
-              )}
-              <span>{isLoading ? "Thinking" : "Send"}</span>
-            </button>
-          </form>
-        </div>
-      </main>
+                aria-label="Toggle voice recording"
+                className={cn(
+                  "inline-flex shrink-0 items-center justify-center rounded-xl border px-3.5 py-3 transition-colors",
+                  voice.voiceState === "listening"
+                    ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
+                    : "border-cd-line bg-cd-surface text-cd-text hover:border-cd-text",
+                )}
+              >
+                {voice.voiceState === "listening" ? (
+                  <MicOff className="size-4" aria-hidden="true" />
+                ) : (
+                  <Mic className="size-4" aria-hidden="true" />
+                )}
+              </button>
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendPrompt(input);
+                  }
+                }}
+                placeholder={`Message ${assistantName}… (Enter to send, or tap Mic for live voice)`}
+                disabled={isLoading}
+                rows={1}
+                className="max-h-36 min-w-0 flex-1 resize-none rounded-xl border border-cd-line bg-cd-surface px-4 py-3 font-mono text-xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || isLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-5 py-3 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isLoading ? (
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Send className="size-3.5" aria-hidden="true" />
+                )}
+                <span>{isLoading ? "Thinking" : "Send"}</span>
+              </button>
+            </form>
+          </div>
+        </main>
+      </div>
+
+      <SaveToObsidianDialog
+        open={Boolean(saveDialogTarget)}
+        content={saveDialogTarget?.content ?? ""}
+        promptHint={saveDialogTarget?.promptHint}
+        onClose={() => setSaveDialogTarget(null)}
+        onSaved={(saved) => {
+          if (!saveDialogTarget) return;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === saveDialogTarget.messageId
+                ? {
+                    ...m,
+                    metadata: {
+                      ...m.metadata,
+                      notesSaved: [
+                        ...(m.metadata?.notesSaved ?? []),
+                        {
+                          relativePath: saved.relativePath,
+                          projectLink: saved.projectTitle
+                            ? { projectTitle: saved.projectTitle }
+                            : null,
+                        },
+                      ],
+                    },
+                  }
+                : m,
+            ),
+          );
+        }}
+      />
     </div>
   );
 }

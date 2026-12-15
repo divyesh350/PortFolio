@@ -54,11 +54,26 @@ interface SpeechRecEventLike {
   }>;
 }
 
+export function stripMarkdownForSpeech(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " code block ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*\|[-:\s|]+\|\s*$/gm, "")
+    .replace(/\|/g, ", ")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/[*_~>-]{1,3}/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 interface UseJarvisVoiceOptions {
   agentId: string;
   providerOverride: string | null;
   modelOverride: string | null;
+  sessionId?: string | null;
   autoSpeak?: boolean;
+  defaultLiveMode?: boolean;
   onEnergy?: (rms: number) => void;
   onTurnResult?: (res: VoiceTurnResult) => void;
 }
@@ -67,7 +82,9 @@ export function useJarvisVoice({
   agentId,
   providerOverride,
   modelOverride,
+  sessionId = null,
   autoSpeak = true,
+  defaultLiveMode = true,
   onEnergy,
   onTurnResult,
 }: UseJarvisVoiceOptions) {
@@ -76,9 +93,16 @@ export function useJarvisVoice({
   const [lastTranscript, setLastTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [speakEnabled, setSpeakEnabled] = useState(autoSpeak);
+  const [liveMode, setLiveMode] = useState(defaultLiveMode);
   const [bars, setBars] = useState<number[]>(() => new Array(16).fill(0.08));
 
   const voiceStateRef = useRef<VoiceState>("idle");
+  const liveModeRef = useRef(defaultLiveMode);
+  const shouldResumeListenRef = useRef(false);
+  const hasSpokenRef = useRef(false);
+  const lastSpeechAtRef = useRef(0);
+  const autoSendingRef = useRef(false);
+  const startListeningRef = useRef<(() => Promise<void>) | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
@@ -89,6 +113,10 @@ export function useJarvisVoice({
   const transcriptAccRef = useRef("");
   const onEnergyRef = useRef(onEnergy);
   const onTurnResultRef = useRef(onTurnResult);
+
+  useEffect(() => {
+    liveModeRef.current = liveMode;
+  }, [liveMode]);
 
   useEffect(() => {
     onEnergyRef.current = onEnergy;
@@ -156,8 +184,20 @@ export function useJarvisVoice({
           "speechSynthesis" in window
         ) {
           setVState("speaking");
-          const utt = new SpeechSynthesisUtterance(fallbackText.slice(0, 600));
-          utt.onend = () => setVState("idle");
+          const cleanSpeech = stripMarkdownForSpeech(fallbackText).slice(
+            0,
+            600,
+          );
+          const utt = new SpeechSynthesisUtterance(cleanSpeech);
+          const finishUtt = () => {
+            if (shouldResumeListenRef.current && liveModeRef.current) {
+              shouldResumeListenRef.current = false;
+              void startListeningRef.current?.();
+            } else {
+              setVState("idle");
+            }
+          };
+          utt.onend = finishUtt;
           utt.onerror = () => setVState("idle");
           window.speechSynthesis.speak(utt);
         } else {
@@ -193,7 +233,12 @@ export function useJarvisVoice({
         audio.onended = () => {
           stopEnergyLoop();
           audioElRef.current = null;
-          setVState("idle");
+          if (shouldResumeListenRef.current && liveModeRef.current) {
+            shouldResumeListenRef.current = false;
+            void startListeningRef.current?.();
+          } else {
+            setVState("idle");
+          }
         };
         audio.onerror = () => {
           stopEnergyLoop();
@@ -211,16 +256,17 @@ export function useJarvisVoice({
 
   const speakText = useCallback(
     async (text: string) => {
-      if (!text.trim()) return;
+      const clean = stripMarkdownForSpeech(text);
+      if (!clean) return;
       try {
         setVState("speaking");
         const res = await fetch("/api/jarvis/voice/speak", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify({ text: clean }),
         });
         if (!res.ok) {
-          await playAudioBase64("", text);
+          await playAudioBase64("", clean);
           return;
         }
         const buf = await res.arrayBuffer();
@@ -229,7 +275,7 @@ export function useJarvisVoice({
         for (let i = 0; i < bytes.length; i += 1) {
           bin += String.fromCharCode(bytes[i] ?? 0);
         }
-        await playAudioBase64(btoa(bin), text);
+        await playAudioBase64(btoa(bin), clean);
       } catch {
         setVState("idle");
       }
@@ -254,6 +300,7 @@ export function useJarvisVoice({
           body: JSON.stringify({
             transcript: clean,
             agentId,
+            sessionId: sessionId || null,
             providerOverride: providerOverride || null,
             modelOverride: modelOverride || null,
             speakReply: speakEnabled,
@@ -265,10 +312,20 @@ export function useJarvisVoice({
         }
         const data = (await res.json()) as VoiceTurnResult & {
           audioBase64?: string | null;
+          needsClarification?: boolean;
         };
         onTurnResultRef.current?.(data);
+        shouldResumeListenRef.current = Boolean(
+          liveModeRef.current || data.needsClarification,
+        );
         if (speakEnabled) {
-          await playAudioBase64(data.audioBase64 ?? "", data.reply);
+          await playAudioBase64(
+            data.audioBase64 ?? "",
+            stripMarkdownForSpeech(data.reply),
+          );
+        } else if (shouldResumeListenRef.current) {
+          shouldResumeListenRef.current = false;
+          void startListeningRef.current?.();
         } else {
           setVState("idle");
         }
@@ -282,6 +339,7 @@ export function useJarvisVoice({
       modelOverride,
       playAudioBase64,
       providerOverride,
+      sessionId,
       setVState,
       speakEnabled,
     ],
@@ -295,6 +353,7 @@ export function useJarvisVoice({
         const form = new FormData();
         form.append("file", blob, "voice.webm");
         form.append("agentId", agentId);
+        if (sessionId) form.append("sessionId", sessionId);
         if (providerOverride) form.append("providerOverride", providerOverride);
         if (modelOverride) form.append("modelOverride", modelOverride);
         form.append("speakReply", String(speakEnabled));
@@ -316,11 +375,21 @@ export function useJarvisVoice({
         }
         const data = (await res.json()) as VoiceTurnResult & {
           audioBase64?: string | null;
+          needsClarification?: boolean;
         };
         setLastTranscript(data.transcript);
         onTurnResultRef.current?.(data);
+        shouldResumeListenRef.current = Boolean(
+          liveModeRef.current || data.needsClarification,
+        );
         if (speakEnabled) {
-          await playAudioBase64(data.audioBase64 ?? "", data.reply);
+          await playAudioBase64(
+            data.audioBase64 ?? "",
+            stripMarkdownForSpeech(data.reply),
+          );
+        } else if (shouldResumeListenRef.current) {
+          shouldResumeListenRef.current = false;
+          void startListeningRef.current?.();
         } else {
           setVState("idle");
         }
@@ -335,6 +404,7 @@ export function useJarvisVoice({
       modelOverride,
       playAudioBase64,
       providerOverride,
+      sessionId,
       setVState,
       speakEnabled,
     ],
@@ -361,6 +431,9 @@ export function useJarvisVoice({
     setError(null);
     setInterimTranscript("");
     transcriptAccRef.current = "";
+    hasSpokenRef.current = false;
+    lastSpeechAtRef.current = Date.now();
+    autoSendingRef.current = false;
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices) {
       setError("Microphone API is unavailable in this browser.");
@@ -398,6 +471,23 @@ export function useJarvisVoice({
         const rms = Math.min(1, (sum / 16) * 1.45);
         onEnergyRef.current?.(rms);
         setBars(nextBars);
+
+        // Live VAD: detect speech start and auto-send after 1.35s of silence
+        const now = Date.now();
+        if (rms > 0.14) {
+          hasSpokenRef.current = true;
+          lastSpeechAtRef.current = now;
+        } else if (
+          liveModeRef.current &&
+          hasSpokenRef.current &&
+          !autoSendingRef.current &&
+          now - lastSpeechAtRef.current > 1350
+        ) {
+          autoSendingRef.current = true;
+          stopListeningAndSend();
+          return;
+        }
+
         rafRef.current = requestAnimationFrame(meterLoop);
       };
       rafRef.current = requestAnimationFrame(meterLoop);
@@ -428,6 +518,10 @@ export function useJarvisVoice({
               full += `${ev.results[i]?.[0]?.transcript ?? ""} `;
             }
             const trimmed = full.trim();
+            if (trimmed) {
+              hasSpokenRef.current = true;
+              lastSpeechAtRef.current = Date.now();
+            }
             transcriptAccRef.current = trimmed;
             setInterimTranscript(trimmed);
           };
@@ -467,13 +561,26 @@ export function useJarvisVoice({
         err instanceof Error ? err.message : "Microphone permission denied.",
       );
     }
-  }, [executeAudioBlob, executeTextTurn, releaseMic, setVState, stopPlayback]);
+  }, [
+    executeAudioBlob,
+    executeTextTurn,
+    releaseMic,
+    setVState,
+    stopListeningAndSend,
+    stopPlayback,
+  ]);
+
+  useEffect(() => {
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
   const toggleListening = useCallback(() => {
     if (voiceStateRef.current === "listening") {
       stopListeningAndSend();
     } else if (voiceStateRef.current === "speaking") {
+      // Barge-in: interrupt playback and immediately resume listening
       stopPlayback();
+      void startListening();
     } else if (voiceStateRef.current === "idle") {
       void startListening();
     }
@@ -497,6 +604,8 @@ export function useJarvisVoice({
     bars,
     speakEnabled,
     setSpeakEnabled,
+    liveMode,
+    setLiveMode,
     startListening,
     stopListeningAndSend,
     toggleListening,

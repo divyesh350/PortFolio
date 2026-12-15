@@ -79,12 +79,39 @@ class KnowledgeEmbedding(Base):
     )
 
 
+class JarvisChatSession(Base):
+    """JarvisChatSession table (`JarvisChatSession`)."""
+
+    __tablename__ = "JarvisChatSession"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    title: Mapped[str] = mapped_column(String, default="New Chat", nullable=False)
+    agentId: Mapped[str] = mapped_column("agentId", String, default="auto", nullable=False)
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    lastMessageAt: Mapped[datetime] = mapped_column(
+        "lastMessageAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
 class JarvisMessage(Base):
     """JarvisMessage table (`JarvisMessage`)."""
 
     __tablename__ = "JarvisMessage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    sessionId: Mapped[str | None] = mapped_column(
+        "sessionId",
+        String,
+        ForeignKey("JarvisChatSession.id", ondelete="CASCADE"),
+        nullable=True,
+    )
     role: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     metadataJson: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONB, nullable=True)

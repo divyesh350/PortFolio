@@ -48,6 +48,7 @@ from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     GmailTriageItem,
     GoogleOAuthCredential,
+    JarvisChatSession,
     JarvisExecutionRun,
     JarvisMessage,
     JarvisProposal,
@@ -174,6 +175,19 @@ class TurnRequest(BaseModel):
     providerOverride: str | None = None
     modelOverride: str | None = None
     browserProvider: str | None = None
+    sessionId: str | None = None
+
+
+class ChatSessionCreateRequest(BaseModel):
+    title: str = Field(default="New Chat", min_length=1, max_length=120)
+    agentId: str = Field(default="auto", min_length=1, max_length=40)
+
+
+class ChatSessionUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: bool | None = None
+    archived: bool | None = None
+    agentId: str | None = Field(default=None, min_length=1, max_length=40)
 
 
 def _get_redis(request: Request) -> Any:
@@ -281,6 +295,7 @@ async def execute_neural_turn(
         provider_override=payload.providerOverride,
         model_override=payload.modelOverride,
         browser_provider=payload.browserProvider,
+        session_id=payload.sessionId,
     )
 
 
@@ -812,14 +827,132 @@ async def get_today_overview(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/chat/sessions")
+async def list_chat_sessions(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    include_archived: bool = Query(default=False, alias="includeArchived"),
+) -> list[dict[str, Any]]:
+    """List JARVIS chat sessions ordered by pinned status and recent activity."""
+    stmt = select(JarvisChatSession)
+    if not include_archived:
+        stmt = stmt.where(JarvisChatSession.archived.is_(False))
+    rows = (
+        (
+            await db.execute(
+                stmt.order_by(desc(JarvisChatSession.pinned), desc(JarvisChatSession.lastMessageAt))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return []
+    session_ids = [r.id for r in rows]
+    counts_rows = (
+        await db.execute(
+            select(JarvisMessage.sessionId, func.count(JarvisMessage.id))
+            .where(JarvisMessage.sessionId.in_(session_ids))
+            .group_by(JarvisMessage.sessionId)
+        )
+    ).all()
+    counts = {sid: int(cnt) for sid, cnt in counts_rows if sid}
+    return [
+        {
+            "id": s.id,
+            "title": s.title,
+            "agentId": s.agentId,
+            "pinned": s.pinned,
+            "archived": s.archived,
+            "messageCount": counts.get(s.id, 0),
+            "lastMessageAt": s.lastMessageAt.isoformat(),
+            "createdAt": s.createdAt.isoformat(),
+        }
+        for s in rows
+    ]
+
+
+@router.post("/chat/sessions", status_code=201)
+async def create_chat_session(
+    payload: ChatSessionCreateRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Create a new JARVIS chat session."""
+    session = JarvisChatSession(title=payload.title.strip(), agentId=payload.agentId)
+    db.add(session)
+    await db.commit()
+    await db.refresh(session)
+    return {
+        "id": session.id,
+        "title": session.title,
+        "agentId": session.agentId,
+        "pinned": session.pinned,
+        "archived": session.archived,
+        "messageCount": 0,
+        "lastMessageAt": session.lastMessageAt.isoformat(),
+        "createdAt": session.createdAt.isoformat(),
+    }
+
+
+@router.patch("/chat/sessions/{session_id}")
+async def update_chat_session(
+    session_id: str,
+    payload: ChatSessionUpdateRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Rename, pin, archive, or update default agent on a chat session."""
+    session = await db.get(JarvisChatSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    if payload.title is not None:
+        session.title = payload.title.strip()
+    if payload.pinned is not None:
+        session.pinned = payload.pinned
+    if payload.archived is not None:
+        session.archived = payload.archived
+    if payload.agentId is not None:
+        session.agentId = payload.agentId
+    await db.commit()
+    await db.refresh(session)
+    return {
+        "id": session.id,
+        "title": session.title,
+        "agentId": session.agentId,
+        "pinned": session.pinned,
+        "archived": session.archived,
+        "lastMessageAt": session.lastMessageAt.isoformat(),
+        "createdAt": session.createdAt.isoformat(),
+    }
+
+
+@router.delete("/chat/sessions/{session_id}")
+async def delete_chat_session(
+    session_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Delete a chat session and all of its messages."""
+    session = await db.get(JarvisChatSession, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    await db.delete(session)
+    await db.commit()
+    return {"ok": True, "deletedId": session_id}
+
+
 @router.get("/messages")
 async def list_messages(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
     limit: int = Query(default=50, ge=1, le=200),
     before: datetime | None = None,
+    session_id: str | None = Query(default=None, alias="sessionId"),
 ) -> list[dict[str, Any]]:
     query = select(JarvisMessage).order_by(desc(JarvisMessage.createdAt)).limit(limit)
+    if session_id:
+        query = query.where(JarvisMessage.sessionId == session_id)
     if before:
         query = query.where(JarvisMessage.createdAt < before)
     rows = (await db.execute(query)).scalars().all()

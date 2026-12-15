@@ -14,19 +14,26 @@ Created: 2026-12-15
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.db.models.jarvis import KnowledgeEmbedding
 from app.db.models.life_os import WorkspaceProject
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.obsidian import vault_service
 from app.obsidian.vault_watcher import index_single_note
+from app.services.resume_service import (
+    LOCKED_EMBEDDING_DIMS,
+    LOCKED_EMBEDDING_MODEL,
+    generate_gemini_embedding,
+)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -106,6 +113,79 @@ async def link_note_to_project(
     }
 
 
+def suggest_note_metadata(content: str, prompt: str | None = None) -> dict[str, str]:
+    """Suggest a concise Obsidian note title and folder from AI output or prompt."""
+    candidate = ""
+    for line in content.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("|---", "```")):
+            continue
+        # Strip markdown headings, bold, links, and table pipes
+        cleaned = re.sub(r"^#+\s*", "", stripped)
+        cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+        cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+        cleaned = cleaned.replace("|", " ").strip(" -*:")
+        if len(cleaned) >= 4:
+            candidate = cleaned
+            break
+
+    if not candidate and prompt:
+        candidate = re.sub(r"[^\w\s-]", " ", prompt).strip()
+
+    if len(candidate) > 64:
+        candidate = candidate[:61].rstrip() + "..."
+    if not candidate:
+        candidate = f"JARVIS Note {datetime.now(IST).strftime('%Y-%m-%d %H:%M')}"
+
+    low = f"{prompt or ''} {content[:400]}".lower()
+    if any(k in low for k in ("idea", "brainstorm", "concept")):
+        folder = "01-Ideas"
+    elif any(k in low for k in ("project", "roadmap", "milestone")):
+        folder = "03-Projects"
+    else:
+        folder = "02-Research"
+
+    return {"title": candidate, "folder": folder}
+
+
+async def _index_note_as_ai_memory(
+    db: AsyncSession,
+    *,
+    title: str,
+    content: str,
+    rel_path: str,
+) -> bool:
+    """Persist an Obsidian note into `KnowledgeEmbedding` so JARVIS recalls it as memory."""
+    await db.execute(
+        update(KnowledgeEmbedding)
+        .where(
+            KnowledgeEmbedding.sourceType == "obsidian_note",
+            KnowledgeEmbedding.sourceRef == rel_path,
+            KnowledgeEmbedding.isActive.is_(True),
+        )
+        .values(isActive=False)
+    )
+    excerpt = f"{title}\n\n{content[:3500]}".strip()
+    vec = await generate_gemini_embedding(db, excerpt)
+    db.add(
+        KnowledgeEmbedding(
+            title=title[:140],
+            content=excerpt,
+            category="obsidian",
+            kind="note",
+            sourceType="obsidian_note",
+            sourceRef=rel_path,
+            isPublic=False,
+            embeddingModel=LOCKED_EMBEDDING_MODEL,
+            dimensions=LOCKED_EMBEDDING_DIMS,
+            isActive=True,
+            embedding=vec,
+        )
+    )
+    await db.commit()
+    return True
+
+
 async def save_brainstorm_or_research_note(
     db: AsyncSession,
     *,
@@ -114,8 +194,9 @@ async def save_brainstorm_or_research_note(
     folder: str = "02-Research",
     tags: list[str] | None = None,
     project_ref: str | None = None,
+    use_as_memory: bool = True,
 ) -> dict[str, Any]:
-    """Create a rich Obsidian note (with wikilinks, indexing, and optional project linking)."""
+    """Create a rich Obsidian note (with wikilinks, indexing, project linking, and AI memory)."""
     vault_root = get_settings().obsidian_vault_path
     res = vault_service.capture_thought(
         vault_root,
@@ -132,9 +213,16 @@ async def save_brainstorm_or_research_note(
     if project_ref:
         link_info = await link_note_to_project(db, note_rel_path=rel_path, project_ref=project_ref)
 
+    memory_indexed = False
+    if use_as_memory:
+        memory_indexed = await _index_note_as_ai_memory(
+            db, title=title, content=content, rel_path=rel_path
+        )
+
     return {
         **res,
         "projectLink": link_info,
+        "memoryIndexed": memory_indexed,
     }
 
 
