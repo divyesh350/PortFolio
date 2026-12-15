@@ -5,7 +5,7 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import type { RefObject } from "react";
 
-import { useClientReady } from "@/hooks/use-client-ready";
+import { useGsapReady } from "@/hooks/use-gsap-ready";
 import { prefersReducedMotion } from "@/lib/reduced-motion";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -23,7 +23,7 @@ export function HorizontalPinTrack({
   projectCount,
   onActiveIndexChange,
 }: HorizontalPinTrackProps) {
-  const ready = useClientReady();
+  const ready = useGsapReady();
 
   useGSAP(() => {
     if (!ready || prefersReducedMotion()) {

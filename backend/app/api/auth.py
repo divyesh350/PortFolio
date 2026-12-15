@@ -3,15 +3,16 @@ File: auth.py
 Description: Authentication endpoints for single-user Portfolio + JARVIS Platform.
 
 Routes:
-    - POST /api/auth/login          - Portfolio admin login (email/password)
-    - POST /api/auth/logout         - Clear session cookie
-    - GET  /api/auth/me             - Get current session
-    - GET  /api/auth/google/login   - Initiate Google OAuth (JARVIS)
-    - GET  /api/auth/google/callback - Google OAuth callback (JARVIS)
+    - POST /api/auth/login           - Portfolio admin login (email/password)
+    - POST /api/auth/logout          - Clear session cookies across shared domain
+    - GET  /api/auth/me              - Get current session
+    - GET  /api/auth/google/login    - Initiate Google OAuth (Portfolio Admin + JARVIS SSO)
+    - GET  /api/auth/google/callback - Google OAuth callback
 
 Dependencies:
     - fastapi
     - httpx (for Google OAuth)
+    - pyjwt
 
 Author: Divyesh
 Created: 2026-12-14
@@ -19,19 +20,25 @@ Created: 2026-12-14
 
 from __future__ import annotations
 
+import hmac
+import ipaddress
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
+import jwt
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_admin
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.security import (
+    OWNER_SESSION_COOKIE_NAME,
     SESSION_COOKIE_NAME,
     SESSION_MAX_AGE_SECONDS,
+    TENANT_SESSION_COOKIE_NAME,
     AdminSessionPayload,
     create_session_token,
 )
@@ -47,6 +54,200 @@ class LoginRequest(BaseModel):
 
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=512)
+
+
+def _extract_request_host(request: Request, settings: Settings) -> str:
+    """Return raw host[:port] from forwarded headers or request URL."""
+    raw = (
+        request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        or request.headers.get("host", "").strip()
+        or request.url.netloc
+        or settings.public_host
+    )
+    return raw
+
+
+def _extract_hostname(host_header: str) -> str:
+    """Return lowercase hostname without port."""
+    cleaned = host_header.strip().lower()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("["):
+        end = cleaned.find("]")
+        return cleaned[1:end] if end != -1 else cleaned
+    return cleaned.split(":", 1)[0]
+
+
+def _is_local_hostname(hostname: str) -> bool:
+    if not hostname or hostname in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_https_request(request: Request, settings: Settings) -> bool:
+    """Detect whether cookies should carry the Secure flag."""
+    hostname = _extract_hostname(_extract_request_host(request, settings))
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if proto == "https" or request.url.scheme == "https":
+        return True
+    if _is_local_hostname(hostname):
+        return False
+    return settings.node_env == "production"
+
+
+def _resolve_cookie_domain(request: Request, settings: Settings) -> str | None:
+    """Return shared parent domain (e.g. `.mezudion.com`) when both hosts share it."""
+    hostname = _extract_hostname(_extract_request_host(request, settings))
+    if _is_local_hostname(hostname):
+        return None
+
+    explicit = settings.cookie_domain.strip().lower()
+    if explicit:
+        normalized = explicit if explicit.startswith(".") else f".{explicit}"
+        bare = normalized.lstrip(".")
+        if hostname == bare or hostname.endswith(normalized):
+            return normalized
+        return None
+
+    pub_parts = _extract_hostname(settings.public_host).split(".")
+    jarvis_parts = _extract_hostname(settings.jarvis_host).split(".")
+    common: list[str] = []
+    for a, b in zip(reversed(pub_parts), reversed(jarvis_parts), strict=False):
+        if a == b and a:
+            common.append(a)
+        else:
+            break
+
+    if len(common) < 2:
+        return None
+
+    parent = ".".join(reversed(common))
+    dotted = f".{parent}"
+    if hostname == parent or hostname.endswith(dotted):
+        return dotted
+    return None
+
+
+def _get_request_origin(request: Request, settings: Settings) -> str:
+    host_header = _extract_request_host(request, settings)
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if not proto:
+        proto = request.url.scheme or ("https" if _is_https_request(request, settings) else "http")
+    return f"{proto}://{host_header}"
+
+
+def _is_allowed_redirect_url(url: str, settings: Settings) -> bool:
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    allowed_hosts = {
+        _extract_hostname(settings.public_host),
+        _extract_hostname(settings.jarvis_host),
+        "localhost",
+        "127.0.0.1",
+    }
+    return parsed.hostname.lower() in allowed_hosts
+
+
+def _resolve_return_to(
+    request: Request,
+    settings: Settings,
+    next_param: str | None,
+) -> str:
+    origin = _get_request_origin(request, settings)
+    hostname = _extract_hostname(_extract_request_host(request, settings))
+
+    if next_param:
+        candidate = next_param.strip()
+        if candidate.startswith("/") and not candidate.startswith("//"):
+            return f"{origin}{candidate}"
+        if _is_allowed_redirect_url(candidate, settings):
+            return candidate
+
+    if hostname == _extract_hostname(settings.jarvis_host):
+        return f"{origin}/chat"
+    if hostname == _extract_hostname(settings.public_host):
+        return f"{origin}/admin"
+
+    referer = request.headers.get("referer", "")
+    if "/admin" in referer:
+        return f"{origin}/admin"
+    return f"{origin}/chat"
+
+
+def _resolve_login_error_url(
+    request: Request,
+    settings: Settings,
+    return_to: str | None,
+    error_code: str,
+) -> str:
+    if return_to and _is_allowed_redirect_url(return_to, settings):
+        parsed = urlsplit(return_to)
+        login_path = "/admin/login" if parsed.path.startswith("/admin") else "/login"
+        return f"{parsed.scheme}://{parsed.netloc}{login_path}?error={error_code}"
+
+    origin = _get_request_origin(request, settings)
+    hostname = _extract_hostname(_extract_request_host(request, settings))
+    login_path = "/admin/login" if hostname == _extract_hostname(settings.public_host) else "/login"
+    return f"{origin}{login_path}?error={error_code}"
+
+
+def _encode_oauth_state(return_to: str, settings: Settings) -> str:
+    nonce = secrets.token_urlsafe(24)
+    secret = settings.auth_secret.strip()
+    if len(secret) < 32:
+        return nonce
+    now = datetime.now(UTC)
+    return jwt.encode(
+        {
+            "nonce": nonce,
+            "return_to": return_to,
+            "typ": "oauth_state",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=10)).timestamp()),
+        },
+        secret,
+        algorithm="HS256",
+    )
+
+
+def _decode_oauth_state_return_to(state: str | None, settings: Settings) -> str | None:
+    if not state:
+        return None
+    secret = settings.auth_secret.strip()
+    if len(secret) < 32:
+        return None
+    try:
+        decoded = jwt.decode(state, secret, algorithms=["HS256"])
+        if decoded.get("typ") != "oauth_state":
+            return None
+        ret = decoded.get("return_to")
+        if isinstance(ret, str) and _is_allowed_redirect_url(ret, settings):
+            return ret
+    except jwt.PyJWTError:
+        return None
+    return None
+
+
+def _clear_auth_cookies(
+    response: Response,
+    request: Request,
+    settings: Settings,
+) -> None:
+    cookie_domain = _resolve_cookie_domain(request, settings)
+    for key in (
+        SESSION_COOKIE_NAME,
+        TENANT_SESSION_COOKIE_NAME,
+        OWNER_SESSION_COOKIE_NAME,
+        OAUTH_STATE_COOKIE,
+    ):
+        response.delete_cookie(key=key, path="/")
+        if cookie_domain and not key.startswith("__Host-"):
+            response.delete_cookie(key=key, path="/", domain=cookie_domain)
 
 
 @router.post("/login")
@@ -68,6 +269,8 @@ async def portfolio_login(
             content={"error": "Invalid email or password"},
         )
 
+    cookie_domain = _resolve_cookie_domain(request, settings)
+    is_https = _is_https_request(request, settings)
     token = create_session_token(
         AdminSessionPayload(
             sub="admin",
@@ -85,19 +288,41 @@ async def portfolio_login(
         key=SESSION_COOKIE_NAME,
         value=token,
         httponly=True,
-        secure=(settings.node_env == "production"),
+        secure=is_https,
         samesite="lax",
         max_age=SESSION_MAX_AGE_SECONDS,
         path="/",
+        domain=cookie_domain,
     )
     return response
 
 
 @router.post("/logout")
-async def logout() -> Response:
-    """Clear session cookie."""
-    response = JSONResponse(status_code=status.HTTP_200_OK, content={"success": True})
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+async def logout(request: Request) -> Response:
+    """Clear session cookie across host and shared parent domain."""
+    settings = get_settings()
+    accept = request.headers.get("accept", "")
+    wants_json = "application/json" in accept and "text/html" not in accept
+
+    if wants_json:
+        response: Response = JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={"success": True},
+        )
+    else:
+        hostname = _extract_hostname(_extract_request_host(request, settings))
+        referer = request.headers.get("referer", "")
+        login_path = (
+            "/admin/login"
+            if hostname == _extract_hostname(settings.public_host) or "/admin" in referer
+            else "/login"
+        )
+        response = RedirectResponse(
+            url=login_path,
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    _clear_auth_cookies(response, request, settings)
     return response
 
 
@@ -123,10 +348,14 @@ async def me(
     )
 
 
-# Google OAuth for JARVIS Platform
+# Google OAuth for Portfolio Admin + JARVIS Platform SSO
 @router.get("/google/login")
-async def google_login(request: Request) -> Response:
-    """Initiate Google OAuth flow."""
+async def google_login(
+    request: Request,
+    next: str | None = None,
+    prompt: str | None = None,
+) -> Response:
+    """Initiate Google OAuth flow with shared cross-subdomain state & return_to."""
     settings = get_settings()
 
     if not settings.google_client_id or not settings.google_redirect_uri:
@@ -135,9 +364,10 @@ async def google_login(request: Request) -> Response:
             content={"error": "Google OAuth not configured"},
         )
 
-    # Generate state for CSRF protection
-    state = secrets.token_urlsafe(32)
+    return_to = _resolve_return_to(request, settings, next)
+    state = _encode_oauth_state(return_to, settings)
     redirect_uri = settings.google_redirect_uri
+    oauth_prompt = prompt if prompt in ("consent", "select_account") else "select_account"
 
     google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
     params = {
@@ -146,9 +376,12 @@ async def google_login(request: Request) -> Response:
         "response_type": "code",
         "scope": "openid email profile",
         "access_type": "offline",
-        "prompt": "consent",
+        "prompt": oauth_prompt,
         "state": state,
     }
+
+    cookie_domain = _resolve_cookie_domain(request, settings)
+    is_https = _is_https_request(request, settings)
 
     response = RedirectResponse(
         url=f"{google_auth_url}?{urlencode(params)}",
@@ -158,10 +391,11 @@ async def google_login(request: Request) -> Response:
         key=OAUTH_STATE_COOKIE,
         value=state,
         httponly=True,
-        secure=(settings.node_env == "production"),
+        secure=is_https,
         samesite="lax",
         max_age=600,  # 10 minutes
         path="/",
+        domain=cookie_domain,
     )
     return response
 
@@ -173,30 +407,29 @@ async def google_callback(
     state: str | None = None,
     error: str | None = None,
 ) -> Response:
-    """Handle Google OAuth callback."""
+    """Handle Google OAuth callback and issue cross-subdomain session cookie."""
     settings = get_settings()
-
-    # Verify state
     stored_state = request.cookies.get(OAUTH_STATE_COOKIE)
-    if not stored_state or state != stored_state:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"error": "Invalid OAuth state"},
-        )
+    return_to = (
+        _decode_oauth_state_return_to(state or stored_state, settings)
+        or f"https://{settings.jarvis_host}/chat"
+    )
 
-    if error:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"error": f"OAuth error: {error}"},
-        )
+    def error_redirect(code_name: str) -> RedirectResponse:
+        target = _resolve_login_error_url(request, settings, return_to, code_name)
+        resp = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
+        cookie_domain = _resolve_cookie_domain(request, settings)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+        if cookie_domain:
+            resp.delete_cookie(key=OAUTH_STATE_COOKIE, path="/", domain=cookie_domain)
+        return resp
 
-    if not code:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={"error": "Missing authorization code"},
-        )
+    if not stored_state or not state or not hmac.compare_digest(state, stored_state):
+        return error_redirect("oauth_state_invalid")
 
-    # Exchange code for tokens
+    if error or not code:
+        return error_redirect("oauth_failed")
+
     import httpx
 
     token_url = "https://oauth2.googleapis.com/token"
@@ -211,55 +444,49 @@ async def google_callback(
     async with httpx.AsyncClient() as client:
         token_response = await client.post(token_url, data=token_data)
         if token_response.status_code != 200:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": "Failed to exchange code for tokens"},
-            )
+            return error_redirect("oauth_failed")
         tokens = token_response.json()
 
-        # Get user info
         userinfo_response = await client.get(
             "https://www.googleapis.com/oauth2/v2/userinfo",
             headers={"Authorization": f"Bearer {tokens['access_token']}"},
         )
         if userinfo_response.status_code != 200:
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": "Failed to get user info"},
-            )
+            return error_redirect("oauth_failed")
         userinfo = userinfo_response.json()
 
-    # Verify email matches ADMIN_EMAIL from .env
-    user_email = userinfo.get("email", "").lower()
-    if user_email != settings.admin_email.lower():
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"error": "Access denied. Email not authorized."},
-        )
+    user_email = str(userinfo.get("email", "")).strip().lower()
+    if not user_email or user_email != settings.admin_email.strip().lower():
+        return error_redirect("unauthorized_email")
 
-    # Create session
     token = create_session_token(
         AdminSessionPayload(
-            sub=userinfo.get("sub", "user"),
+            sub=str(userinfo.get("id") or userinfo.get("sub") or "owner"),
             email=user_email,
-            name=userinfo.get("name", "User"),
+            name=str(userinfo.get("name") or "Divyesh"),
             role="owner",
         ),
         secret_override=settings.auth_secret or None,
     )
 
+    cookie_domain = _resolve_cookie_domain(request, settings)
+    is_https = _is_https_request(request, settings)
+
     response = RedirectResponse(
-        url=f"https://{settings.jarvis_host}/chat",
+        url=return_to,
         status_code=status.HTTP_302_FOUND,
     )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         httponly=True,
-        secure=(settings.node_env == "production"),
+        secure=is_https,
         samesite="lax",
         max_age=SESSION_MAX_AGE_SECONDS,
         path="/",
+        domain=cookie_domain,
     )
     response.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+    if cookie_domain:
+        response.delete_cookie(key=OAUTH_STATE_COOKIE, path="/", domain=cookie_domain)
     return response

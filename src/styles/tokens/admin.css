@@ -28,6 +28,30 @@
   --cd-bad: #f87171;
   --cd-warn: #fbbf24;
 
+  /* Map shared semantic variables to monochrome Command Deck tokens inside admin */
+  --color-bg: var(--cd-bg);
+  --color-surface: var(--cd-surface);
+  --color-surface-card: var(--cd-surface);
+  --color-surface-card-hover: var(--cd-surface-2);
+  --color-surface-elevated: var(--cd-surface-2);
+  --color-line: var(--cd-line);
+  --color-line-strong: var(--cd-line-strong);
+  --color-ink: var(--cd-text);
+  --color-ink-soft: var(--cd-text-soft);
+  --color-ink-body: var(--cd-text-soft);
+  --color-mute: var(--cd-muted);
+  --color-faint: var(--cd-faint);
+  --color-gold: var(--cd-text);
+  --color-amber: #d4d4d8;
+  --color-arc: #e9e9e7;
+  --color-emerald: var(--cd-ok);
+  --color-danger: var(--cd-bad);
+  --color-red: var(--cd-bad);
+  --color-primary: var(--cd-btn-bg);
+  --color-red-glow: rgba(248, 113, 113, 0.2);
+  --shadow-arc: 0 0 12px rgba(233, 233, 231, 0.35);
+  --shadow-arc-sm: 0 0 6px rgba(233, 233, 231, 0.25);
+
   /* Focus & Interaction */
   --cd-focus: var(--cd-btn-bg);
   --cd-focus-ring: rgba(236, 236, 234, 0.4);
@@ -70,15 +94,46 @@
   --cd-font-mono:
     var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
   --cd-font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-display: var(--cd-font-sans);
+  --font-body: var(--cd-font-sans);
 
   /* Apply base styles */
   font-family: var(--cd-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
   background-color: var(--cd-bg);
   color: var(--cd-text);
   font-feature-settings:
     "ss01" on,
     "cv02" on;
   -webkit-font-smoothing: antialiased;
+}
+
+.admin-command-deck .font-serif-editorial {
+  font-family: var(--cd-font-serif);
+}
+
+.admin-command-deck .font-mono,
+.admin-command-deck code,
+.admin-command-deck kbd {
+  font-family: var(--cd-font-mono);
+}
+
+.admin-command-deck .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.kg-canvas-shell {
+  background-color: var(--kg-canvas);
+}
+
+.kg-blueprint-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    rgba(233, 233, 231, 0.2) 1px,
+    transparent 0
+  );
+  background-size: 28px 28px;
 }
 
 /* Admin scrollbar */

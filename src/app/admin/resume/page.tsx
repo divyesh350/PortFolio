@@ -1,12 +1,27 @@
 /**
  * @file page.tsx
- * @description Resume Management Page - Portfolio CMS.
+ * @description Resume Management Page — Portfolio Command Deck CMS.
  */
 
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { Check, FileText, RefreshCw, Trash2, Upload } from "lucide-react";
+
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/field";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 interface ResumeVersion {
   id: string;
@@ -26,13 +41,23 @@ interface DiffData {
   skills?: Array<{ title: string }>;
 }
 
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function ResumePage() {
   const [resumes, setResumes] = useState<ResumeVersion[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [selectedResume, setSelectedResume] = useState<ResumeVersion | null>(
     null,
   );
   const [showUpload, setShowUpload] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [setActiveOnUpload, setSetActiveOnUpload] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [diff, setDiff] = useState<DiffData | null>(null);
 
@@ -41,18 +66,24 @@ export default function ResumePage() {
       const res = await fetch("/api/admin/resume");
       if (res.ok) {
         const data = await res.json();
-        setResumes(data.versions);
-        if (data.selectedResume && !selectedResume) {
+        setResumes(data.versions ?? []);
+        if (data.selectedResume) {
           setSelectedResume(data.selectedResume);
-          setDiff(data.diff);
+          setDiff(data.diff ?? null);
+        } else {
+          setSelectedResume(null);
+          setDiff(null);
         }
+        setErrorBanner(null);
+      } else {
+        setErrorBanner("Failed to fetch resume versions.");
       }
-    } catch (error) {
-      console.error("Failed to fetch resumes:", error);
+    } catch {
+      setErrorBanner("Unable to reach API while fetching resumes.");
     } finally {
       setIsLoading(false);
     }
-  }, [selectedResume]);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -60,24 +91,33 @@ export default function ResumePage() {
     })();
   }, [fetchResumes]);
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.name.endsWith(".pdf") && file.type !== "application/pdf") {
-      alert("Only PDF files are supported");
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      setErrorBanner("Please choose a PDF file to upload.");
       return;
     }
 
-    if (file.size > 8 * 1024 * 1024) {
-      alert("File must be 8 MB or smaller");
+    if (
+      !selectedFile.name.toLowerCase().endsWith(".pdf") &&
+      selectedFile.type !== "application/pdf"
+    ) {
+      setErrorBanner("Only PDF files are supported.");
       return;
     }
 
+    if (selectedFile.size > 8 * 1024 * 1024) {
+      setErrorBanner("Resume PDF must be 8 MB or smaller.");
+      return;
+    }
+
+    setErrorBanner(null);
+    setStatusMessage(null);
     setUploading(true);
+
     const formData = new FormData();
-    formData.append("file", file);
-    formData.append("setActive", "true");
+    formData.append("file", selectedFile);
+    formData.append("setActive", setActiveOnUpload ? "true" : "false");
 
     try {
       const res = await fetch("/api/admin/resume/upload", {
@@ -87,40 +127,48 @@ export default function ResumePage() {
 
       if (res.ok) {
         setShowUpload(false);
-        fetchResumes();
+        setSelectedFile(null);
+        setStatusMessage("Resume uploaded and parsed successfully.");
+        await fetchResumes();
       } else {
-        const error = await res.json();
-        alert(error.error || "Upload failed");
+        const err = await res.json().catch(() => null);
+        setErrorBanner(err?.error || err?.detail || "Upload failed.");
       }
     } catch {
-      alert("An error occurred");
+      setErrorBanner("Network error during resume upload.");
     } finally {
       setUploading(false);
     }
   };
 
   const handleActivate = async (resume: ResumeVersion) => {
+    setErrorBanner(null);
+    setStatusMessage(null);
     try {
       const res = await fetch(`/api/admin/resume/${resume.id}/activate`, {
         method: "POST",
       });
       if (res.ok) {
-        fetchResumes();
+        setStatusMessage(`v${resume.version} is now the active resume.`);
+        await fetchResumes();
       } else {
-        alert("Failed to activate");
+        setErrorBanner("Failed to activate resume.");
       }
     } catch {
-      alert("An error occurred");
+      setErrorBanner("Network error while activating resume.");
     }
   };
 
   const handleSync = async (resume: ResumeVersion) => {
     if (
       !confirm(
-        "Sync this resume to portfolio? This will create/update projects, experience, and skills.",
+        "Sync this resume to your portfolio? This updates projects, experience, and skills.",
       )
-    )
+    ) {
       return;
+    }
+    setErrorBanner(null);
+    setStatusMessage(null);
     try {
       const res = await fetch(`/api/admin/resume/${resume.id}/sync`, {
         method: "POST",
@@ -128,339 +176,272 @@ export default function ResumePage() {
         body: JSON.stringify({}),
       });
       if (res.ok) {
-        alert("Synced successfully!");
-        fetchResumes();
+        setStatusMessage(`Synced portfolio from resume v${resume.version}.`);
+        await fetchResumes();
       } else {
-        const error = await res.json();
-        alert(error.error || "Sync failed");
+        const err = await res.json().catch(() => null);
+        setErrorBanner(err?.error || err?.detail || "Portfolio sync failed.");
       }
     } catch {
-      alert("An error occurred");
+      setErrorBanner("Network error while syncing resume.");
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this resume version?")) return;
+    setErrorBanner(null);
+    setStatusMessage(null);
     try {
       const res = await fetch(`/api/admin/resume/${id}`, { method: "DELETE" });
       if (res.ok) {
-        fetchResumes();
+        setStatusMessage("Resume version deleted.");
+        await fetchResumes();
       } else {
-        alert("Failed to delete");
+        setErrorBanner("Failed to delete resume version.");
       }
     } catch {
-      alert("An error occurred");
+      setErrorBanner("Network error while deleting resume.");
     }
   };
 
-  const formatFileSize = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/80 backdrop-blur-sm">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <div className="flex items-center gap-8">
-              <Link href="/admin" className="text-xl font-bold text-white">
-                Portfolio Admin
-              </Link>
-              <nav className="hidden items-center gap-6 md:flex">
-                <Link
-                  href="/admin/projects"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Portfolio CMS"
+        title="Resume"
+        description="Manage PDF resume versions, active download state, and AI auto-sync diffs."
+        actions={
+          <Button variant="primary" onClick={() => setShowUpload(true)}>
+            <Upload className="size-4" aria-hidden="true" />
+            <span>Upload Resume</span>
+          </Button>
+        }
+      />
+
+      {errorBanner ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-cd-bad/40 bg-cd-bad/10 px-4 py-2.5 text-xs text-cd-bad"
+        >
+          {errorBanner}
+        </div>
+      ) : null}
+
+      {statusMessage ? (
+        <div
+          role="status"
+          className="rounded-lg border border-cd-ok/40 bg-cd-ok/10 px-4 py-2.5 text-xs text-cd-ok"
+        >
+          {statusMessage}
+        </div>
+      ) : null}
+
+      {isLoading ? (
+        <div className="rounded-xl border border-cd-line bg-cd-surface p-8 text-center font-mono text-xs text-cd-muted">
+          Loading resume versions…
+        </div>
+      ) : resumes.length === 0 ? (
+        <EmptyState
+          icon={<FileText className="size-4" />}
+          title="No resume uploaded yet"
+          description="Upload a PDF resume to enable the public Download Resume CTA and auto-sync."
+          action={
+            <Button variant="primary" onClick={() => setShowUpload(true)}>
+              <Upload className="size-4" aria-hidden="true" />
+              <span>Upload Resume</span>
+            </Button>
+          }
+        />
+      ) : (
+        <div className="space-y-6">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Version</TableHead>
+                <TableHead>File</TableHead>
+                <TableHead>Size</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Created</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {resumes.map((resume) => (
+                <TableRow
+                  key={resume.id}
+                  className={
+                    resume.id === selectedResume?.id
+                      ? "bg-cd-surface-2/60"
+                      : undefined
+                  }
                 >
-                  Projects
-                </Link>
-                <Link
-                  href="/admin/experience"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
-                >
-                  Experience
-                </Link>
-                <Link
-                  href="/admin/skills"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
-                >
-                  Skills
-                </Link>
-                <Link
-                  href="/admin/resume"
-                  className="text-sm font-medium text-orange-400"
-                >
-                  Resume
-                </Link>
-              </nav>
-            </div>
-            <div className="flex items-center gap-4">
-              <Link
-                href="/"
-                target="_blank"
-                className="text-sm text-gray-400 hover:text-white"
+                  <TableCell className="font-mono text-xs text-cd-text">
+                    v{resume.version}
+                  </TableCell>
+                  <TableCell className="text-compact text-cd-text">
+                    {resume.fileName}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-cd-muted">
+                    {formatFileSize(resume.fileSize)}
+                  </TableCell>
+                  <TableCell>
+                    <Badge dot tone={resume.isActive ? "ok" : "muted"}>
+                      {resume.isActive ? "Active" : "Inactive"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-cd-muted">
+                    {new Date(resume.createdAt).toLocaleDateString()}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {!resume.isActive ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleActivate(resume)}
+                        >
+                          <Check className="size-3.5" aria-hidden="true" />
+                          <span>Activate</span>
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="signal"
+                        size="sm"
+                        onClick={() => handleSync(resume)}
+                      >
+                        <RefreshCw className="size-3.5" aria-hidden="true" />
+                        <span>Sync</span>
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => handleDelete(resume.id)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                        <span>Delete</span>
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+
+          {diff ? (
+            <section className="space-y-4 rounded-xl border border-cd-line bg-cd-surface p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-mono text-2xs font-bold tracking-eyebrow text-cd-muted uppercase">
+                  Portfolio Sync Preview
+                </h2>
+                {selectedResume ? (
+                  <Badge tone="muted">v{selectedResume.version}</Badge>
+                ) : null}
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                <div className="rounded-lg border border-cd-line bg-cd-bg/60 p-4">
+                  <p className="mb-2 font-mono text-2xs tracking-label text-cd-muted uppercase">
+                    Projects ({diff.projects?.length || 0})
+                  </p>
+                  <ul className="space-y-1 text-xs text-cd-text">
+                    {diff.projects?.slice(0, 5).map((p, i) => (
+                      <li key={i}>+ {p.title}</li>
+                    ))}
+                    {(diff.projects?.length ?? 0) > 5 ? (
+                      <li className="text-cd-faint">
+                        +{(diff.projects?.length ?? 0) - 5} more
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-cd-line bg-cd-bg/60 p-4">
+                  <p className="mb-2 font-mono text-2xs tracking-label text-cd-muted uppercase">
+                    Experience ({diff.experiences?.length || 0})
+                  </p>
+                  <ul className="space-y-1 text-xs text-cd-text">
+                    {diff.experiences?.slice(0, 5).map((e, i) => (
+                      <li key={i}>
+                        + {e.role} at {e.company}
+                      </li>
+                    ))}
+                    {(diff.experiences?.length ?? 0) > 5 ? (
+                      <li className="text-cd-faint">
+                        +{(diff.experiences?.length ?? 0) - 5} more
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-cd-line bg-cd-bg/60 p-4">
+                  <p className="mb-2 font-mono text-2xs tracking-label text-cd-muted uppercase">
+                    Skills ({diff.skills?.length || 0})
+                  </p>
+                  <ul className="space-y-1 text-xs text-cd-text">
+                    {diff.skills?.slice(0, 5).map((s, i) => (
+                      <li key={i}>+ {s.title}</li>
+                    ))}
+                    {(diff.skills?.length ?? 0) > 5 ? (
+                      <li className="text-cd-faint">
+                        +{(diff.skills?.length ?? 0) - 5} more
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              </div>
+            </section>
+          ) : null}
+        </div>
+      )}
+
+      <Dialog
+        open={showUpload}
+        onOpenChange={(open) => {
+          setShowUpload(open);
+          if (!open) setSelectedFile(null);
+        }}
+      >
+        <DialogContent title="Upload Resume">
+          <form onSubmit={handleUploadSubmit} className="space-y-4">
+            <Field label="Select PDF File" hint="max 8 MB">
+              <input
+                type="file"
+                accept=".pdf,application/pdf"
+                disabled={uploading}
+                onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                className="block w-full cursor-pointer rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-compact text-cd-text file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-cd-line-strong file:bg-cd-surface-2 file:px-3 file:py-1 file:text-xs file:font-medium file:text-cd-text"
+              />
+            </Field>
+
+            <label className="flex cursor-pointer items-center gap-2 text-compact text-cd-text">
+              <input
+                type="checkbox"
+                checked={setActiveOnUpload}
+                onChange={(e) => setSetActiveOnUpload(e.target.checked)}
+                className="size-4 accent-cd-btn-bg"
+              />
+              Set as active resume immediately
+            </label>
+
+            <div className="flex justify-end gap-2.5 border-t border-cd-line pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={uploading}
+                onClick={() => setShowUpload(false)}
               >
-                View Portfolio
-              </Link>
-              <form action="/api/auth/logout" method="POST">
-                <button
-                  type="submit"
-                  className="text-sm text-gray-400 hover:text-white"
-                >
-                  Sign out
-                </button>
-              </form>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={uploading || !selectedFile}
+              >
+                {uploading ? "Uploading…" : "Upload PDF"}
+              </Button>
             </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-white">Resume</h1>
-            <p className="mt-1 text-gray-400">
-              Manage resume PDF versions and portfolio sync
-            </p>
-          </div>
-          <button
-            onClick={() => setShowUpload(true)}
-            className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-orange-700"
-          >
-            Upload Resume
-          </button>
-        </div>
-
-        {/* Resume List */}
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-          {isLoading ? (
-            <div className="p-8 text-center text-gray-400">Loading...</div>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="border-b border-gray-800 bg-gray-950">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Version
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        File
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Size
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Status
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Created
-                      </th>
-                      <th className="px-6 py-3 text-right text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {resumes.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-6 py-12 text-center text-gray-400"
-                        >
-                          No resume uploaded yet. Click &ldquo;Upload
-                          Resume&rdquo; to add one.
-                        </td>
-                      </tr>
-                    ) : (
-                      resumes.map((resume) => (
-                        <tr
-                          key={resume.id}
-                          className={`hover:bg-gray-950 ${resume.id === selectedResume?.id ? "bg-gray-950" : ""}`}
-                        >
-                          <td className="px-6 py-4 font-mono text-white">
-                            v{resume.version}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">
-                            {resume.fileName}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-400">
-                            {formatFileSize(resume.fileSize)}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span
-                              className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${
-                                resume.isActive
-                                  ? "bg-green-900/30 text-green-400"
-                                  : "bg-gray-700 text-gray-400"
-                              }`}
-                            >
-                              {resume.isActive ? "Active" : "Inactive"}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-400">
-                            {new Date(resume.createdAt).toLocaleDateString()}
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {!resume.isActive && (
-                                <button
-                                  onClick={() => handleActivate(resume)}
-                                  className="text-sm font-medium text-green-400 hover:text-green-300"
-                                >
-                                  Activate
-                                </button>
-                              )}
-                              <button
-                                onClick={() => handleSync(resume)}
-                                className="text-sm font-medium text-blue-400 hover:text-blue-300"
-                              >
-                                Sync to Portfolio
-                              </button>
-                              <button
-                                onClick={() => handleDelete(resume.id)}
-                                className="text-sm font-medium text-red-400 hover:text-red-300"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Diff Preview */}
-              {diff && (
-                <div className="border-t border-gray-800 p-6">
-                  <h3 className="mb-4 text-lg font-semibold text-white">
-                    Portfolio Sync Preview
-                  </h3>
-                  <div className="grid grid-cols-1 gap-4 text-sm md:grid-cols-3">
-                    <div className="rounded-lg border border-green-800 bg-green-900/20 p-4">
-                      <p className="mb-2 font-medium text-green-400">
-                        Projects ({diff.projects?.length || 0})
-                      </p>
-                      <ul className="space-y-1 text-gray-300">
-                        {diff.projects
-                          ?.slice(0, 5)
-                          .map((p: { title: string }, i: number) => (
-                            <li key={i}>+ {p.title}</li>
-                          ))}
-                        {(diff.projects?.length ?? 0) > 5 && (
-                          <li className="text-gray-500">
-                            +{(diff.projects?.length ?? 0) - 5} more
-                          </li>
-                        )}
-                      </ul>
-                    </div>
-                    <div className="rounded-lg border border-blue-800 bg-blue-900/20 p-4">
-                      <p className="mb-2 font-medium text-blue-400">
-                        Experience ({diff.experiences?.length || 0})
-                      </p>
-                      <ul className="space-y-1 text-gray-300">
-                        {diff.experiences
-                          ?.slice(0, 5)
-                          .map(
-                            (
-                              e: { role: string; company: string },
-                              i: number,
-                            ) => (
-                              <li key={i}>
-                                + {e.role} at {e.company}
-                              </li>
-                            ),
-                          )}
-                        {(diff.experiences?.length ?? 0) > 5 && (
-                          <li className="text-gray-500">
-                            +{(diff.experiences?.length ?? 0) - 5} more
-                          </li>
-                        )}
-                      </ul>
-                    </div>
-                    <div className="rounded-lg border border-purple-800 bg-purple-900/20 p-4">
-                      <p className="mb-2 font-medium text-purple-400">
-                        Skills ({diff.skills?.length || 0})
-                      </p>
-                      <ul className="space-y-1 text-gray-300">
-                        {diff.skills
-                          ?.slice(0, 5)
-                          .map((s: { title: string }, i: number) => (
-                            <li key={i}>+ {s.title}</li>
-                          ))}
-                        {(diff.skills?.length ?? 0) > 5 && (
-                          <li className="text-gray-500">
-                            +{(diff.skills?.length ?? 0) - 5} more
-                          </li>
-                        )}
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Upload Modal */}
-        {showUpload && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="w-full max-w-md rounded-xl border border-gray-800 bg-gray-900">
-              <div className="flex items-center justify-between border-b border-gray-800 p-6">
-                <h2 className="text-xl font-bold text-white">Upload Resume</h2>
-                <button
-                  onClick={() => setShowUpload(false)}
-                  className="text-2xl text-gray-400 hover:text-white"
-                >
-                  &times;
-                </button>
-              </div>
-              <div className="space-y-4 p-6">
-                <div>
-                  <label className="mb-2 block text-sm font-medium text-gray-300">
-                    Select PDF File (max 8MB)
-                  </label>
-                  <input
-                    type="file"
-                    accept=".pdf,application/pdf"
-                    onChange={handleFileUpload}
-                    disabled={uploading}
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-orange-500 focus:outline-none"
-                  />
-                </div>
-                <label className="flex items-center gap-2 text-sm text-gray-300">
-                  <input
-                    type="checkbox"
-                    defaultChecked
-                    className="rounded-sm border-gray-700 text-orange-600 focus:ring-orange-500"
-                  />
-                  Set as active resume
-                </label>
-                <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
-                  <button
-                    onClick={() => setShowUpload(false)}
-                    disabled={uploading}
-                    className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-700"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    disabled={uploading}
-                    className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-orange-700 disabled:opacity-50"
-                  >
-                    {uploading ? "Uploading..." : "Upload"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </main>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -777,3 +777,19 @@ async def admin_sync_resume(
         raise HTTPException(status_code=404, detail="Resume version not found.")
     counts = await apply_resume_portfolio_sync(db, target.parsedJson, body)
     return {"success": True, "synced": counts}
+
+
+@router.delete("/resume/{resume_id}")
+async def admin_delete_resume(
+    resume_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    target = (
+        await db.execute(select(ResumeDocument).where(ResumeDocument.id == resume_id))
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="Resume version not found.")
+    await db.execute(delete(ResumeDocument).where(ResumeDocument.id == resume_id))
+    await db.commit()
+    return {"success": True}

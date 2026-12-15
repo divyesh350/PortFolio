@@ -7,6 +7,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { LogoutButton } from "@/components/admin/logout-button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 
 interface Goal {
@@ -153,14 +154,7 @@ export default function LifeOsPage() {
                 </Link>
               </nav>
             </div>
-            <form action="/api/auth/logout" method="POST">
-              <button
-                type="submit"
-                className="text-sm text-gray-400 hover:text-white"
-              >
-                Sign out
-              </button>
-            </form>
+            <LogoutButton redirectTo="/login" compact />
           </div>
         </div>
       </header>

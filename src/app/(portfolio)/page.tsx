@@ -1,3 +1,4 @@
+import { PortfolioMotion } from "@/components/motion/portfolio-motion";
 import { AboutSection } from "@/components/sections/about-section";
 import { ContactSection } from "@/components/sections/contact-section";
 import { ExperienceSection } from "@/components/sections/experience-section";
@@ -36,7 +37,7 @@ export default async function PortfolioPage() {
       : FALLBACK_PORTFOLIO.experiences;
 
   return (
-    <>
+    <PortfolioMotion>
       <SiteHeader />
       <main className="z-content relative">
         <HeroSection hasResume={hasResume} />
@@ -47,6 +48,6 @@ export default async function PortfolioPage() {
         <ContactSection hasResume={hasResume} />
       </main>
       <SiteFooter />
-    </>
+    </PortfolioMotion>
   );
 }

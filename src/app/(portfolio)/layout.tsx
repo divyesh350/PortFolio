@@ -1,6 +1,5 @@
 import { PersonalInfoProvider } from "@/context/personal-info-context";
 import { SmoothScrollProvider } from "@/components/motion/smooth-scroll-provider";
-import { PortfolioMotion } from "@/components/motion/portfolio-motion";
 import { IronManCanvas } from "@/components/three/iron-man-canvas";
 
 export default function PortfolioLayout({
@@ -13,7 +12,7 @@ export default function PortfolioLayout({
       <SmoothScrollProvider>
         <div className="portfolio-shell z-content relative">
           <IronManCanvas />
-          <PortfolioMotion>{children}</PortfolioMotion>
+          {children}
         </div>
       </SmoothScrollProvider>
     </PersonalInfoProvider>

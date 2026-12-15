@@ -1,73 +1,111 @@
 /**
  * @file page.tsx
- * @description JARVIS Platform login page - Google OAuth only.
+ * @description JARVIS Platform login page — Google OAuth SSO only.
  */
 
 "use client";
 
-import { useEffect, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { ShieldCheck } from "lucide-react";
 
-function ErrorDisplay({ error }: { error: string | null }) {
-  if (!error) return null;
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
+const ERROR_MESSAGES: Record<string, string> = {
+  unauthorized_email:
+    "Access denied. Your Google account is not authorized to access JARVIS.",
+  oauth_state_invalid:
+    "Sign-in session expired. Please continue with Google again.",
+  oauth_failed: "Google authentication failed. Please try again.",
+};
+
+function GoogleMark() {
   return (
-    <div className="mt-6 rounded-lg border border-red-700 bg-red-900/30 p-4 text-sm text-red-300">
-      {error === "unauthorized_email"
-        ? "Access denied. Your email is not authorized to access JARVIS."
-        : error === "oauth_failed"
-          ? "Google authentication failed. Please try again."
-          : "Authentication error. Please try again."}
-    </div>
+    <svg viewBox="0 0 24 24" className="size-4 shrink-0" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.3Z"
+      />
+      <path
+        fill="currentColor"
+        d="M12 22c2.7 0 5-.9 6.7-2.5l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-4.9-1.8-5.7-4.2H3v2.6C4.7 19.8 8.1 22 12 22Z"
+      />
+      <path
+        fill="currentColor"
+        d="M6.3 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H3C2.4 8.9 2 10.4 2 12s.4 3.1 1 4.4l3.3-2.6Z"
+      />
+      <path
+        fill="currentColor"
+        d="M12 6c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8.1 2 4.7 4.2 3 7.6l3.3 2.6C7.1 7.8 9.3 6 12 6Z"
+      />
+    </svg>
   );
 }
 
-function LoginContent() {
+function JarvisLoginContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const error = searchParams.get("error");
-
-  useEffect(() => {
-    // Auto-redirect to Google OAuth
-    router.push("/api/auth/google/login");
-  }, [router]);
+  const errorMessage = error
+    ? (ERROR_MESSAGES[error] ?? "Authentication error. Please try again.")
+    : null;
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-950 px-4 py-12">
-      <div className="w-full max-w-md space-y-8 text-center">
-        <div>
-          <h1 className="text-4xl font-bold text-white">JARVIS</h1>
-          <p className="mt-2 text-gray-400">Personal AI Assistant Platform</p>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-cd-bg px-4 py-12 text-cd-text">
+      <div className="w-full max-w-md space-y-6">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-3xs font-bold tracking-eyebrow text-cd-faint uppercase">
+              JARVIS · Personal AI OS
+            </span>
+            <Badge dot tone="signal">
+              Google SSO
+            </Badge>
+          </div>
+          <h1 className="font-serif-editorial text-4xl tracking-tight text-cd-text">
+            Sign in to JARVIS
+          </h1>
+          <p className="text-sm text-cd-muted">
+            Continue with your authorized Google account. Signing in once shares
+            your session with Portfolio Admin.
+          </p>
         </div>
 
-        <div className="rounded-xl border border-gray-800 bg-gray-900 p-8">
-          <div className="mx-auto mb-6 size-12 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
-
-          <h2 className="mb-2 text-xl font-semibold text-white">
-            Redirecting to Google...
-          </h2>
-          <p className="text-gray-400">
-            Please wait while we authenticate you.
-          </p>
-
-          <Suspense fallback={null}>
-            <ErrorDisplay error={error} />
-          </Suspense>
-
-          <p className="mt-6 text-xs text-gray-500">
-            If you are not redirected,{" "}
-            <a
-              href="/api/auth/google/login"
-              className="text-blue-400 hover:underline"
+        <div className="space-y-5 rounded-xl border border-cd-line bg-cd-surface p-6">
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="rounded-lg border border-cd-bad/40 bg-cd-bad/10 px-3.5 py-2.5 text-xs text-cd-bad"
             >
-              click here
-            </a>
-          </p>
-        </div>
+              {errorMessage}
+            </div>
+          ) : null}
 
-        <p className="text-xs text-gray-500">
-          Only authorized account can access JARVIS Platform.
-        </p>
+          <div className="flex items-start gap-3 rounded-lg border border-cd-line bg-cd-bg/60 p-3.5">
+            <ShieldCheck
+              className="mt-0.5 size-4 shrink-0 text-cd-text"
+              aria-hidden="true"
+            />
+            <div className="space-y-1 text-xs">
+              <p className="font-medium text-cd-text">
+                Authorized Owner Session
+              </p>
+              <p className="text-cd-muted">
+                Only the configured Google owner account can access JARVIS.
+              </p>
+            </div>
+          </div>
+
+          <Button variant="primary" size="lg" className="w-full" asChild>
+            <a
+              href="/api/auth/google/login?next=/chat"
+              className="no-underline"
+            >
+              <GoogleMark />
+              <span>Continue with Google</span>
+            </a>
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -77,25 +115,14 @@ export default function JarvisLoginPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-gray-950 px-4 py-12">
-          <div className="w-full max-w-md space-y-8 text-center">
-            <div>
-              <h1 className="text-4xl font-bold text-white">JARVIS</h1>
-              <p className="mt-2 text-gray-400">
-                Personal AI Assistant Platform
-              </p>
-            </div>
-            <div className="rounded-xl border border-gray-800 bg-gray-900 p-8">
-              <div className="mx-auto mb-6 size-12 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
-              <h2 className="mb-2 text-xl font-semibold text-white">
-                Loading...
-              </h2>
-            </div>
-          </div>
+        <div className="flex min-h-screen items-center justify-center bg-cd-bg px-4 text-cd-muted">
+          <span className="font-mono text-xs tracking-label uppercase">
+            Loading JARVIS…
+          </span>
         </div>
       }
     >
-      <LoginContent />
+      <JarvisLoginContent />
     </Suspense>
   );
 }

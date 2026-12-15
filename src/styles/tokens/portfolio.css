@@ -46,3 +46,77 @@
   --color-light-ambient: #5a3a44;
   --color-particle: #e0b46a;
 }
+
+/* Portfolio Cursor, Header & Status Primitives */
+@media (pointer: coarse) {
+  .custom-cursor {
+    display: none !important;
+  }
+}
+
+.custom-cursor {
+  background: var(--color-on-difference);
+}
+
+.header-on-difference {
+  color: var(--color-on-difference);
+}
+
+.brand {
+  position: relative;
+}
+
+.brand::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 0;
+  height: 1px;
+  background: var(--color-primary);
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brand:hover::after,
+.brand:focus-visible::after {
+  width: 100%;
+}
+
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -6px;
+  width: 100%;
+  height: 1px;
+  background: var(--color-primary);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-link:hover::after,
+.nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.nav-link:focus-visible {
+  outline: none;
+}
+
+.status-dot {
+  background: var(--color-arc);
+  box-shadow: var(--shadow-arc);
+}
+
+.ch {
+  display: inline-block;
+}
+
+.say-word {
+  opacity: 0.14;
+}
+
+.skill-group-card {
+  opacity: 1;
+}

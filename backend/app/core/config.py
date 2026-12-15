@@ -76,9 +76,10 @@ class Settings(BaseSettings):
     admin_email: str = Field(default="", alias="ADMIN_EMAIL")
     admin_password: str = Field(default="", alias="ADMIN_PASSWORD")
 
-    # Hosts
+    # Hosts & Shared Cookie Domain
     public_host: str = Field(default="divyesh.mezudion.com", alias="PUBLIC_HOST")
     jarvis_host: str = Field(default="jarvis.mezudion.com", alias="JARVIS_HOST")
+    cookie_domain: str = Field(default="", alias="COOKIE_DOMAIN")
 
     def normalized_async_database_url(self) -> str:
         """Convert standard postgresql:// URLs to postgresql+asyncpg:// when needed."""

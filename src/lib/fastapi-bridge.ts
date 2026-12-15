@@ -1,13 +1,13 @@
 /**
  * @file fastapi-bridge.ts
  * @description Server-side HTTP bridge from Next.js to FastAPI backend.
- *              Forwards the session cookie when running behind Caddy / Docker
- *              with `FASTAPI_INTERNAL_URL` set (e.g. `http://api:8000`).
+ *              Forwards session cookies, host headers, and Set-Cookie/Location responses.
  */
 
 import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
 
-const SESSION_COOKIE = "portfolio_admin_session";
+export const SESSION_COOKIE = "portfolio_admin_session";
 
 export function getFastApiBaseUrl(): string | null {
   const raw = process.env.FASTAPI_INTERNAL_URL?.trim();
@@ -51,6 +51,90 @@ export async function fetchFastApiJson<T>(
   }
 
   return (await response.json()) as T;
+}
+
+/**
+ * Transparently proxies an incoming NextRequest to FastAPI, preserving HTTP status,
+ * Location redirects, body, and all Set-Cookie headers.
+ */
+export async function proxyRequestToFastApi(
+  request: NextRequest,
+  targetPath: string,
+): Promise<NextResponse> {
+  const baseUrl = getFastApiBaseUrl();
+  if (!baseUrl) {
+    return NextResponse.json(
+      { error: "FASTAPI_INTERNAL_URL is not configured." },
+      { status: 503 },
+    );
+  }
+
+  const headers = new Headers();
+  for (const name of [
+    "cookie",
+    "content-type",
+    "accept",
+    "authorization",
+    "referer",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "host",
+  ]) {
+    const value = request.headers.get(name);
+    if (value) {
+      headers.set(name, value);
+    }
+  }
+
+  if (!headers.has("x-forwarded-host")) {
+    const reqHost = request.headers.get("host");
+    if (reqHost) headers.set("x-forwarded-host", reqHost);
+  }
+  if (!headers.has("x-forwarded-proto")) {
+    headers.set("x-forwarded-proto", request.nextUrl.protocol.replace(":", ""));
+  }
+
+  const method = request.method.toUpperCase();
+  const body =
+    method === "GET" || method === "HEAD"
+      ? undefined
+      : await request.arrayBuffer();
+
+  const upstream = await fetch(`${baseUrl}${targetPath}`, {
+    method,
+    headers,
+    body,
+    redirect: "manual",
+    cache: "no-store",
+  });
+
+  const responseHeaders = new Headers();
+  const contentType = upstream.headers.get("content-type");
+  if (contentType) responseHeaders.set("content-type", contentType);
+
+  const location = upstream.headers.get("location");
+  if (location) responseHeaders.set("location", location);
+
+  const setCookies =
+    typeof upstream.headers.getSetCookie === "function"
+      ? upstream.headers.getSetCookie()
+      : [];
+  for (const cookieValue of setCookies) {
+    responseHeaders.append("set-cookie", cookieValue);
+  }
+
+  if (upstream.status >= 300 && upstream.status < 400 && location) {
+    return new NextResponse(null, {
+      status: upstream.status,
+      headers: responseHeaders,
+    });
+  }
+
+  const upstreamBody = await upstream.arrayBuffer();
+  return new NextResponse(upstreamBody, {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
 }
 
 // Admin CMS specific helpers

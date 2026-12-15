@@ -7,6 +7,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { LogoutButton } from "@/components/admin/logout-button";
 
 interface Skill {
   id: string;
@@ -202,14 +203,7 @@ export default function SkillsPage() {
                 </Link>
               </nav>
             </div>
-            <form action="/api/auth/logout" method="POST">
-              <button
-                type="submit"
-                className="text-sm text-gray-400 hover:text-white"
-              >
-                Sign out
-              </button>
-            </form>
+            <LogoutButton redirectTo="/login" compact />
           </div>
         </div>
       </header>

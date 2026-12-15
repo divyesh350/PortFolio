@@ -1,12 +1,29 @@
 /**
  * @file page.tsx
- * @description Experience Management Page - Portfolio CMS.
+ * @description Experience Management Page — Portfolio Command Deck CMS.
  */
 
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { Briefcase, Pencil, Plus, Trash2 } from "lucide-react";
+
+import { PageHeader } from "@/components/admin/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 
 interface Experience {
   id: string;
@@ -25,34 +42,40 @@ interface Experience {
   createdAt: string;
 }
 
+const EMPTY_FORM = {
+  role: "",
+  company: "",
+  companyUrl: "",
+  location: "",
+  employmentType: "",
+  period: "",
+  isCurrent: false,
+  summary: "",
+  highlights: "",
+  techStack: "",
+  isPublished: true,
+};
+
 export default function ExperiencePage() {
   const [experiences, setExperiences] = useState<Experience[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [editingExp, setEditingExp] = useState<Experience | null>(null);
-  const [formData, setFormData] = useState({
-    role: "",
-    company: "",
-    companyUrl: "",
-    location: "",
-    employmentType: "",
-    period: "",
-    isCurrent: "false",
-    summary: "",
-    highlights: "",
-    techStack: "",
-    isPublished: "true",
-  });
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
   const fetchExperiences = useCallback(async () => {
     try {
-      const res = await fetch("/api/admin/cms/experience");
+      const res = await fetch("/api/admin/experience");
       if (res.ok) {
-        const data = await res.json();
-        setExperiences(data);
+        setExperiences(await res.json());
+        setErrorBanner(null);
+      } else {
+        setErrorBanner("Failed to load experience entries.");
       }
-    } catch (error) {
-      console.error("Failed to fetch experiences:", error);
+    } catch {
+      setErrorBanner("Unable to reach API while loading experience.");
     } finally {
       setIsLoading(false);
     }
@@ -64,46 +87,14 @@ export default function ExperiencePage() {
     })();
   }, [fetchExperiences]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const payload = {
-      ...formData,
-      highlights: formData.highlights
-        .split("\n")
-        .map((s: string) => s.trim())
-        .filter(Boolean),
-      techStack: formData.techStack
-        .split(",")
-        .map((s: string) => s.trim())
-        .filter(Boolean),
-      isCurrent: formData.isCurrent === "true",
-      isPublished: formData.isPublished === "true",
-    };
+  const resetForm = () => {
+    setFormData(EMPTY_FORM);
+    setEditingExp(null);
+  };
 
-    const url = editingExp
-      ? `/api/admin/cms/experience/${editingExp.id}`
-      : "/api/admin/cms/experience";
-    const method = editingExp ? "PATCH" : "POST";
-
-    try {
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        setShowForm(false);
-        setEditingExp(null);
-        resetForm();
-        fetchExperiences();
-      } else {
-        const error = await res.json();
-        alert(error.error || "Failed to save experience");
-      }
-    } catch {
-      alert("An error occurred");
-    }
+  const handleOpenCreate = () => {
+    resetForm();
+    setShowForm(true);
   };
 
   const handleEdit = (exp: Experience) => {
@@ -115,452 +106,366 @@ export default function ExperiencePage() {
       location: exp.location,
       employmentType: exp.employmentType || "",
       period: exp.period,
-      isCurrent: exp.isCurrent ? "true" : "false",
+      isCurrent: exp.isCurrent,
       summary: exp.summary || "",
       highlights: exp.highlights.join("\n"),
       techStack: exp.techStack.join(", "),
-      isPublished: exp.isPublished ? "true" : "false",
+      isPublished: exp.isPublished,
     });
     setShowForm(true);
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("Delete this experience?")) return;
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorBanner(null);
+    setIsSaving(true);
+
+    const payload = {
+      role: formData.role.trim(),
+      company: formData.company.trim(),
+      companyUrl: formData.companyUrl.trim() || null,
+      location: formData.location.trim(),
+      employmentType: formData.employmentType.trim() || null,
+      period: formData.period.trim(),
+      isCurrent: formData.isCurrent,
+      summary: formData.summary.trim() || null,
+      highlights: formData.highlights
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      techStack: formData.techStack
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+      isPublished: formData.isPublished,
+    };
+
+    const url = editingExp
+      ? `/api/admin/experience/${editingExp.id}`
+      : "/api/admin/experience";
+    const method = editingExp ? "PATCH" : "POST";
+
     try {
-      const res = await fetch(`/api/admin/cms/experience/${id}`, {
-        method: "DELETE",
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
+
       if (res.ok) {
-        fetchExperiences();
+        setShowForm(false);
+        resetForm();
+        await fetchExperiences();
       } else {
-        alert("Failed to delete experience");
+        const err = await res.json().catch(() => null);
+        setErrorBanner(
+          err?.error || err?.detail || "Failed to save experience entry.",
+        );
       }
     } catch {
-      alert("An error occurred");
+      setErrorBanner("Network error while saving experience.");
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  const resetForm = () => {
-    setFormData({
-      role: "",
-      company: "",
-      companyUrl: "",
-      location: "",
-      employmentType: "",
-      period: "",
-      isCurrent: "false",
-      summary: "",
-      highlights: "",
-      techStack: "",
-      isPublished: "true",
-    });
-  };
-
-  const handleCancel = () => {
-    setShowForm(false);
-    setEditingExp(null);
-    resetForm();
+  const handleDelete = async (id: string) => {
+    if (!confirm("Delete this experience entry?")) return;
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/admin/experience/${id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        await fetchExperiences();
+      } else {
+        setErrorBanner("Failed to delete experience entry.");
+      }
+    } catch {
+      setErrorBanner("Network error while deleting experience.");
+    }
   };
 
   return (
-    <div className="min-h-screen bg-gray-950 text-gray-100">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-gray-800 bg-gray-900/80 backdrop-blur-sm">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 items-center justify-between">
-            <div className="flex items-center gap-8">
-              <Link href="/admin" className="text-xl font-bold text-white">
-                Portfolio Admin
-              </Link>
-              <nav className="hidden items-center gap-6 md:flex">
-                <Link
-                  href="/admin/projects"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
-                >
-                  Projects
-                </Link>
-                <Link
-                  href="/admin/experience"
-                  className="text-sm font-medium text-green-400"
-                >
-                  Experience
-                </Link>
-                <Link
-                  href="/admin/skills"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
-                >
-                  Skills
-                </Link>
-                <Link
-                  href="/admin/resume"
-                  className="text-sm font-medium text-gray-300 hover:text-white"
-                >
-                  Resume
-                </Link>
-              </nav>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Portfolio CMS"
+        title="Experience"
+        description="Manage career timeline entries, highlights, and current role indicators."
+        actions={
+          <Button variant="primary" onClick={handleOpenCreate}>
+            <Plus className="size-4" aria-hidden="true" />
+            <span>Add Experience</span>
+          </Button>
+        }
+      />
+
+      {errorBanner ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-cd-bad/40 bg-cd-bad/10 px-4 py-2.5 text-xs text-cd-bad"
+        >
+          {errorBanner}
+        </div>
+      ) : null}
+
+      {isLoading ? (
+        <div className="rounded-xl border border-cd-line bg-cd-surface p-8 text-center font-mono text-xs text-cd-muted">
+          Loading experience…
+        </div>
+      ) : experiences.length === 0 ? (
+        <EmptyState
+          icon={<Briefcase className="size-4" />}
+          title="No experience entries yet"
+          description="Add your work history to populate the vertical scroll timeline."
+          action={
+            <Button variant="primary" onClick={handleOpenCreate}>
+              <Plus className="size-4" aria-hidden="true" />
+              <span>Add Experience</span>
+            </Button>
+          }
+        />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Role</TableHead>
+              <TableHead>Company</TableHead>
+              <TableHead>Period</TableHead>
+              <TableHead>Location</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Order</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {experiences.map((exp) => (
+              <TableRow key={exp.id}>
+                <TableCell>
+                  <div className="font-medium text-cd-text">{exp.role}</div>
+                  <div className="max-w-xs truncate text-xs text-cd-muted">
+                    {exp.summary || "No summary"}
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <div className="font-medium text-cd-text">{exp.company}</div>
+                  {exp.companyUrl ? (
+                    <a
+                      href={exp.companyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-cd-muted hover:text-cd-text hover:underline"
+                    >
+                      {exp.companyUrl}
+                    </a>
+                  ) : null}
+                </TableCell>
+                <TableCell className="text-xs text-cd-muted">
+                  {exp.period}
+                </TableCell>
+                <TableCell className="text-xs text-cd-muted">
+                  {exp.location}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Badge dot tone={exp.isPublished ? "ok" : "muted"}>
+                      {exp.isPublished ? "Published" : "Draft"}
+                    </Badge>
+                    {exp.isCurrent ? (
+                      <Badge tone="signal">Current</Badge>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell className="font-mono text-xs text-cd-muted">
+                  {exp.sortOrder}
+                </TableCell>
+                <TableCell className="text-right">
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleEdit(exp)}
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      <span>Edit</span>
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      onClick={() => handleDelete(exp.id)}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      <span>Delete</span>
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
+      <Dialog
+        open={showForm}
+        onOpenChange={(open) => {
+          setShowForm(open);
+          if (!open) resetForm();
+        }}
+      >
+        <DialogContent
+          title={editingExp ? "Edit Experience" : "Add Experience"}
+          className="max-h-[90vh] overflow-y-auto"
+        >
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Role *">
+                <Input
+                  type="text"
+                  required
+                  value={formData.role}
+                  onChange={(e) =>
+                    setFormData({ ...formData, role: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Company *">
+                <Input
+                  type="text"
+                  required
+                  value={formData.company}
+                  onChange={(e) =>
+                    setFormData({ ...formData, company: e.target.value })
+                  }
+                />
+              </Field>
             </div>
-            <div className="flex items-center gap-4">
-              <Link
-                href="/"
-                target="_blank"
-                className="text-sm text-gray-400 hover:text-white"
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Company URL">
+                <Input
+                  type="url"
+                  value={formData.companyUrl}
+                  onChange={(e) =>
+                    setFormData({ ...formData, companyUrl: e.target.value })
+                  }
+                />
+              </Field>
+              <Field label="Location *">
+                <Input
+                  type="text"
+                  required
+                  value={formData.location}
+                  onChange={(e) =>
+                    setFormData({ ...formData, location: e.target.value })
+                  }
+                />
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Employment Type">
+                <Input
+                  type="text"
+                  value={formData.employmentType}
+                  onChange={(e) =>
+                    setFormData({ ...formData, employmentType: e.target.value })
+                  }
+                  placeholder="Full-time, Contract"
+                />
+              </Field>
+              <Field label="Period *">
+                <Input
+                  type="text"
+                  required
+                  value={formData.period}
+                  onChange={(e) =>
+                    setFormData({ ...formData, period: e.target.value })
+                  }
+                  placeholder="Jan 2023 - Present"
+                />
+              </Field>
+            </div>
+
+            <Field label="Summary">
+              <Textarea
+                rows={2}
+                value={formData.summary}
+                onChange={(e) =>
+                  setFormData({ ...formData, summary: e.target.value })
+                }
+              />
+            </Field>
+
+            <Field label="Highlights *" hint="one per line">
+              <Textarea
+                required
+                rows={4}
+                value={formData.highlights}
+                onChange={(e) =>
+                  setFormData({ ...formData, highlights: e.target.value })
+                }
+                placeholder="Led architecture migration&#10;Reduced p95 latency by 40%"
+              />
+            </Field>
+
+            <Field label="Tech Stack" hint="comma-separated">
+              <Input
+                type="text"
+                value={formData.techStack}
+                onChange={(e) =>
+                  setFormData({ ...formData, techStack: e.target.value })
+                }
+                placeholder="TypeScript, Next.js, FastAPI, PostgreSQL"
+              />
+            </Field>
+
+            <div className="flex flex-wrap items-center gap-6 pt-1">
+              <label className="flex cursor-pointer items-center gap-2 text-compact text-cd-text">
+                <input
+                  type="checkbox"
+                  checked={formData.isCurrent}
+                  onChange={(e) =>
+                    setFormData({ ...formData, isCurrent: e.target.checked })
+                  }
+                  className="size-4 accent-cd-btn-bg"
+                />
+                Current Position
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 text-compact text-cd-text">
+                <input
+                  type="checkbox"
+                  checked={formData.isPublished}
+                  onChange={(e) =>
+                    setFormData({ ...formData, isPublished: e.target.checked })
+                  }
+                  className="size-4 accent-cd-btn-bg"
+                />
+                Published
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2.5 border-t border-cd-line pt-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setShowForm(false);
+                  resetForm();
+                }}
               >
-                View Portfolio
-              </Link>
-              <form action="/api/auth/logout" method="POST">
-                <button
-                  type="submit"
-                  className="text-sm text-gray-400 hover:text-white"
-                >
-                  Sign out
-                </button>
-              </form>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={isSaving}>
+                {isSaving
+                  ? "Saving…"
+                  : editingExp
+                    ? "Save Changes"
+                    : "Create Experience"}
+              </Button>
             </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-white">Experience</h1>
-            <p className="mt-1 text-gray-400">Manage work experience entries</p>
-          </div>
-          <button
-            onClick={() => {
-              setEditingExp(null);
-              resetForm();
-              setShowForm(true);
-            }}
-            className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-700"
-          >
-            + Add Experience
-          </button>
-        </div>
-
-        {/* Experience Table */}
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-          {isLoading ? (
-            <div className="p-8 text-center text-gray-400">Loading...</div>
-          ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="border-b border-gray-800 bg-gray-950">
-                    <tr>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Role
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Company
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Period
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Location
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Status
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Order
-                      </th>
-                      <th className="px-6 py-3 text-right text-xs font-medium tracking-wider text-gray-400 uppercase">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {experiences.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={7}
-                          className="px-6 py-12 text-center text-gray-400"
-                        >
-                          No experience entries yet. Click &ldquo;Add
-                          Experience&rdquo; to create one.
-                        </td>
-                      </tr>
-                    ) : (
-                      experiences.map((exp) => (
-                        <tr key={exp.id} className="hover:bg-gray-950">
-                          <td className="px-6 py-4">
-                            <div className="font-medium text-white">
-                              {exp.role}
-                            </div>
-                            <div className="max-w-xs truncate text-sm text-gray-400">
-                              {exp.summary || "No summary"}
-                            </div>
-                          </td>
-                          <td className="px-6 py-4">
-                            <div className="font-medium text-gray-300">
-                              {exp.company}
-                            </div>
-                            {exp.companyUrl && (
-                              <a
-                                href={exp.companyUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs text-blue-400 hover:underline"
-                              >
-                                {exp.companyUrl}
-                              </a>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">
-                            {exp.period}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">
-                            {exp.location}
-                          </td>
-                          <td className="px-6 py-4">
-                            <span
-                              className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${
-                                exp.isPublished
-                                  ? "bg-green-900/30 text-green-400"
-                                  : "bg-gray-700 text-gray-400"
-                              }`}
-                            >
-                              {exp.isPublished ? "Published" : "Draft"}
-                            </span>
-                            {exp.isCurrent && (
-                              <span className="ml-2 inline-flex rounded-full bg-blue-900/30 px-2 py-1 text-xs font-medium text-blue-400">
-                                Current
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-400">
-                            {exp.sortOrder}
-                          </td>
-                          <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                onClick={() => handleEdit(exp)}
-                                className="text-sm font-medium text-blue-400 hover:text-blue-300"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                onClick={() => handleDelete(exp.id)}
-                                className="text-sm font-medium text-red-400 hover:text-red-300"
-                              >
-                                Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Add/Edit Form Modal */}
-        {showForm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-            <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-900">
-              <div className="flex items-center justify-between border-b border-gray-800 p-6">
-                <h2 className="text-xl font-bold text-white">
-                  {editingExp ? "Edit Experience" : "Add Experience"}
-                </h2>
-                <button
-                  onClick={handleCancel}
-                  className="text-2xl text-gray-400 hover:text-white"
-                >
-                  &times;
-                </button>
-              </div>
-              <form onSubmit={handleSubmit} className="space-y-4 p-6">
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Role *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.role}
-                      onChange={(e) =>
-                        setFormData({ ...formData, role: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Company *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.company}
-                      onChange={(e) =>
-                        setFormData({ ...formData, company: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Company URL
-                    </label>
-                    <input
-                      type="url"
-                      value={formData.companyUrl}
-                      onChange={(e) =>
-                        setFormData({ ...formData, companyUrl: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Location *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.location}
-                      onChange={(e) =>
-                        setFormData({ ...formData, location: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Employment Type
-                    </label>
-                    <input
-                      type="text"
-                      value={formData.employmentType}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          employmentType: e.target.value,
-                        })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                      placeholder="Full-time, Contract, etc."
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-gray-300">
-                      Period *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formData.period}
-                      onChange={(e) =>
-                        setFormData({ ...formData, period: e.target.value })
-                      }
-                      className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                      placeholder="Jan 2023 - Present"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Summary
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={formData.summary}
-                    onChange={(e) =>
-                      setFormData({ ...formData, summary: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Highlights (one per line) *
-                  </label>
-                  <textarea
-                    required
-                    rows={4}
-                    value={formData.highlights}
-                    onChange={(e) =>
-                      setFormData({ ...formData, highlights: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    placeholder="Led team of 5 engineers&#10;Reduced latency by 40%&#10;Shipped 3 major features"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-gray-300">
-                    Tech Stack (comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.techStack}
-                    onChange={(e) =>
-                      setFormData({ ...formData, techStack: e.target.value })
-                    }
-                    className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-white focus:ring-2 focus:ring-green-500 focus:outline-none"
-                    placeholder="React, TypeScript, Node.js, PostgreSQL"
-                  />
-                </div>
-                <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-2 text-sm text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={formData.isCurrent === "true"}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          isCurrent: e.target.checked ? "true" : "false",
-                        })
-                      }
-                      className="rounded-sm border-gray-700 text-green-600 focus:ring-green-500"
-                    />
-                    Current Position
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={formData.isPublished === "true"}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          isPublished: e.target.checked ? "true" : "false",
-                        })
-                      }
-                      className="rounded-sm border-gray-700 text-green-600 focus:ring-green-500"
-                    />
-                    Published
-                  </label>
-                </div>
-                <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    className="rounded-lg bg-gray-800 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-700"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-green-700"
-                  >
-                    {editingExp ? "Update" : "Create"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </main>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

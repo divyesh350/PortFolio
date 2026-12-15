@@ -1,42 +1,28 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
-import { useClientReady } from "@/hooks/use-client-ready";
-
-let gsapPaintReady = false;
-const listeners = new Set<() => void>();
-
-function notifyGsapReady() {
-  listeners.forEach((listener) => listener());
-}
-
-function scheduleGsapPaintReady() {
-  if (gsapPaintReady || typeof window === "undefined") {
-    return;
-  }
-
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      gsapPaintReady = true;
-      notifyGsapReady();
-    });
-  });
-}
-
-/** After mount + two frames so GSAP does not break React hydration. */
+/**
+ * Returns true only after this component has mounted and two animation frames
+ * have elapsed, preventing GSAP inline styles from mutating DOM nodes before
+ * React hydration completes across streaming/Suspense boundaries.
+ */
 export function useGsapReady(): boolean {
-  const clientReady = useClientReady();
+  const [ready, setReady] = useState(false);
 
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      if (!clientReady) {
-        return () => {};
-      }
+  useEffect(() => {
+    let frame1 = 0;
+    let frame2 = 0;
 
-      scheduleGsapPaintReady();
-      listeners.add(onStoreChange);
-      return () => listeners.delete(onStoreChange);
-    },
-    () => clientReady && gsapPaintReady,
-    () => false,
-  );
+    frame1 = requestAnimationFrame(() => {
+      frame2 = requestAnimationFrame(() => {
+        setReady(true);
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(frame1);
+      cancelAnimationFrame(frame2);
+    };
+  }, []);
+
+  return ready;
 }
