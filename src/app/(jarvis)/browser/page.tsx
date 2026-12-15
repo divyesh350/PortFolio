@@ -1,19 +1,32 @@
 /**
  * @file page.tsx
- * @description JARVIS Browser Automation Control — monochrome Command Deck
- *              workspace for sessions, site configs, providers, and site connections.
+ * @description JARVIS Browser Automation Control — Live CDP Screencast Dock with
+ *              Take Over login, Portable Session Cookie Capture across Docker Chromium,
+ *              Browserless, Anchor & Kernel, Desktop Cookie Importer, and Job Applier Profile.
  */
 
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { Globe, ShieldCheck } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Cookie,
+  Globe,
+  Hand,
+  KeyRound,
+  Play,
+  Save,
+  ShieldCheck,
+  Square,
+  Trash2,
+  UserCheck,
+} from "lucide-react";
 import {
   JarvisPageShell,
   JarvisStatusBanner,
   type JarvisBannerNotice,
 } from "@/components/jarvis/jarvis-hud-nav";
 import { PageHeader } from "@/components/admin/page-header";
+import type { BrowserProviderOptionDto } from "@/components/jarvis/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,8 +38,14 @@ import { formatIstDateTime } from "@/lib/ist-format";
 interface Session {
   id: string;
   provider: string;
+  providerUsed?: string | null;
   site: string;
+  sourceUrl?: string | null;
+  targetUrl?: string | null;
+  sessionKind?: string;
   status: string;
+  stage?: string | null;
+  stepLogJson?: { steps?: Array<{ ts: string; message: string }> } | null;
   startedAt: string;
   endedAt: string | null;
 }
@@ -53,31 +72,133 @@ interface SiteConnection {
   loginState: string;
   authMode: string;
   accountLabel: string | null;
+  providerName?: string | null;
+}
+
+interface VaultEntry {
+  id: string;
+  site: string;
+  domainFilter: string;
+  cookieCount: number;
+  expiresAt: string;
+  revokedAt: string | null;
+}
+
+interface CandidateProfile {
+  fullName: string;
+  email: string;
+  phone: string;
+  location: string;
+  linkedinUrl: string;
+  githubUrl: string;
+  portfolioUrl: string;
+  yearsExperience: string;
+  currentTitle: string;
+  noticePeriod: string;
+  expectedSalary: string;
 }
 
 export default function BrowserPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
   const [providerConfigs, setProviderConfigs] = useState<ProviderConfig[]>([]);
+  const [availableEngines, setAvailableEngines] = useState<
+    BrowserProviderOptionDto[]
+  >([]);
   const [connections, setConnections] = useState<SiteConnection[]>([]);
+  const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "sessions" | "sites" | "providers" | "connections"
-  >("sessions");
+    "live" | "sessions" | "vault" | "profile" | "sites" | "providers"
+  >("live");
+
+  // Launcher & Live Dock state
+  const [launchUrl, setLaunchUrl] = useState("https://www.linkedin.com/jobs/");
+  const [launchProvider, setLaunchProvider] = useState("docker_chromium");
+  const [launchKind, setLaunchKind] = useState<"general" | "job_apply">(
+    "general",
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [liveFrameB64, setLiveFrameB64] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState<string>("idle");
+  const [liveSteps, setLiveSteps] = useState<
+    Array<{ ts: string; message: string }>
+  >([]);
+  const [typeInput, setTypeInput] = useState("");
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  // Desktop Cookie Importer
+  const [importSite, setImportSite] = useState("linkedin.com");
+  const [importJson, setImportJson] = useState("");
+  const [importAccount, setImportAccount] = useState("");
+
+  // Candidate Profile
+  const [profile, setProfile] = useState<CandidateProfile>({
+    fullName: "",
+    email: "",
+    phone: "",
+    location: "",
+    linkedinUrl: "",
+    githubUrl: "",
+    portfolioUrl: "",
+    yearsExperience: "",
+    currentTitle: "",
+    noticePeriod: "",
+    expectedSalary: "",
+  });
 
   const fetchData = useCallback(async () => {
     try {
-      const [sRes, scRes, pRes, cRes] = await Promise.all([
+      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes] = await Promise.all([
         fetch("/api/browser/sessions", { cache: "no-store" }),
         fetch("/api/browser/sites", { cache: "no-store" }),
         fetch("/api/browser/providers", { cache: "no-store" }),
         fetch("/api/browser/connections", { cache: "no-store" }),
+        fetch("/api/browser/vault", { cache: "no-store" }),
+        fetch("/api/browser/providers/available", { cache: "no-store" }),
+        fetch("/api/browser/candidate-profile", { cache: "no-store" }),
       ]);
-      if (sRes.ok) setSessions((await sRes.json()) as Session[]);
+      if (sRes.ok) {
+        const list = (await sRes.json()) as Session[];
+        setSessions(list);
+        if (!activeSessionId) {
+          const running = list.find((s) =>
+            ["queued", "running", "paused", "takeover", "review"].includes(
+              s.status,
+            ),
+          );
+          if (running) setActiveSessionId(running.id);
+        }
+      }
       if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
       if (pRes.ok) setProviderConfigs((await pRes.json()) as ProviderConfig[]);
       if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
+      if (vRes.ok) setVaultEntries((await vRes.json()) as VaultEntry[]);
+      if (avRes.ok) {
+        const av = (await avRes.json()) as {
+          options?: BrowserProviderOptionDto[];
+          recommended?: string;
+        };
+        if (Array.isArray(av.options)) setAvailableEngines(av.options);
+      }
+      if (cpRes.ok) {
+        const cp = (await cpRes.json()) as Record<string, unknown>;
+        setProfile({
+          fullName: String(cp.fullName ?? ""),
+          email: String(cp.email ?? ""),
+          phone: String(cp.phone ?? ""),
+          location: String(cp.location ?? ""),
+          linkedinUrl: String(cp.linkedinUrl ?? ""),
+          githubUrl: String(cp.githubUrl ?? ""),
+          portfolioUrl: String(cp.portfolioUrl ?? ""),
+          yearsExperience:
+            cp.yearsExperience != null ? String(cp.yearsExperience) : "",
+          currentTitle: String(cp.currentTitle ?? ""),
+          noticePeriod: String(cp.noticePeriod ?? ""),
+          expectedSalary: String(cp.expectedSalary ?? ""),
+        });
+      }
     } catch {
       setNotice({
         tone: "bad",
@@ -86,7 +207,7 @@ export default function BrowserPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [activeSessionId]);
 
   useEffect(() => {
     let active = true;
@@ -95,14 +216,50 @@ export default function BrowserPage() {
       fetch("/api/browser/sites", { cache: "no-store" }),
       fetch("/api/browser/providers", { cache: "no-store" }),
       fetch("/api/browser/connections", { cache: "no-store" }),
+      fetch("/api/browser/vault", { cache: "no-store" }),
+      fetch("/api/browser/providers/available", { cache: "no-store" }),
+      fetch("/api/browser/candidate-profile", { cache: "no-store" }),
     ])
-      .then(async ([sRes, scRes, pRes, cRes]) => {
+      .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes]) => {
         if (!active) return;
-        if (sRes.ok) setSessions((await sRes.json()) as Session[]);
+        if (sRes.ok) {
+          const list = (await sRes.json()) as Session[];
+          setSessions(list);
+          const running = list.find((s) =>
+            ["queued", "running", "paused", "takeover", "review"].includes(
+              s.status,
+            ),
+          );
+          if (running) setActiveSessionId((prev) => prev ?? running.id);
+        }
         if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
         if (pRes.ok)
           setProviderConfigs((await pRes.json()) as ProviderConfig[]);
         if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
+        if (vRes.ok) setVaultEntries((await vRes.json()) as VaultEntry[]);
+        if (avRes.ok) {
+          const av = (await avRes.json()) as {
+            options?: BrowserProviderOptionDto[];
+          };
+          if (Array.isArray(av.options)) setAvailableEngines(av.options);
+        }
+        if (cpRes.ok) {
+          const cp = (await cpRes.json()) as Record<string, unknown>;
+          setProfile({
+            fullName: String(cp.fullName ?? ""),
+            email: String(cp.email ?? ""),
+            phone: String(cp.phone ?? ""),
+            location: String(cp.location ?? ""),
+            linkedinUrl: String(cp.linkedinUrl ?? ""),
+            githubUrl: String(cp.githubUrl ?? ""),
+            portfolioUrl: String(cp.portfolioUrl ?? ""),
+            yearsExperience:
+              cp.yearsExperience != null ? String(cp.yearsExperience) : "",
+            currentTitle: String(cp.currentTitle ?? ""),
+            noticePeriod: String(cp.noticePeriod ?? ""),
+            expectedSalary: String(cp.expectedSalary ?? ""),
+          });
+        }
       })
       .catch(() => {
         if (active) {
@@ -119,6 +276,187 @@ export default function BrowserPage() {
       active = false;
     };
   }, []);
+
+  // Subscribe to SSE screencast frames for activeSessionId
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const es = new EventSource(
+      `/api/browser/sessions/${activeSessionId}/stream`,
+    );
+    es.addEventListener("snapshot", (ev) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          session?: Session;
+          imageBase64?: string | null;
+        };
+        if (data.imageBase64) setLiveFrameB64(data.imageBase64);
+        if (data.session) {
+          setLiveStatus(data.session.status);
+          setLiveSteps(data.session.stepLogJson?.steps ?? []);
+        }
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("frame", (ev) => {
+      try {
+        const data = JSON.parse(ev.data) as {
+          type?: string;
+          imageBase64?: string;
+          status?: string;
+          stepLogJson?: { steps?: Array<{ ts: string; message: string }> };
+        };
+        if (data.imageBase64) setLiveFrameB64(data.imageBase64);
+        if (data.status) setLiveStatus(data.status);
+        if (data.stepLogJson?.steps) setLiveSteps(data.stepLogJson.steps);
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      es.close();
+    };
+  }, [activeSessionId]);
+
+  const handleLaunch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/browser/launch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        url: launchUrl,
+        provider: launchProvider,
+        mode: launchKind,
+        sessionKind: launchKind,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        sessionId: string;
+        provider: string;
+        hasSavedCookies: boolean;
+      };
+      setActiveSessionId(data.sessionId);
+      setActiveTab("live");
+      setNotice({
+        tone: "ok",
+        text: `Launched ${data.provider} session (${data.hasSavedCookies ? "Vault cookies injected" : "fresh session"}).`,
+      });
+      await fetchData();
+    } else {
+      const err = (await res.json().catch(() => ({}))) as { detail?: string };
+      setNotice({ tone: "bad", text: err.detail || "Launch failed." });
+    }
+  };
+
+  const sendControl = async (
+    action: string,
+    extra: Record<string, unknown> = {},
+  ) => {
+    if (!activeSessionId) return;
+    await fetch(`/api/browser/sessions/${activeSessionId}/control`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...extra }),
+    });
+    await fetchData();
+  };
+
+  const handleCaptureCookies = async () => {
+    if (!activeSessionId) return;
+    const res = await fetch(
+      `/api/browser/sessions/${activeSessionId}/capture-cookies`,
+      { method: "POST" },
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        ok: boolean;
+        cookieCount?: number;
+        site?: string;
+        error?: string;
+      };
+      if (data.ok) {
+        setNotice({
+          tone: "ok",
+          text: `Saved ${data.cookieCount ?? 0} cookies for '${data.site}' to encrypted Vault — now portable across Docker Chromium, Browserless, Anchor & Kernel!`,
+        });
+        await fetchData();
+      } else {
+        setNotice({
+          tone: "bad",
+          text: data.error || "Cookie capture failed.",
+        });
+      }
+    }
+  };
+
+  const handleImportDesktopCookies = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const parsed = JSON.parse(importJson) as unknown;
+      const cookies = Array.isArray(parsed) ? parsed : [];
+      if (cookies.length === 0) {
+        setNotice({
+          tone: "bad",
+          text: "Paste a valid JSON array of cookies exported from your browser.",
+        });
+        return;
+      }
+      const res = await fetch("/api/browser/vault/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          site: importSite.trim(),
+          domainFilter: importSite.trim(),
+          cookies,
+          accountLabel: importAccount.trim() || null,
+          sourceBrowser: "desktop_chrome",
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          cookieCount: number;
+          site: string;
+        };
+        setImportJson("");
+        setNotice({
+          tone: "ok",
+          text: `Imported ${data.cookieCount} cookies for ${data.site} into Vault.`,
+        });
+        await fetchData();
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Invalid JSON cookie array." });
+    }
+  };
+
+  const handleRevokeVault = async (id: string) => {
+    const res = await fetch(`/api/browser/vault/${id}`, { method: "DELETE" });
+    if (res.ok) {
+      setNotice({ tone: "ok", text: "Vault cookies revoked." });
+      await fetchData();
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch("/api/browser/candidate-profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...profile,
+        yearsExperience: profile.yearsExperience
+          ? Number(profile.yearsExperience)
+          : null,
+      }),
+    });
+    if (res.ok) {
+      setNotice({
+        tone: "ok",
+        text: "Job Applier candidate profile saved.",
+      });
+    }
+  };
 
   const toggleProvider = async (provider: ProviderConfig) => {
     const res = await fetch(`/api/browser/providers/${provider.provider}`, {
@@ -146,84 +484,297 @@ export default function BrowserPage() {
       },
     );
     if (res.ok) {
-      setNotice({
-        tone: "ok",
-        text: `Site '${cfg.site}' set to ${nextMode}.`,
-      });
+      setNotice({ tone: "ok", text: `Site '${cfg.site}' set to ${nextMode}.` });
       await fetchData();
     }
   };
 
-  const runningCount = sessions.filter((s) => s.status === "running").length;
-  const enabledProviders = providerConfigs.filter((p) => p.enabled).length;
+  const handleCanvasClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!imgRef.current || !activeSessionId) return;
+    const rect = imgRef.current.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 1280;
+    const y = ((e.clientY - rect.top) / rect.height) * 720;
+    void sendControl("input", { input: { type: "click", x, y } });
+  };
+
+  const runningCount = sessions.filter((s) =>
+    ["running", "takeover", "paused", "review"].includes(s.status),
+  ).length;
+  const activeVaultCount = vaultEntries.filter((v) => !v.revokedAt).length;
 
   const stats: StatStripItem[] = [
     {
       id: "sessions",
       label: "Sessions",
       value: sessions.length,
-      sublabel: `${runningCount} running now`,
+      sublabel: `${runningCount} active now`,
       tone: runningCount > 0 ? "ok" : "default",
     },
     {
-      id: "sites",
-      label: "Site Rules",
-      value: siteConfigs.length,
-      sublabel: `${siteConfigs.filter((s) => s.mode !== "off").length} active`,
+      id: "engines",
+      label: "Browser Engines",
+      value: `${availableEngines.filter((e) => e.configured).length}/4`,
+      sublabel: "Docker, Browserless, Anchor, Kernel",
     },
     {
-      id: "providers",
-      label: "Providers",
-      value: `${enabledProviders}/${providerConfigs.length}`,
-      sublabel: "Cloud & local CDP",
+      id: "vault",
+      label: "Saved Cookies",
+      value: activeVaultCount,
+      sublabel: "Cross-browser portable",
+      tone: activeVaultCount > 0 ? "ok" : "default",
     },
     {
       id: "connections",
       label: "Site Auth",
       value: connections.length,
-      sublabel: "Tracked logins",
+      sublabel: "Verified logins",
     },
   ];
 
   const statusTone = (status: string) => {
-    if (status === "completed" || status === "running") return "ok";
+    if (
+      status === "completed" ||
+      status === "running" ||
+      status === "submitted"
+    )
+      return "ok";
     if (status === "failed") return "bad";
-    if (status === "pending") return "signal";
+    if (status === "takeover" || status === "review" || status === "pending")
+      return "signal";
     return "default";
   };
 
   return (
     <JarvisPageShell>
       <PageHeader
-        eyebrow="JARVIS · Execution"
-        title="Browser Automation"
-        description="Inspect CDP / cloud browser sessions, site guardrails, provider budgets, and session vault connections."
+        eyebrow="JARVIS · Execution & Job Applier"
+        title="Multi-Browser Dock & Cookie Vault"
+        description="Launch Docker Chromium, Browserless, Anchor, or Kernel; take over to log in; catch cookies for cross-browser reuse; and manage Job Applier autofill."
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
       <StatStrip items={stats} className="mb-6" />
 
+      {/* Multi-Provider Launcher */}
+      <form
+        onSubmit={handleLaunch}
+        className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
+      >
+        <div className="min-w-[220px] flex-1">
+          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+            Target URL
+          </label>
+          <input
+            type="text"
+            value={launchUrl}
+            onChange={(e) => setLaunchUrl(e.target.value)}
+            placeholder="https://www.linkedin.com/jobs/..."
+            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+          />
+        </div>
+        <div className="w-56">
+          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+            Browser Runtime
+          </label>
+          <select
+            value={launchProvider}
+            onChange={(e) => setLaunchProvider(e.target.value)}
+            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+          >
+            {availableEngines.length > 0 ? (
+              availableEngines.map((eng) => (
+                <option key={eng.id} value={eng.id} disabled={!eng.configured}>
+                  {eng.name}
+                  {eng.recommended ? " ★" : ""}
+                  {!eng.configured ? " (add key)" : ""}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="docker_chromium">Docker Chromium (Local)</option>
+                <option value="browserless">Browserless Cloud</option>
+                <option value="anchor">Anchor Browser</option>
+                <option value="kernel">Kernel Cloud Browser</option>
+              </>
+            )}
+          </select>
+        </div>
+        <div className="w-40">
+          <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+            Mode
+          </label>
+          <select
+            value={launchKind}
+            onChange={(e) =>
+              setLaunchKind(e.target.value as "general" | "job_apply")
+            }
+            className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+          >
+            <option value="general">General / Login</option>
+            <option value="job_apply">Job Applier (Gated)</option>
+          </select>
+        </div>
+        <Button type="submit" variant="primary">
+          <Play className="size-3.5" aria-hidden="true" />
+          <span>Launch Browser</span>
+        </Button>
+      </form>
+
       <Tabs
         value={activeTab}
         onValueChange={(v) =>
-          setActiveTab(v as "sessions" | "sites" | "providers" | "connections")
+          setActiveTab(
+            v as
+              "live" | "sessions" | "vault" | "profile" | "sites" | "providers",
+          )
         }
       >
-        <TabsList className="mb-6">
+        <TabsList className="mb-6 flex-wrap">
+          <TabsTrigger value="live">Live Dock</TabsTrigger>
           <TabsTrigger value="sessions">
             Sessions ({sessions.length})
           </TabsTrigger>
+          <TabsTrigger value="vault">
+            Cookie Vault ({activeVaultCount})
+          </TabsTrigger>
+          <TabsTrigger value="profile">Job Applier Profile</TabsTrigger>
           <TabsTrigger value="sites">
-            Site Configs ({siteConfigs.length})
+            Site Rules ({siteConfigs.length})
           </TabsTrigger>
-          <TabsTrigger value="providers">
-            Providers ({providerConfigs.length})
-          </TabsTrigger>
-          <TabsTrigger value="connections">
-            Connections ({connections.length})
-          </TabsTrigger>
+          <TabsTrigger value="providers">Providers</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="live">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <div className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-8">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
+                  <span>Session: {activeSessionId || "None selected"}</span>
+                  <Badge dot tone={statusTone(liveStatus)}>
+                    {liveStatus}
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!activeSessionId}
+                    onClick={() => void sendControl("takeover")}
+                  >
+                    <Hand className="size-3" aria-hidden="true" />
+                    <span>Take Over (Login)</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!activeSessionId}
+                    onClick={() => void sendControl("resume")}
+                  >
+                    <Play className="size-3" aria-hidden="true" />
+                    <span>Resume AI</span>
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!activeSessionId}
+                    onClick={() => void handleCaptureCookies()}
+                  >
+                    <Cookie className="size-3" aria-hidden="true" />
+                    <span>Catch &amp; Save Cookies</span>
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!activeSessionId}
+                    onClick={() => void sendControl("kill")}
+                  >
+                    <Square className="size-3" aria-hidden="true" />
+                    <span>Stop</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div className="relative aspect-video overflow-hidden rounded-lg border border-cd-line bg-cd-bg">
+                {liveFrameB64 ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    ref={imgRef}
+                    src={`data:image/jpeg;base64,${liveFrameB64}`}
+                    alt="Live browser CDP stream"
+                    onClick={handleCanvasClick}
+                    className="size-full cursor-crosshair object-contain"
+                  />
+                ) : (
+                  <div className="flex size-full flex-col items-center justify-center p-6 text-center font-mono text-xs text-cd-muted">
+                    <Globe className="mb-2 size-6 text-cd-faint" />
+                    <span>
+                      Launch a browser session above (or ask JARVIS to open a
+                      site) to stream live frames here.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {activeSessionId ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!typeInput.trim()) return;
+                    void sendControl("input", {
+                      input: { type: "type", text: typeInput },
+                    });
+                    setTypeInput("");
+                  }}
+                  className="mt-3 flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={typeInput}
+                    onChange={(e) => setTypeInput(e.target.value)}
+                    placeholder="Type into Take Over browser & press Send (or click inside viewport above)…"
+                    className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-1.5 font-mono text-xs text-cd-text outline-none"
+                  />
+                  <Button type="submit" variant="outline" size="sm">
+                    Send Keys
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      void sendControl("input", {
+                        input: { type: "keypress", key: "Enter" },
+                      })
+                    }
+                  >
+                    Enter
+                  </Button>
+                </form>
+              ) : null}
+            </div>
+
+            <div className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-4">
+              <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                Live Step Log
+              </div>
+              <div className="max-h-[380px] space-y-1.5 overflow-y-auto font-mono text-2xs">
+                {liveSteps.length === 0 ? (
+                  <p className="text-cd-faint">No steps recorded yet.</p>
+                ) : (
+                  liveSteps.map((st, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-md border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-cd-text"
+                    >
+                      {st.message}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </TabsContent>
 
         <TabsContent value="sessions">
           <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
@@ -236,7 +787,7 @@ export default function BrowserPage() {
                 <EmptyState
                   icon={<Globe className="size-4" aria-hidden="true" />}
                   title="No browser sessions recorded"
-                  description="Sessions initiated by JARVIS browser tools will stream and appear here."
+                  description="Launch Docker Chromium, Browserless, Anchor, or Kernel above."
                 />
               </div>
             ) : (
@@ -248,7 +799,7 @@ export default function BrowserPage() {
                       <th className="px-5 py-3">Provider</th>
                       <th className="px-5 py-3">Status</th>
                       <th className="px-5 py-3">Started</th>
-                      <th className="px-5 py-3">Ended</th>
+                      <th className="px-5 py-3">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-cd-line text-sm">
@@ -258,7 +809,7 @@ export default function BrowserPage() {
                           {s.site}
                         </td>
                         <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
-                          {s.provider}
+                          {s.providerUsed || s.provider}
                         </td>
                         <td className="px-5 py-3.5">
                           <Badge dot tone={statusTone(s.status)}>
@@ -268,10 +819,17 @@ export default function BrowserPage() {
                         <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
                           {formatIstDateTime(s.startedAt) ?? s.startedAt}
                         </td>
-                        <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
-                          {s.endedAt
-                            ? (formatIstDateTime(s.endedAt) ?? s.endedAt)
-                            : "—"}
+                        <td className="px-5 py-3.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setActiveSessionId(s.id);
+                              setActiveTab("live");
+                            }}
+                          >
+                            Inspect
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -280,6 +838,165 @@ export default function BrowserPage() {
               </div>
             )}
           </div>
+        </TabsContent>
+
+        <TabsContent value="vault">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <form
+              onSubmit={handleImportDesktopCookies}
+              className="space-y-3 rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md lg:col-span-5"
+            >
+              <div className="flex items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                <KeyRound className="size-3.5" aria-hidden="true" />
+                Catch Cookies from Desktop Browser
+              </div>
+              <p className="text-xs text-cd-muted">
+                Export cookies JSON from your logged-in desktop Chrome/Arc/Brave
+                (or use Take Over in Live Dock) so any browser runtime (Docker
+                Chromium, Browserless, Anchor, Kernel) reuses your login.
+              </p>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Site Domain
+                </label>
+                <input
+                  type="text"
+                  value={importSite}
+                  onChange={(e) => setImportSite(e.target.value)}
+                  placeholder="linkedin.com"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Account Label (optional)
+                </label>
+                <input
+                  type="text"
+                  value={importAccount}
+                  onChange={(e) => setImportAccount(e.target.value)}
+                  placeholder="divyesh@gmail.com"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  Cookies JSON Array
+                </label>
+                <textarea
+                  rows={5}
+                  value={importJson}
+                  onChange={(e) => setImportJson(e.target.value)}
+                  placeholder='[{"name":"li_at","value":"...","domain":".linkedin.com","path":"/"}]'
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg p-2.5 font-mono text-xs text-cd-text outline-none"
+                />
+              </div>
+              <Button type="submit" variant="primary">
+                <Cookie className="size-3.5" aria-hidden="true" />
+                <span>Encrypt &amp; Save to Vault</span>
+              </Button>
+            </form>
+
+            <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md lg:col-span-7">
+              <div className="border-b border-cd-line px-5 py-3 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                Stored Encrypted Sessions (Portable Across All 4 Runtimes)
+              </div>
+              {vaultEntries.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<Cookie className="size-4" aria-hidden="true" />}
+                    title="No cookies captured yet"
+                    description="Log in via Take Over and click Catch & Save Cookies, or import cookies on the left."
+                  />
+                </div>
+              ) : (
+                <div className="divide-y divide-cd-line">
+                  {vaultEntries.map((v) => (
+                    <div
+                      key={v.id}
+                      className="flex items-center justify-between gap-3 px-5 py-3.5"
+                    >
+                      <div>
+                        <div className="text-sm font-medium text-cd-text">
+                          {v.site}
+                        </div>
+                        <div className="font-mono text-3xs text-cd-muted">
+                          {v.cookieCount} cookies · Domain: {v.domainFilter}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge dot tone={v.revokedAt ? "default" : "ok"}>
+                          {v.revokedAt ? "revoked" : "active"}
+                        </Badge>
+                        {!v.revokedAt ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeVault(v.id)}
+                            className="rounded-md border border-cd-line p-1.5 text-cd-muted hover:border-cd-bad hover:text-cd-bad"
+                            aria-label="Revoke vault cookies"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="profile">
+          <form
+            onSubmit={handleSaveProfile}
+            className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md"
+          >
+            <div className="mb-4 flex items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <UserCheck className="size-3.5" aria-hidden="true" />
+              Job Applier Autofill Profile (Submit remains approval-gated)
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {(
+                [
+                  ["fullName", "Full Name"],
+                  ["email", "Email"],
+                  ["phone", "Phone"],
+                  ["location", "City / Location"],
+                  ["currentTitle", "Current Title"],
+                  ["yearsExperience", "Years Experience"],
+                  ["linkedinUrl", "LinkedIn URL"],
+                  ["githubUrl", "GitHub URL"],
+                  ["portfolioUrl", "Portfolio URL"],
+                  ["noticePeriod", "Notice Period"],
+                  ["expectedSalary", "Expected CTC / Salary"],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key}>
+                  <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                    {label}
+                  </label>
+                  <input
+                    type="text"
+                    value={profile[key]}
+                    onChange={(e) =>
+                      setProfile((prev) => ({
+                        ...prev,
+                        [key]: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end">
+              <Button type="submit" variant="primary">
+                <Save className="size-3.5" aria-hidden="true" />
+                <span>Save Candidate Profile</span>
+              </Button>
+            </div>
+          </form>
         </TabsContent>
 
         <TabsContent value="sites">
@@ -327,84 +1044,52 @@ export default function BrowserPage() {
         </TabsContent>
 
         <TabsContent value="providers">
-          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
-            {providerConfigs.length === 0 ? (
-              <div className="p-6">
-                <EmptyState
-                  title="No providers configured"
-                  description="Configure Browserless, Kernel, Anchor, or Playwright providers."
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-cd-line">
-                {providerConfigs.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-cd-text">
-                        {p.provider}
-                      </div>
-                      <div className="font-mono text-3xs text-cd-muted">
-                        Priority {p.priority} · Spent $
-                        {(p.spentMicros / 1_000_000).toFixed(2)} / $
-                        {(p.monthlyBudgetMicros / 1_000_000).toFixed(2)}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <Badge dot tone={p.enabled ? "ok" : "default"}>
-                        {p.enabled ? "Enabled" : "Disabled"}
-                      </Badge>
-                      <Switch
-                        checked={p.enabled}
-                        onCheckedChange={() => void toggleProvider(p)}
-                        aria-label={`Toggle ${p.provider}`}
-                      />
-                    </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {availableEngines.map((eng) => (
+              <div
+                key={eng.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
+              >
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-medium text-cd-text">
+                    <span>{eng.name}</span>
+                    {eng.recommended ? (
+                      <Badge tone="ok">Recommended</Badge>
+                    ) : null}
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </TabsContent>
-
-        <TabsContent value="connections">
-          <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
-            {connections.length === 0 ? (
-              <div className="p-6">
-                <EmptyState
-                  title="No site connections saved"
-                  description="Authenticated site login states appear here once verified."
-                />
-              </div>
-            ) : (
-              <div className="divide-y divide-cd-line">
-                {connections.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between gap-3 px-5 py-3.5"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-cd-text">
-                        {c.site}
-                      </div>
-                      <div className="font-mono text-3xs text-cd-muted">
-                        {c.authMode}
-                        {c.accountLabel ? ` · ${c.accountLabel}` : ""}
-                      </div>
-                    </div>
-                    <Badge
-                      dot
-                      tone={c.loginState === "verified" ? "ok" : "default"}
-                    >
-                      {c.loginState}
-                    </Badge>
+                  <div className="mt-1 font-mono text-3xs text-cd-muted">
+                    {eng.cost} · {eng.bestFor}
                   </div>
-                ))}
+                  {eng.missingKey ? (
+                    <div className="mt-1 font-mono text-3xs text-cd-bad">
+                      Configure {eng.missingKey} in Settings
+                    </div>
+                  ) : null}
+                </div>
+                <Badge dot tone={eng.configured ? "ok" : "default"}>
+                  {eng.configured ? "ready" : "unconfigured"}
+                </Badge>
               </div>
-            )}
+            ))}
           </div>
+          {providerConfigs.length > 0 ? (
+            <div className="mt-4 divide-y divide-cd-line rounded-xl border border-cd-line bg-cd-surface/85">
+              {providerConfigs.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between px-5 py-3"
+                >
+                  <span className="font-mono text-xs text-cd-text">
+                    {p.provider} (priority {p.priority})
+                  </span>
+                  <Switch
+                    checked={p.enabled}
+                    onCheckedChange={() => void toggleProvider(p)}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : null}
         </TabsContent>
       </Tabs>
     </JarvisPageShell>

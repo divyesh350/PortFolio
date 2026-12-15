@@ -18,6 +18,7 @@ Created: 2026-12-14
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -31,7 +32,13 @@ from app.core.security import AdminSessionPayload
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.session import get_db_session
 from app.obsidian.vault_service import resolve_safe_vault_path
-from app.obsidian.vault_watcher import sync_full_vault
+from app.obsidian.vault_watcher import index_single_note, sync_full_vault
+from app.obsidian.wiki_compiler import compile_wiki_incremental
+from app.services.obsidian_tools import (
+    get_note_backlinks,
+    link_note_to_project,
+    save_brainstorm_or_research_note,
+)
 from app.services.telemetry_bus import start_run
 
 router = APIRouter(prefix="/api/obsidian", tags=["obsidian"])
@@ -178,3 +185,90 @@ async def search_notes(
         }
         for n in rows
     ]
+
+
+class NoteCreateRequest(BaseModel):
+    title: str
+    content: str
+    folder: str = "00-Inbox/Thoughts"
+    tags: list[str] = []
+    projectRef: str | None = None
+
+
+class NoteUpdateRequest(BaseModel):
+    content: str
+
+
+class LinkProjectRequest(BaseModel):
+    noteRelPath: str
+    projectRef: str
+
+
+@router.post("/notes", status_code=201)
+async def create_obsidian_note(
+    payload: NoteCreateRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Create a new Markdown note in Obsidian and optionally link to a Life OS project."""
+    return await save_brainstorm_or_research_note(
+        db,
+        title=payload.title,
+        content=payload.content,
+        folder=payload.folder,
+        tags=payload.tags,
+        project_ref=payload.projectRef,
+    )
+
+
+@router.put("/notes/{path:path}")
+async def update_obsidian_note(
+    path: str,
+    payload: NoteUpdateRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Update raw Markdown of an existing note inside `/vault` and re-index."""
+    vault_root = get_settings().obsidian_vault_path
+    try:
+        target = resolve_safe_vault_path(vault_root, path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(payload.content, encoding="utf-8")
+    await index_single_note(db, Path(path), target)
+    await db.commit()
+    return {"ok": True, "relativePath": path}
+
+
+@router.get("/backlinks/{path:path}")
+async def note_backlinks(
+    path: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return outgoing wikilinks and incoming backlinks for a note."""
+    return await get_note_backlinks(db, path)
+
+
+@router.post("/link-project")
+async def link_obsidian_project(
+    payload: LinkProjectRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Bidirectionally link an Obsidian note with a WorkspaceProject hub note."""
+    return await link_note_to_project(
+        db,
+        note_rel_path=payload.noteRelPath,
+        project_ref=payload.projectRef,
+    )
+
+
+@router.post("/wiki/compile")
+async def compile_wiki(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Compile `10-Raw/` notes into `20-Wiki/` living wiki pages."""
+    return await compile_wiki_incremental(db)

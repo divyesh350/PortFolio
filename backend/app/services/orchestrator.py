@@ -1,22 +1,11 @@
 """
 File: orchestrator.py
-Description: Single-user JARVIS Neural Core orchestrator & skill runner.
-             Routes turns through Brain regions, runs real tools, gates sensitive writes
-             via JarvisProposal, synthesizes LLM replies, and emits live SSE telemetry.
-
-Responsibilities:
-    - Deterministic pre-router (`router`) + multi-region planner (`planner`).
-    - Real tool execution across Obsidian, Brain RAG, Life OS, Finance Proposals, and Web Search.
-    - Real skill execution updating `JarvisSkillRun` & `JarvisArtifact`.
-    - Proposal approval side-effect execution (`finance_expense`, `task_create`, `reminder_create`).
-
-Dependencies:
-    - httpx
-    - sqlalchemy
-    - redis.asyncio
-
-Used by:
-    - backend/app/api/jarvis.py
+Description: Multi-Agent JARVIS Neural Core orchestrator & skill runner.
+             Routes turns through the Master Orchestrator (`auto`) or specialist
+             sub-agents (`life_os`, `research`, `obsidian`, `browser`, `gmail`,
+             `skills`, `strategy`) using free-first rotating LLMs, approval-gated
+             CRUD across all Life OS/Finance entities, deep research & Obsidian
+             project linking, self-creating skill suggestions, and live SSE telemetry.
 
 Author: Divyesh
 Created: 2026-12-15
@@ -24,19 +13,24 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlparse
 
-import httpx
 from redis.asyncio import Redis
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.providers import list_browser_provider_options
+from app.browser.session_manager import (
+    create_browser_session,
+    get_active_browser_session,
+    send_session_command,
+)
 from app.core.config import get_settings
 from app.db.models.jarvis import (
     JarvisMessage,
@@ -44,40 +38,63 @@ from app.db.models.jarvis import (
     JarvisSettings,
     PersonaConfig,
 )
-from app.db.models.life_os import (
-    FinanceBudget,
-    FinanceEntry,
-    HabitDefinition,
-    JarvisTask,
-    LifeGoal,
-    Reminder,
-    ScheduleWindow,
-)
+from app.db.models.life_os import FinanceEntry, ScheduleWindow
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
 from app.obsidian import vault_service
+from app.obsidian.wiki_compiler import compile_wiki_incremental
 from app.rag.hybrid_retriever import hybrid_retrieve
-from app.services.secrets import resolve_secret
+from app.services.agent_registry import AGENT_MAP, route_prompt_to_agents
+from app.services.gmail_monitor import (
+    execute_gmail_send_proposal,
+    queue_gmail_send_proposal,
+    sync_and_triage_gmail,
+)
+from app.services.life_os_crud import (
+    execute_crud_proposal,
+    queue_crud_proposal,
+    read_life_os_snapshot,
+)
+from app.services.llm_router import call_llm
+from app.services.obsidian_tools import (
+    create_obsidian_canvas,
+    link_note_to_project,
+    save_brainstorm_or_research_note,
+)
+from app.services.research_tools import (
+    find_businesses_without_website,
+    scrape_website_deep,
+    web_search,
+)
+from app.services.skill_architect import (
+    materialize_skill_from_proposal,
+    maybe_suggest_skill_from_turn,
+)
 from app.services.telemetry_bus import TelemetryRunHandle, start_run
 
 logger = logging.getLogger(__name__)
 
 _KEYWORDS: dict[str, re.Pattern[str]] = {
     "finance": re.compile(
-        r"(₹|\$|\brs\b|rupee|expense|loan|spent|lunch|dinner|coffee|money|emi|budget|paid)",
+        r"(₹|\$|\brs\b|rupee|expense|loan|spent|lunch|dinner|coffee|money|emi|budget|paid|income)",
         re.IGNORECASE,
     ),
     "ops": re.compile(
-        r"(task|remind|gym|habit|goal|schedule|calendar|todo|routine|check-?in)",
+        r"(task|project|remind|gym|habit|goal|schedule|calendar|todo|routine|check-?in)",
         re.IGNORECASE,
     ),
     "research": re.compile(
-        r"(research|search|find|web|compan|job|latest|news|look up)",
+        r"(research|search|find|web|website|business|lead|compan|brainstorm|analyze|latest|news|look up)",
         re.IGNORECASE,
     ),
     "rag": re.compile(
-        r"(remember|resume|memory|memories|notes|vault|dossier|who am i|my profile|obsidian)",
+        r"(remember|resume|memory|memories|notes|vault|dossier|who am i|my profile|obsidian|wiki|canvas)",
         re.IGNORECASE,
     ),
+    "tools": re.compile(
+        r"(browser|open url|open site|open linkedin|apply|job|cookie|chromium|browserless|anchor|kernel)",
+        re.IGNORECASE,
+    ),
+    "voice": re.compile(r"(gmail|email|inbox|mail|unread)", re.IGNORECASE),
     "strategy": re.compile(
         r"(plan|strategy|should i|career|roadmap|decide|prep|priorit)",
         re.IGNORECASE,
@@ -85,7 +102,8 @@ _KEYWORDS: dict[str, re.Pattern[str]] = {
 }
 
 _GREETING_RE = re.compile(r"^\s*(hi|hey|hello|thanks|thank you|good\s+\w+|yo)\b", re.IGNORECASE)
-_AMOUNT_RE = re.compile(r"(?:₹|rs\.?|inr|\$)?\s*(\d+(?:\.\d{1,2})?)", re.IGNORECASE)
+_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_DOMAIN_RE = re.compile(r"\b([a-z0-9-]+\.(?:com|io|ai|co|in|org|net|dev|app))\b", re.IGNORECASE)
 
 
 def classify_regions(prompt: str) -> list[str]:
@@ -96,428 +114,666 @@ def classify_regions(prompt: str) -> list[str]:
     return hits[:4]
 
 
-async def _call_llm(
-    db: AsyncSession,
-    *,
-    system_prompt: str,
-    user_prompt: str,
-    context_blob: str,
-) -> tuple[str | None, str]:
-    """Call configured Gemini, Groq, or OpenRouter endpoint; returns (text, provider_label)."""
-    gemini_key = await resolve_secret(db, "gemini")
-    if gemini_key:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.5-flash:generateContent?key={gemini_key}"
-        )
-        body = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "text": (
-                                f"Context & Tool Results:\n{context_blob}\n\n"
-                                f"User Request:\n{user_prompt}"
-                            )
-                        }
-                    ],
-                }
-            ],
-            "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900},
-        }
-        try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(url, json=body)
-                if resp.is_success:
-                    data = resp.json()
-                    parts = (
-                        data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                        if data.get("candidates")
-                        else []
-                    )
-                    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                    if text:
-                        return text, "gemini-2.5-flash"
-        except httpx.HTTPError as exc:
-            logger.warning("Gemini chat call failed: %s", exc)
-
-    groq_key = await resolve_secret(db, "groq")
-    if groq_key:
-        try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    json={
-                        "model": "llama-3.3-70b-versatile",
-                        "temperature": 0.3,
-                        "max_tokens": 900,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {
-                                "role": "user",
-                                "content": f"Context & Tool Results:\n{context_blob}\n\nUser Request:\n{user_prompt}",
-                            },
-                        ],
-                    },
-                )
-                if resp.is_success:
-                    data = resp.json()
-                    text = (
-                        data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                    )
-                    if text:
-                        return text, "groq/llama-3.3-70b"
-        except httpx.HTTPError as exc:
-            logger.warning("Groq chat call failed: %s", exc)
-
-    openrouter_key = await resolve_secret(db, "openrouter")
-    if openrouter_key:
-        try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {openrouter_key}"},
-                    json={
-                        "model": "google/gemini-2.5-flash",
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {
-                                "role": "user",
-                                "content": f"Context & Tool Results:\n{context_blob}\n\nUser Request:\n{user_prompt}",
-                            },
-                        ],
-                    },
-                )
-                if resp.is_success:
-                    data = resp.json()
-                    text = (
-                        data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
-                    )
-                    if text:
-                        return text, "openrouter"
-        except httpx.HTTPError as exc:
-            logger.warning("OpenRouter chat call failed: %s", exc)
-
-    return None, "deterministic"
-
-
-async def _run_rag_tool(
-    db: AsyncSession, handle: TelemetryRunHandle, prompt: str
-) -> dict[str, Any]:
-    t0 = time.monotonic()
-    await handle.emit(
-        "tool_start",
-        "rag",
-        "hybrid_retrieve · querying pgvector + FTS",
-        tool_id="brain_rag",
-        tool_name="hybrid_retrieve",
-        orbit_id="brain",
-        status="running",
-        payload={"query": prompt[:160]},
-    )
-    chunks = await hybrid_retrieve(db, prompt, top_k=4)
-    vault_hits = await vault_service.search_obsidian_vault(db, prompt, top_k=3)
-    dt = int((time.monotonic() - t0) * 1000)
-    await handle.emit(
-        "rag_retrieved",
-        "rag",
-        f"Retrieved {len(chunks)} memory chunks · {len(vault_hits)} vault notes",
-        tool_id="brain_rag",
-        tool_name="hybrid_retrieve",
-        orbit_id="brain",
-        status="ok",
-        latency_ms=dt,
-        payload={
-            "memoryCount": len(chunks),
-            "vaultCount": len(vault_hits),
-            "titles": [c.title or c.category for c in chunks[:4]],
+_TOOL_DECLARATIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "life_os_read",
+            "description": "Read current Projects, Tasks, Habits, Goals, Finance Budgets, Entries, Commitments, and Reminders.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
         },
-    )
-    return {
-        "memories": [
-            {
-                "id": c.id,
-                "title": c.title,
-                "category": c.category,
-                "sourceType": c.source_type,
-                "sourceRef": c.source_ref,
-                "score": round(c.score, 3),
-                "excerpt": c.content[:260],
-            }
-            for c in chunks
-        ],
-        "vaultHits": vault_hits,
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_crud",
+            "description": "Queue an approval-gated Create, Update, or Delete proposal for ANY Life OS or Finance entity (project, task, subtask, habit, habit_log, goal, area, finance_entry, finance_budget, recurring_commitment, reminder, schedule). NEVER executes directly without user UI approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "enum": [
+                            "project",
+                            "task",
+                            "subtask",
+                            "habit",
+                            "habit_log",
+                            "goal",
+                            "area",
+                            "finance_entry",
+                            "finance_budget",
+                            "recurring_commitment",
+                            "reminder",
+                            "schedule",
+                        ],
+                    },
+                    "operation": {"type": "string", "enum": ["create", "update", "delete"]},
+                    "targetId": {"type": "string"},
+                    "matchTitle": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "data": {"type": "object"},
+                },
+                "required": ["entity", "operation", "data"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web for information, competitors, ideas, or markets.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "scrape_website",
+            "description": "Deeply scrape and inspect a website (homepage + /about, /pricing, /features) to understand what it does.",
+            "parameters": {
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_businesses_without_website",
+            "description": "Find local businesses in a niche and city that do not have a website.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "niche": {"type": "string"},
+                    "location": {"type": "string"},
+                    "limit": {"type": "integer"},
+                },
+                "required": ["niche", "location"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_save_note",
+            "description": "Save a research report, brainstorm, or note into Obsidian vault and optionally link it bidirectionally to a WorkspaceProject.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "content": {"type": "string"},
+                    "folder": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "projectRef": {"type": "string"},
+                },
+                "required": ["title", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_create_canvas",
+            "description": "Create an Obsidian visual .canvas board for brainstorming or architecture mapping.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "cards": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "heading": {"type": "string"},
+                                "body": {"type": "string"},
+                            },
+                        },
+                    },
+                },
+                "required": ["title", "cards"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_link_project",
+            "description": "Link an existing Obsidian note to a Life OS WorkspaceProject hub note.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "noteRelPath": {"type": "string"},
+                    "projectRef": {"type": "string"},
+                },
+                "required": ["noteRelPath", "projectRef"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_check_attention",
+            "description": "Sync Gmail inbox and check if any unread emails require attention.",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gmail_propose_send",
+            "description": "Queue an approval-gated email draft/send proposal via Gmail.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string"},
+                    "subject": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+                "required": ["to", "subject", "body"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_open_or_apply",
+            "description": "Delegate opening a website, logging in, or job application to BrowserAgent. Presents provider options (docker_chromium, browserless, anchor, kernel) or launches directly when provider is specified.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "provider": {"type": "string"},
+                    "sessionKind": {"type": "string", "enum": ["general", "job_apply"]},
+                    "goalPrompt": {"type": "string"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+]
 
 
-async def _run_ops_tool(
-    db: AsyncSession, handle: TelemetryRunHandle, prompt: str
+def _extract_url_from_prompt(prompt: str) -> str | None:
+    m = _URL_RE.search(prompt)
+    if m:
+        return m.group(0).rstrip(".,);")
+    dm = _DOMAIN_RE.search(prompt)
+    if dm:
+        return f"https://{dm.group(1)}"
+    low = prompt.lower()
+    if "linkedin" in low:
+        return "https://www.linkedin.com/jobs/"
+    if "naukri" in low:
+        return "https://www.naukri.com/"
+    if "wellfound" in low:
+        return "https://wellfound.com/jobs"
+    if "indeed" in low:
+        return "https://www.indeed.com/"
+    if "gmail" in low:
+        return "https://mail.google.com/"
+    return None
+
+
+async def _execute_tool_call(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    handle: TelemetryRunHandle,
+    *,
+    name: str,
+    args: dict[str, Any],
+    prompt: str,
+    browser_provider_choice: str | None = None,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
-    lower = prompt.lower()
-    created_items: list[str] = []
-
-    if "remind" in lower:
-        await handle.emit(
-            "tool_start",
-            "ops",
-            "life_os.create_reminder",
-            tool_id="life_os",
-            tool_name="create_reminder",
-            orbit_id="tasks",
-            status="running",
-        )
-        rem_title = re.sub(r".*?\bremind(?:er)?(?:\s+me)?(?:\s+to)?\s+", "", prompt, flags=re.I)
-        rem_title = rem_title.strip(" .,!")[:120] or prompt[:120]
-        reminder = Reminder(
-            title=rem_title,
-            dueAt=datetime.now(UTC) + timedelta(hours=2),
-            source="ai",
-            category="personal",
-        )
-        db.add(reminder)
-        await db.commit()
-        created_items.append(f"Reminder queued: {rem_title}")
-    elif any(k in lower for k in ("add task", "create task", "todo:", "task:")):
-        await handle.emit(
-            "tool_start",
-            "ops",
-            "life_os.create_task",
-            tool_id="life_os",
-            tool_name="create_task",
-            orbit_id="tasks",
-            status="running",
-        )
-        task_title = re.sub(r".*?(?:add task|create task|todo:|task:)\s*", "", prompt, flags=re.I)
-        task_title = task_title.strip(" .,!")[:140] or prompt[:140]
-        task = JarvisTask(title=task_title, status="pending", priority="medium")
-        db.add(task)
-        await db.commit()
-        created_items.append(f"Task created: {task_title}")
-    else:
+    if name == "life_os_read":
         await handle.emit(
             "tool_start",
             "ops",
             "life_os.read_snapshot",
             tool_id="life_os",
-            tool_name="list_tasks",
+            tool_name="life_os_read",
             orbit_id="tasks",
             status="running",
         )
-
-    open_tasks = (
-        (
-            await db.execute(
-                select(JarvisTask)
-                .where(JarvisTask.status != "completed")
-                .order_by(JarvisTask.createdAt.desc())
-                .limit(6)
-            )
+        snap = await read_life_os_snapshot(db)
+        await handle.emit(
+            "tool_done",
+            "ops",
+            f"Loaded {len(snap['projects'])} projects · {len(snap['tasks'])} tasks",
+            tool_id="life_os",
+            tool_name="life_os_read",
+            orbit_id="tasks",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
         )
-        .scalars()
-        .all()
-    )
-    habits = (
-        (
-            await db.execute(
-                select(HabitDefinition).where(HabitDefinition.isActive.is_(True)).limit(6)
-            )
+        return snap
+
+    if name == "propose_crud":
+        entity = str(args.get("entity") or "task")
+        op = str(args.get("operation") or "create")
+        reg = (
+            "finance"
+            if entity.startswith("finance_") or entity == "recurring_commitment"
+            else "ops"
         )
-        .scalars()
-        .all()
-    )
-    goals = (
-        (await db.execute(select(LifeGoal).where(LifeGoal.status == "active").limit(5)))
-        .scalars()
-        .all()
-    )
-    dt = int((time.monotonic() - t0) * 1000)
-    await handle.emit(
-        "tool_done",
-        "ops",
-        created_items[0]
-        if created_items
-        else f"Loaded {len(open_tasks)} tasks · {len(habits)} habits · {len(goals)} goals",
-        tool_id="life_os",
-        tool_name="create_reminder" if "remind" in lower else "list_tasks",
-        orbit_id="tasks",
-        status="ok",
-        latency_ms=dt,
-        payload={
-            "created": created_items,
-            "openTasks": [t.title for t in open_tasks],
-            "activeHabits": [h.name for h in habits],
-        },
-    )
-    return {
-        "created": created_items,
-        "openTasks": [{"id": t.id, "title": t.title, "priority": t.priority} for t in open_tasks],
-        "habits": [h.name for h in habits],
-        "goals": [g.title for g in goals],
-    }
-
-
-async def _run_finance_tool(
-    db: AsyncSession, handle: TelemetryRunHandle, prompt: str
-) -> dict[str, Any]:
-    t0 = time.monotonic()
-    lower = prompt.lower()
-    amount_match = _AMOUNT_RE.search(prompt)
-    is_write = amount_match is not None and any(
-        w in lower
-        for w in ("log", "spent", "paid", "expense", "lunch", "dinner", "coffee", "bought")
-    )
-
-    if is_write and amount_match:
+        orb = "money" if reg == "finance" else "tasks"
+        tid = "finance" if reg == "finance" else "life_os"
         await handle.emit(
             "tool_start",
-            "finance",
-            "finance.log_expense → creating approval proposal",
-            tool_id="finance",
-            tool_name="log_expense",
-            orbit_id="money",
+            reg,
+            f"Queueing approval: {op.upper()} {entity}",
+            tool_id=tid,
+            tool_name="propose_crud",
+            orbit_id=orb,
             status="running",
         )
-        rupees = float(amount_match.group(1))
-        amount_paise = max(1, round(rupees * 100))
-        payload_data = {
-            "amountPaise": amount_paise,
-            "amount": rupees,
-            "type": "expense",
-            "category": "food"
-            if any(k in lower for k in ("lunch", "dinner", "coffee"))
-            else "general",
-            "description": prompt[:200],
-        }
-        payload_hash = hashlib.sha256(
-            json.dumps(payload_data, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:24]
-        prop = JarvisProposal(
-            source="neural_core",
-            kind="finance_expense",
-            summary=f"Log ₹{rupees:.0f} expense ({payload_data['category']})",
-            payload=payload_data,
-            payloadHash=payload_hash,
-            status="pending",
-            expiresAt=datetime.now(UTC) + timedelta(hours=24),
+        prop = await queue_crud_proposal(
+            db,
+            entity=entity,
+            operation=op,
+            data=dict(args.get("data") or {}),
+            target_id=args.get("targetId"),
+            match_title=args.get("matchTitle"),
+            summary=args.get("summary"),
         )
-        db.add(prop)
-        await db.commit()
-        await db.refresh(prop)
-        dt = int((time.monotonic() - t0) * 1000)
         await handle.emit(
             "approval_required",
-            "finance",
-            f"Proposal queued · {prop.summary} (24h expiry)",
-            tool_id="finance",
-            tool_name="log_expense",
-            orbit_id="money",
+            reg,
+            f"Approval needed · {prop['summary']}",
+            tool_id=tid,
+            tool_name="propose_crud",
+            orbit_id=orb,
             status="pending_approval",
-            latency_ms=dt,
-            payload={"proposalId": prop.id, "summary": prop.summary, **payload_data},
+            latency_ms=int((time.monotonic() - t0) * 1000),
+            payload=prop,
         )
-        return {
-            "proposalId": prop.id,
-            "proposalSummary": prop.summary,
-            "status": "pending_approval",
+        return prop
+
+    if name == "web_search":
+        q = str(args.get("query") or prompt)
+        await handle.emit(
+            "tool_start",
+            "research",
+            f"web_search · {q[:80]}",
+            tool_id="providers",
+            tool_name="web_search",
+            orbit_id="models",
+            status="running",
+        )
+        res = await web_search(db, q, limit=int(args.get("limit") or 6))
+        await handle.emit(
+            "tool_done",
+            "research",
+            f"Found {len(res.get('results', []))} results ({res.get('provider')})",
+            tool_id="providers",
+            tool_name="web_search",
+            orbit_id="models",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
+    if name == "scrape_website":
+        url = str(args.get("url") or _extract_url_from_prompt(prompt) or "")
+        await handle.emit(
+            "tool_start",
+            "research",
+            f"scrape_website · {url[:80]}",
+            tool_id="providers",
+            tool_name="scrape_website",
+            orbit_id="models",
+            status="running",
+        )
+        res = await scrape_website_deep(db, url)
+        await handle.emit(
+            "tool_done",
+            "research",
+            f"Scraped {res.get('pageCount', 0)} page(s) from {res.get('domain', url)}",
+            tool_id="providers",
+            tool_name="scrape_website",
+            orbit_id="models",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
+    if name == "find_businesses_without_website":
+        niche = str(args.get("niche") or "local business")
+        loc = str(args.get("location") or "India")
+        await handle.emit(
+            "tool_start",
+            "research",
+            f"Lead search: {niche} in {loc} (no website)",
+            tool_id="providers",
+            tool_name="find_businesses_without_website",
+            orbit_id="models",
+            status="running",
+        )
+        res = await find_businesses_without_website(
+            db, niche=niche, location=loc, limit=int(args.get("limit") or 15)
+        )
+        await handle.emit(
+            "tool_done",
+            "research",
+            f"Lead search complete ({res.get('source')})",
+            tool_id="providers",
+            tool_name="find_businesses_without_website",
+            orbit_id="models",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
+    if name == "obsidian_save_note":
+        title = str(args.get("title") or "JARVIS Research Note")
+        await handle.emit(
+            "tool_start",
+            "rag",
+            f"Saving Obsidian note · {title[:60]}",
+            tool_id="obsidian",
+            tool_name="obsidian_save_note",
+            orbit_id="vault",
+            status="running",
+        )
+        res = await save_brainstorm_or_research_note(
+            db,
+            title=title,
+            content=str(args.get("content") or ""),
+            folder=str(args.get("folder") or "02-Research"),
+            tags=list(args.get("tags") or ["jarvis"]),
+            project_ref=args.get("projectRef"),
+        )
+        await handle.emit(
+            "tool_done",
+            "rag",
+            f"Saved {res.get('relativePath')}",
+            tool_id="obsidian",
+            tool_name="obsidian_save_note",
+            orbit_id="vault",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return {"noteSaved": True, **res}
+
+    if name == "obsidian_create_canvas":
+        title = str(args.get("title") or "Brainstorm Canvas")
+        await handle.emit(
+            "tool_start",
+            "rag",
+            f"Creating Obsidian Canvas · {title[:60]}",
+            tool_id="obsidian",
+            tool_name="obsidian_create_canvas",
+            orbit_id="vault",
+            status="running",
+        )
+        res = create_obsidian_canvas(title=title, cards=list(args.get("cards") or []))
+        await handle.emit(
+            "tool_done",
+            "rag",
+            f"Canvas created at {res['relativePath']}",
+            tool_id="obsidian",
+            tool_name="obsidian_create_canvas",
+            orbit_id="vault",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return {"noteSaved": True, **res}
+
+    if name == "obsidian_link_project":
+        await handle.emit(
+            "tool_start",
+            "rag",
+            "Linking Obsidian note to Project hub",
+            tool_id="obsidian",
+            tool_name="obsidian_link_project",
+            orbit_id="vault",
+            status="running",
+        )
+        res = await link_note_to_project(
+            db,
+            note_rel_path=str(args.get("noteRelPath") or ""),
+            project_ref=str(args.get("projectRef") or ""),
+        )
+        await handle.emit(
+            "tool_done",
+            "rag",
+            "Linked note <-> project",
+            tool_id="obsidian",
+            tool_name="obsidian_link_project",
+            orbit_id="vault",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return res
+
+    if name == "gmail_check_attention":
+        res = await sync_and_triage_gmail(db, redis_client, max_messages=15)
+        return res
+
+    if name == "gmail_propose_send":
+        prop = await queue_gmail_send_proposal(
+            db,
+            to_email=str(args.get("to") or ""),
+            subject=str(args.get("subject") or "Follow-up"),
+            body=str(args.get("body") or ""),
+        )
+        await handle.emit(
+            "approval_required",
+            "voice",
+            f"Gmail send requires approval: {prop['summary']}",
+            tool_id="google",
+            tool_name="gmail_propose_send",
+            orbit_id="google",
+            status="pending_approval",
+            payload=prop,
+        )
+        return prop
+
+    if name == "browser_open_or_apply":
+        url = str(args.get("url") or _extract_url_from_prompt(prompt) or "https://www.google.com")
+        kind = str(
+            args.get("sessionKind")
+            or ("job_apply" if "apply" in prompt.lower() or "job" in prompt.lower() else "general")
+        )
+        site = (
+            urlparse(url if url.startswith("http") else f"https://{url}").hostname or ""
+        ).removeprefix("www.")
+        chosen = browser_provider_choice or args.get("provider") or None
+        if not chosen:
+            settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+            pref = settings_row.defaultBrowserProvider if settings_row else "ask"
+            if pref and pref != "ask":
+                chosen = pref
+
+        if not chosen:
+            opts = await list_browser_provider_options(db, site=site, session_kind=kind)
+            await handle.emit(
+                "tool_done",
+                "tools",
+                f"BrowserAgent ready · awaiting provider choice for {site}",
+                tool_id="browser",
+                tool_name="browser_choose_provider",
+                orbit_id="browser",
+                status="ok",
+                payload=opts,
+            )
+            return {
+                "browserLaunchChoice": {
+                    "url": url,
+                    "site": site,
+                    "sessionKind": kind,
+                    "goalPrompt": str(args.get("goalPrompt") or prompt),
+                    **opts,
+                }
+            }
+
+        await handle.emit(
+            "tool_start",
+            "tools",
+            f"BrowserAgent launching {chosen} for {site}",
+            tool_id="browser",
+            tool_name="browser_launch",
+            orbit_id="browser",
+            status="running",
+        )
+        launched = await create_browser_session(
+            db,
+            redis_client,
+            url=url,
+            provider=chosen,
+            mode=kind,
+            session_kind=kind,
+            goal_prompt=str(args.get("goalPrompt") or prompt),
+        )
+        await handle.emit(
+            "tool_done",
+            "tools",
+            f"Browser session {launched['sessionId']} queued on {chosen}",
+            tool_id="browser",
+            tool_name="browser_launch",
+            orbit_id="browser",
+            status="ok",
+            payload=launched,
+        )
+        return {"browserLaunch": launched}
+
+    return {"error": f"Unknown tool '{name}'"}
+
+
+async def _run_deterministic_fallback(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    handle: TelemetryRunHandle,
+    *,
+    prompt: str,
+    agents: list[str],
+    browser_provider_choice: str | None = None,
+) -> dict[str, Any]:
+    """Deterministic specialist fallback when no LLM API key is configured or tool calling is skipped."""
+    outputs: dict[str, Any] = {}
+    low = prompt.lower()
+
+    if "browser" in agents:
+        url = _extract_url_from_prompt(prompt) or "https://www.linkedin.com/jobs/"
+        outputs["browser"] = await _execute_tool_call(
+            db,
+            redis_client,
+            handle,
+            name="browser_open_or_apply",
+            args={"url": url},
+            prompt=prompt,
+            browser_provider_choice=browser_provider_choice,
+        )
+
+    if "gmail" in agents:
+        outputs["gmail"] = await _execute_tool_call(
+            db,
+            redis_client,
+            handle,
+            name="gmail_check_attention",
+            args={},
+            prompt=prompt,
+        )
+
+    if "research" in agents:
+        url = _extract_url_from_prompt(prompt)
+        if "without website" in low or "no website" in low or "doesnt have website" in low:
+            outputs["research"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="find_businesses_without_website",
+                args={"niche": prompt[:80], "location": "India"},
+                prompt=prompt,
+            )
+        elif url and ("what it does" in low or "research" in low or "analyze" in low):
+            outputs["research"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="scrape_website",
+                args={"url": url},
+                prompt=prompt,
+            )
+        else:
+            outputs["research"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="web_search",
+                args={"query": prompt},
+                prompt=prompt,
+            )
+
+    if "obsidian" in agents:
+        chunks = await hybrid_retrieve(db, prompt, top_k=4)
+        vault_hits = await vault_service.search_obsidian_vault(db, prompt, top_k=4)
+        outputs["rag"] = {
+            "memories": [
+                {"title": c.title or c.category, "excerpt": c.content[:240]} for c in chunks
+            ],
+            "vaultHits": vault_hits,
         }
 
-    await handle.emit(
-        "tool_start",
-        "finance",
-        "finance.budget_summary",
-        tool_id="finance",
-        tool_name="budget_summary",
-        orbit_id="money",
-        status="running",
-    )
-    budgets = (await db.execute(select(FinanceBudget).limit(10))).scalars().all()
-    entries = (
-        (
-            await db.execute(
-                select(FinanceEntry)
-                .where(FinanceEntry.voidedAt.is_(None))
-                .order_by(FinanceEntry.date.desc())
-                .limit(10)
+    if "life_os" in agents:
+        amt_m = re.search(r"(?:₹|rs\.?|inr|\$)?\s*(\d+(?:\.\d{1,2})?)", prompt, re.IGNORECASE)
+        if amt_m and any(
+            k in low for k in ("log", "spent", "paid", "expense", "lunch", "dinner", "coffee")
+        ):
+            rupees = float(amt_m.group(1))
+            outputs["life_os_proposal"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="propose_crud",
+                args={
+                    "entity": "finance_entry",
+                    "operation": "create",
+                    "summary": f"Log ₹{rupees:.0f} expense",
+                    "data": {
+                        "amount": rupees,
+                        "amountPaise": max(1, round(rupees * 100)),
+                        "type": "expense",
+                        "category": "food"
+                        if any(k in low for k in ("lunch", "dinner", "coffee"))
+                        else "general",
+                        "description": prompt[:200],
+                    },
+                },
+                prompt=prompt,
             )
-        )
-        .scalars()
-        .all()
-    )
-    dt = int((time.monotonic() - t0) * 1000)
-    await handle.emit(
-        "tool_done",
-        "finance",
-        f"Loaded {len(budgets)} budgets · {len(entries)} recent entries",
-        tool_id="finance",
-        tool_name="budget_summary",
-        orbit_id="money",
-        status="ok",
-        latency_ms=dt,
-    )
-    return {
-        "budgets": [{"category": b.category, "limitPaise": b.monthlyLimitPaise} for b in budgets],
-        "recentEntries": [
-            {"description": e.description, "amountPaise": e.amountPaise, "category": e.category}
-            for e in entries[:5]
-        ],
-    }
+        elif "remind" in low:
+            title = (
+                re.sub(r".*?\bremind(?:er)?(?:\s+me)?(?:\s+to)?\s+", "", prompt, flags=re.I).strip(
+                    " .,!"
+                )[:120]
+                or prompt[:120]
+            )
+            outputs["life_os_proposal"] = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="propose_crud",
+                args={
+                    "entity": "reminder",
+                    "operation": "create",
+                    "summary": f"Create reminder: {title}",
+                    "data": {"title": title},
+                },
+                prompt=prompt,
+            )
+        else:
+            outputs["life_os"] = await _execute_tool_call(
+                db, redis_client, handle, name="life_os_read", args={}, prompt=prompt
+            )
 
-
-async def _run_research_tool(
-    db: AsyncSession, handle: TelemetryRunHandle, prompt: str
-) -> dict[str, Any]:
-    t0 = time.monotonic()
-    await handle.emit(
-        "tool_start",
-        "research",
-        "providers.web_research",
-        tool_id="providers",
-        tool_name="web_research",
-        orbit_id="models",
-        status="running",
-        payload={"query": prompt[:160]},
-    )
-    firecrawl_key = await resolve_secret(db, "firecrawl")
-    results: list[dict[str, str]] = []
-    if firecrawl_key:
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    "https://api.firecrawl.dev/v1/search",
-                    headers={"Authorization": f"Bearer {firecrawl_key}"},
-                    json={"query": prompt[:200], "limit": 4},
-                )
-                if resp.is_success:
-                    for item in resp.json().get("data", [])[:4]:
-                        results.append(
-                            {
-                                "title": str(item.get("title") or "Result"),
-                                "url": str(item.get("url") or ""),
-                                "snippet": str(item.get("description") or "")[:240],
-                            }
-                        )
-        except httpx.HTTPError as exc:
-            logger.warning("Firecrawl search failed: %s", exc)
-
-    dt = int((time.monotonic() - t0) * 1000)
-    await handle.emit(
-        "tool_done",
-        "research",
-        f"Web research complete ({len(results)} live results)"
-        if firecrawl_key
-        else "Firecrawl not set · fell back to internal knowledge",
-        tool_id="providers",
-        tool_name="web_research",
-        orbit_id="models",
-        status="ok",
-        latency_ms=dt,
-        payload={"resultCount": len(results)},
-    )
-    return {"webResults": results, "firecrawlConfigured": bool(firecrawl_key)}
+    return outputs
 
 
 async def run_neural_turn(
@@ -526,127 +782,250 @@ async def run_neural_turn(
     *,
     prompt: str,
     save_messages: bool = True,
+    agent_id: str = "auto",
+    provider_override: str | None = None,
+    model_override: str | None = None,
+    browser_provider: str | None = None,
 ) -> dict[str, Any]:
-    """Execute one full Neural Core turn with real tools, LLM synthesis, and SSE telemetry."""
+    """Execute one full multi-agent Neural Core turn with tool calling, UI approvals & SSE."""
     clean_prompt = prompt.strip()
+    active_agents = route_prompt_to_agents(clean_prompt, agent_id)
+    regions = classify_regions(clean_prompt)
+    primary_region = AGENT_MAP.get(active_agents[0], AGENT_MAP["auto"]).region_id
+
     handle = await start_run(
         db,
         redis_client,
         trigger_type="chat",
         title=clean_prompt[:120],
-        active_region="router",
+        active_region=primary_region,
     )
 
     try:
         if save_messages:
-            user_msg = JarvisMessage(role="user", content=clean_prompt)
-            db.add(user_msg)
+            db.add(
+                JarvisMessage(
+                    role="user",
+                    content=clean_prompt,
+                    metadataJson={
+                        "agentId": agent_id,
+                        "providerOverride": provider_override,
+                        "modelOverride": model_override,
+                    },
+                )
+            )
             await db.commit()
 
         await handle.emit(
             "pre_route",
             "router",
-            "preRouteTurn · deterministic intent classifier",
+            f"Orchestrator routed to agents: {', '.join(active_agents)}",
             status="ok",
             latency_ms=1,
-            payload={"promptPreview": clean_prompt[:120]},
+            payload={"requestedAgent": agent_id, "agents": active_agents, "regions": regions},
         )
 
-        regions = classify_regions(clean_prompt)
-        tool_outputs: dict[str, Any] = {}
-
-        if regions == ["voice"]:
-            await handle.emit(
-                "agent_start",
-                "voice",
-                "VoiceAgent · fast conversational path (0 tools)",
-                tool_id="providers",
-                tool_name="llm_reason",
-                orbit_id="models",
-                status="running",
-            )
-        else:
-            if len(regions) > 1:
-                await handle.emit(
-                    "plan_created",
-                    "planner",
-                    f"Planner · {len(regions)} regions ({', '.join(regions)})",
-                    status="ok",
-                    payload={"regions": regions},
-                )
-
-            for region in regions:
-                await handle.emit(
-                    "agent_start",
-                    region,
-                    f"{region.title()} specialist activated",
-                    status="running",
-                )
-                if region == "rag":
-                    tool_outputs["rag"] = await _run_rag_tool(db, handle, clean_prompt)
-                elif region == "ops":
-                    tool_outputs["ops"] = await _run_ops_tool(db, handle, clean_prompt)
-                elif region == "finance":
-                    tool_outputs["finance"] = await _run_finance_tool(db, handle, clean_prompt)
-                elif region == "research":
-                    tool_outputs["research"] = await _run_research_tool(db, handle, clean_prompt)
-                elif region == "strategy":
-                    tool_outputs["rag"] = await _run_rag_tool(db, handle, clean_prompt)
-
-            if len(regions) > 1:
-                await handle.emit(
-                    "plan_created",
-                    "synth",
-                    f"Synthesizer · merging {len(regions)} specialist outputs",
-                    status="ok",
-                )
-
+        # Load recent conversation history + persona + active browser session
         persona = (
             await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)).limit(1))
         ).scalar_one_or_none()
         settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
         assistant_name = settings_row.assistantName if settings_row else "JARVIS"
-        system_prompt = (
+        active_browser = await get_active_browser_session(db)
+
+        recent_msgs = (
+            (
+                await db.execute(
+                    select(JarvisMessage).order_by(desc(JarvisMessage.createdAt)).limit(8)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        history = [
+            {"role": m.role, "content": m.content[:600]}
+            for m in reversed(recent_msgs)
+            if m.role in ("user", "assistant") and m.content != clean_prompt
+        ]
+
+        base_persona = (
             persona.systemPrompt
             if persona and persona.systemPrompt.strip()
-            else f"You are {assistant_name}, Divyesh's concise, accurate personal AI operator."
+            else f"You are {assistant_name}, Divyesh's multi-agent personal AI OS."
+        )
+        system_prompt = (
+            f"{base_persona}\n\n"
+            f"Active routing mode: {agent_id}. Delegated specialist agents: {', '.join(active_agents)}.\n"
+            "Rules:\n"
+            "1. ALL Life OS & Finance mutations (create/update/delete of projects, tasks, subtasks, habits, goals, budgets, expenses, commitments, reminders, schedules) MUST use `propose_crud` so the user approves from the UI. NEVER claim a write is finalized until approved.\n"
+            "2. For research, lead discovery (businesses without websites), website teardowns, or brainstorming, call `web_search` / `scrape_website` / `find_businesses_without_website` and save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
+            "3. Whenever the user asks to open a browser, log into a site, or apply to a job, call `browser_open_or_apply`.\n"
+            "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`.\n"
+            + (
+                f"Active browser session running: id={active_browser.id}, site={active_browser.site}, provider={active_browser.providerUsed or active_browser.provider}, status={active_browser.status}."
+                if active_browser
+                else ""
+            )
         )
 
-        context_blob = json.dumps(tool_outputs, default=str)[:5000]
-        reply_text, model_used = await _call_llm(
-            db,
-            system_prompt=system_prompt,
-            user_prompt=clean_prompt,
-            context_blob=context_blob,
+        # Retrieve lightweight RAG + Vault context automatically for memory-aware answers
+        rag_chunks = await hybrid_retrieve(db, clean_prompt, top_k=3)
+        vault_hits = await vault_service.search_obsidian_vault(db, clean_prompt, top_k=3)
+        rag_context = json.dumps(
+            {
+                "memories": [
+                    {"title": c.title or c.category, "excerpt": c.content[:220]} for c in rag_chunks
+                ],
+                "vaultHits": vault_hits,
+            },
+            default=str,
         )
+
+        tool_outputs: dict[str, Any] = {
+            "rag": {"memories": len(rag_chunks), "vaultHits": len(vault_hits)}
+        }
+        queued_proposals: list[dict[str, Any]] = []
+        browser_choice_card: dict[str, Any] | None = None
+        browser_launched_card: dict[str, Any] | None = None
+        notes_saved: list[dict[str, Any]] = []
+
+        # Tool-calling agent loop (max 3 rounds)
+        loop_prompt = (
+            f"Background Brain & Obsidian context:\n{rag_context}\n\nUser request:\n{clean_prompt}"
+        )
+        llm_res = await call_llm(
+            db,
+            redis_client,
+            system_prompt=system_prompt,
+            user_prompt=loop_prompt,
+            history=history,
+            tools=_TOOL_DECLARATIONS,
+            agent_id=active_agents[0] if agent_id != "auto" else "auto",
+            provider_override=provider_override,
+            model_override=model_override,
+        )
+        model_used = str(llm_res.get("model") or "deterministic")
+        reply_text = str(llm_res.get("text") or "").strip()
+
+        if model_used == "deterministic":
+            fallback_out = await _run_deterministic_fallback(
+                db,
+                redis_client,
+                handle,
+                prompt=clean_prompt,
+                agents=active_agents,
+                browser_provider_choice=browser_provider,
+            )
+            tool_outputs.update(fallback_out)
+        else:
+            tool_transcript: list[dict[str, Any]] = []
+            for _step in range(3):
+                calls = llm_res.get("tool_calls") or []
+                if not calls:
+                    break
+                for tc in calls:
+                    tname = str(tc.get("name") or "")
+                    targs = dict(tc.get("arguments") or {})
+                    tres = await _execute_tool_call(
+                        db,
+                        redis_client,
+                        handle,
+                        name=tname,
+                        args=targs,
+                        prompt=clean_prompt,
+                        browser_provider_choice=browser_provider,
+                    )
+                    tool_transcript.append({"tool": tname, "result": tres})
+                    tool_outputs[f"{tname}_{len(tool_transcript)}"] = tres
+                    if isinstance(tres, dict):
+                        if tres.get("proposalId"):
+                            queued_proposals.append(tres)
+                        if tres.get("browserLaunchChoice"):
+                            browser_choice_card = tres["browserLaunchChoice"]
+                        if tres.get("browserLaunch"):
+                            browser_launched_card = tres["browserLaunch"]
+                        if tres.get("noteSaved"):
+                            notes_saved.append(tres)
+
+                # Synthesize final answer grounded in tool results
+                synth_res = await call_llm(
+                    db,
+                    redis_client,
+                    system_prompt=system_prompt,
+                    user_prompt=(
+                        f"User request: {clean_prompt}\n\n"
+                        f"Executed tool results:\n{json.dumps(tool_transcript, default=str)[:6500]}\n\n"
+                        "Provide a clear, concise final response. If proposals were queued, summarize them for approval. "
+                        "If browser provider options were returned, briefly present the recommended engine and ask which one to launch."
+                    ),
+                    history=history,
+                    tools=None,
+                    agent_id=active_agents[0] if agent_id != "auto" else "auto",
+                    provider_override=provider_override,
+                    model_override=model_override,
+                )
+                if synth_res.get("text"):
+                    reply_text = str(synth_res["text"]).strip()
+                    model_used = str(synth_res.get("model") or model_used)
+                break
+
+        # Collect any fallback proposals/browser cards
+        for val in tool_outputs.values():
+            if isinstance(val, dict):
+                if val.get("proposalId") and val not in queued_proposals:
+                    queued_proposals.append(val)
+                if val.get("browserLaunchChoice") and not browser_choice_card:
+                    browser_choice_card = val["browserLaunchChoice"]
+                if val.get("browserLaunch") and not browser_launched_card:
+                    browser_launched_card = val["browserLaunch"]
+                if val.get("noteSaved") and val not in notes_saved:
+                    notes_saved.append(val)
 
         if not reply_text:
             reply_text = _build_deterministic_reply(
                 assistant_name, clean_prompt, regions, tool_outputs
             )
 
+        # Self-creating skill suggestion after complex multi-step workflows
+        skill_suggestion = await maybe_suggest_skill_from_turn(
+            db,
+            redis_client,
+            prompt=clean_prompt,
+            agents_used=active_agents,
+            tool_outputs=tool_outputs,
+        )
+        if skill_suggestion:
+            reply_text = f"{reply_text}\n\n> {skill_suggestion['question']}"
+
         await handle.emit(
             "token",
-            "synth" if len(regions) > 1 else regions[0],
+            "synth" if len(regions) > 1 else primary_region,
             f"Reply ready via {model_used}",
             tool_id="providers",
             tool_name="llm_reason",
             orbit_id="models",
             status="ok",
-            payload={"model": model_used, "chars": len(reply_text)},
+            payload={"model": model_used, "agents": active_agents, "chars": len(reply_text)},
         )
+
+        metadata_payload = {
+            "runId": handle.run.id,
+            "agents": active_agents,
+            "regions": regions,
+            "model": model_used,
+            "proposals": queued_proposals,
+            "browserChoice": browser_choice_card,
+            "browserLaunched": browser_launched_card,
+            "notesSaved": notes_saved,
+            "skillSuggestion": skill_suggestion,
+        }
 
         assistant_msg_id: str | None = None
         if save_messages:
             assistant_msg = JarvisMessage(
                 role="assistant",
                 content=reply_text,
-                metadataJson={
-                    "runId": handle.run.id,
-                    "regions": regions,
-                    "model": model_used,
-                    "toolOutputs": tool_outputs,
-                },
+                metadataJson=metadata_payload,
             )
             db.add(assistant_msg)
             await db.commit()
@@ -655,8 +1034,8 @@ async def run_neural_turn(
 
         await handle.emit(
             "done",
-            "synth" if len(regions) > 1 else regions[0],
-            f"Turn complete · {len(regions)} region(s) · {model_used}",
+            "synth" if len(regions) > 1 else primary_region,
+            f"Turn complete · {', '.join(active_agents)} · {model_used}",
             status="ok",
         )
         finished = await handle.finish("completed", reply_text[:240])
@@ -664,9 +1043,14 @@ async def run_neural_turn(
             "runId": finished.id,
             "messageId": assistant_msg_id,
             "reply": reply_text,
+            "agents": active_agents,
             "regions": regions,
             "model": model_used,
-            "toolOutputs": tool_outputs,
+            "proposals": queued_proposals,
+            "browserChoice": browser_choice_card,
+            "browserLaunched": browser_launched_card,
+            "notesSaved": notes_saved,
+            "skillSuggestion": skill_suggestion,
             "latencyMs": finished.latencyMs,
         }
     except Exception as exc:
@@ -682,51 +1066,49 @@ def _build_deterministic_reply(
     regions: list[str],
     tool_outputs: dict[str, Any],
 ) -> str:
-    if regions == ["voice"]:
-        return (
-            f"{assistant_name} online. All connected tools and telemetry channels are standing by."
-        )
+    if regions == ["voice"] and "gmail" not in tool_outputs:
+        return f"{assistant_name} online. All multi-agent tools and voice pipelines are ready."
 
     lines: list[str] = []
-    if "finance" in tool_outputs:
-        fin = tool_outputs["finance"]
-        if fin.get("proposalSummary"):
+    if "browser" in tool_outputs:
+        b = tool_outputs["browser"]
+        if b.get("browserLaunchChoice"):
+            ch = b["browserLaunchChoice"]
             lines.append(
-                f"Queued approval proposal: **{fin['proposalSummary']}** (approve or reject from Today)."
+                f"BrowserAgent is ready to open **{ch['url']}** (recommended: **{ch['recommended']}**). Choose a browser configuration below to launch."
             )
-        else:
+        elif b.get("browserLaunch"):
+            bl = b["browserLaunch"]
             lines.append(
-                f"Checked finance: {len(fin.get('budgets', []))} budgets and "
-                f"{len(fin.get('recentEntries', []))} recent entries."
+                f"Launched browser session `{bl['sessionId']}` on **{bl['provider']}** for {bl['url']}."
             )
-    if "ops" in tool_outputs:
-        ops = tool_outputs["ops"]
-        if ops.get("created"):
-            lines.extend(ops["created"])
-        else:
+    if "gmail" in tool_outputs:
+        gm = tool_outputs["gmail"]
+        if gm.get("ok"):
             lines.append(
-                f"Life OS status: {len(ops.get('openTasks', []))} open tasks, "
-                f"{len(ops.get('habits', []))} active habits, {len(ops.get('goals', []))} goals."
+                f"Gmail checked ({gm.get('email')}): **{gm.get('attentionCount', 0)}** unread email(s) require attention."
             )
-    if "rag" in tool_outputs:
-        rag = tool_outputs["rag"]
-        mems = rag.get("memories", [])
-        if mems:
-            lines.append("Top memory matches:")
-            for m in mems[:3]:
-                lines.append(
-                    f"- **{m.get('title') or m.get('category')}**: {m.get('excerpt', '')[:140]}"
-                )
+            for item in gm.get("items", [])[:4]:
+                lines.append(f"- [{item['urgency']}] **{item['subject']}** from {item['sender']}")
         else:
-            lines.append("No matching memories found in Brain yet.")
+            lines.append(gm.get("error") or "Gmail check unavailable.")
+    if "life_os_proposal" in tool_outputs:
+        p = tool_outputs["life_os_proposal"]
+        lines.append(
+            f"Queued approval proposal: **{p['summary']}** (approve or reject from the UI)."
+        )
     if "research" in tool_outputs:
-        res = tool_outputs["research"]
-        if res.get("webResults"):
+        r = tool_outputs["research"]
+        if r.get("leadsWithoutWebsite"):
+            lines.append(f"Found {len(r['leadsWithoutWebsite'])} businesses without a website:")
+            for biz in r["leadsWithoutWebsite"][:5]:
+                lines.append(
+                    f"- **{biz['name']}** — {biz['address']} ({biz.get('phone') or 'no phone'})"
+                )
+        elif r.get("results"):
             lines.append("Web results:")
-            for r in res["webResults"][:3]:
-                lines.append(f"- {r['title']} ({r['url']})")
-        else:
-            lines.append("Research tool ran (configure `FIRECRAWL_API_KEY` for live web search).")
+            for item in r["results"][:4]:
+                lines.append(f"- {item['title']} ({item['url']})")
     if not lines:
         lines.append(f"Processed '{prompt[:80]}' across regions: {', '.join(regions)}.")
     return "\n".join(lines)
@@ -741,7 +1123,7 @@ async def execute_skill_run(
     effort: str = "medium",
     input_params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute a `JarvisSkill` with real context loading, LLM synthesis, artifact saving, and SSE."""
+    """Execute a `JarvisSkill` with Obsidian SKILL.md instructions, real tools, and artifact saving."""
     run = JarvisSkillRun(
         skillId=skill.id,
         triggerSource="manual",
@@ -787,18 +1169,55 @@ async def execute_skill_run(
             except (OSError, ValueError):
                 pass
 
-        rag_ctx = await _run_rag_tool(db, handle, f"{skill.name} {skill.description}")
-        output_text, model_used = await _call_llm(
+        rag_chunks = await hybrid_retrieve(db, f"{skill.name} {skill.description}", top_k=4)
+        vault_hits = await vault_service.search_obsidian_vault(db, skill.name, top_k=3)
+        rag_ctx = {
+            "memories": [{"title": c.title, "excerpt": c.content[:220]} for c in rag_chunks],
+            "vaultHits": vault_hits,
+        }
+
+        llm_res = await call_llm(
             db,
+            redis_client,
             system_prompt=f"Execute JARVIS skill '{skill.name}'. {skill.description}",
-            user_prompt=f"Skill instructions:\n{skill_md or skill.description}\nParams: {json.dumps(input_params or {})}",
-            context_blob=json.dumps(rag_ctx, default=str)[:4000],
+            user_prompt=(
+                f"Skill instructions:\n{skill_md or skill.description}\n"
+                f"Input parameters: {json.dumps(input_params or {})}\n"
+                f"Context: {json.dumps(rag_ctx, default=str)[:3500]}"
+            ),
+            tools=_TOOL_DECLARATIONS,
+            agent_id="skills",
+            model_override=None if model_requested == "auto" else model_requested,
         )
+        model_used = str(llm_res.get("model") or "deterministic")
+        output_text = str(llm_res.get("text") or "").strip()
+
+        if llm_res.get("tool_calls"):
+            tool_results = []
+            for tc in llm_res["tool_calls"][:4]:
+                res = await _execute_tool_call(
+                    db,
+                    redis_client,
+                    handle,
+                    name=str(tc.get("name") or ""),
+                    args=dict(tc.get("arguments") or {}),
+                    prompt=skill.description,
+                )
+                tool_results.append({"tool": tc.get("name"), "result": res})
+            synth = await call_llm(
+                db,
+                redis_client,
+                system_prompt=f"Summarize execution of skill '{skill.name}'.",
+                user_prompt=json.dumps(tool_results, default=str)[:5000],
+                agent_id="skills",
+            )
+            if synth.get("text"):
+                output_text = str(synth["text"]).strip()
+
         if not output_text:
             output_text = (
                 f"# {skill.name}\n\nExecuted `{skill.slug}` ({skill.category}).\n\n"
-                f"Matched {len(rag_ctx.get('memories', []))} memories and "
-                f"{len(rag_ctx.get('vaultHits', []))} vault notes."
+                f"Matched {len(rag_chunks)} memories and {len(vault_hits)} vault notes."
             )
 
         artifact = JarvisArtifact(
@@ -825,6 +1244,8 @@ async def execute_skill_run(
         skill.lastRunAt = datetime.now(UTC)
         skill.lastRunStatus = "completed"
         skill.testSuccessCount += 1
+        if skill.testSuccessCount >= 3:
+            skill.lifecycleStage = "proven"
         await db.commit()
 
         await handle.emit(
@@ -933,21 +1354,22 @@ async def decide_proposal_with_side_effect(
     proposal: JarvisProposal,
     action: str,
 ) -> dict[str, Any]:
-    """Approve or reject a `JarvisProposal`, executing domain side effects and emitting SSE."""
+    """Approve or reject ANY `JarvisProposal`, executing domain side effects and emitting SSE."""
     handle = await start_run(
         db,
         redis_client,
         trigger_type="approval",
         trigger_ref_id=proposal.id,
         title=f"Approval · {proposal.summary}",
-        active_region="finance",
+        active_region="finance" if "finance" in proposal.kind else "ops",
     )
+    execution_result: dict[str, Any] = {}
 
     if action == "approve":
         proposal.status = "approved"
         proposal.resolvedAt = datetime.now(UTC)
+        p = proposal.payload or {}
         if proposal.kind == "finance_expense":
-            p = proposal.payload or {}
             entry = FinanceEntry(
                 amount=float(p.get("amount") or 0.0),
                 amountPaise=int(p.get("amountPaise") or 0),
@@ -956,16 +1378,30 @@ async def decide_proposal_with_side_effect(
                 description=str(p.get("description") or proposal.summary),
             )
             db.add(entry)
+            execution_result = {"ok": True, "kind": "finance_expense"}
+        elif proposal.kind in ("life_os_crud", "finance_crud"):
+            execution_result = await execute_crud_proposal(db, proposal)
+        elif proposal.kind == "skill_create":
+            execution_result = await materialize_skill_from_proposal(db, proposal)
+        elif proposal.kind == "gmail_send":
+            execution_result = await execute_gmail_send_proposal(db, proposal)
+        elif proposal.kind == "browser_apply_submit":
+            sid = str(p.get("sessionId") or "")
+            if sid:
+                execution_result = await send_session_command(
+                    db, redis_client, sid, "approve_submit"
+                )
+
         await db.commit()
         await handle.emit(
             "tool_done",
-            "finance",
+            "finance" if "finance" in proposal.kind else "ops",
             f"Approved & executed: {proposal.summary}",
-            tool_id="finance",
+            tool_id="finance" if "finance" in proposal.kind else "life_os",
             tool_name="decide_proposal",
-            orbit_id="money",
+            orbit_id="money" if "finance" in proposal.kind else "tasks",
             status="ok",
-            payload={"proposalId": proposal.id, "action": "approve"},
+            payload={"proposalId": proposal.id, "action": "approve", "execution": execution_result},
         )
         await handle.finish("completed", f"Approved {proposal.summary}")
     else:
@@ -974,14 +1410,29 @@ async def decide_proposal_with_side_effect(
         await db.commit()
         await handle.emit(
             "tool_done",
-            "finance",
+            "finance" if "finance" in proposal.kind else "ops",
             f"Rejected proposal: {proposal.summary}",
-            tool_id="finance",
+            tool_id="finance" if "finance" in proposal.kind else "life_os",
             tool_name="decide_proposal",
-            orbit_id="money",
+            orbit_id="money" if "finance" in proposal.kind else "tasks",
             status="ok",
             payload={"proposalId": proposal.id, "action": "reject"},
         )
         await handle.finish("completed", f"Rejected {proposal.summary}")
 
-    return {"success": True, "proposalId": proposal.id, "status": proposal.status}
+    return {
+        "success": True,
+        "proposalId": proposal.id,
+        "status": proposal.status,
+        "execution": execution_result,
+    }
+
+
+__all__ = [
+    "classify_regions",
+    "compile_wiki_incremental",
+    "decide_proposal_with_side_effect",
+    "execute_skill_run",
+    "run_neural_turn",
+    "run_schedule_window",
+]

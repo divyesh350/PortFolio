@@ -52,6 +52,7 @@ from app.browser.session_manager import (
     publish_screencast_frame,
     release_browser_lock,
     save_session_proof_and_obsidian,
+    store_cookies_in_vault,
     validate_safe_target_url,
 )
 from app.core.config import get_settings
@@ -367,17 +368,16 @@ async def execute_local_browser_session(
     if session_row is None:
         return {"ok": False, "error": "BrowserSession not found"}
 
-    # Enforce per-tenant concurrent-session cap & entitlement inside worker
+    # Enforce concurrent-session cap inside worker
     from app.services.entitlements import check_tenant_entitlement, record_browser_minutes
 
-    ent = await check_tenant_entitlement(db, session_row.tenantId, "docker_browser")
+    ent = await check_tenant_entitlement(db, "default", "docker_browser")
     max_conc = max(1, ent.max_concurrent_browsers) if ent.allowed else 0
     other_active = (
         await db.execute(
             select(func.count(BrowserSession.id)).where(
                 BrowserSession.id != session_id,
-                BrowserSession.tenantId == session_row.tenantId,
-                BrowserSession.providerUsed == "local_indian_ip",
+                BrowserSession.providerUsed.in_(["local_indian_ip", "docker_chromium"]),
                 BrowserSession.status.in_(["running", "paused", "takeover", "review"]),
             )
         )
@@ -496,6 +496,29 @@ async def execute_local_browser_session(
                         break
                     elif act in ("pause", "takeover", "resume", "human_done"):
                         idle_tracker.touch()
+                    elif act == "capture_cookies":
+                        idle_tracker.touch()
+                        cmd_id = str(cmd.get("cmdId") or "").strip()
+                        live_cookies = await context.cookies()
+                        domain = urlparse(str(page.url)).hostname or session_row.site
+                        ack_cap = await store_cookies_in_vault(
+                            db,
+                            site=session_row.site,
+                            domain_filter=domain,
+                            cookies=[dict(c) for c in live_cookies],
+                            provider_name="docker_chromium",
+                        )
+                        append_step_log(
+                            session_row,
+                            f"Captured {ack_cap['cookieCount']} cookies into portable Session Vault",
+                        )
+                        await db.commit()
+                        await _publish_status_snapshot()
+                        if cmd_id:
+                            with contextlib.suppress(RedisError, OSError):
+                                await redis_client.publish(
+                                    browser_ack_channel(cmd_id), json.dumps(ack_cap)
+                                )
                     elif act == "input" and isinstance(cmd.get("input"), dict):
                         idle_tracker.touch()
                         await forward_takeover_input(page, cmd["input"])
@@ -667,6 +690,8 @@ async def execute_local_browser_session(
             await redis_delete(redis_client, browser_latest_frame_key(session_id))
             elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))
             with contextlib.suppress(Exception):
-                await record_browser_minutes(db, session_row.tenantId, elapsed_mins)
+                await record_browser_minutes(
+                    db, "default", elapsed_mins, provider="docker_chromium"
+                )
 
     return {"ok": True, "sessionId": session_id, "status": session_row.status}

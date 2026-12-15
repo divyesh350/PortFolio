@@ -1,0 +1,515 @@
+"""
+File: gmail_monitor.py
+Description: Google Workspace OAuth token vault + proactive Gmail attention monitor.
+             Polls inbox metadata, classifies urgency via free-tier LLM router,
+             stores metadata-only `GmailTriageItem` records, creates `JarvisNotification`
+             alerts, and queues approval-gated reply/send proposals (`gmail.send` blocked
+             without UI approval).
+
+Dependencies:
+    - httpx
+    - sqlalchemy
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import json
+import logging
+import re
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from typing import Any
+
+import httpx
+from redis.asyncio import Redis
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.security import decrypt_secret, encrypt_secret
+from app.db.models.jarvis import (
+    GmailTriageItem,
+    GoogleOAuthCredential,
+    JarvisProposal,
+    JarvisSettings,
+)
+from app.db.models.life_os import JarvisNotification
+from app.services.llm_router import call_llm
+from app.services.secrets import resolve_secret
+from app.services.telemetry_bus import start_run
+
+logger = logging.getLogger(__name__)
+
+WORKSPACE_SCOPES: tuple[str, ...] = (
+    "openid",
+    "email",
+    "profile",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/tasks",
+)
+
+
+def _auth_secret() -> str:
+    secret = (get_settings().auth_secret or "").strip()
+    if len(secret) < 32:
+        raise ValueError("AUTH_SECRET (>= 32 chars) is required to encrypt Google OAuth tokens.")
+    return secret
+
+
+async def save_google_tokens(
+    db: AsyncSession,
+    *,
+    email: str,
+    access_token: str,
+    refresh_token: str | None,
+    expires_in: int | None,
+    scopes: list[str],
+) -> GoogleOAuthCredential:
+    """Encrypt and store Google OAuth access & refresh tokens."""
+    secret = _auth_secret()
+    acc_enc = encrypt_secret(access_token, secret_override=secret)
+    exp_dt = datetime.now(UTC) + timedelta(seconds=max(60, int(expires_in or 3600)))
+
+    row = (
+        await db.execute(select(GoogleOAuthCredential).where(GoogleOAuthCredential.email == email))
+    ).scalar_one_or_none()
+
+    if row is None:
+        row = GoogleOAuthCredential(
+            email=email,
+            scopes=scopes,
+            encryptedAccessToken=acc_enc.ciphertext,
+            accessIv=acc_enc.iv,
+            accessTag=acc_enc.auth_tag,
+            expiresAt=exp_dt,
+        )
+        db.add(row)
+    else:
+        row.scopes = sorted(set([*(row.scopes or []), *scopes]))
+        row.encryptedAccessToken = acc_enc.ciphertext
+        row.accessIv = acc_enc.iv
+        row.accessTag = acc_enc.auth_tag
+        row.expiresAt = exp_dt
+
+    if refresh_token:
+        ref_enc = encrypt_secret(refresh_token, secret_override=secret)
+        row.encryptedRefreshToken = ref_enc.ciphertext
+        row.refreshIv = ref_enc.iv
+        row.refreshTag = ref_enc.auth_tag
+
+    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    if settings_row is not None:
+        settings_row.googleConnectedEmail = email
+        if any("gmail" in s for s in scopes):
+            settings_row.gmailMonitorEnabled = True
+
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+async def get_valid_google_access_token(
+    db: AsyncSession,
+) -> tuple[str | None, GoogleOAuthCredential | None]:
+    """Return a decrypted, non-expired Google OAuth access token (refreshing if needed)."""
+    cred = (
+        await db.execute(
+            select(GoogleOAuthCredential).order_by(desc(GoogleOAuthCredential.updatedAt)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if cred is None:
+        return None, None
+
+    secret = _auth_secret()
+    now = datetime.now(UTC)
+    if cred.expiresAt and cred.expiresAt > now + timedelta(seconds=90):
+        return (
+            decrypt_secret(
+                cred.encryptedAccessToken,
+                cred.accessIv,
+                cred.accessTag,
+                secret_override=secret,
+            ),
+            cred,
+        )
+
+    if not (cred.encryptedRefreshToken and cred.refreshIv and cred.refreshTag):
+        return None, cred
+
+    refresh_token = decrypt_secret(
+        cred.encryptedRefreshToken,
+        cred.refreshIv,
+        cred.refreshTag,
+        secret_override=secret,
+    )
+    client_id = await resolve_secret(db, "google_client_id")
+    client_secret = await resolve_secret(db, "google_client_secret")
+    if not client_id or not client_secret:
+        return None, cred
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+        )
+        if not resp.is_success:
+            logger.warning("Google token refresh failed (%s)", resp.status_code)
+            return None, cred
+        tok = resp.json()
+
+    new_access = str(tok.get("access_token") or "").strip()
+    if not new_access:
+        return None, cred
+
+    acc_enc = encrypt_secret(new_access, secret_override=secret)
+    cred.encryptedAccessToken = acc_enc.ciphertext
+    cred.accessIv = acc_enc.iv
+    cred.accessTag = acc_enc.auth_tag
+    cred.expiresAt = now + timedelta(seconds=int(tok.get("expires_in") or 3600))
+    await db.commit()
+    return new_access, cred
+
+
+def _header_value(headers: list[dict[str, str]], name: str) -> str:
+    low = name.lower()
+    for h in headers:
+        if str(h.get("name") or "").lower() == low:
+            return str(h.get("value") or "")
+    return ""
+
+
+async def sync_and_triage_gmail(
+    db: AsyncSession,
+    redis_client: Redis | None = None,
+    *,
+    max_messages: int = 15,
+) -> dict[str, Any]:
+    """Fetch recent inbox emails, classify urgency, and flag items needing user attention."""
+    access_token, cred = await get_valid_google_access_token(db)
+    if not access_token or cred is None:
+        return {
+            "ok": False,
+            "connected": False,
+            "error": "Google Workspace not connected with Gmail permissions. Connect via Settings -> Google Workspace.",
+            "items": [],
+        }
+
+    handle = await start_run(
+        db,
+        redis_client,
+        trigger_type="gmail_sync",
+        title="Gmail · Inbox Attention Triage",
+        active_region="voice",
+    )
+    await handle.emit(
+        "tool_start",
+        "voice",
+        "Checking Gmail inbox for emails requiring attention",
+        tool_id="google",
+        tool_name="gmail_sync",
+        orbit_id="google",
+        status="running",
+    )
+
+    try:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            list_resp = await client.get(
+                "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+                headers=headers,
+                params={"q": "in:inbox is:unread", "maxResults": max_messages},
+            )
+            if list_resp.status_code == 403:
+                await handle.finish("failed", "Missing gmail.readonly scope")
+                return {
+                    "ok": False,
+                    "connected": True,
+                    "error": "Gmail scope missing. Re-connect Google Workspace in Settings.",
+                    "items": [],
+                }
+            list_resp.raise_for_status()
+            msg_refs = list_resp.json().get("messages", [])[:max_messages]
+
+            new_messages: list[dict[str, Any]] = []
+            for ref in msg_refs:
+                mid = str(ref.get("id") or "")
+                if not mid:
+                    continue
+                exists = (
+                    await db.execute(
+                        select(GmailTriageItem).where(GmailTriageItem.gmailMessageId == mid)
+                    )
+                ).scalar_one_or_none()
+                if exists is not None:
+                    continue
+
+                detail_resp = await client.get(
+                    f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{mid}",
+                    headers=headers,
+                    params={"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"]},
+                )
+                if not detail_resp.is_success:
+                    continue
+                d = detail_resp.json()
+                hdrs = (d.get("payload") or {}).get("headers") or []
+                raw_date = _header_value(hdrs, "Date")
+                received_dt = datetime.now(UTC)
+                if raw_date:
+                    with contextlib.suppress(Exception):
+                        received_dt = parsedate_to_datetime(raw_date).astimezone(UTC)
+
+                new_messages.append(
+                    {
+                        "gmailMessageId": mid,
+                        "threadId": str(d.get("threadId") or ""),
+                        "sender": _header_value(hdrs, "From")[:200] or "Unknown",
+                        "subject": _header_value(hdrs, "Subject")[:240] or "(No subject)",
+                        "snippet": str(d.get("snippet") or "")[:360],
+                        "receivedAt": received_dt,
+                    }
+                )
+
+        # Classify newly fetched emails
+        flagged_items: list[GmailTriageItem] = []
+        if new_messages:
+            classifications: dict[str, dict[str, Any]] = {}
+            llm_res = await call_llm(
+                db,
+                redis_client,
+                system_prompt=(
+                    "You triage inbox emails for Divyesh. For each email return JSON array:\n"
+                    '[{"id":"...", "urgency":"urgent_action|needs_reply|fyi|noise", '
+                    '"requiresAttention": true/false, "aiSummary":"<=15 words", '
+                    '"suggestedAction":"<=20 words or empty"}]\n'
+                    "Mark urgent_action/needs_reply ONLY for interviews, recruiters, deadlines, "
+                    "invoices/bills, security alerts, or real human questions."
+                ),
+                user_prompt=json.dumps(
+                    [
+                        {
+                            "id": m["gmailMessageId"],
+                            "from": m["sender"],
+                            "subject": m["subject"],
+                            "snippet": m["snippet"][:200],
+                        }
+                        for m in new_messages
+                    ]
+                ),
+                agent_id="gmail",
+                max_tokens=900,
+            )
+            txt = str(llm_res.get("text") or "")
+            m_arr = re.search(r"\[.*\]", txt, re.DOTALL)
+            if m_arr:
+                with contextlib.suppress(json.JSONDecodeError):
+                    for item in json.loads(m_arr.group(0)):
+                        if isinstance(item, dict) and item.get("id"):
+                            classifications[str(item["id"])] = item
+
+            for msg in new_messages:
+                cls = classifications.get(msg["gmailMessageId"])
+                if not cls:
+                    low = f"{msg['subject']} {msg['snippet']}".lower()
+                    urgent_hit = any(
+                        k in low
+                        for k in (
+                            "interview",
+                            "offer",
+                            "urgent",
+                            "invoice",
+                            "payment",
+                            "action required",
+                            "verify",
+                        )
+                    )
+                    cls = {
+                        "urgency": "urgent_action" if urgent_hit else "fyi",
+                        "requiresAttention": urgent_hit,
+                        "aiSummary": msg["subject"][:100],
+                        "suggestedAction": "Review & reply" if urgent_hit else "",
+                    }
+
+                item = GmailTriageItem(
+                    gmailMessageId=msg["gmailMessageId"],
+                    threadId=msg["threadId"],
+                    sender=msg["sender"],
+                    subject=msg["subject"],
+                    snippet=msg["snippet"],
+                    receivedAt=msg["receivedAt"],
+                    urgency=str(cls.get("urgency") or "fyi"),
+                    requiresAttention=bool(cls.get("requiresAttention", False)),
+                    aiSummary=str(cls.get("aiSummary") or "")[:300],
+                    suggestedAction=str(cls.get("suggestedAction") or "")[:300] or None,
+                    status="unread",
+                )
+                db.add(item)
+                if item.requiresAttention:
+                    flagged_items.append(item)
+                    dedupe = f"gmail:{item.gmailMessageId}"
+                    existing_notif = (
+                        await db.execute(
+                            select(JarvisNotification).where(JarvisNotification.dedupeKey == dedupe)
+                        )
+                    ).scalar_one_or_none()
+                    if existing_notif is None:
+                        db.add(
+                            JarvisNotification(
+                                dedupeKey=dedupe,
+                                kind="gmail_attention",
+                                title=f"Gmail: {item.subject[:90]}",
+                                body=f"From {item.sender} — {item.aiSummary or item.snippet or ''}"[
+                                    :400
+                                ],
+                                priority="high" if item.urgency == "urgent_action" else "normal",
+                                actionHref="/today",
+                                sourceType="gmail",
+                                sourceId=item.gmailMessageId,
+                                aiGenerated=True,
+                            )
+                        )
+
+        cred.lastGmailSyncAt = datetime.now(UTC)
+        await db.commit()
+
+        # Optional Telegram alert for urgent emails
+        if flagged_items:
+            bot_token = await resolve_secret(db, "telegram_bot")
+            chat_id = await resolve_secret(db, "telegram_chat")
+            if bot_token and chat_id:
+                lines = [f"Gmail Attention ({len(flagged_items)} new):"]
+                for fi in flagged_items[:4]:
+                    lines.append(f"- [{fi.urgency}] {fi.subject} ({fi.sender})")
+                with contextlib.suppress(httpx.HTTPError):
+                    async with httpx.AsyncClient(timeout=8.0) as client:
+                        await client.post(
+                            f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                            json={"chat_id": chat_id, "text": "\n".join(lines)[:1500]},
+                        )
+
+        attention_rows = (
+            (
+                await db.execute(
+                    select(GmailTriageItem)
+                    .where(
+                        GmailTriageItem.requiresAttention.is_(True),
+                        GmailTriageItem.status == "unread",
+                    )
+                    .order_by(desc(GmailTriageItem.receivedAt))
+                    .limit(15)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await handle.emit(
+            "tool_done",
+            "voice",
+            f"Gmail synced · {len(new_messages)} new · {len(attention_rows)} require attention",
+            tool_id="google",
+            tool_name="gmail_sync",
+            orbit_id="google",
+            status="ok",
+        )
+        await handle.finish("completed", f"{len(attention_rows)} emails need attention")
+        return {
+            "ok": True,
+            "connected": True,
+            "email": cred.email,
+            "newProcessed": len(new_messages),
+            "attentionCount": len(attention_rows),
+            "items": [serialize_triage_item(r) for r in attention_rows],
+        }
+    except Exception as exc:
+        logger.warning("Gmail triage failed: %s", exc)
+        await handle.finish("failed", str(exc)[:200])
+        return {"ok": False, "connected": True, "error": str(exc)[:240], "items": []}
+
+
+def serialize_triage_item(item: GmailTriageItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "gmailMessageId": item.gmailMessageId,
+        "threadId": item.threadId,
+        "sender": item.sender,
+        "subject": item.subject,
+        "snippet": item.snippet,
+        "receivedAt": item.receivedAt.isoformat() if item.receivedAt else None,
+        "urgency": item.urgency,
+        "requiresAttention": item.requiresAttention,
+        "aiSummary": item.aiSummary,
+        "suggestedAction": item.suggestedAction,
+        "proposalId": item.proposalId,
+        "status": item.status,
+    }
+
+
+async def queue_gmail_send_proposal(
+    db: AsyncSession,
+    *,
+    to_email: str,
+    subject: str,
+    body: str,
+    thread_id: str | None = None,
+) -> dict[str, Any]:
+    """Queue an approval-gated `JarvisProposal` before sending any email via Gmail."""
+    payload = {
+        "to": to_email.strip(),
+        "subject": subject.strip()[:240],
+        "body": body.strip()[:4000],
+        "threadId": thread_id,
+    }
+    ph = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    prop = JarvisProposal(
+        source="gmail_agent",
+        kind="gmail_send",
+        summary=f"Send email to {payload['to']}: {payload['subject']}",
+        payload=payload,
+        payloadHash=ph,
+        status="pending",
+        expiresAt=datetime.now(UTC) + timedelta(hours=24),
+    )
+    db.add(prop)
+    await db.commit()
+    await db.refresh(prop)
+    return {"proposalId": prop.id, "summary": prop.summary, "status": "pending"}
+
+
+async def execute_gmail_send_proposal(db: AsyncSession, proposal: JarvisProposal) -> dict[str, Any]:
+    """Send an approved Gmail message (`gmail_send` proposal only)."""
+    access_token, _ = await get_valid_google_access_token(db)
+    if not access_token:
+        return {"ok": False, "error": "Google Workspace not connected."}
+    p = proposal.payload or {}
+    raw_mime = (
+        f"To: {p.get('to', '')}\r\n"
+        f"Subject: {p.get('subject', '')}\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+        f"{p.get('body', '')}"
+    )
+    encoded = base64.urlsafe_b64encode(raw_mime.encode("utf-8")).decode("ascii")
+    body_json: dict[str, Any] = {"raw": encoded}
+    if p.get("threadId"):
+        body_json["threadId"] = p["threadId"]
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json=body_json,
+        )
+        if not resp.is_success:
+            return {"ok": False, "error": f"Gmail send HTTP {resp.status_code}"}
+        return {"ok": True, "messageId": resp.json().get("id")}

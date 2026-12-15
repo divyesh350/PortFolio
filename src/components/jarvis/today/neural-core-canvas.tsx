@@ -145,6 +145,8 @@ export interface NeuralCoreHandle {
   ) => void;
   focusOrbit: (orbitId: string) => void;
   closeLoom: () => void;
+  setAudioEnergy: (rms: number) => void;
+  setVoiceMode: (mode: "idle" | "listening" | "thinking" | "speaking") => void;
 }
 
 interface NeuralCoreCanvasProps {
@@ -154,6 +156,7 @@ interface NeuralCoreCanvasProps {
   activeOrbitIds: ReadonlySet<string>;
   onSelectRegion: (region: BrainRegionSpec) => void;
   onSelectOrbitLoom: (selection: LoomLeafSelection | null) => void;
+  onClickCoreOrb?: () => void;
   subscribeSignals: (cb: (event: ToolCallEventDto) => void) => () => void;
 }
 
@@ -223,6 +226,7 @@ export const NeuralCoreCanvas = forwardRef<
     activeOrbitIds,
     onSelectRegion,
     onSelectOrbitLoom,
+    onClickCoreOrb,
     subscribeSignals,
   },
   ref,
@@ -234,6 +238,11 @@ export const NeuralCoreCanvas = forwardRef<
   const activeOrbitIdsRef = useRef(activeOrbitIds);
   const onSelectRegionRef = useRef(onSelectRegion);
   const onSelectOrbitLoomRef = useRef(onSelectOrbitLoom);
+  const onClickCoreOrbRef = useRef(onClickCoreOrb);
+  const audioEnergyRef = useRef(0);
+  const voiceModeRef = useRef<"idle" | "listening" | "thinking" | "speaking">(
+    "idle",
+  );
 
   useEffect(() => {
     orbitRef.current = orbitItems;
@@ -259,6 +268,10 @@ export const NeuralCoreCanvas = forwardRef<
     onSelectOrbitLoomRef.current = onSelectOrbitLoom;
   }, [onSelectOrbitLoom]);
 
+  useEffect(() => {
+    onClickCoreOrbRef.current = onClickCoreOrb;
+  }, [onClickCoreOrb]);
+
   const pulseRef = useRef<
     (regionId: string, fromRegionId?: string | null, holdMs?: number) => void
   >(() => {});
@@ -274,6 +287,12 @@ export const NeuralCoreCanvas = forwardRef<
     },
     closeLoom: () => {
       closeLoomRef.current();
+    },
+    setAudioEnergy: (rms) => {
+      audioEnergyRef.current = Math.max(0, Math.min(1, rms));
+    },
+    setVoiceMode: (mode) => {
+      voiceModeRef.current = mode;
     },
   }));
 
@@ -507,7 +526,16 @@ export const NeuralCoreCanvas = forwardRef<
       const Y = y * cp - Z * sp;
       Z = y * sp + Z * cp;
       const f = 1 / (1 - Z * 0.22);
-      return { x: cx0 + X * sc * f, y: cy0 - Y * sc * f, z: Z, f };
+      const voiceScale =
+        1 +
+        audioEnergyRef.current * 0.1 +
+        (voiceModeRef.current === "listening" ? 0.03 : 0);
+      return {
+        x: cx0 + X * sc * voiceScale * f,
+        y: cy0 - Y * sc * voiceScale * f,
+        z: Z,
+        f,
+      };
     };
 
     const onDown = (e: PointerEvent) => {
@@ -560,6 +588,13 @@ export const NeuralCoreCanvas = forwardRef<
         onSelectRegionRef.current(hovRegion);
       } else if (loomIndex !== null) {
         closeLoomRef.current();
+      } else {
+        const rect = cv.getBoundingClientRect();
+        const clickX = lx - rect.left;
+        const clickY = ly - rect.top;
+        if (Math.hypot(clickX - cx0, clickY - cy0) <= sc * 0.92) {
+          onClickCoreOrbRef.current?.();
+        }
       }
     };
     const onEsc = (e: KeyboardEvent) => {
@@ -704,6 +739,17 @@ export const NeuralCoreCanvas = forwardRef<
           }
         });
         ctx.textAlign = "left";
+      }
+
+      // Voice-reactive concentric aura ring around center core
+      if (voiceModeRef.current !== "idle") {
+        const e = audioEnergyRef.current;
+        const ringRadius = sc * (1.06 + e * 0.16);
+        ctx.beginPath();
+        ctx.arc(cx0, cy0, ringRadius, 0, 6.283);
+        ctx.strokeStyle = `rgba(${fgRgb},${0.25 + e * 0.55})`;
+        ctx.lineWidth = voiceModeRef.current === "listening" ? 1.8 : 1.2;
+        ctx.stroke();
       }
 
       // Latitude rings

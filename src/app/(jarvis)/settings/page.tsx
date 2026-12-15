@@ -1,23 +1,40 @@
 /**
  * @file page.tsx
- * @description JARVIS Settings — monochrome Command Deck control console for
- *              voice, personality, orchestration, and live integration health.
+ * @description JARVIS Settings — Encrypted API Keys Vault, Multi-Agent Model
+ *              Matrix, Google Workspace / Gmail Monitor, Browser Default, and Voice.
  */
 
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Save } from "lucide-react";
+import { Check, KeyRound, Mail, Save, Trash2, Zap } from "lucide-react";
 import {
   JarvisPageShell,
   JarvisStatusBanner,
   type JarvisBannerNotice,
 } from "@/components/jarvis/jarvis-hud-nav";
 import { PageHeader } from "@/components/admin/page-header";
-import type { ConnectedToolDto } from "@/components/jarvis/types";
+import type {
+  AgentSpecDto,
+  ConnectedToolDto,
+  ProviderModelGroupDto,
+} from "@/components/jarvis/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+
+interface SecretItem {
+  keyName: string;
+  envName: string;
+  category: string;
+  label: string;
+  hint: string;
+  testable: boolean;
+  configured: boolean;
+  source: "db" | "env" | "none";
+  lastFour: string | null;
+  lastTestStatus: string | null;
+}
 
 interface SettingsData {
   assistantName: string;
@@ -38,6 +55,13 @@ interface SettingsData {
   runtimePreset: string;
   wikiAutoCompileEnabled: boolean;
   tier1FastReadsEnabled: boolean;
+  llmRotationPolicy: string;
+  agentModelOverrides: Record<string, { provider?: string; model?: string }>;
+  gmailMonitorEnabled: boolean;
+  gmailPollMinutes: number;
+  requireApprovalForCrud: boolean;
+  defaultBrowserProvider: string;
+  googleConnectedEmail?: string | null;
 }
 
 const DEFAULT_SETTINGS: SettingsData = {
@@ -59,19 +83,47 @@ const DEFAULT_SETTINGS: SettingsData = {
   runtimePreset: "auto",
   wikiAutoCompileEnabled: true,
   tier1FastReadsEnabled: true,
+  llmRotationPolicy: "free_first_best",
+  agentModelOverrides: {},
+  gmailMonitorEnabled: false,
+  gmailPollMinutes: 15,
+  requireApprovalForCrud: true,
+  defaultBrowserProvider: "ask",
 };
+
+const SECRET_CATEGORIES = [
+  { id: "all", label: "All Keys" },
+  { id: "llm", label: "AI / LLM" },
+  { id: "research", label: "Research & Search" },
+  { id: "browser", label: "Browser Cloud" },
+  { id: "voice", label: "Voice" },
+  { id: "workspace", label: "Google OAuth" },
+  { id: "channels", label: "Telegram" },
+  { id: "storage", label: "Backblaze B2" },
+] as const;
 
 export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState<SettingsData>(DEFAULT_SETTINGS);
   const [connectors, setConnectors] = useState<ConnectedToolDto[]>([]);
+  const [secrets, setSecrets] = useState<SecretItem[]>([]);
+  const [secretCategory, setSecretCategory] = useState<string>("all");
+  const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
+  const [secretBusy, setSecretBusy] = useState<string | null>(null);
+  const [agents, setAgents] = useState<AgentSpecDto[]>([]);
+  const [providers, setProviders] = useState<ProviderModelGroupDto[]>([]);
+  const [gmailConnected, setGmailConnected] = useState(false);
+  const [gmailEmail, setGmailEmail] = useState<string | null>(null);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
-      const [setRes, toolsRes] = await Promise.all([
+      const [setRes, toolsRes, secRes, amRes, gmRes] = await Promise.all([
         fetch("/api/jarvis/settings", { cache: "no-store" }),
         fetch("/api/jarvis/tools", { cache: "no-store" }),
+        fetch("/api/settings/secrets", { cache: "no-store" }),
+        fetch("/api/jarvis/agents-and-models", { cache: "no-store" }),
+        fetch("/api/jarvis/gmail/attention", { cache: "no-store" }),
       ]);
       if (setRes.ok) {
         const data = (await setRes.json()) as Partial<SettingsData>;
@@ -79,6 +131,7 @@ export default function SettingsPage() {
           ...prev,
           ...data,
           activeVoiceId: data.activeVoiceId ?? "",
+          agentModelOverrides: data.agentModelOverrides ?? {},
         }));
       }
       if (toolsRes.ok) {
@@ -86,6 +139,26 @@ export default function SettingsPage() {
           connectors?: ConnectedToolDto[];
         };
         if (Array.isArray(t.connectors)) setConnectors(t.connectors);
+      }
+      if (secRes.ok) {
+        const s = (await secRes.json()) as { keys?: SecretItem[] };
+        if (Array.isArray(s.keys)) setSecrets(s.keys);
+      }
+      if (amRes.ok) {
+        const am = (await amRes.json()) as {
+          agents?: AgentSpecDto[];
+          providers?: ProviderModelGroupDto[];
+        };
+        if (Array.isArray(am.agents)) setAgents(am.agents);
+        if (Array.isArray(am.providers)) setProviders(am.providers);
+      }
+      if (gmRes.ok) {
+        const gm = (await gmRes.json()) as {
+          connected?: boolean;
+          email?: string | null;
+        };
+        setGmailConnected(Boolean(gm.connected));
+        setGmailEmail(gm.email ?? null);
       }
     } catch {
       setNotice({ tone: "bad", text: "Failed to load settings." });
@@ -97,8 +170,11 @@ export default function SettingsPage() {
     Promise.all([
       fetch("/api/jarvis/settings", { cache: "no-store" }),
       fetch("/api/jarvis/tools", { cache: "no-store" }),
+      fetch("/api/settings/secrets", { cache: "no-store" }),
+      fetch("/api/jarvis/agents-and-models", { cache: "no-store" }),
+      fetch("/api/jarvis/gmail/attention", { cache: "no-store" }),
     ])
-      .then(async ([setRes, toolsRes]) => {
+      .then(async ([setRes, toolsRes, secRes, amRes, gmRes]) => {
         if (!active) return;
         if (setRes.ok) {
           const data = (await setRes.json()) as Partial<SettingsData>;
@@ -106,6 +182,7 @@ export default function SettingsPage() {
             ...prev,
             ...data,
             activeVoiceId: data.activeVoiceId ?? "",
+            agentModelOverrides: data.agentModelOverrides ?? {},
           }));
         }
         if (toolsRes.ok) {
@@ -113,6 +190,26 @@ export default function SettingsPage() {
             connectors?: ConnectedToolDto[];
           };
           if (Array.isArray(t.connectors)) setConnectors(t.connectors);
+        }
+        if (secRes.ok) {
+          const s = (await secRes.json()) as { keys?: SecretItem[] };
+          if (Array.isArray(s.keys)) setSecrets(s.keys);
+        }
+        if (amRes.ok) {
+          const am = (await amRes.json()) as {
+            agents?: AgentSpecDto[];
+            providers?: ProviderModelGroupDto[];
+          };
+          if (Array.isArray(am.agents)) setAgents(am.agents);
+          if (Array.isArray(am.providers)) setProviders(am.providers);
+        }
+        if (gmRes.ok) {
+          const gm = (await gmRes.json()) as {
+            connected?: boolean;
+            email?: string | null;
+          };
+          setGmailConnected(Boolean(gm.connected));
+          setGmailEmail(gm.email ?? null);
         }
       })
       .catch(() => {
@@ -124,6 +221,77 @@ export default function SettingsPage() {
     };
   }, []);
 
+  const handleSaveSecret = async (keyName: string) => {
+    const val = (secretDrafts[keyName] || "").trim();
+    if (!val) return;
+    setSecretBusy(keyName);
+    try {
+      const res = await fetch(
+        `/api/settings/secrets/${encodeURIComponent(keyName)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ value: val }),
+        },
+      );
+      if (res.ok) {
+        setSecretDrafts((prev) => ({ ...prev, [keyName]: "" }));
+        setNotice({
+          tone: "ok",
+          text: `Saved & encrypted '${keyName}' in DB Vault.`,
+        });
+        await loadAll();
+      } else {
+        const err = (await res.json().catch(() => ({}))) as { detail?: string };
+        setNotice({
+          tone: "bad",
+          text: err.detail || `Failed to save '${keyName}'.`,
+        });
+      }
+    } finally {
+      setSecretBusy(null);
+    }
+  };
+
+  const handleTestSecret = async (keyName: string) => {
+    setSecretBusy(`test:${keyName}`);
+    try {
+      const res = await fetch(
+        `/api/settings/secrets/${encodeURIComponent(keyName)}/test`,
+        { method: "POST" },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { ok: boolean; detail: string };
+        setNotice({
+          tone: data.ok ? "ok" : "bad",
+          text: `${keyName}: ${data.detail}`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setSecretBusy(null);
+    }
+  };
+
+  const handleDeleteSecret = async (keyName: string) => {
+    setSecretBusy(`del:${keyName}`);
+    try {
+      const res = await fetch(
+        `/api/settings/secrets/${encodeURIComponent(keyName)}`,
+        { method: "DELETE" },
+      );
+      if (res.ok) {
+        setNotice({
+          tone: "ok",
+          text: `Cleared DB override for '${keyName}'.`,
+        });
+        await loadAll();
+      }
+    } finally {
+      setSecretBusy(null);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -133,7 +301,10 @@ export default function SettingsPage() {
       const res = await fetch("/api/jarvis/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          requireApprovalForCrud: true,
+        }),
       });
 
       if (res.ok) {
@@ -149,22 +320,343 @@ export default function SettingsPage() {
     }
   };
 
+  const filteredSecrets =
+    secretCategory === "all"
+      ? secrets
+      : secrets.filter((s) => s.category === secretCategory);
+
+  const configuredProviders = providers.filter((p) => p.configured);
+
   return (
     <JarvisPageShell>
       <PageHeader
         eyebrow="JARVIS · Control Console"
-        title="Settings & Integrations"
-        description="Configure assistant persona, voice engine, orchestration limits, and inspect live connector states."
+        title="Settings, API Keys Vault & Agents"
+        description="Store encrypted platform API keys, configure multi-agent model routing, connect Gmail monitoring, and tune voice behavior."
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
+      {/* Encrypted API Keys Vault */}
+      <section className="mb-6 rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <KeyRound className="size-3.5" aria-hidden="true" />
+              Encrypted API Keys Vault (DB AES-256-GCM + .env fallback)
+            </h2>
+            <p className="mt-1 text-xs text-cd-muted">
+              Add keys directly from UI to unlock LLM providers, Whisper voice,
+              Firecrawl / Google Places research, and Cloud Browsers.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {SECRET_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSecretCategory(cat.id)}
+                className={`rounded-full border px-2.5 py-1 font-mono text-3xs uppercase transition-colors ${
+                  secretCategory === cat.id
+                    ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                    : "border-cd-line bg-cd-bg text-cd-muted hover:text-cd-text"
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {filteredSecrets.map((sec) => (
+            <div
+              key={sec.keyName}
+              className="rounded-lg border border-cd-line bg-cd-bg/65 p-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-cd-text">
+                      {sec.label}
+                    </span>
+                    <span className="font-mono text-3xs text-cd-faint">
+                      {sec.envName}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-2xs text-cd-muted">{sec.hint}</p>
+                </div>
+                <Badge
+                  dot
+                  tone={
+                    sec.source === "db" || sec.source === "env"
+                      ? "ok"
+                      : "default"
+                  }
+                >
+                  {sec.source === "db"
+                    ? `DB ·••${sec.lastFour ?? ""}`
+                    : sec.source === "env"
+                      ? `.env ·••${sec.lastFour ?? ""}`
+                      : "not set"}
+                </Badge>
+              </div>
+
+              <div className="mt-2.5 flex items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={secretDrafts[sec.keyName] ?? ""}
+                  onChange={(e) =>
+                    setSecretDrafts((prev) => ({
+                      ...prev,
+                      [sec.keyName]: e.target.value,
+                    }))
+                  }
+                  placeholder={
+                    sec.configured
+                      ? `Replace key (ends in ${sec.lastFour ?? "••••"})`
+                      : `Paste ${sec.envName}`
+                  }
+                  className="min-w-0 flex-1 rounded-md border border-cd-line bg-cd-surface px-2.5 py-1.5 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    !secretDrafts[sec.keyName]?.trim() ||
+                    secretBusy === sec.keyName
+                  }
+                  onClick={() => void handleSaveSecret(sec.keyName)}
+                  className="inline-flex items-center gap-1 rounded-md bg-cd-btn-bg px-2.5 py-1.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase disabled:opacity-40"
+                >
+                  <Check className="size-3" aria-hidden="true" />
+                  Save
+                </button>
+                {sec.testable && sec.configured ? (
+                  <button
+                    type="button"
+                    disabled={secretBusy === `test:${sec.keyName}`}
+                    onClick={() => void handleTestSecret(sec.keyName)}
+                    className="inline-flex items-center gap-1 rounded-md border border-cd-line px-2 py-1.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
+                  >
+                    <Zap className="size-3" aria-hidden="true" />
+                    Test
+                  </button>
+                ) : null}
+                {sec.source === "db" ? (
+                  <button
+                    type="button"
+                    title="Remove DB key override"
+                    disabled={secretBusy === `del:${sec.keyName}`}
+                    onClick={() => void handleDeleteSecret(sec.keyName)}
+                    className="rounded-md border border-cd-line p-1.5 text-cd-muted hover:border-cd-bad hover:text-cd-bad"
+                  >
+                    <Trash2 className="size-3" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+              {sec.lastTestStatus ? (
+                <div className="mt-1 font-mono text-3xs text-cd-muted">
+                  Last check: {sec.lastTestStatus}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </section>
+
       <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Multi-Agent Model Matrix & Browser Default */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
+          <h2 className="mb-4 font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Multi-Agent Orchestrator &amp; Model Rotation
+          </h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Auto Model Rotation Policy
+              </label>
+              <select
+                value={formData.llmRotationPolicy}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    llmRotationPolicy: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              >
+                <option value="free_first_best">
+                  Free-First Best Rotating (Recommended)
+                </option>
+                <option value="best_quality">
+                  Highest Quality First (Includes Paid)
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Default Browser Runtime
+              </label>
+              <select
+                value={formData.defaultBrowserProvider}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    defaultBrowserProvider: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              >
+                <option value="ask">Ask Each Time (AI Recommends)</option>
+                <option value="docker_chromium">Docker Chromium (Local)</option>
+                <option value="browserless">Browserless Cloud</option>
+                <option value="anchor">Anchor Browser</option>
+                <option value="kernel">Kernel Cloud Browser</option>
+              </select>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2">
+              <div>
+                <div className="font-mono text-3xs text-cd-text uppercase">
+                  CRUD UI Approval Gate
+                </div>
+                <div className="text-2xs text-cd-muted">
+                  All AI writes require UI approval (locked ON)
+                </div>
+              </div>
+              <Badge tone="ok">Always On</Badge>
+            </div>
+          </div>
+
+          {agents.length > 0 ? (
+            <div className="mt-4 border-t border-cd-line pt-4">
+              <div className="mb-2 font-mono text-3xs text-cd-muted uppercase">
+                Per-Agent Model Overrides
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {agents.map((ag) => {
+                  const currentOv = formData.agentModelOverrides[ag.id];
+                  const val =
+                    currentOv?.provider && currentOv?.model
+                      ? `${currentOv.provider}::${currentOv.model}`
+                      : "";
+                  return (
+                    <div
+                      key={ag.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-cd-text">
+                          {ag.name}
+                        </div>
+                        <div className="truncate font-mono text-3xs text-cd-muted">
+                          {ag.role}
+                        </div>
+                      </div>
+                      <select
+                        value={val}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          const next = { ...formData.agentModelOverrides };
+                          if (!raw) {
+                            delete next[ag.id];
+                          } else {
+                            const [prov, ...rest] = raw.split("::");
+                            next[ag.id] = {
+                              provider: prov,
+                              model: rest.join("::"),
+                            };
+                          }
+                          setFormData({
+                            ...formData,
+                            agentModelOverrides: next,
+                          });
+                        }}
+                        className="max-w-[190px] rounded-md border border-cd-line bg-cd-surface px-2 py-1 font-mono text-3xs text-cd-text outline-none"
+                      >
+                        <option value="">Auto (Rotate Free Best)</option>
+                        {configuredProviders.map((prov) => (
+                          <optgroup key={prov.id} label={prov.label}>
+                            {prov.models.map((m) => (
+                              <option
+                                key={`${m.provider}::${m.modelId}`}
+                                value={`${m.provider}::${m.modelId}`}
+                              >
+                                {m.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        {/* Google Workspace & Gmail Monitor */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                <Mail className="size-3.5" aria-hidden="true" />
+                Google Workspace &amp; Proactive Gmail Monitor
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                {gmailConnected
+                  ? `Connected: ${gmailEmail} · Gmail read/compose scopes active.`
+                  : "Connect Google Workspace to enable background inbox attention alerts and draft proposals."}
+              </p>
+            </div>
+            <a
+              href="/api/auth/google/connect-workspace?next=/settings"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-cd-btn-bg px-3 py-2 font-mono text-3xs font-semibold text-cd-btn-ink uppercase no-underline hover:bg-cd-btn-bg-hover"
+            >
+              {gmailConnected
+                ? "Reconnect Google Workspace"
+                : "Connect Gmail & Workspace"}
+            </a>
+          </div>
+          <div className="flex flex-wrap items-center gap-6 border-t border-cd-line pt-3">
+            <label className="flex items-center gap-3 text-xs text-cd-text">
+              <Switch
+                checked={formData.gmailMonitorEnabled}
+                onCheckedChange={(checked) =>
+                  setFormData({ ...formData, gmailMonitorEnabled: checked })
+                }
+              />
+              <span>Enable background Gmail attention monitor</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <label className="font-mono text-3xs text-cd-muted uppercase">
+                Poll every (min)
+              </label>
+              <input
+                type="number"
+                min="5"
+                max="120"
+                value={formData.gmailPollMinutes}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    gmailPollMinutes: Number(e.target.value),
+                  })
+                }
+                className="w-20 rounded-lg border border-cd-line bg-cd-bg px-2.5 py-1.5 font-mono text-xs text-cd-text outline-none"
+              />
+            </div>
+          </div>
+        </section>
+
         {/* Live Connectors Health */}
         {connectors.length > 0 ? (
           <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
             <h2 className="mb-3 font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Environment Integrations (read from .env &amp; DB)
+              Live Connector Health
             </h2>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {connectors.map((c) => (
@@ -231,7 +723,7 @@ export default function SettingsPage() {
                 }
                 className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
               >
-                <option value="edge">Edge TTS</option>
+                <option value="edge">Edge TTS (Free)</option>
                 <option value="murf">Murf</option>
                 <option value="kokoro">Kokoro (Local)</option>
               </select>
@@ -247,7 +739,7 @@ export default function SettingsPage() {
                 }
                 className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
               >
-                <option value="classic">Classic</option>
+                <option value="classic">Hybrid (Whisper + Edge TTS)</option>
                 <option value="gemini_live">Gemini Live</option>
                 <option value="local_kokoro">Local Kokoro</option>
               </select>
@@ -285,192 +777,6 @@ export default function SettingsPage() {
                 className="w-20 rounded-lg border border-cd-line bg-cd-bg px-2.5 py-1.5 font-mono text-xs text-cd-text outline-none"
               />
             </div>
-          </div>
-        </section>
-
-        {/* Behavior */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
-          <h2 className="mb-4 font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Behavior &amp; Personality
-          </h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
-            {[
-              {
-                label: "Style Tone",
-                key: "behaviorStyleTone" as const,
-                options: [
-                  ["efficient", "Efficient"],
-                  ["professional", "Professional"],
-                  ["candid", "Candid"],
-                  ["strict_coach", "Strict Coach"],
-                  ["friendly", "Friendly"],
-                  ["technical", "Technical"],
-                ],
-              },
-              {
-                label: "Warmth",
-                key: "behaviorWarmth" as const,
-                options: [
-                  ["default", "Default"],
-                  ["more", "More"],
-                  ["less", "Less"],
-                ],
-              },
-              {
-                label: "Enthusiasm",
-                key: "behaviorEnthusiasm" as const,
-                options: [
-                  ["default", "Default"],
-                  ["more", "More"],
-                  ["less", "Less"],
-                ],
-              },
-              {
-                label: "Emoji Usage",
-                key: "behaviorEmoji" as const,
-                options: [
-                  ["default", "Default"],
-                  ["more", "More"],
-                  ["none", "None"],
-                ],
-              },
-              {
-                label: "Visual Answers",
-                key: "behaviorVisualAnswers" as const,
-                options: [
-                  ["default", "Default"],
-                  ["more", "More"],
-                  ["minimal", "Minimal"],
-                ],
-              },
-              {
-                label: "Headers & Lists",
-                key: "behaviorHeadersLists" as const,
-                options: [
-                  ["default", "Default"],
-                  ["structured", "Structured"],
-                  ["prose", "Prose"],
-                ],
-              },
-            ].map((field) => (
-              <div key={field.key}>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  {field.label}
-                </label>
-                <select
-                  value={formData[field.key]}
-                  onChange={(e) =>
-                    setFormData({ ...formData, [field.key]: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                >
-                  {field.options.map(([val, text]) => (
-                    <option key={val} value={val}>
-                      {text}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Orchestration & Brain */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
-          <h2 className="mb-4 font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Orchestration &amp; Brain RAG
-          </h2>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Orchestration
-              </label>
-              <select
-                value={formData.orchestrationMode}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    orchestrationMode: e.target.value,
-                  })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              >
-                <option value="auto">Auto</option>
-                <option value="sequential">Sequential</option>
-                <option value="parallel">Parallel</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Runtime Preset
-              </label>
-              <select
-                value={formData.runtimePreset}
-                onChange={(e) =>
-                  setFormData({ ...formData, runtimePreset: e.target.value })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              >
-                <option value="auto">Auto</option>
-                <option value="fast">Fast</option>
-                <option value="deep">Deep</option>
-                <option value="code">Code</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Max Parallel Agents
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="10"
-                value={formData.maxParallelAgents}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    maxParallelAgents: Number(e.target.value),
-                  })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                RAG Top K
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="20"
-                value={formData.ragTopK}
-                onChange={(e) =>
-                  setFormData({ ...formData, ragTopK: Number(e.target.value) })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-6 border-t border-cd-line pt-4">
-            <label className="flex items-center gap-3 text-xs text-cd-text">
-              <Switch
-                checked={formData.wikiAutoCompileEnabled}
-                onCheckedChange={(checked) =>
-                  setFormData({ ...formData, wikiAutoCompileEnabled: checked })
-                }
-              />
-              <span>Auto-compile Obsidian living wiki</span>
-            </label>
-            <label className="flex items-center gap-3 text-xs text-cd-text">
-              <Switch
-                checked={formData.tier1FastReadsEnabled}
-                onCheckedChange={(checked) =>
-                  setFormData({ ...formData, tier1FastReadsEnabled: checked })
-                }
-              />
-              <span>Tier-1 deterministic fast reads</span>
-            </label>
           </div>
         </section>
 

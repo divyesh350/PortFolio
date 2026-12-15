@@ -26,8 +26,10 @@ import httpx
 import psycopg
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import FastAPI
 from redis.asyncio import Redis
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import router as auth_router
@@ -43,13 +45,16 @@ from app.api.recruiter import router as recruiter_router
 from app.api.resume import router as resume_router
 from app.api.settings import router as settings_router
 from app.api.telegram import router as telegram_router
+from app.api.voice import router as voice_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
 from app.core.utils import close_arq_pools
+from app.db.models.jarvis import JarvisSettings
 from app.db.neon_sync import run_nightly_b2_backup
 from app.db.session import get_db_manager
 from app.obsidian.vault_watcher import ObsidianVaultWatcher
 from app.rag.memory_compactor import run_memory_compactor
+from app.services.gmail_monitor import sync_and_triage_gmail
 from app.services.telemetry_bus import start_run
 
 logger = logging.getLogger(__name__)
@@ -165,6 +170,19 @@ async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None
         logger.error("Scheduled memory compactor failed: %s", exc)
 
 
+async def _scheduled_gmail_monitor(redis_client: Redis | None = None) -> None:
+    maker = get_db_manager().get_active_session_maker()
+    try:
+        async with maker() as session:
+            settings_row = (
+                await session.execute(select(JarvisSettings).limit(1))
+            ).scalar_one_or_none()
+            if settings_row and settings_row.gmailMonitorEnabled:
+                await sync_and_triage_gmail(session, redis_client, max_messages=10)
+    except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
+        logger.error("Scheduled Gmail monitor failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown for DB pools, Redis, and APScheduler."""
@@ -193,6 +211,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         CronTrigger(hour=2, minute=30, timezone="Asia/Kolkata"),
         args=[redis_client],
         id="memory_compactor_nightly",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_gmail_monitor,
+        IntervalTrigger(minutes=15),
+        args=[redis_client],
+        id="gmail_monitor_poll",
         replace_existing=True,
     )
     scheduler.start()
@@ -232,6 +257,7 @@ def create_app() -> FastAPI:
     application.include_router(resume_router)
     # JARVIS Platform
     application.include_router(jarvis_router)
+    application.include_router(voice_router)
     application.include_router(brain_router)
     application.include_router(settings_router)
     application.include_router(life_os_router)

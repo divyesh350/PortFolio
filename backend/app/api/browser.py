@@ -23,16 +23,30 @@ Created: 2026-12-14
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+import contextlib
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.providers import list_browser_provider_options
+from app.browser.session_manager import (
+    browser_frames_channel,
+    browser_latest_frame_key,
+    create_browser_session,
+    send_session_command,
+    store_cookies_in_vault,
+)
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import redis_get_str
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSession,
@@ -41,6 +55,10 @@ from app.db.models.jarvis import (
     SiteConnection,
 )
 from app.db.session import get_db_session
+from app.services.candidate_profile import (
+    get_or_create_candidate_profile,
+    serialize_candidate_profile,
+)
 
 router = APIRouter(prefix="/api/browser", tags=["browser"])
 
@@ -498,3 +516,242 @@ async def list_vault_entries(
         query = query.where(SessionVaultEntry.site == site)
     rows = (await db.execute(query)).scalars().all()
     return [serialize_vault_entry(r) for r in rows]
+
+
+class LaunchBrowserRequest(BaseModel):
+    url: str
+    provider: str = "docker_chromium"
+    mode: str = "general"
+    sessionKind: str = "general"
+    goalPrompt: str = ""
+
+
+class ControlBrowserRequest(BaseModel):
+    action: str
+    act: str | None = None
+    target: str | None = None
+    value: str | None = None
+    submit: bool = False
+    input: dict[str, Any] | None = None
+    waitForAck: bool = False
+
+
+class CookieImportRequest(BaseModel):
+    site: str
+    domainFilter: str = ""
+    cookies: list[dict[str, Any]]
+    accountLabel: str | None = None
+    sourceBrowser: str = "desktop_browser"
+
+
+@router.get("/providers/available")
+async def get_available_providers(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    site: str = "",
+    sessionKind: str = "general",
+) -> dict[str, Any]:
+    """List all 4 browser engines (Docker Chromium, Browserless, Anchor, Kernel) with AI recommendation."""
+    return await list_browser_provider_options(db, site=site, session_kind=sessionKind)
+
+
+@router.post("/launch", status_code=201)
+async def launch_browser(
+    payload: LaunchBrowserRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Create and enqueue a live browser session on the chosen provider."""
+    redis_client = getattr(request.app.state, "redis", None)
+    try:
+        return await create_browser_session(
+            db,
+            redis_client,
+            url=payload.url,
+            provider=payload.provider,
+            mode=payload.mode,
+            session_kind=payload.sessionKind,
+            goal_prompt=payload.goalPrompt,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/control")
+async def control_browser_session(
+    session_id: str,
+    payload: ControlBrowserRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Send Take Over, Resume, Pause, Stop, input relay, or browser_act commands."""
+    redis_client = getattr(request.app.state, "redis", None)
+    extra: dict[str, Any] = {}
+    if payload.act:
+        extra["act"] = payload.act
+    if payload.target is not None:
+        extra["target"] = payload.target
+    if payload.value is not None:
+        extra["value"] = payload.value
+    if payload.submit:
+        extra["submit"] = True
+    if payload.input is not None:
+        extra["input"] = payload.input
+
+    return await send_session_command(
+        db,
+        redis_client,
+        session_id,
+        payload.action,
+        extra,
+        wait_for_ack=payload.waitForAck,
+    )
+
+
+@router.post("/sessions/{session_id}/capture-cookies")
+async def capture_session_cookies(
+    session_id: str,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Capture cookies from an active browser session into the portable encrypted Vault."""
+    redis_client = getattr(request.app.state, "redis", None)
+    return await send_session_command(
+        db,
+        redis_client,
+        session_id,
+        "capture_cookies",
+        wait_for_ack=True,
+        timeout_sec=12.0,
+    )
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream_browser_session(
+    session_id: str,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> StreamingResponse:
+    """Stream live CDP screencast JPEG frames & step logs over SSE."""
+    session_row = (
+        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+    ).scalar_one_or_none()
+    if session_row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    redis_client = getattr(request.app.state, "redis", None)
+    latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
+
+    async def gen() -> AsyncIterator[str]:
+        init_payload = {
+            "type": "snapshot",
+            "session": serialize_session(session_row),
+            "imageBase64": latest_b64,
+        }
+        yield f"event: snapshot\ndata: {json.dumps(init_payload)}\n\n"
+        if redis_client is None:
+            return
+        pubsub = redis_client.pubsub()
+        await pubsub.subscribe(browser_frames_channel(session_id))
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                if msg and isinstance(msg.get("data"), str):
+                    yield f"event: frame\ndata: {msg['data']}\n\n"
+                else:
+                    yield ": ping\n\n"
+                    await asyncio.sleep(0.5)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                await pubsub.unsubscribe(browser_frames_channel(session_id))
+                await pubsub.aclose()
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/vault/import", status_code=201)
+async def import_vault_cookies(
+    payload: CookieImportRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Import cookies captured from user's own desktop browser into the portable Session Vault."""
+    return await store_cookies_in_vault(
+        db,
+        site=payload.site,
+        domain_filter=payload.domainFilter or payload.site,
+        cookies=payload.cookies,
+        provider_name=payload.sourceBrowser,
+        account_label=payload.accountLabel,
+    )
+
+
+@router.delete("/vault/{entry_id}")
+async def revoke_vault_entry(
+    entry_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    entry = (
+        await db.execute(select(SessionVaultEntry).where(SessionVaultEntry.id == entry_id))
+    ).scalar_one_or_none()
+    if not entry:
+        raise HTTPException(status_code=404, detail="Vault entry not found")
+    entry.revokedAt = datetime.now(UTC)
+    await db.commit()
+    return {"success": True}
+
+
+@router.get("/candidate-profile")
+async def get_candidate_profile(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    prof = await get_or_create_candidate_profile(db)
+    return serialize_candidate_profile(prof)
+
+
+@router.put("/candidate-profile")
+async def update_candidate_profile(
+    payload: dict[str, Any],
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    prof = await get_or_create_candidate_profile(db)
+    allowed = {
+        "fullName",
+        "email",
+        "phone",
+        "location",
+        "linkedinUrl",
+        "githubUrl",
+        "portfolioUrl",
+        "yearsExperience",
+        "currentTitle",
+        "noticePeriod",
+        "expectedSalary",
+        "workAuthorization",
+        "customAnswersJson",
+    }
+    for k, v in payload.items():
+        if k in allowed:
+            setattr(prof, k, v)
+    await db.commit()
+    await db.refresh(prof)
+    return serialize_candidate_profile(prof)

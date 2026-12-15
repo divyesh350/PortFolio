@@ -15,13 +15,21 @@ import Link from "next/link";
 import {
   Check,
   Loader2,
+  Mail,
+  Mic,
+  MicOff,
   Play,
   RefreshCw,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
+import {
+  AgentModelBar,
+  splitModelSelection,
+} from "@/components/jarvis/agent-model-bar";
 import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
+import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
 import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-panel";
 import {
   BRAIN_REGIONS,
@@ -30,13 +38,20 @@ import {
   type LoomLeafSelection,
   type NeuralCoreHandle,
 } from "@/components/jarvis/today/neural-core-canvas";
+import { VoiceStagePanel } from "@/components/jarvis/voice/voice-stage";
 import type {
   BrainRegionId,
+  BrowserChoiceDto,
+  BrowserLaunchedDto,
   ConnectedToolDto,
+  SavedNoteDto,
+  SkillSuggestionDto,
   TodaySnapshotDto,
   ToolCallEventDto,
+  TurnProposalDto,
 } from "@/components/jarvis/types";
 import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 import { formatIstTime } from "@/lib/ist-format";
 
@@ -82,11 +97,20 @@ export function TodayHudClient() {
   const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [promptInput, setPromptInput] = useState("");
+  const [agentId, setAgentId] = useState("auto");
+  const [modelValue, setModelValue] = useState("");
   const [turning, setTurning] = useState(false);
+  const [gmailSyncing, setGmailSyncing] = useState(false);
   const [lastReply, setLastReply] = useState<{
     reply: string;
     model: string;
+    agents?: string[];
     regions: string[];
+    proposals?: TurnProposalDto[];
+    browserChoice?: BrowserChoiceDto | null;
+    browserLaunched?: BrowserLaunchedDto | null;
+    notesSaved?: SavedNoteDto[];
+    skillSuggestion?: SkillSuggestionDto | null;
   } | null>(null);
   const [mobilePane, setMobilePane] = useState<"core" | "left" | "right">(
     "core",
@@ -228,23 +252,42 @@ export function TodayHudClient() {
     setTurning(true);
     setPromptInput("");
     coreRef.current?.pulseRegion("router", null, 1800);
+    const { providerOverride, modelOverride } = splitModelSelection(modelValue);
 
     try {
       const res = await fetch("/api/jarvis/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, saveMessages: true }),
+        body: JSON.stringify({
+          prompt,
+          saveMessages: true,
+          agentId,
+          providerOverride,
+          modelOverride,
+        }),
       });
       if (res.ok) {
         const data = (await res.json()) as {
           reply: string;
           model: string;
+          agents?: string[];
           regions: string[];
+          proposals?: TurnProposalDto[];
+          browserChoice?: BrowserChoiceDto | null;
+          browserLaunched?: BrowserLaunchedDto | null;
+          notesSaved?: SavedNoteDto[];
+          skillSuggestion?: SkillSuggestionDto | null;
         };
         setLastReply({
           reply: data.reply,
           model: data.model,
+          agents: data.agents,
           regions: data.regions ?? [],
+          proposals: data.proposals,
+          browserChoice: data.browserChoice,
+          browserLaunched: data.browserLaunched,
+          notesSaved: data.notesSaved,
+          skillSuggestion: data.skillSuggestion,
         });
         await fetchToday(false);
       }
@@ -253,6 +296,59 @@ export function TodayHudClient() {
     } finally {
       setTurning(false);
     }
+  };
+
+  const { providerOverride: voiceProv, modelOverride: voiceModel } =
+    splitModelSelection(modelValue);
+  const voice = useJarvisVoice({
+    agentId,
+    providerOverride: voiceProv,
+    modelOverride: voiceModel,
+    autoSpeak: true,
+    onEnergy: (rms) => {
+      coreRef.current?.setAudioEnergy(rms);
+    },
+    onTurnResult: (data) => {
+      setLastReply({
+        reply: data.reply,
+        model: data.model,
+        agents: data.agents,
+        regions: data.regions ?? [],
+        proposals: data.proposals,
+        browserChoice: data.browserChoice,
+        browserLaunched: data.browserLaunched,
+        notesSaved: data.notesSaved,
+        skillSuggestion: data.skillSuggestion,
+      });
+      void fetchToday(false);
+    },
+  });
+
+  useEffect(() => {
+    coreRef.current?.setVoiceMode(voice.voiceState);
+  }, [voice.voiceState]);
+
+  const handleSyncGmail = async () => {
+    setGmailSyncing(true);
+    coreRef.current?.pulseRegion("voice", "router", 2000);
+    try {
+      await fetch("/api/jarvis/gmail/sync", { method: "POST" });
+      await fetchToday(false);
+    } finally {
+      setGmailSyncing(false);
+    }
+  };
+
+  const handleBatchApproveAll = async () => {
+    const ids = (snapshot?.pendingProposals ?? []).map((p) => p.id);
+    if (ids.length === 0) return;
+    coreRef.current?.pulseRegion("finance", "router", 2000);
+    await fetch("/api/jarvis/proposals/batch-decide", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ proposalIds: ids, action: "approve" }),
+    });
+    await fetchToday(false);
   };
 
   const handleRunSkill = async (slug: string) => {
@@ -355,6 +451,7 @@ export function TodayHudClient() {
         activeOrbitIds={activeOrbitIds}
         subscribeSignals={subscribeSignals}
         onSelectRegion={(region) => setInspector({ kind: "region", region })}
+        onClickCoreOrb={voice.toggleListening}
         onSelectOrbitLoom={(loom) => {
           if (loom) {
             setInspector({ kind: "loom", loom });
@@ -547,6 +644,45 @@ export function TodayHudClient() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Gmail Attention Monitor */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <Mail className="size-3" aria-hidden="true" />
+              Gmail attention
+            </span>
+            <button
+              type="button"
+              disabled={gmailSyncing}
+              onClick={() => void handleSyncGmail()}
+              className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
+            >
+              {gmailSyncing ? "Syncing…" : "Sync"}
+            </button>
+          </div>
+          {(snapshot?.gmailAttention?.length ?? 0) === 0 ? (
+            <p className="font-mono text-2xs text-cd-faint">
+              No unread emails flagged for attention.
+            </p>
+          ) : (
+            <ul className="max-h-24 space-y-1 overflow-y-auto text-xs">
+              {snapshot?.gmailAttention?.map((gm) => (
+                <li
+                  key={gm.id}
+                  className="rounded-md border border-cd-line bg-cd-bg/60 px-2 py-1"
+                >
+                  <div className="truncate font-medium text-cd-text">
+                    {gm.subject}
+                  </div>
+                  <div className="truncate font-mono text-3xs text-cd-muted">
+                    [{gm.urgency}] {gm.sender}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         {/* Routines · IST */}
@@ -772,11 +908,17 @@ export function TodayHudClient() {
           <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
-                Approvals required
+                Approvals required ({snapshot?.pendingProposals.length})
               </span>
-              <span className="text-cd-warn font-mono text-3xs">
-                {snapshot?.pendingProposals.length}
-              </span>
+              {(snapshot?.pendingProposals.length ?? 0) > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => void handleBatchApproveAll()}
+                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                >
+                  Approve all
+                </button>
+              ) : null}
             </div>
             <div className="max-h-28 space-y-1.5 overflow-y-auto">
               {snapshot?.pendingProposals.map((p) => (
@@ -921,11 +1063,32 @@ export function TodayHudClient() {
 
       {/* Bottom Center Command Dock */}
       <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+        {voice.voiceState !== "idle" || voice.error ? (
+          <div className="pointer-events-auto w-full max-w-[600px]">
+            <VoiceStagePanel
+              compact
+              voiceState={voice.voiceState}
+              bars={voice.bars}
+              interimTranscript={voice.interimTranscript}
+              lastTranscript={voice.lastTranscript}
+              error={voice.error}
+              speakEnabled={voice.speakEnabled}
+              onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
+              onToggleListening={voice.toggleListening}
+              onStopPlayback={voice.stopPlayback}
+            />
+          </div>
+        ) : null}
+
         {lastReply ? (
-          <div className="pointer-events-auto w-full max-w-[580px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
+          <div className="pointer-events-auto w-full max-w-[600px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-                {lastReply.model} · {lastReply.regions.join(" → ")}
+                {lastReply.model}
+                {lastReply.agents?.length
+                  ? ` · ${lastReply.agents.join("+")}`
+                  : ""}{" "}
+                · {lastReply.regions.join(" → ")}
               </span>
               <div className="flex items-center gap-2">
                 <Link
@@ -947,8 +1110,26 @@ export function TodayHudClient() {
             <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-cd-text">
               {lastReply.reply}
             </p>
+            <TurnActionCards
+              proposals={lastReply.proposals}
+              browserChoice={lastReply.browserChoice}
+              browserLaunched={lastReply.browserLaunched}
+              notesSaved={lastReply.notesSaved}
+              skillSuggestion={lastReply.skillSuggestion}
+              onStateUpdated={() => void fetchToday(false)}
+            />
           </div>
         ) : null}
+
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+          <AgentModelBar
+            compact
+            agentId={agentId}
+            onAgentChange={setAgentId}
+            modelValue={modelValue}
+            onModelChange={setModelValue}
+          />
+        </div>
 
         <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5">
           {QUICK_PROMPTS.map((q) => (
@@ -968,13 +1149,31 @@ export function TodayHudClient() {
             e.preventDefault();
             void handleTurn(promptInput);
           }}
-          className="pointer-events-auto flex w-full max-w-[580px] gap-2"
+          className="pointer-events-auto flex w-full max-w-[600px] gap-2"
         >
+          <button
+            type="button"
+            onClick={voice.toggleListening}
+            title="Click Orb or Mic to speak with JARVIS"
+            aria-label="Speak with JARVIS"
+            className={cn(
+              "inline-flex shrink-0 items-center justify-center rounded-xl border px-3 py-2.5 backdrop-blur-md transition-colors",
+              voice.voiceState === "listening"
+                ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
+                : "border-cd-line bg-cd-surface/85 text-cd-text hover:border-cd-text",
+            )}
+          >
+            {voice.voiceState === "listening" ? (
+              <MicOff className="size-3.5" aria-hidden="true" />
+            ) : (
+              <Mic className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
           <input
             type="text"
             value={promptInput}
             onChange={(e) => setPromptInput(e.target.value)}
-            placeholder="Ask JARVIS… e.g. log ₹500 lunch and remind me to hit the gym"
+            placeholder="Click the Orb to speak, or ask JARVIS…"
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
           />

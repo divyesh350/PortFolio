@@ -130,9 +130,108 @@ export interface PendingProposalDto {
   source: string;
   kind: string;
   summary: string;
+  payload?: Record<string, unknown>;
   status: string;
   expiresAt: string;
   createdAt: string;
+}
+
+export interface TurnProposalDto {
+  proposalId: string;
+  kind: string;
+  summary: string;
+  entity?: string;
+  operation?: string;
+  before?: Record<string, unknown> | null;
+  after?: Record<string, unknown> | null;
+  batchGroupId?: string;
+  status: string;
+}
+
+export interface BrowserProviderOptionDto {
+  id: string;
+  name: string;
+  configured: boolean;
+  cost: string;
+  bestFor: string;
+  recommended: boolean;
+  missingKey?: string | null;
+}
+
+export interface BrowserChoiceDto {
+  url: string;
+  site: string;
+  sessionKind: string;
+  goalPrompt?: string;
+  recommended: string;
+  hasSavedCookies: boolean;
+  options: BrowserProviderOptionDto[];
+}
+
+export interface BrowserLaunchedDto {
+  ok: boolean;
+  sessionId: string;
+  provider: string;
+  site: string;
+  url: string;
+  mode: string;
+  hasSavedCookies?: boolean;
+}
+
+export interface SkillSuggestionDto {
+  proposalId: string;
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  question: string;
+}
+
+export interface SavedNoteDto {
+  relativePath: string;
+  title?: string;
+  projectLink?: {
+    ok?: boolean;
+    projectTitle?: string;
+    projectHubPath?: string;
+  } | null;
+}
+
+export interface GmailTriageDto {
+  id: string;
+  gmailMessageId: string;
+  sender: string;
+  subject: string;
+  snippet: string | null;
+  receivedAt: string | null;
+  urgency: string;
+  requiresAttention: boolean;
+  aiSummary: string | null;
+  suggestedAction: string | null;
+  status: string;
+}
+
+export interface AgentSpecDto {
+  id: string;
+  name: string;
+  role: string;
+  regionId: string;
+  orbitId: string;
+  description: string;
+}
+
+export interface ProviderModelGroupDto {
+  id: string;
+  label: string;
+  configured: boolean;
+  models: Array<{
+    provider: string;
+    modelId: string;
+    label: string;
+    tier: string;
+    qualityScore: number;
+    supportsTools: boolean;
+  }>;
 }
 
 export interface TodaySnapshotDto {
@@ -152,6 +251,7 @@ export interface TodaySnapshotDto {
   tools: ConnectedToolsSnapshot;
   skills: TodaySkillDto[];
   pendingProposals: PendingProposalDto[];
+  gmailAttention?: GmailTriageDto[];
   orbitItems: OrbitItemDto[];
   telemetry: {
     activeRuns: ExecutionRunDto[];

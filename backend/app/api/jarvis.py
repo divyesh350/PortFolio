@@ -46,6 +46,8 @@ from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
+    GmailTriageItem,
+    GoogleOAuthCredential,
     JarvisExecutionRun,
     JarvisMessage,
     JarvisProposal,
@@ -64,6 +66,9 @@ from app.db.models.life_os import (
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.db.session import get_db_session
+from app.services.agent_registry import serialize_agents
+from app.services.gmail_monitor import serialize_triage_item, sync_and_triage_gmail
+from app.services.llm_router import list_available_models
 from app.services.orchestrator import (
     decide_proposal_with_side_effect,
     execute_skill_run,
@@ -157,9 +162,18 @@ class ProposalDecision(BaseModel):
     reason: str | None = None
 
 
+class BatchProposalDecision(BaseModel):
+    proposalIds: list[str]
+    action: str  # "approve" | "reject"
+
+
 class TurnRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=4000)
     saveMessages: bool = True
+    agentId: str = "auto"
+    providerOverride: str | None = None
+    modelOverride: str | None = None
+    browserProvider: str | None = None
 
 
 def _get_redis(request: Request) -> Any:
@@ -263,7 +277,87 @@ async def execute_neural_turn(
         _get_redis(request),
         prompt=payload.prompt,
         save_messages=payload.saveMessages,
+        agent_id=payload.agentId,
+        provider_override=payload.providerOverride,
+        model_override=payload.modelOverride,
+        browser_provider=payload.browserProvider,
     )
+
+
+@router.get("/agents-and-models")
+async def get_agents_and_models(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return specialist agent roster and dynamically unlocked LLM providers/models."""
+    models_data = await list_available_models(db)
+    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    return {
+        "agents": serialize_agents(),
+        "rotationPolicy": settings_row.llmRotationPolicy if settings_row else "free_first_best",
+        "agentModelOverrides": (settings_row.agentModelOverrides or {}) if settings_row else {},
+        **models_data,
+    }
+
+
+@router.get("/gmail/attention")
+async def get_gmail_attention(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return unread Gmail triage items requiring attention & connection status."""
+    cred = (
+        await db.execute(
+            select(GoogleOAuthCredential).order_by(desc(GoogleOAuthCredential.updatedAt)).limit(1)
+        )
+    ).scalar_one_or_none()
+    rows = (
+        (
+            await db.execute(
+                select(GmailTriageItem)
+                .where(
+                    GmailTriageItem.requiresAttention.is_(True),
+                    GmailTriageItem.status == "unread",
+                )
+                .order_by(desc(GmailTriageItem.receivedAt))
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "connected": cred is not None and any("gmail" in s for s in (cred.scopes or [])),
+        "email": cred.email if cred else None,
+        "lastSyncAt": cred.lastGmailSyncAt.isoformat() if cred and cred.lastGmailSyncAt else None,
+        "items": [serialize_triage_item(r) for r in rows],
+    }
+
+
+@router.post("/gmail/sync")
+async def trigger_gmail_sync(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Trigger immediate Gmail inbox sync & AI urgency triage."""
+    return await sync_and_triage_gmail(db, _get_redis(request), max_messages=15)
+
+
+@router.post("/gmail/items/{item_id}/dismiss")
+async def dismiss_gmail_item(
+    item_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    row = (
+        await db.execute(select(GmailTriageItem).where(GmailTriageItem.id == item_id))
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=404, detail="Gmail triage item not found")
+    row.status = "resolved"
+    await db.commit()
+    return {"success": True}
 
 
 @router.get("/today")
@@ -674,11 +768,28 @@ async def get_today_overview(
                 "source": p.source,
                 "kind": p.kind,
                 "summary": p.summary,
+                "payload": p.payload,
                 "status": p.status,
                 "expiresAt": p.expiresAt.isoformat() if p.expiresAt else None,
                 "createdAt": p.createdAt.isoformat() if p.createdAt else None,
             }
             for p in pending_proposals_rows
+        ],
+        "gmailAttention": [
+            serialize_triage_item(g)
+            for g in (
+                await db.execute(
+                    select(GmailTriageItem)
+                    .where(
+                        GmailTriageItem.requiresAttention.is_(True),
+                        GmailTriageItem.status == "unread",
+                    )
+                    .order_by(desc(GmailTriageItem.receivedAt))
+                    .limit(6)
+                )
+            )
+            .scalars()
+            .all()
         ],
         "orbitItems": orbit_items,
         "telemetry": telemetry_snapshot,
@@ -1090,6 +1201,29 @@ async def decide_proposal(
     )
 
 
+@router.post("/proposals/batch-decide")
+async def batch_decide_proposals(
+    payload: BatchProposalDecision,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Approve or reject multiple pending proposals in sequence."""
+    if payload.action not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
+    results: list[dict[str, Any]] = []
+    for pid in payload.proposalIds[:20]:
+        prop = (
+            await db.execute(select(JarvisProposal).where(JarvisProposal.id == pid))
+        ).scalar_one_or_none()
+        if prop and prop.status == "pending":
+            res = await decide_proposal_with_side_effect(
+                db, _get_redis(request), proposal=prop, action=payload.action
+            )
+            results.append(res)
+    return {"success": True, "count": len(results), "results": results}
+
+
 # ---------------------------------------------------------------------------
 # Settings & Persona
 # ---------------------------------------------------------------------------
@@ -1129,6 +1263,13 @@ async def get_settings(
         "runtimePreset": settings.runtimePreset,
         "wikiAutoCompileEnabled": settings.wikiAutoCompileEnabled,
         "tier1FastReadsEnabled": settings.tier1FastReadsEnabled,
+        "llmRotationPolicy": settings.llmRotationPolicy,
+        "agentModelOverrides": settings.agentModelOverrides,
+        "gmailMonitorEnabled": settings.gmailMonitorEnabled,
+        "gmailPollMinutes": settings.gmailPollMinutes,
+        "requireApprovalForCrud": settings.requireApprovalForCrud,
+        "defaultBrowserProvider": settings.defaultBrowserProvider,
+        "googleConnectedEmail": settings.googleConnectedEmail,
     }
 
 
@@ -1166,6 +1307,12 @@ async def update_settings(
         "runtimePreset",
         "wikiAutoCompileEnabled",
         "tier1FastReadsEnabled",
+        "llmRotationPolicy",
+        "agentModelOverrides",
+        "gmailMonitorEnabled",
+        "gmailPollMinutes",
+        "requireApprovalForCrud",
+        "defaultBrowserProvider",
     }
     for field, val in payload.items():
         if field in allowed_fields:

@@ -61,13 +61,18 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
     day_start = now - timedelta(hours=24)
 
     secrets_map = await get_secret_status_map(
-        None,
+        db,
         [
             "gemini",
             "groq",
             "mistral",
             "openrouter",
+            "openai",
+            "anthropic",
+            "deepseek",
             "firecrawl",
+            "tavily",
+            "google_places",
             "murf",
             "telegram_bot",
             "telegram_chat",

@@ -1,0 +1,197 @@
+"""
+File: agent_registry.py
+Description: Registry of JARVIS specialized AI agents and their capabilities,
+             Brain region mappings, and user-facing selection metadata.
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class AgentSpec:
+    """Definition of an executable JARVIS agent."""
+
+    id: str
+    name: str
+    role: str
+    region_id: str
+    orbit_id: str
+    description: str
+    keywords: tuple[str, ...]
+
+
+AGENT_SPECS: tuple[AgentSpec, ...] = (
+    AgentSpec(
+        id="auto",
+        name="Auto (Orchestrator)",
+        role="Master Orchestrator",
+        region_id="planner",
+        orbit_id="models",
+        description="Runs on the best free-first model, plans multi-step turns, and routes to specialist sub-agents.",
+        keywords=(),
+    ),
+    AgentSpec(
+        id="life_os",
+        name="Life OS & Finance",
+        role="Operations & Ledger Specialist",
+        region_id="ops",
+        orbit_id="tasks",
+        description="Manages Projects, Tasks, Subtasks, Habits, Goals, Budgets, Expenses & Reminders with UI approval gates.",
+        keywords=(
+            "task",
+            "project",
+            "habit",
+            "goal",
+            "remind",
+            "budget",
+            "expense",
+            "spent",
+            "paid",
+            "finance",
+            "income",
+            "commitment",
+            "schedule",
+            "routine",
+            "todo",
+        ),
+    ),
+    AgentSpec(
+        id="research",
+        name="Research & Leads",
+        role="Deep Research & Lead-Gen Specialist",
+        region_id="research",
+        orbit_id="models",
+        description="Web research, website teardowns, business lead discovery (no-website finder), and brainstorming.",
+        keywords=(
+            "research",
+            "search",
+            "brainstorm",
+            "business",
+            "website",
+            "lead",
+            "competitor",
+            "analyze",
+            "find out",
+            "what does",
+        ),
+    ),
+    AgentSpec(
+        id="obsidian",
+        name="Obsidian Second Brain",
+        role="Knowledge & Living Wiki Specialist",
+        region_id="rag",
+        orbit_id="vault",
+        description="Reads/writes Obsidian notes, builds .canvas boards, links notes to projects, and compiles 10-Raw -> 20-Wiki.",
+        keywords=(
+            "obsidian",
+            "vault",
+            "note",
+            "wiki",
+            "canvas",
+            "remember",
+            "memory",
+            "journal",
+            "link project",
+        ),
+    ),
+    AgentSpec(
+        id="browser",
+        name="Browser & Job Applier",
+        role="Live Browser & Session Automation Specialist",
+        region_id="tools",
+        orbit_id="browser",
+        description="Opens Docker Chromium / Browserless / Anchor / Kernel, captures login cookies, and fills job applications.",
+        keywords=(
+            "browser",
+            "open site",
+            "open url",
+            "open linkedin",
+            "open chrome",
+            "apply",
+            "job",
+            "cookie",
+            "login",
+            "browserless",
+            "anchor",
+            "kernel",
+            "chromium",
+        ),
+    ),
+    AgentSpec(
+        id="gmail",
+        name="Gmail Monitor",
+        role="Inbox Attention & Triage Specialist",
+        region_id="voice",
+        orbit_id="google",
+        description="Checks Gmail for emails needing attention, summarizes threads, and drafts approval-gated replies.",
+        keywords=("gmail", "email", "inbox", "mail", "unread", "reply"),
+    ),
+    AgentSpec(
+        id="skills",
+        name="Skill Architect",
+        role="Reusable Workflow & Skill Builder",
+        region_id="planner",
+        orbit_id="skills",
+        description="Creates reusable SKILL.md automations from workflows and executes saved skills with parameters.",
+        keywords=("skill", "create skill", "run skill", "automate workflow"),
+    ),
+    AgentSpec(
+        id="strategy",
+        name="Strategy & Career",
+        role="Career & Portfolio Strategist",
+        region_id="strategy",
+        orbit_id="resume",
+        description="Resume tailoring, career decisions, interview prep, and high-context personal strategy.",
+        keywords=("resume", "career", "interview", "strategy", "roadmap", "portfolio"),
+    ),
+)
+
+AGENT_MAP: dict[str, AgentSpec] = {a.id: a for a in AGENT_SPECS}
+
+
+def serialize_agents() -> list[dict[str, Any]]:
+    """Return frontend-friendly metadata for agent dropdowns."""
+    return [
+        {
+            "id": a.id,
+            "name": a.name,
+            "role": a.role,
+            "regionId": a.region_id,
+            "orbitId": a.orbit_id,
+            "description": a.description,
+        }
+        for a in AGENT_SPECS
+    ]
+
+
+def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[str]:
+    """Select one or more specialist agents for a prompt when in `auto` mode."""
+    req = (requested_agent or "auto").strip().lower()
+    if req != "auto" and req in AGENT_MAP:
+        return [req]
+
+    low = prompt.lower()
+    matched: list[str] = []
+    for spec in AGENT_SPECS:
+        if spec.id == "auto":
+            continue
+        if any(kw in low for kw in spec.keywords):
+            matched.append(spec.id)
+
+    # Explicit browser intent always activates browser sub-agent
+    if (
+        ("http://" in low or "https://" in low or "open " in low)
+        and any(
+            b in low for b in ("browser", "website", "site", "page", "linkedin", "naukri", "indeed")
+        )
+        and "browser" not in matched
+    ):
+        matched.insert(0, "browser")
+
+    return matched[:4] if matched else ["obsidian", "life_os"]

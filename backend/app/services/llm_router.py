@@ -1,0 +1,589 @@
+"""
+File: llm_router.py
+Description: Dynamic multi-provider LLM router with free-first best-model auto-rotation,
+             Redis 429 circuit-breaker cooldowns, user per-agent overrides, and unified
+             tool-calling support across Gemini, Groq, OpenRouter, Mistral, OpenAI,
+             Anthropic, and DeepSeek.
+
+Dependencies:
+    - httpx
+    - redis.asyncio
+    - sqlalchemy
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models.jarvis import JarvisSettings
+from app.services.secrets import resolve_many_secrets
+
+logger = logging.getLogger(__name__)
+
+COOLDOWN_PREFIX = "jarvis:llm:cooldown:"
+RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSpec:
+    """Metadata for a routable LLM across configured providers."""
+
+    provider: str
+    model_id: str
+    label: str
+    tier: str  # "free" | "low_cost" | "flagship"
+    quality_score: int  # 1..100
+    supports_tools: bool = True
+    write_safe: bool = True
+
+
+MODEL_CATALOG: tuple[ModelSpec, ...] = (
+    # Free-first / Free-tier top models
+    ModelSpec("gemini", "gemini-2.5-pro", "Gemini 2.5 Pro (Free Tier)", "free", 94, True, True),
+    ModelSpec("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash (Free Tier)", "free", 90, True, True),
+    ModelSpec("groq", "llama-3.3-70b-versatile", "Groq Llama 3.3 70B", "free", 88, True, True),
+    ModelSpec("groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 91, True, True),
+    ModelSpec("groq", "qwen/qwen3-32b", "Groq Qwen 3 32B", "free", 85, True, True),
+    ModelSpec(
+        "openrouter",
+        "qwen/qwen3-235b-a22b:free",
+        "OpenRouter Qwen3 235B (Free)",
+        "free",
+        92,
+        True,
+        True,
+    ),
+    ModelSpec(
+        "openrouter",
+        "deepseek/deepseek-r1-0528:free",
+        "OpenRouter DeepSeek R1 (Free)",
+        "free",
+        93,
+        False,
+        False,
+    ),
+    ModelSpec(
+        "openrouter",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "OpenRouter Llama 3.3 70B (Free)",
+        "free",
+        87,
+        True,
+        True,
+    ),
+    ModelSpec(
+        "openrouter",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+        "OpenRouter Mistral Small 3.1 (Free)",
+        "free",
+        83,
+        True,
+        True,
+    ),
+    ModelSpec("mistral", "mistral-large-latest", "Mistral Large", "free", 86, True, True),
+    ModelSpec("mistral", "mistral-small-latest", "Mistral Small", "free", 82, True, True),
+    ModelSpec("gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "free", 78, True, True),
+    # Paid / Flagship models (unlocked when user provides keys & requests or free exhausted)
+    ModelSpec(
+        "anthropic", "claude-sonnet-4-20250514", "Claude Sonnet 4", "flagship", 97, True, True
+    ),
+    ModelSpec("openai", "gpt-4o", "GPT-4o", "flagship", 95, True, True),
+    ModelSpec("openai", "o4-mini", "OpenAI o4-mini", "low_cost", 92, True, True),
+    ModelSpec("openai", "gpt-4o-mini", "GPT-4o mini", "low_cost", 84, True, True),
+    ModelSpec(
+        "anthropic", "claude-3-5-haiku-latest", "Claude 3.5 Haiku", "low_cost", 85, True, True
+    ),
+    ModelSpec("deepseek", "deepseek-chat", "DeepSeek V3 Chat", "low_cost", 89, True, True),
+    ModelSpec("deepseek", "deepseek-reasoner", "DeepSeek R1", "low_cost", 91, False, False),
+    ModelSpec(
+        "openrouter",
+        "google/gemini-2.5-flash",
+        "OpenRouter Gemini 2.5 Flash",
+        "low_cost",
+        89,
+        True,
+        True,
+    ),
+    ModelSpec(
+        "openrouter",
+        "anthropic/claude-sonnet-4",
+        "OpenRouter Claude Sonnet 4",
+        "flagship",
+        97,
+        True,
+        True,
+    ),
+)
+
+PROVIDER_LABELS: dict[str, str] = {
+    "gemini": "Google Gemini",
+    "groq": "Groq Cloud",
+    "openrouter": "OpenRouter",
+    "mistral": "Mistral AI",
+    "openai": "OpenAI",
+    "anthropic": "Anthropic",
+    "deepseek": "DeepSeek",
+}
+
+
+async def get_configured_provider_keys(db: AsyncSession | None) -> dict[str, str]:
+    """Return map of provider -> API key for all configured LLM providers."""
+    raw = await resolve_many_secrets(db, list(PROVIDER_LABELS.keys()))
+    return {k: v for k, v in raw.items() if v}
+
+
+async def list_available_models(db: AsyncSession | None) -> dict[str, Any]:
+    """Return dynamically unlocked providers & models based on configured API keys."""
+    keys = await get_configured_provider_keys(db)
+    providers_out: list[dict[str, Any]] = []
+    for pid, label in PROVIDER_LABELS.items():
+        configured = pid in keys
+        models = [
+            {
+                "provider": m.provider,
+                "modelId": m.model_id,
+                "label": m.label,
+                "tier": m.tier,
+                "qualityScore": m.quality_score,
+                "supportsTools": m.supports_tools,
+                "writeSafe": m.write_safe,
+            }
+            for m in MODEL_CATALOG
+            if m.provider == pid
+        ]
+        providers_out.append(
+            {
+                "id": pid,
+                "label": label,
+                "configured": configured,
+                "models": models,
+            }
+        )
+    return {
+        "configuredProviders": list(keys.keys()),
+        "providers": providers_out,
+    }
+
+
+async def _is_in_cooldown(redis_client: Redis | None, provider: str, model_id: str) -> bool:
+    if redis_client is None:
+        return False
+    try:
+        val = await redis_client.get(f"{COOLDOWN_PREFIX}{provider}:{model_id}")
+        return val is not None
+    except (RedisError, OSError):
+        return False
+
+
+async def _mark_cooldown(
+    redis_client: Redis | None, provider: str, model_id: str, seconds: int = 90
+) -> None:
+    if redis_client is None:
+        return
+    with contextlib.suppress(RedisError, OSError):
+        await redis_client.set(f"{COOLDOWN_PREFIX}{provider}:{model_id}", "1", ex=seconds)
+
+
+async def _next_rr_offset(redis_client: Redis | None) -> int:
+    if redis_client is None:
+        return 0
+    try:
+        val = await redis_client.incr(RR_CURSOR_KEY)
+        await redis_client.expire(RR_CURSOR_KEY, 86400)
+        return int(val)
+    except (RedisError, OSError):
+        return 0
+
+
+async def select_candidate_models(
+    db: AsyncSession | None,
+    redis_client: Redis | None,
+    *,
+    agent_id: str = "auto",
+    provider_override: str | None = None,
+    model_override: str | None = None,
+    require_tools: bool = False,
+) -> tuple[list[ModelSpec], dict[str, str]]:
+    """Rank candidate models using free-first best policy + per-agent & user overrides."""
+    keys = await get_configured_provider_keys(db)
+    if not keys:
+        return [], {}
+
+    policy = "free_first_best"
+    agent_overrides: dict[str, Any] = {}
+    if db is not None:
+        try:
+            settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+            if isinstance(settings_row, JarvisSettings):
+                policy = settings_row.llmRotationPolicy or "free_first_best"
+                if isinstance(settings_row.agentModelOverrides, dict):
+                    agent_overrides = settings_row.agentModelOverrides
+        except Exception:
+            pass
+
+    eff_provider = (provider_override or "").strip().lower() or None
+    eff_model = (model_override or "").strip() or None
+    if not eff_provider and not eff_model and agent_id in agent_overrides:
+        ov = agent_overrides.get(agent_id)
+        if isinstance(ov, dict):
+            eff_provider = (str(ov.get("provider") or "").strip().lower()) or None
+            eff_model = (str(ov.get("model") or "").strip()) or None
+
+    pool = [
+        m for m in MODEL_CATALOG if m.provider in keys and (not require_tools or m.supports_tools)
+    ]
+
+    # Filter out cooled-down models when healthy ones remain
+    healthy: list[ModelSpec] = []
+    cooled: list[ModelSpec] = []
+    for m in pool:
+        if await _is_in_cooldown(redis_client, m.provider, m.model_id):
+            cooled.append(m)
+        else:
+            healthy.append(m)
+
+    if policy == "best_quality":
+        healthy.sort(key=lambda m: m.quality_score, reverse=True)
+    else:
+        # Free-first best: free models with quality >= 85 rotate fairly, then lower free, then paid
+        free_top = [m for m in healthy if m.tier == "free" and m.quality_score >= 85]
+        free_rest = [m for m in healthy if m.tier == "free" and m.quality_score < 85]
+        paid = [m for m in healthy if m.tier != "free"]
+        free_top.sort(key=lambda m: m.quality_score, reverse=True)
+        if len(free_top) > 1:
+            offset = await _next_rr_offset(redis_client) % min(len(free_top), 4)
+            free_top = free_top[offset:] + free_top[:offset]
+        free_rest.sort(key=lambda m: m.quality_score, reverse=True)
+        paid.sort(key=lambda m: m.quality_score, reverse=True)
+        healthy = free_top + free_rest + paid
+
+    ordered = healthy + cooled
+
+    # Pin explicit override at index 0 (even custom model id on a configured provider)
+    if eff_provider and eff_provider in keys:
+        if eff_model:
+            pinned = next(
+                (m for m in ordered if m.provider == eff_provider and m.model_id == eff_model),
+                ModelSpec(eff_provider, eff_model, f"{eff_provider}/{eff_model}", "custom", 100),
+            )
+            ordered = [pinned] + [
+                m for m in ordered if not (m.provider == eff_provider and m.model_id == eff_model)
+            ]
+        else:
+            same_prov = [m for m in ordered if m.provider == eff_provider]
+            other_prov = [m for m in ordered if m.provider != eff_provider]
+            ordered = same_prov + other_prov
+    elif eff_model:
+        matching = [m for m in ordered if m.model_id == eff_model]
+        rest = [m for m in ordered if m.model_id != eff_model]
+        ordered = matching + rest
+
+    return ordered, keys
+
+
+async def _invoke_openai_compatible(
+    *,
+    base_url: str,
+    api_key: str,
+    model_id: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    extra_headers: dict[str, str] | None = None,
+    max_tokens: int = 1200,
+) -> dict[str, Any]:
+    headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
+    payload: dict[str, Any] = {
+        "model": model_id,
+        "messages": messages,
+        "temperature": 0.25,
+        "max_tokens": max_tokens,
+    }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code in (402, 429, 503):
+            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+        resp.raise_for_status()
+        data = resp.json()
+
+    choice = (data.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
+    text = (msg.get("content") or "").strip()
+    tool_calls_raw = msg.get("tool_calls") or []
+    parsed_calls: list[dict[str, Any]] = []
+    for tc in tool_calls_raw:
+        fn = tc.get("function") or {}
+        args_raw = fn.get("arguments") or "{}"
+        try:
+            args = json.loads(args_raw) if isinstance(args_raw, str) else dict(args_raw)
+        except json.JSONDecodeError:
+            args = {}
+        parsed_calls.append(
+            {
+                "id": tc.get("id") or "",
+                "name": fn.get("name") or "",
+                "arguments": args,
+            }
+        )
+    return {"text": text, "tool_calls": parsed_calls}
+
+
+async def _invoke_gemini(
+    *,
+    api_key: str,
+    model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    max_tokens: int = 1200,
+) -> dict[str, Any]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+    contents: list[dict[str, Any]] = []
+    for m in messages:
+        role = "model" if m.get("role") == "assistant" else "user"
+        text = str(m.get("content") or "")
+        if text:
+            contents.append({"role": role, "parts": [{"text": text}]})
+
+    body: dict[str, Any] = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.25, "maxOutputTokens": max_tokens},
+    }
+    if tools:
+        body["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": t["function"]["name"],
+                        "description": t["function"].get("description", ""),
+                        "parameters": t["function"].get("parameters", {"type": "object"}),
+                    }
+                    for t in tools
+                ]
+            }
+        ]
+
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        resp = await client.post(url, json=body)
+        if resp.status_code in (402, 429, 503):
+            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+        resp.raise_for_status()
+        data = resp.json()
+
+    parts = (
+        data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        if data.get("candidates")
+        else []
+    )
+    text_chunks: list[str] = []
+    parsed_calls: list[dict[str, Any]] = []
+    for idx, part in enumerate(parts):
+        if not isinstance(part, dict):
+            continue
+        if part.get("text"):
+            text_chunks.append(str(part["text"]))
+        if "functionCall" in part and isinstance(part["functionCall"], dict):
+            fc = part["functionCall"]
+            parsed_calls.append(
+                {
+                    "id": f"gem-{idx}",
+                    "name": str(fc.get("name") or ""),
+                    "arguments": dict(fc.get("args") or {}),
+                }
+            )
+    return {"text": "\n".join(text_chunks).strip(), "tool_calls": parsed_calls}
+
+
+async def _invoke_anthropic(
+    *,
+    api_key: str,
+    model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    max_tokens: int = 1200,
+) -> dict[str, Any]:
+    anth_msgs = [
+        {
+            "role": "assistant" if m.get("role") == "assistant" else "user",
+            "content": str(m.get("content") or ""),
+        }
+        for m in messages
+        if str(m.get("content") or "").strip()
+    ]
+    body: dict[str, Any] = {
+        "model": model_id,
+        "max_tokens": max_tokens,
+        "system": system_prompt,
+        "messages": anth_msgs,
+    }
+    if tools:
+        body["tools"] = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"].get("description", ""),
+                "input_schema": t["function"].get(
+                    "parameters", {"type": "object", "properties": {}}
+                ),
+            }
+            for t in tools
+        ]
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        resp = await client.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            json=body,
+        )
+        if resp.status_code in (402, 429, 529):
+            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+        resp.raise_for_status()
+        data = resp.json()
+
+    text_chunks: list[str] = []
+    parsed_calls: list[dict[str, Any]] = []
+    for block in data.get("content", []):
+        if block.get("type") == "text":
+            text_chunks.append(str(block.get("text") or ""))
+        elif block.get("type") == "tool_use":
+            parsed_calls.append(
+                {
+                    "id": str(block.get("id") or ""),
+                    "name": str(block.get("name") or ""),
+                    "arguments": dict(block.get("input") or {}),
+                }
+            )
+    return {"text": "\n".join(text_chunks).strip(), "tool_calls": parsed_calls}
+
+
+async def call_llm(
+    db: AsyncSession | None,
+    redis_client: Redis | None,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    history: list[dict[str, str]] | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    agent_id: str = "auto",
+    provider_override: str | None = None,
+    model_override: str | None = None,
+    max_tokens: int = 1200,
+) -> dict[str, Any]:
+    """Execute an LLM call with automatic free-first rotation and 429 cooldown failover."""
+    candidates, keys = await select_candidate_models(
+        db,
+        redis_client,
+        agent_id=agent_id,
+        provider_override=provider_override,
+        model_override=model_override,
+        require_tools=bool(tools),
+    )
+    if not candidates:
+        return {
+            "text": None,
+            "tool_calls": [],
+            "provider": "deterministic",
+            "model": "deterministic",
+            "attempts": [],
+        }
+
+    base_urls = {
+        "groq": "https://api.groq.com/openai/v1",
+        "openrouter": "https://openrouter.ai/api/v1",
+        "mistral": "https://api.mistral.ai/v1",
+        "openai": "https://api.openai.com/v1",
+        "deepseek": "https://api.deepseek.com",
+    }
+
+    messages_oa: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for item in history or []:
+        if item.get("content"):
+            messages_oa.append({"role": item["role"], "content": item["content"]})
+    messages_oa.append({"role": "user", "content": user_prompt})
+
+    chat_turns = [*(history or []), {"role": "user", "content": user_prompt}]
+    attempts: list[str] = []
+
+    for spec in candidates[:6]:
+        api_key = keys.get(spec.provider)
+        if not api_key:
+            continue
+        attempts.append(f"{spec.provider}/{spec.model_id}")
+        try:
+            if spec.provider == "gemini":
+                res = await _invoke_gemini(
+                    api_key=api_key,
+                    model_id=spec.model_id,
+                    system_prompt=system_prompt,
+                    messages=chat_turns,
+                    tools=tools,
+                    max_tokens=max_tokens,
+                )
+            elif spec.provider == "anthropic":
+                res = await _invoke_anthropic(
+                    api_key=api_key,
+                    model_id=spec.model_id,
+                    system_prompt=system_prompt,
+                    messages=chat_turns,
+                    tools=tools,
+                    max_tokens=max_tokens,
+                )
+            else:
+                extra = (
+                    {"HTTP-Referer": "https://divyesh.mezudion.com", "X-Title": "JARVIS OS"}
+                    if spec.provider == "openrouter"
+                    else None
+                )
+                res = await _invoke_openai_compatible(
+                    base_url=base_urls[spec.provider],
+                    api_key=api_key,
+                    model_id=spec.model_id,
+                    messages=messages_oa,
+                    tools=tools,
+                    extra_headers=extra,
+                    max_tokens=max_tokens,
+                )
+
+            if res.get("text") or res.get("tool_calls"):
+                return {
+                    **res,
+                    "provider": spec.provider,
+                    "model": f"{spec.provider}/{spec.model_id}"
+                    if spec.provider != "gemini"
+                    else spec.model_id,
+                    "tier": spec.tier,
+                    "attempts": attempts,
+                }
+        except RuntimeError as exc:
+            if str(exc).startswith("RATE_LIMIT:"):
+                logger.warning("LLM rate limit on %s/%s: %s", spec.provider, spec.model_id, exc)
+                await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=120)
+            else:
+                logger.warning("LLM error on %s/%s: %s", spec.provider, spec.model_id, exc)
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            logger.warning("LLM invocation failed for %s/%s: %s", spec.provider, spec.model_id, exc)
+            await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
+
+    return {
+        "text": None,
+        "tool_calls": [],
+        "provider": "deterministic",
+        "model": "deterministic",
+        "attempts": attempts,
+    }

@@ -196,7 +196,7 @@ def _resolve_login_error_url(
     return f"{origin}{login_path}?error={error_code}"
 
 
-def _encode_oauth_state(return_to: str, settings: Settings) -> str:
+def _encode_oauth_state(return_to: str, settings: Settings, *, workspace: bool = False) -> str:
     nonce = secrets.token_urlsafe(24)
     secret = settings.auth_secret.strip()
     if len(secret) < 32:
@@ -206,6 +206,7 @@ def _encode_oauth_state(return_to: str, settings: Settings) -> str:
         {
             "nonce": nonce,
             "return_to": return_to,
+            "workspace": workspace,
             "typ": "oauth_state",
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(minutes=10)).timestamp()),
@@ -215,22 +216,23 @@ def _encode_oauth_state(return_to: str, settings: Settings) -> str:
     )
 
 
-def _decode_oauth_state_return_to(state: str | None, settings: Settings) -> str | None:
+def _decode_oauth_state(state: str | None, settings: Settings) -> tuple[str | None, bool]:
     if not state:
-        return None
+        return None, False
     secret = settings.auth_secret.strip()
     if len(secret) < 32:
-        return None
+        return None, False
     try:
         decoded = jwt.decode(state, secret, algorithms=["HS256"])
         if decoded.get("typ") != "oauth_state":
-            return None
+            return None, False
         ret = decoded.get("return_to")
+        ws = bool(decoded.get("workspace", False))
         if isinstance(ret, str) and _is_allowed_redirect_url(ret, settings):
-            return ret
+            return ret, ws
+        return None, ws
     except jwt.PyJWTError:
-        return None
-    return None
+        return None, False
 
 
 def _clear_auth_cookies(
@@ -354,8 +356,9 @@ async def google_login(
     request: Request,
     next: str | None = None,
     prompt: str | None = None,
+    workspace: bool = False,
 ) -> Response:
-    """Initiate Google OAuth flow with shared cross-subdomain state & return_to."""
+    """Initiate Google OAuth flow (SSO or incremental Google Workspace Gmail/Calendar/Tasks)."""
     settings = get_settings()
 
     if not settings.google_client_id or not settings.google_redirect_uri:
@@ -364,19 +367,33 @@ async def google_login(
             content={"error": "Google OAuth not configured"},
         )
 
-    return_to = _resolve_return_to(request, settings, next)
-    state = _encode_oauth_state(return_to, settings)
+    return_to = _resolve_return_to(request, settings, next or ("/settings" if workspace else None))
+    state = _encode_oauth_state(return_to, settings, workspace=workspace)
     redirect_uri = settings.google_redirect_uri
-    oauth_prompt = prompt if prompt in ("consent", "select_account") else "select_account"
+    oauth_prompt = (
+        "consent"
+        if workspace
+        else (prompt if prompt in ("consent", "select_account") else "select_account")
+    )
+    scope = (
+        "openid email profile "
+        "https://www.googleapis.com/auth/gmail.readonly "
+        "https://www.googleapis.com/auth/gmail.compose "
+        "https://www.googleapis.com/auth/calendar.readonly "
+        "https://www.googleapis.com/auth/tasks"
+        if workspace
+        else "openid email profile"
+    )
 
     google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
     params = {
         "client_id": settings.google_client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": "openid email profile",
+        "scope": scope,
         "access_type": "offline",
         "prompt": oauth_prompt,
+        "include_granted_scopes": "true",
         "state": state,
     }
 
@@ -400,6 +417,15 @@ async def google_login(
     return response
 
 
+@router.get("/google/connect-workspace")
+async def google_connect_workspace(
+    request: Request,
+    next: str = "/settings",
+) -> Response:
+    """Trigger Google OAuth consent with Gmail + Calendar + Tasks scopes."""
+    return await google_login(request, next=next, prompt="consent", workspace=True)
+
+
 @router.get("/google/callback")
 async def google_callback(
     request: Request,
@@ -410,10 +436,8 @@ async def google_callback(
     """Handle Google OAuth callback and issue cross-subdomain session cookie."""
     settings = get_settings()
     stored_state = request.cookies.get(OAUTH_STATE_COOKIE)
-    return_to = (
-        _decode_oauth_state_return_to(state or stored_state, settings)
-        or f"https://{settings.jarvis_host}/today"
-    )
+    decoded_return, is_workspace = _decode_oauth_state(state or stored_state, settings)
+    return_to = decoded_return or f"https://{settings.jarvis_host}/today"
 
     def error_redirect(code_name: str) -> RedirectResponse:
         target = _resolve_login_error_url(request, settings, return_to, code_name)
@@ -458,6 +482,25 @@ async def google_callback(
     user_email = str(userinfo.get("email", "")).strip().lower()
     if not user_email or user_email != settings.admin_email.strip().lower():
         return error_redirect("unauthorized_email")
+
+    if is_workspace or tokens.get("refresh_token"):
+        import contextlib
+
+        from app.db.session import get_db_manager
+        from app.services.gmail_monitor import save_google_tokens
+
+        with contextlib.suppress(Exception):
+            maker = get_db_manager().get_active_session_maker()
+            async with maker() as session:
+                raw_scope = str(tokens.get("scope") or "openid email profile")
+                await save_google_tokens(
+                    session,
+                    email=user_email,
+                    access_token=str(tokens.get("access_token") or ""),
+                    refresh_token=tokens.get("refresh_token"),
+                    expires_in=tokens.get("expires_in"),
+                    scopes=[s for s in raw_scope.split() if s],
+                )
 
     token = create_session_token(
         AdminSessionPayload(

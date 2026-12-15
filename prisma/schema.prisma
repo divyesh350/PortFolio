@@ -235,19 +235,20 @@ model LifeGoal {
 }
 
 model WorkspaceProject {
-  id         String       @id @default(cuid())
-  title      String
-  summary    String?
-  status     String       @default("active")
-  priority   String       @default("medium")
-  targetDate DateTime?
-  areaId     String?
-  area       LifeArea?    @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  goalId     String?
-  goal       LifeGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
-  tasks      JarvisTask[]
-  createdAt  DateTime     @default(now())
-  updatedAt  DateTime     @updatedAt
+  id           String       @id @default(cuid())
+  title        String
+  summary      String?
+  status       String       @default("active")
+  priority     String       @default("medium")
+  targetDate   DateTime?
+  obsidianPath String?
+  areaId       String?
+  area         LifeArea?    @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goalId       String?
+  goal         LifeGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  tasks        JarvisTask[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   @@index([status, areaId])
   @@index([goalId])
@@ -481,6 +482,12 @@ model JarvisSettings {
   runtimePreset           String   @default("auto")
   wikiAutoCompileEnabled  Boolean  @default(true)
   tier1FastReadsEnabled   Boolean  @default(true)
+  llmRotationPolicy       String   @default("free_first_best")
+  agentModelOverrides     Json?
+  gmailMonitorEnabled     Boolean  @default(false)
+  gmailPollMinutes        Int      @default(15)
+  requireApprovalForCrud  Boolean  @default(true)
+  defaultBrowserProvider  String   @default("ask")
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }
@@ -701,5 +708,79 @@ model ObsidianNoteIndex {
 model AppSettings {
   id                String   @id @default("singleton")
   assistantName     String   @default("JARVIS")
+  updatedAt         DateTime @updatedAt
+}
+
+model ProviderSecret {
+  id             String    @id @default(cuid())
+  keyName        String    @unique
+  category       String
+  label          String
+  encryptedValue String
+  iv             String
+  authTag        String
+  lastFour       String
+  isActive       Boolean   @default(true)
+  lastTestedAt   DateTime?
+  lastTestStatus String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([category])
+}
+
+model GoogleOAuthCredential {
+  id                    String    @id @default(cuid())
+  email                 String    @unique
+  scopes                String[]  @default([])
+  encryptedAccessToken  String
+  accessIv              String
+  accessTag             String
+  encryptedRefreshToken String?
+  refreshIv             String?
+  refreshTag            String?
+  expiresAt             DateTime?
+  gmailHistoryId        String?
+  lastGmailSyncAt       DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+model GmailTriageItem {
+  id                String   @id @default(cuid())
+  gmailMessageId    String   @unique
+  threadId          String?
+  sender            String
+  subject           String
+  snippet           String?
+  receivedAt        DateTime
+  urgency           String   @default("fyi")
+  requiresAttention Boolean  @default(false)
+  aiSummary         String?
+  suggestedAction   String?
+  proposalId        String?
+  status            String   @default("unread")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([requiresAttention, status, receivedAt(sort: Desc)])
+}
+
+model CandidateApplyProfile {
+  id                String   @id @default("singleton")
+  fullName          String   @default("")
+  email             String   @default("")
+  phone             String   @default("")
+  location          String   @default("")
+  linkedinUrl       String?
+  githubUrl         String?
+  portfolioUrl      String?
+  yearsExperience   Int?
+  currentTitle      String?
+  noticePeriod      String?
+  expectedSalary    String?
+  workAuthorization String?
+  customAnswersJson Json?
+  createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 }

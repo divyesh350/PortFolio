@@ -1,99 +1,576 @@
 """
 File: secrets.py
-Description: Simplified secret resolution for single-user JARVIS (all secrets from .env only).
+Description: Encrypted DB-backed + .env fallback secret resolution for JARVIS.
+             Allows all platform API keys to be managed from the Settings page
+             while preserving .env defaults and zero plaintext leakage.
 
 Dependencies:
-    - os
+    - sqlalchemy
+    - app.core.security (AES-256-GCM encrypt_secret / decrypt_secret)
 
 Author: Divyesh
-Created: 2026-12-14
+Created: 2026-12-15
 """
 
 from __future__ import annotations
 
+import logging
 import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.security import decrypt_secret, encrypt_secret
+from app.db.models.jarvis import ProviderSecret
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class SecretSpec:
+    """Catalog metadata for a managed platform API key or integration secret."""
+
+    key_name: str
+    env_name: str
+    category: str
+    label: str
+    hint: str
+    testable: bool = False
+
+
+SECRET_CATALOG: tuple[SecretSpec, ...] = (
+    # AI / LLM Providers
+    SecretSpec(
+        "gemini",
+        "GEMINI_API_KEY",
+        "llm",
+        "Google Gemini",
+        "LLM, Live Voice & 768d embeddings",
+        True,
+    ),
+    SecretSpec(
+        "groq", "GROQ_API_KEY", "llm", "Groq Cloud", "Fast free-tier LLMs & Whisper STT", True
+    ),
+    SecretSpec(
+        "openrouter",
+        "OPENROUTER_API_KEY",
+        "llm",
+        "OpenRouter",
+        "Free & flagship multi-model router",
+        True,
+    ),
+    SecretSpec(
+        "mistral", "MISTRAL_API_KEY", "llm", "Mistral AI", "Mistral & Codestral models", True
+    ),
+    SecretSpec("openai", "OPENAI_API_KEY", "llm", "OpenAI", "GPT-4o / o4-mini models", True),
+    SecretSpec(
+        "anthropic", "ANTHROPIC_API_KEY", "llm", "Anthropic", "Claude Sonnet / Haiku models", True
+    ),
+    SecretSpec("deepseek", "DEEPSEEK_API_KEY", "llm", "DeepSeek", "DeepSeek Chat & Reasoner", True),
+    # Voice & Audio
+    SecretSpec(
+        "murf", "MURF_API_KEY", "voice", "Murf AI TTS", "Optional studio voice synthesis", True
+    ),
+    # Research & Search
+    SecretSpec(
+        "firecrawl",
+        "FIRECRAWL_API_KEY",
+        "research",
+        "Firecrawl",
+        "Web search & structured scraping",
+        True,
+    ),
+    SecretSpec(
+        "tavily", "TAVILY_API_KEY", "research", "Tavily Search", "AI web research fallback", True
+    ),
+    SecretSpec(
+        "google_places",
+        "GOOGLE_PLACES_API_KEY",
+        "research",
+        "Google Places API",
+        "Business & local lead discovery (no-website finder)",
+        True,
+    ),
+    # Browser Cloud Engines
+    SecretSpec(
+        "browserless_token",
+        "BROWSERLESS_TOKEN",
+        "browser",
+        "Browserless Token",
+        "Cloud CDP headless Chromium",
+        True,
+    ),
+    SecretSpec(
+        "browserless_proxy",
+        "BROWSERLESS_PROXY_URL",
+        "browser",
+        "Browserless CDP URL",
+        "Optional custom Browserless endpoint",
+        False,
+    ),
+    SecretSpec(
+        "anchor_api_key",
+        "ANCHOR_API_KEY",
+        "browser",
+        "Anchor Browser",
+        "Stealth cloud browser & persistent profiles",
+        True,
+    ),
+    SecretSpec(
+        "kernel_api_key",
+        "KERNEL_API_KEY",
+        "browser",
+        "Kernel Browser",
+        "Ephemeral cloud browser sessions",
+        True,
+    ),
+    # Workspace & Channels
+    SecretSpec(
+        "google_client_id",
+        "GOOGLE_CLIENT_ID",
+        "workspace",
+        "Google OAuth Client ID",
+        "SSO, Gmail monitor & Calendar sync",
+        False,
+    ),
+    SecretSpec(
+        "google_client_secret",
+        "GOOGLE_CLIENT_SECRET",
+        "workspace",
+        "Google OAuth Secret",
+        "OAuth token exchange",
+        False,
+    ),
+    SecretSpec(
+        "google_redirect_uri",
+        "GOOGLE_REDIRECT_URI",
+        "workspace",
+        "Google Redirect URI",
+        "Callback URL",
+        False,
+    ),
+    SecretSpec(
+        "telegram_bot",
+        "TELEGRAM_BOT_TOKEN",
+        "channels",
+        "Telegram Bot Token",
+        "Alerts, briefings & approvals",
+        True,
+    ),
+    SecretSpec(
+        "telegram_chat",
+        "TELEGRAM_CHAT_ID",
+        "channels",
+        "Telegram Chat ID",
+        "Target owner chat ID",
+        False,
+    ),
+    SecretSpec(
+        "telegram_webhook",
+        "TELEGRAM_WEBHOOK_SECRET",
+        "channels",
+        "Telegram Webhook Secret",
+        "Webhook verification",
+        False,
+    ),
+    # Storage & Backup
+    SecretSpec(
+        "b2_endpoint",
+        "B2_ENDPOINT",
+        "storage",
+        "Backblaze B2 Endpoint",
+        "S3-compatible endpoint",
+        False,
+    ),
+    SecretSpec("b2_region", "B2_REGION", "storage", "Backblaze B2 Region", "Bucket region", False),
+    SecretSpec(
+        "b2_bucket",
+        "B2_BUCKET",
+        "storage",
+        "Backblaze B2 Bucket",
+        "Proofs, resumes & backups",
+        False,
+    ),
+    SecretSpec(
+        "b2_key_id", "B2_KEY_ID", "storage", "Backblaze B2 Key ID", "S3 access key ID", False
+    ),
+    SecretSpec(
+        "b2_app_key", "B2_APP_KEY", "storage", "Backblaze B2 App Key", "S3 secret key", False
+    ),
+)
+
+_SPEC_BY_KEY: dict[str, SecretSpec] = {spec.key_name: spec for spec in SECRET_CATALOG}
+_KEY_ALIASES: dict[str, str] = {
+    "telegram_bot_token": "telegram_bot",
+    "telegram_chat_id": "telegram_chat",
+    "telegram_webhook_secret": "telegram_webhook",
+}
+_DIRECT_ENV_ONLY: dict[str, str] = {
+    "admin_email": "ADMIN_EMAIL",
+    "admin_password": "ADMIN_PASSWORD",
+    "auth_secret": "AUTH_SECRET",
+    "job_runner_token": "JOB_RUNNER_TOKEN",
+}
+
+
+def _normalize_key(key_name: str) -> str:
+    cleaned = (key_name or "").strip().lower()
+    return _KEY_ALIASES.get(cleaned, cleaned)
+
+
+def get_secret_catalog() -> list[dict[str, Any]]:
+    """Return UI-safe catalog definitions for all configurable platform keys."""
+    return [
+        {
+            "keyName": spec.key_name,
+            "envName": spec.env_name,
+            "category": spec.category,
+            "label": spec.label,
+            "hint": spec.hint,
+            "testable": spec.testable,
+        }
+        for spec in SECRET_CATALOG
+    ]
+
+
+def _get_auth_secret() -> str | None:
+    secret = (get_settings().auth_secret or os.getenv("AUTH_SECRET", "")).strip()
+    return secret if len(secret) >= 32 else None
+
+
+async def _load_db_secret_row(db: AsyncSession | None, key_name: str) -> ProviderSecret | None:
+    if db is None:
+        return None
+    try:
+        res = await db.execute(
+            select(ProviderSecret).where(
+                ProviderSecret.keyName == key_name,
+                ProviderSecret.isActive.is_(True),
+            )
+        )
+        row = res.scalar_one_or_none()
+        if isinstance(row, ProviderSecret):
+            return row
+    except (SQLAlchemyError, AttributeError, TypeError):
+        return None
+    return None
 
 
 async def resolve_secret(
-    db: Any = None,  # kept for API compatibility
+    db: AsyncSession | None = None,
     key_name: str = "",
     *,
     tenant_id: str | None = None,
 ) -> str | None:
-    """Resolve a secret by key_name from environment variables only."""
-    env_name = {
-        "groq": "GROQ_API_KEY",
-        "gemini": "GEMINI_API_KEY",
-        "mistral": "MISTRAL_API_KEY",
-        "openrouter": "OPENROUTER_API_KEY",
-        "murf": "MURF_API_KEY",
-        "firecrawl": "FIRECRAWL_API_KEY",
-        "telegram_bot": "TELEGRAM_BOT_TOKEN",
-        "telegram_chat": "TELEGRAM_CHAT_ID",
-        "telegram_webhook": "TELEGRAM_WEBHOOK_SECRET",
-        "b2_endpoint": "B2_ENDPOINT",
-        "b2_region": "B2_REGION",
-        "b2_bucket": "B2_BUCKET",
-        "b2_key_id": "B2_KEY_ID",
-        "b2_app_key": "B2_APP_KEY",
-        "google_client_id": "GOOGLE_CLIENT_ID",
-        "google_client_secret": "GOOGLE_CLIENT_SECRET",
-        "google_redirect_uri": "GOOGLE_REDIRECT_URI",
-        "kernel_api_key": "KERNEL_API_KEY",
-        "anchor_api_key": "ANCHOR_API_KEY",
-        "browserless_token": "BROWSERLESS_TOKEN",
-        "browserless_proxy": "BROWSERLESS_PROXY_URL",
-        "admin_email": "ADMIN_EMAIL",
-        "admin_password": "ADMIN_PASSWORD",
-        "auth_secret": "AUTH_SECRET",
-        "job_runner_token": "JOB_RUNNER_TOKEN",
-        "telegram_bot_token": "TELEGRAM_BOT_TOKEN",
-        "telegram_chat_id": "TELEGRAM_CHAT_ID",
-        "telegram_webhook_secret": "TELEGRAM_WEBHOOK_SECRET",
-    }.get(key_name)
+    """Resolve a secret by key_name from encrypted DB vault first, falling back to .env."""
+    del tenant_id
+    norm = _normalize_key(key_name)
+    if norm in _DIRECT_ENV_ONLY:
+        return os.getenv(_DIRECT_ENV_ONLY[norm], "").strip() or None
 
-    if env_name:
-        return os.getenv(env_name, "").strip() or None
+    row = await _load_db_secret_row(db, norm)
+    if row is not None:
+        auth_secret = _get_auth_secret()
+        if auth_secret:
+            try:
+                val = decrypt_secret(
+                    row.encryptedValue,
+                    row.iv,
+                    row.authTag,
+                    secret_override=auth_secret,
+                ).strip()
+                if val:
+                    return val
+            except ValueError as exc:
+                logger.warning("Failed to decrypt ProviderSecret '%s': %s", norm, exc)
+
+    spec = _SPEC_BY_KEY.get(norm)
+    if spec:
+        return os.getenv(spec.env_name, "").strip() or None
     return None
 
 
 async def resolve_many_secrets(
-    db: Any = None,
+    db: AsyncSession | None = None,
     key_names: list[str] | None = None,
     *,
     tenant_id: str | None = None,
 ) -> dict[str, str | None]:
-    """Batch-resolve multiple secrets from environment."""
+    """Batch-resolve multiple secrets from DB vault + .env fallback."""
+    del tenant_id
     if not key_names:
         return {}
-    return {name: await resolve_secret(None, name) for name in key_names}
+    return {name: await resolve_secret(db, name) for name in key_names}
+
+
+async def upsert_secret(
+    db: AsyncSession,
+    key_name: str,
+    raw_value: str,
+) -> dict[str, Any]:
+    """Encrypt and store a platform secret in `ProviderSecret`."""
+    norm = _normalize_key(key_name)
+    spec = _SPEC_BY_KEY.get(norm)
+    if spec is None:
+        raise ValueError(f"Unsupported secret key '{key_name}'.")
+
+    trimmed = (raw_value or "").strip()
+    if not trimmed:
+        raise ValueError("Secret value cannot be empty.")
+
+    auth_secret = _get_auth_secret()
+    if not auth_secret:
+        raise ValueError("AUTH_SECRET (>= 32 chars) is required in .env to encrypt API keys.")
+
+    encrypted = encrypt_secret(trimmed, secret_override=auth_secret)
+    existing = (
+        await db.execute(select(ProviderSecret).where(ProviderSecret.keyName == norm))
+    ).scalar_one_or_none()
+
+    if existing is not None:
+        existing.encryptedValue = encrypted.ciphertext
+        existing.iv = encrypted.iv
+        existing.authTag = encrypted.auth_tag
+        existing.lastFour = encrypted.last_four
+        existing.isActive = True
+        existing.lastTestStatus = None
+        existing.lastTestedAt = None
+        row = existing
+    else:
+        row = ProviderSecret(
+            keyName=norm,
+            category=spec.category,
+            label=spec.label,
+            encryptedValue=encrypted.ciphertext,
+            iv=encrypted.iv,
+            authTag=encrypted.auth_tag,
+            lastFour=encrypted.last_four,
+            isActive=True,
+        )
+        db.add(row)
+
+    await db.commit()
+    await db.refresh(row)
+    return {
+        "keyName": row.keyName,
+        "configured": True,
+        "source": "db",
+        "lastFour": row.lastFour,
+        "updatedAt": row.updatedAt.isoformat() if row.updatedAt else None,
+    }
+
+
+async def delete_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
+    """Delete a DB-stored secret override (reverts to .env if set there)."""
+    norm = _normalize_key(key_name)
+    row = (
+        await db.execute(select(ProviderSecret).where(ProviderSecret.keyName == norm))
+    ).scalar_one_or_none()
+    if row is not None:
+        await db.delete(row)
+        await db.commit()
+    status_map = await get_secret_status_map(db, [norm])
+    return status_map.get(norm, {"configured": False, "source": "none", "lastFour": None})
 
 
 async def get_secret_status_map(
-    db: Any = None,
+    db: AsyncSession | None = None,
     key_names: list[str] | None = None,
     *,
     tenant_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return masked configuration status for admin settings UI."""
-    if not key_names:
-        return {}
+    del tenant_id
+    names = key_names or [s.key_name for s in SECRET_CATALOG]
+    db_rows: dict[str, ProviderSecret] = {}
+    if db is not None:
+        try:
+            rows = (
+                (await db.execute(select(ProviderSecret).where(ProviderSecret.isActive.is_(True))))
+                .scalars()
+                .all()
+            )
+            for r in rows:
+                if isinstance(r, ProviderSecret):
+                    db_rows[r.keyName] = r
+        except (SQLAlchemyError, AttributeError, TypeError):
+            db_rows = {}
+
     statuses: dict[str, dict[str, Any]] = {}
-    for name in key_names:
-        env_val = await resolve_secret(None, name)
+    for raw_name in names:
+        norm = _normalize_key(raw_name)
+        db_row = db_rows.get(norm)
+        if db_row is not None:
+            statuses[raw_name] = {
+                "configured": True,
+                "source": "db",
+                "lastFour": db_row.lastFour,
+                "lastTestedAt": db_row.lastTestedAt.isoformat() if db_row.lastTestedAt else None,
+                "lastTestStatus": db_row.lastTestStatus,
+                "updatedAt": db_row.updatedAt.isoformat() if db_row.updatedAt else None,
+            }
+            continue
+
+        spec = _SPEC_BY_KEY.get(norm)
+        env_name = spec.env_name if spec else _DIRECT_ENV_ONLY.get(norm)
+        env_val = os.getenv(env_name, "").strip() if env_name else ""
         if env_val:
-            statuses[name] = {
+            statuses[raw_name] = {
                 "configured": True,
                 "source": "env",
                 "lastFour": env_val[-4:] if len(env_val) > 4 else env_val,
+                "lastTestedAt": None,
+                "lastTestStatus": None,
                 "updatedAt": None,
             }
         else:
-            statuses[name] = {
+            statuses[raw_name] = {
                 "configured": False,
                 "source": "none",
                 "lastFour": None,
+                "lastTestedAt": None,
+                "lastTestStatus": None,
                 "updatedAt": None,
             }
     return statuses
+
+
+async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
+    """Perform a lightweight live health check against the provider API for `key_name`."""
+    norm = _normalize_key(key_name)
+    value = await resolve_secret(db, norm)
+    if not value:
+        return {"ok": False, "keyName": norm, "detail": "Key is not configured."}
+
+    ok = False
+    detail = "Unsupported test"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            if norm == "gemini":
+                r = await client.get(
+                    f"https://generativelanguage.googleapis.com/v1beta/models?key={value}"
+                )
+                ok = r.is_success
+                detail = "Gemini models API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "groq":
+                r = await client.get(
+                    "https://api.groq.com/openai/v1/models",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "Groq models API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "openrouter":
+                r = await client.get(
+                    "https://openrouter.ai/api/v1/auth/key",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "OpenRouter key verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "mistral":
+                r = await client.get(
+                    "https://api.mistral.ai/v1/models",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "Mistral API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "openai":
+                r = await client.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "OpenAI API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "anthropic":
+                r = await client.get(
+                    "https://api.anthropic.com/v1/models",
+                    headers={
+                        "x-api-key": value,
+                        "anthropic-version": "2023-06-01",
+                    },
+                )
+                ok = r.is_success
+                detail = "Anthropic API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "deepseek":
+                r = await client.get(
+                    "https://api.deepseek.com/models",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "DeepSeek API reachable" if ok else f"HTTP {r.status_code}"
+            elif norm == "firecrawl":
+                r = await client.post(
+                    "https://api.firecrawl.dev/v1/search",
+                    headers={"Authorization": f"Bearer {value}"},
+                    json={"query": "test", "limit": 1},
+                )
+                ok = r.is_success
+                detail = "Firecrawl search verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "tavily":
+                r = await client.post(
+                    "https://api.tavily.com/search",
+                    json={"api_key": value, "query": "test", "max_results": 1},
+                )
+                ok = r.is_success
+                detail = "Tavily search verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "google_places":
+                r = await client.post(
+                    "https://places.googleapis.com/v1/places:searchText",
+                    headers={
+                        "X-Goog-Api-Key": value,
+                        "X-Goog-FieldMask": "places.displayName",
+                    },
+                    json={"textQuery": "coffee", "maxResultCount": 1},
+                )
+                ok = r.is_success
+                detail = "Google Places API verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "browserless_token":
+                r = await client.get(
+                    f"https://production-sfo.browserless.io/pressure?token={value}"
+                )
+                ok = r.status_code in (200, 204)
+                detail = "Browserless token verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "anchor_api_key":
+                r = await client.get(
+                    "https://api.anchorbrowser.io/v1/sessions",
+                    headers={"anchor-api-key": value},
+                )
+                ok = r.is_success
+                detail = "Anchor Browser API verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "kernel_api_key":
+                r = await client.get(
+                    "https://api.onkernel.com/browsers",
+                    headers={"Authorization": f"Bearer {value}"},
+                )
+                ok = r.is_success
+                detail = "Kernel Browser API verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "telegram_bot":
+                r = await client.get(f"https://api.telegram.org/bot{value}/getMe")
+                ok = r.is_success and bool(r.json().get("ok"))
+                detail = "Telegram bot verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "murf":
+                r = await client.get(
+                    "https://api.murf.ai/v1/speech/voices",
+                    headers={"api-key": value},
+                )
+                ok = r.is_success
+                detail = "Murf AI voices verified" if ok else f"HTTP {r.status_code}"
+            else:
+                ok = True
+                detail = "Key present (no ping endpoint)"
+    except httpx.HTTPError as exc:
+        ok = False
+        detail = f"Network error: {exc}"
+
+    row = await _load_db_secret_row(db, norm)
+    if row is not None:
+        row.lastTestedAt = datetime.now(UTC)
+        row.lastTestStatus = "ok" if ok else f"error:{detail[:80]}"
+        await db.commit()
+
+    return {"ok": ok, "keyName": norm, "detail": detail}

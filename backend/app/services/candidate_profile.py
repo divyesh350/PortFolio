@@ -1,0 +1,100 @@
+"""
+File: candidate_profile.py
+Description: CandidateApplyProfile persistence and deterministic form-field answer
+             matching for Job Applier browser automation.
+
+Author: Divyesh
+Created: 2026-12-15
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.db.models.jarvis import CandidateApplyProfile
+
+
+async def get_or_create_candidate_profile(db: AsyncSession) -> CandidateApplyProfile:
+    """Return singleton `CandidateApplyProfile`, initializing defaults if absent."""
+    row = (
+        await db.execute(
+            select(CandidateApplyProfile).where(CandidateApplyProfile.id == "singleton")
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        return row
+    settings = get_settings()
+    row = CandidateApplyProfile(
+        id="singleton",
+        fullName="Divyesh Bakaraniya",
+        email=settings.admin_email or "",
+        portfolioUrl=f"https://{settings.public_host}" if settings.public_host else None,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: str) -> str | None:
+    """Match a form input's label/placeholder against known candidate profile attributes."""
+    low = (label or "").strip().lower()
+    if not low:
+        return None
+
+    custom = profile.customAnswersJson if isinstance(profile.customAnswersJson, dict) else {}
+    for key, val in custom.items():
+        if str(key).lower() in low and val:
+            return str(val)
+
+    if any(k in low for k in ("full name", "your name", "candidate name")) or low == "name":
+        return profile.fullName or None
+    if "first name" in low and profile.fullName:
+        return profile.fullName.split()[0]
+    if "last name" in low and profile.fullName and len(profile.fullName.split()) > 1:
+        return profile.fullName.split()[-1]
+    if "email" in low:
+        return profile.email or None
+    if any(k in low for k in ("phone", "mobile", "contact number")):
+        return profile.phone or None
+    if any(k in low for k in ("city", "location", "address")):
+        return profile.location or None
+    if "linkedin" in low:
+        return profile.linkedinUrl
+    if "github" in low:
+        return profile.githubUrl
+    if any(k in low for k in ("portfolio", "website", "personal url")):
+        return profile.portfolioUrl
+    if any(k in low for k in ("years", "experience")) and profile.yearsExperience is not None:
+        return str(profile.yearsExperience)
+    if any(k in low for k in ("current title", "current role", "job title")):
+        return profile.currentTitle
+    if "notice" in low:
+        return profile.noticePeriod
+    if any(k in low for k in ("salary", "compensation", "ctc")):
+        return profile.expectedSalary
+    if any(k in low for k in ("authorized", "sponsorship", "visa", "work auth")):
+        return profile.workAuthorization
+    return None
+
+
+def serialize_candidate_profile(profile: CandidateApplyProfile) -> dict[str, Any]:
+    return {
+        "fullName": profile.fullName,
+        "email": profile.email,
+        "phone": profile.phone,
+        "location": profile.location,
+        "linkedinUrl": profile.linkedinUrl,
+        "githubUrl": profile.githubUrl,
+        "portfolioUrl": profile.portfolioUrl,
+        "yearsExperience": profile.yearsExperience,
+        "currentTitle": profile.currentTitle,
+        "noticePeriod": profile.noticePeriod,
+        "expectedSalary": profile.expectedSalary,
+        "workAuthorization": profile.workAuthorization,
+        "customAnswersJson": profile.customAnswersJson or {},
+    }

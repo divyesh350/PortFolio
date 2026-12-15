@@ -30,6 +30,13 @@ from app.core.security import AdminSessionPayload
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.settings import AppSettings
 from app.db.session import get_db_session
+from app.services.secrets import (
+    delete_secret,
+    get_secret_catalog,
+    get_secret_status_map,
+    test_secret,
+    upsert_secret,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -57,10 +64,20 @@ class SettingsUpdate(BaseModel):
     runtimePreset: str | None = None
     wikiAutoCompileEnabled: bool | None = None
     tier1FastReadsEnabled: bool | None = None
+    llmRotationPolicy: str | None = None
+    agentModelOverrides: dict[str, Any] | None = None
+    gmailMonitorEnabled: bool | None = None
+    gmailPollMinutes: int | None = None
+    requireApprovalForCrud: bool | None = None
+    defaultBrowserProvider: str | None = None
 
 
 class AssistantNameUpdate(BaseModel):
     name: str = Field(..., min_length=1, max_length=50)
+
+
+class SecretUpsertRequest(BaseModel):
+    value: str = Field(..., min_length=1, max_length=4096)
 
 
 @router.get("")
@@ -108,6 +125,12 @@ async def get_settings(
         "runtimePreset": jarvis_settings.runtimePreset,
         "wikiAutoCompileEnabled": jarvis_settings.wikiAutoCompileEnabled,
         "tier1FastReadsEnabled": jarvis_settings.tier1FastReadsEnabled,
+        "llmRotationPolicy": jarvis_settings.llmRotationPolicy,
+        "agentModelOverrides": jarvis_settings.agentModelOverrides,
+        "gmailMonitorEnabled": jarvis_settings.gmailMonitorEnabled,
+        "gmailPollMinutes": jarvis_settings.gmailPollMinutes,
+        "requireApprovalForCrud": jarvis_settings.requireApprovalForCrud,
+        "defaultBrowserProvider": jarvis_settings.defaultBrowserProvider,
         "appAssistantName": app_settings.assistantName,
     }
 
@@ -152,6 +175,12 @@ async def update_settings(
         "runtimePreset",
         "wikiAutoCompileEnabled",
         "tier1FastReadsEnabled",
+        "llmRotationPolicy",
+        "agentModelOverrides",
+        "gmailMonitorEnabled",
+        "gmailPollMinutes",
+        "requireApprovalForCrud",
+        "defaultBrowserProvider",
     }
     for field, val in payload.model_dump(exclude_unset=True).items():
         if field in jarvis_fields:
@@ -200,3 +229,58 @@ async def update_assistant_name(
 
     await db.commit()
     return {"name": payload.name}
+
+
+@router.get("/secrets")
+async def list_secrets_vault(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """List all configurable platform API keys with masked status (`db` | `env` | `none`)."""
+    catalog = get_secret_catalog()
+    statuses = await get_secret_status_map(db, [item["keyName"] for item in catalog])
+    return {
+        "keys": [
+            {
+                **item,
+                **(statuses.get(item["keyName"]) or {}),
+            }
+            for item in catalog
+        ]
+    }
+
+
+@router.put("/secrets/{key_name}")
+async def save_secret_key(
+    key_name: str,
+    payload: SecretUpsertRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Encrypt and store an API key in the DB vault."""
+    from fastapi import HTTPException
+
+    try:
+        return await upsert_secret(db, key_name, payload.value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/secrets/{key_name}")
+async def remove_secret_key(
+    key_name: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Remove a DB-stored API key override (reverts to .env if set)."""
+    return await delete_secret(db, key_name)
+
+
+@router.post("/secrets/{key_name}/test")
+async def test_secret_key(
+    key_name: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Verify connectivity of a configured API key."""
+    return await test_secret(db, key_name)

@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, VectorType, new_id, utc_now
@@ -288,6 +288,24 @@ class JarvisSettings(Base):
     tier1FastReadsEnabled: Mapped[bool] = mapped_column(
         "tier1FastReadsEnabled", Boolean, default=True, nullable=False
     )
+    llmRotationPolicy: Mapped[str] = mapped_column(
+        "llmRotationPolicy", String, default="free_first_best", nullable=False
+    )
+    agentModelOverrides: Mapped[dict[str, Any] | None] = mapped_column(
+        "agentModelOverrides", JSONB, nullable=True
+    )
+    gmailMonitorEnabled: Mapped[bool] = mapped_column(
+        "gmailMonitorEnabled", Boolean, default=False, nullable=False
+    )
+    gmailPollMinutes: Mapped[int] = mapped_column(
+        "gmailPollMinutes", Integer, default=15, nullable=False
+    )
+    requireApprovalForCrud: Mapped[bool] = mapped_column(
+        "requireApprovalForCrud", Boolean, default=True, nullable=False
+    )
+    defaultBrowserProvider: Mapped[str] = mapped_column(
+        "defaultBrowserProvider", String, default="ask", nullable=False
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -452,6 +470,127 @@ class SessionVaultEntry(Base):
     lastUsedAt: Mapped[datetime | None] = mapped_column(
         "lastUsedAt", DateTime(timezone=True), nullable=True
     )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class ProviderSecret(Base):
+    """AES-256-GCM encrypted API key vault managed from Settings."""
+
+    __tablename__ = "ProviderSecret"
+    __table_args__ = (UniqueConstraint("keyName", name="ProviderSecret_keyName_key"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    keyName: Mapped[str] = mapped_column("keyName", String, nullable=False)
+    category: Mapped[str] = mapped_column(String, nullable=False)
+    label: Mapped[str] = mapped_column(String, nullable=False)
+    encryptedValue: Mapped[str] = mapped_column("encryptedValue", Text, nullable=False)
+    iv: Mapped[str] = mapped_column(String, nullable=False)
+    authTag: Mapped[str] = mapped_column("authTag", String, nullable=False)
+    lastFour: Mapped[str] = mapped_column("lastFour", String, nullable=False)
+    isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
+    lastTestedAt: Mapped[datetime | None] = mapped_column(
+        "lastTestedAt", DateTime(timezone=True), nullable=True
+    )
+    lastTestStatus: Mapped[str | None] = mapped_column("lastTestStatus", String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class GoogleOAuthCredential(Base):
+    """Encrypted Google Workspace OAuth tokens for Gmail, Calendar & Tasks."""
+
+    __tablename__ = "GoogleOAuthCredential"
+    __table_args__ = (UniqueConstraint("email", name="GoogleOAuthCredential_email_key"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    email: Mapped[str] = mapped_column(String, nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, nullable=False)
+    encryptedAccessToken: Mapped[str] = mapped_column("encryptedAccessToken", Text, nullable=False)
+    accessIv: Mapped[str] = mapped_column("accessIv", String, nullable=False)
+    accessTag: Mapped[str] = mapped_column("accessTag", String, nullable=False)
+    encryptedRefreshToken: Mapped[str | None] = mapped_column(
+        "encryptedRefreshToken", Text, nullable=True
+    )
+    refreshIv: Mapped[str | None] = mapped_column("refreshIv", String, nullable=True)
+    refreshTag: Mapped[str | None] = mapped_column("refreshTag", String, nullable=True)
+    expiresAt: Mapped[datetime | None] = mapped_column(
+        "expiresAt", DateTime(timezone=True), nullable=True
+    )
+    gmailHistoryId: Mapped[str | None] = mapped_column("gmailHistoryId", String, nullable=True)
+    lastGmailSyncAt: Mapped[datetime | None] = mapped_column(
+        "lastGmailSyncAt", DateTime(timezone=True), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class GmailTriageItem(Base):
+    """Metadata-only Gmail triage item flagged by GmailMonitorAgent."""
+
+    __tablename__ = "GmailTriageItem"
+    __table_args__ = (
+        UniqueConstraint("gmailMessageId", name="GmailTriageItem_gmailMessageId_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    gmailMessageId: Mapped[str] = mapped_column("gmailMessageId", String, nullable=False)
+    threadId: Mapped[str | None] = mapped_column("threadId", String, nullable=True)
+    sender: Mapped[str] = mapped_column(String, nullable=False)
+    subject: Mapped[str] = mapped_column(String, nullable=False)
+    snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+    receivedAt: Mapped[datetime] = mapped_column(
+        "receivedAt", DateTime(timezone=True), nullable=False
+    )
+    urgency: Mapped[str] = mapped_column(String, default="fyi", nullable=False)
+    requiresAttention: Mapped[bool] = mapped_column(
+        "requiresAttention", Boolean, default=False, nullable=False
+    )
+    aiSummary: Mapped[str | None] = mapped_column("aiSummary", Text, nullable=True)
+    suggestedAction: Mapped[str | None] = mapped_column("suggestedAction", Text, nullable=True)
+    proposalId: Mapped[str | None] = mapped_column("proposalId", String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="unread", nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class CandidateApplyProfile(Base):
+    """Structured candidate profile used by Job Applier browser automation."""
+
+    __tablename__ = "CandidateApplyProfile"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default="singleton")
+    fullName: Mapped[str] = mapped_column("fullName", String, default="", nullable=False)
+    email: Mapped[str] = mapped_column(String, default="", nullable=False)
+    phone: Mapped[str] = mapped_column(String, default="", nullable=False)
+    location: Mapped[str] = mapped_column(String, default="", nullable=False)
+    linkedinUrl: Mapped[str | None] = mapped_column("linkedinUrl", String, nullable=True)
+    githubUrl: Mapped[str | None] = mapped_column("githubUrl", String, nullable=True)
+    portfolioUrl: Mapped[str | None] = mapped_column("portfolioUrl", String, nullable=True)
+    yearsExperience: Mapped[int | None] = mapped_column("yearsExperience", Integer, nullable=True)
+    currentTitle: Mapped[str | None] = mapped_column("currentTitle", String, nullable=True)
+    noticePeriod: Mapped[str | None] = mapped_column("noticePeriod", String, nullable=True)
+    expectedSalary: Mapped[str | None] = mapped_column("expectedSalary", String, nullable=True)
+    workAuthorization: Mapped[str | None] = mapped_column(
+        "workAuthorization", String, nullable=True
+    )
+    customAnswersJson: Mapped[Any | None] = mapped_column("customAnswersJson", JSONB, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

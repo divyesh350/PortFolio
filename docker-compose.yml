@@ -116,6 +116,40 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        INSTALL_PLAYWRIGHT: "true"
+    container_name: jarvis-worker
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_reservation: 512m
+    cpu_shares: 1024
+    command: ["arq", "app.browser.worker.WorkerSettings"]
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      DATABASE_URL_SYNC: postgresql://${POSTGRES_USER:-jarvis}:${POSTGRES_PASSWORD:-jarvis}@postgres:5432/${POSTGRES_DB:-jarvis}
+      REDIS_URL: redis://redis:6379/0
+      OBSIDIAN_VAULT_PATH: /vault
+      AUTH_SECRET: ${AUTH_SECRET}
+    volumes:
+      - ./data/obsidian-vault:/vault
+    networks:
+      - jarvis-network
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
   migrate:
     image: node:22-alpine
     container_name: jarvis-migrate
