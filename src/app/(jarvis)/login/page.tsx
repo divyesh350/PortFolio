@@ -5,20 +5,8 @@
  *              Public hosts keep Google OAuth SSO.
  */
 
-import { headers } from "next/headers";
+import { OwnerLoginPage } from "@/components/auth/owner-login-page";
 
-import { OwnerLogin } from "@/components/auth/owner-login";
-import { prefersLocalPasswordLogin } from "@/lib/local-dev-host";
-
-export default async function JarvisLoginPage() {
-  const reqHeaders = await headers();
-  const host =
-    reqHeaders.get("x-forwarded-host") || reqHeaders.get("host") || "";
-
-  return (
-    <OwnerLogin
-      variant="jarvis"
-      passwordLogin={prefersLocalPasswordLogin(host)}
-    />
-  );
+export default function JarvisLoginPage() {
+  return <OwnerLoginPage variant="jarvis" />;
 }

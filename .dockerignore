@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+backend
+data
+docs
+.cursor
+scripts/job-runner
+**/.venv
+**/__pycache__
+**/.pytest_cache
+*.md
+.env.*
+!.env
+packages
+agent-transcripts
