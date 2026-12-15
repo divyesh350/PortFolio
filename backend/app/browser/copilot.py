@@ -219,6 +219,79 @@ def _deterministic_plan(
     }
 
 
+def _detect_provider_choice(
+    text: str,
+    opts: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """Detect whether the user explicitly chose Local Docker or a Cloud browser."""
+    low = text.strip().lower()
+    options = {str(o.get("id")): o for o in (opts.get("options") or [])}
+
+    if any(
+        k in low for k in ("local docker", "docker chromium", "docker_chromium", "docker", "local")
+    ):
+        return "docker_chromium", None
+
+    for pid in ("browserless", "anchor", "kernel"):
+        if pid in low:
+            opt = options.get(pid)
+            if opt and not opt.get("configured"):
+                missing = opt.get("missingKey") or f"{pid.upper()}_API_KEY"
+                return None, (
+                    f"{opt.get('name', pid)} is not configured yet (missing `{missing}`). "
+                    "Add the key in the Providers tab, or choose Local Docker."
+                )
+            return pid, None
+
+    if "cloud" in low:
+        for pid in ("anchor", "browserless", "kernel"):
+            opt = options.get(pid)
+            if opt and opt.get("configured"):
+                return pid, None
+        return None, (
+            "No cloud browser API key is configured yet (Browserless, Anchor, or Kernel). "
+            "Add a key in the Providers tab, or choose Local Docker."
+        )
+
+    return None, None
+
+
+def _build_browser_choice_response(
+    target_url: str,
+    instruction: str,
+    opts: dict[str, Any],
+    *,
+    prefix_note: str | None = None,
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    """Build an in-chat prompt asking the user to pick Local Docker or Cloud Browser."""
+    prompt = (
+        f"Which browser should I use to open {target_url} — **Local Docker** or **Cloud Browser**?"
+    )
+    if prefix_note:
+        prompt = f"{prefix_note}\n\n{prompt}"
+    return {
+        "reply": prompt,
+        "needsInput": True,
+        "missingFields": ["browserProvider"],
+        "pendingUrl": target_url,
+        "pendingInstruction": instruction,
+        "browserOptions": [
+            {
+                "id": opt["id"],
+                "name": opt["name"],
+                "kind": "local" if opt["id"] == "docker_chromium" else "cloud",
+                "configured": bool(opt.get("configured")),
+                "cost": opt.get("cost"),
+                "recommended": bool(opt.get("recommended")),
+                "missingKey": opt.get("missingKey"),
+            }
+            for opt in (opts.get("options") or [])
+        ],
+        "sessionId": session_id,
+    }
+
+
 async def run_browser_copilot_turn(
     db: AsyncSession,
     redis_client: Redis | None,
@@ -226,6 +299,8 @@ async def run_browser_copilot_turn(
     message: str,
     session_id: str | None = None,
     provider: str | None = None,
+    pending_url: str | None = None,
+    pending_instruction: str | None = None,
     history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Execute a natural-language browser instruction or ask for missing details."""
@@ -249,23 +324,44 @@ async def run_browser_copilot_turn(
             )
         ).scalar_one_or_none()
 
+    # Recover pending URL from explicit param or recent assistant browser-choice message
+    recovered_pending_url = (pending_url or "").strip() or None
+    if not recovered_pending_url and history:
+        for item in reversed(history[-4:]):
+            if (
+                item.get("role") == "assistant"
+                and "which browser" in (item.get("content") or "").lower()
+            ):
+                recovered_pending_url = _extract_explicit_url(item.get("content") or "")
+                if recovered_pending_url:
+                    break
+
     # Dynamically resolve any site name, domain, or URL + optional follow-up action
     explicit_url, followup_instruction = await _resolve_dynamic_open_target(
         db,
         redis_client,
-        clean_msg,
+        pending_instruction or clean_msg,
         has_active_session=active_session is not None,
     )
+    if not explicit_url and recovered_pending_url:
+        explicit_url = recovered_pending_url
+        if pending_instruction:
+            followup_instruction = _extract_followup_instruction(pending_instruction)
+
     wants_new_open = bool(
         explicit_url
         and (
             active_session is None
+            or recovered_pending_url is not None
             or re.match(r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\b", low)
         )
     )
 
     if active_session is None or wants_new_open:
-        is_job = any(k in low for k in ("apply", "job application", "job apply"))
+        is_job = any(
+            k in (pending_instruction or clean_msg).lower()
+            for k in ("apply", "job application", "job apply")
+        )
         if is_job:
             profile = await get_or_create_candidate_profile(db)
             missing: list[str] = []
@@ -292,13 +388,18 @@ async def run_browser_copilot_turn(
             return {
                 "reply": (
                     "Which website or URL should I open? For example: "
-                    '"Open GitHub", "Go to linkedin.com/jobs", or paste any https:// URL.'
+                    '"Open GitHub", "Go to linkedin.com/jobs", or "Open Spotify".'
                 ),
                 "needsInput": True,
                 "missingFields": ["targetUrl"],
             }
 
-        if active_session is not None and wants_new_open:
+        if (
+            active_session is not None
+            and wants_new_open
+            and not provider
+            and not recovered_pending_url
+        ):
             # Navigate the existing live session directly instead of spawning a duplicate
             nav_res = await send_session_command(
                 db,
@@ -307,15 +408,29 @@ async def run_browser_copilot_turn(
                 "browser_act",
                 {"act": "navigate", "value": explicit_url},
                 wait_for_ack=True,
-                timeout_sec=15.0,
+                timeout_sec=25.0,
             )
             ok = bool(nav_res.get("ok"))
+            err_msg = str(nav_res.get("error") or "")
+            if not ok and "timed out" in err_msg.lower():
+                # Existing session's worker is stale/unresponsive; close it and ask which browser to launch fresh
+                active_session.status = "stopped"
+                await db.commit()
+                opts = await list_browser_provider_options(
+                    db, site=explicit_url, session_kind="job_apply" if is_job else "general"
+                )
+                return _build_browser_choice_response(
+                    explicit_url,
+                    pending_instruction or clean_msg,
+                    opts,
+                    prefix_note="The previous browser session was unresponsive and has been closed.",
+                )
             if not ok or not followup_instruction:
                 return {
                     "reply": (
                         f"Navigated to {nav_res.get('currentUrl') or explicit_url}."
                         if ok
-                        else f"Could not navigate: {nav_res.get('error') or 'session busy'}."
+                        else f"Could not navigate: {err_msg or 'session busy'}."
                     ),
                     "sessionId": active_session.id,
                     "sessionStatus": active_session.status,
@@ -328,11 +443,28 @@ async def run_browser_copilot_turn(
             clean_msg = followup_instruction
             low = clean_msg.lower()
 
-        # Pick best configured provider if none supplied
-        chosen_provider = (provider or "").strip()
+        opts = await list_browser_provider_options(
+            db, site=explicit_url, session_kind="job_apply" if is_job else "general"
+        )
+        chosen_provider = (provider or "").strip() or None
         if not chosen_provider:
-            opts = await list_browser_provider_options(db, site=explicit_url)
-            chosen_provider = str(opts.get("recommended") or "docker_chromium")
+            chosen_provider, choice_err = _detect_provider_choice(clean_msg, opts)
+            if choice_err:
+                return _build_browser_choice_response(
+                    explicit_url,
+                    pending_instruction or clean_msg,
+                    opts,
+                    prefix_note=choice_err,
+                    session_id=active_session.id if active_session else None,
+                )
+
+        if not chosen_provider:
+            return _build_browser_choice_response(
+                explicit_url,
+                pending_instruction or clean_msg,
+                opts,
+                session_id=active_session.id if active_session else None,
+            )
 
         launched = await create_browser_session(
             db,
@@ -341,7 +473,7 @@ async def run_browser_copilot_turn(
             provider=chosen_provider,
             mode="job_apply" if is_job else "general",
             session_kind="job_apply" if is_job else "general",
-            goal_prompt=clean_msg,
+            goal_prompt=pending_instruction or clean_msg,
         )
         return {
             "reply": (
@@ -350,7 +482,7 @@ async def run_browser_copilot_turn(
             ),
             "launched": True,
             "sessionId": launched["sessionId"],
-            "sessionStatus": launched["status"],
+            "sessionStatus": launched.get("status", "queued"),
             "url": launched["url"],
             "needsInput": False,
         }

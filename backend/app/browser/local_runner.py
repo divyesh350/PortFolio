@@ -209,7 +209,11 @@ async def execute_page_action(
             return {"ok": False, "action": act, "error": f"Blocked or invalid URL: {exc}"}
         if await is_blocked_host_or_ip((urlparse(safe_url).hostname or "").lower()):
             return {"ok": False, "action": act, "error": "Blocked private or internal host."}
-        await page.goto(safe_url, wait_until="domcontentloaded", timeout=15000)
+        try:
+            await page.goto(safe_url, wait_until="domcontentloaded", timeout=12000)
+        except Exception:
+            with contextlib.suppress(Exception):
+                await page.goto(safe_url, wait_until="commit", timeout=8000)
         with contextlib.suppress(Exception):
             await page.wait_for_load_state("networkidle", timeout=1500)
     elif act == "back":
@@ -612,7 +616,7 @@ async def execute_local_browser_session(
         idle_task = asyncio.create_task(_idle_watchdog())
         try:
             try:
-                await page.goto(target_url, wait_until="domcontentloaded", timeout=20000)
+                await page.goto(target_url, wait_until="domcontentloaded", timeout=12000)
                 title = await page.title()
                 session_row.sourceUrl = str(page.url)
                 session_row.targetUrl = str(page.url)
@@ -620,7 +624,7 @@ async def execute_local_browser_session(
             except Exception as nav_exc:
                 # Fallback to commit-level navigation so slow/bot-protected SPAs still render a live viewport
                 with contextlib.suppress(Exception):
-                    await page.goto(target_url, wait_until="commit", timeout=15000)
+                    await page.goto(target_url, wait_until="commit", timeout=8000)
                 session_row.sourceUrl = str(page.url)
                 session_row.targetUrl = str(page.url)
                 append_step_log(

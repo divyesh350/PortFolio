@@ -730,6 +730,8 @@ class CopilotTurnRequest(BaseModel):
     message: str
     sessionId: str | None = None
     provider: str | None = None
+    pendingUrl: str | None = None
+    pendingInstruction: str | None = None
     history: list[dict[str, str]] = []
 
 
@@ -751,6 +753,8 @@ async def browser_copilot_turn(
             message=payload.message,
             session_id=payload.sessionId,
             provider=payload.provider,
+            pending_url=payload.pendingUrl,
+            pending_instruction=payload.pendingInstruction,
             history=payload.history,
         )
     except ValueError as exc:

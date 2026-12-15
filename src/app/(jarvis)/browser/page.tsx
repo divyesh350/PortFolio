@@ -10,8 +10,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Bot,
-  ChevronDown,
-  ChevronUp,
   Cookie,
   Globe,
   Hand,
@@ -104,6 +102,16 @@ interface CandidateProfile {
   expectedSalary: string;
 }
 
+interface BrowserChoiceOption {
+  id: string;
+  name: string;
+  kind: "local" | "cloud";
+  configured: boolean;
+  cost?: string | null;
+  recommended?: boolean;
+  missingKey?: string | null;
+}
+
 interface CopilotMessage {
   id: string;
   role: "user" | "assistant";
@@ -111,6 +119,9 @@ interface CopilotMessage {
   needsInput?: boolean;
   missingFields?: string[];
   actionExecuted?: string | null;
+  pendingUrl?: string | null;
+  pendingInstruction?: string | null;
+  browserOptions?: BrowserChoiceOption[];
 }
 
 export default function BrowserPage() {
@@ -128,21 +139,14 @@ export default function BrowserPage() {
     "live" | "sessions" | "vault" | "profile" | "sites" | "providers"
   >("live");
 
-  // Launcher & Live Dock state
-  const [launchUrl, setLaunchUrl] = useState("https://www.linkedin.com/jobs/");
-  const [launchProvider, setLaunchProvider] = useState("docker_chromium");
-  const [launchKind, setLaunchKind] = useState<"general" | "job_apply">(
-    "general",
-  );
+  // Live Dock state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [liveFrameB64, setLiveFrameB64] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<string>("idle");
   const [liveSteps, setLiveSteps] = useState<
     Array<{ ts: string; message: string }>
   >([]);
-  const [typeInput, setTypeInput] = useState("");
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [showManualLaunch, setShowManualLaunch] = useState(false);
 
   // JARVIS Browser Copilot chat state
   const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>([
@@ -401,10 +405,21 @@ export default function BrowserPage() {
     ]);
   };
 
-  const handleCopilotSend = async (rawText?: string) => {
+  const handleCopilotSend = async (
+    rawText?: string,
+    opts?: {
+      provider?: string;
+      pendingUrl?: string | null;
+      pendingInstruction?: string | null;
+    },
+  ) => {
     const msg = (rawText ?? copilotInput).trim();
     if (!msg || copilotBusy) return;
     if (!rawText) setCopilotInput("");
+
+    const lastPending = [...copilotMessages]
+      .reverse()
+      .find((m) => m.role === "assistant" && m.pendingUrl);
 
     const userMsg: CopilotMessage = {
       id: `u-${Date.now()}`,
@@ -429,7 +444,10 @@ export default function BrowserPage() {
         body: JSON.stringify({
           message: msg,
           sessionId: activeSessionId,
-          provider: launchProvider,
+          provider: opts?.provider ?? null,
+          pendingUrl: opts?.pendingUrl ?? lastPending?.pendingUrl ?? null,
+          pendingInstruction:
+            opts?.pendingInstruction ?? lastPending?.pendingInstruction ?? null,
           history: nextHistory,
         }),
         signal: ctrl.signal,
@@ -443,6 +461,9 @@ export default function BrowserPage() {
           missingFields?: string[];
           actionExecuted?: string | null;
           launched?: boolean;
+          pendingUrl?: string | null;
+          pendingInstruction?: string | null;
+          browserOptions?: BrowserChoiceOption[];
         };
         if (data.sessionId && data.sessionId !== activeSessionId) {
           setActiveSessionId(data.sessionId);
@@ -460,6 +481,9 @@ export default function BrowserPage() {
             needsInput: data.needsInput,
             missingFields: data.missingFields,
             actionExecuted: data.actionExecuted,
+            pendingUrl: data.pendingUrl ?? null,
+            pendingInstruction: data.pendingInstruction ?? null,
+            browserOptions: data.browserOptions,
           },
         ]);
         await fetchData();
@@ -498,37 +522,6 @@ export default function BrowserPage() {
       ]);
     } finally {
       setCopilotBusy(false);
-    }
-  };
-
-  const handleLaunch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await fetch("/api/browser/launch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: launchUrl,
-        provider: launchProvider,
-        mode: launchKind,
-        sessionKind: launchKind,
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        sessionId: string;
-        provider: string;
-        hasSavedCookies: boolean;
-      };
-      setActiveSessionId(data.sessionId);
-      setActiveTab("live");
-      setNotice({
-        tone: "ok",
-        text: `Launched ${data.provider} session (${data.hasSavedCookies ? "Vault cookies injected" : "fresh session"}).`,
-      });
-      await fetchData();
-    } else {
-      const err = (await res.json().catch(() => ({}))) as { detail?: string };
-      setNotice({ tone: "bad", text: err.detail || "Launch failed." });
     }
   };
 
@@ -739,100 +732,6 @@ export default function BrowserPage() {
 
       <StatStrip items={stats} className="mb-6" />
 
-      {/* Optional Collapsible Manual URL Launcher */}
-      <div className="mb-5">
-        <div className="mb-2 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={() => setShowManualLaunch((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cd-line bg-cd-surface/85 px-3 py-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase transition-colors hover:border-cd-text hover:text-cd-text"
-          >
-            {showManualLaunch ? (
-              <ChevronUp className="size-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="size-3.5" aria-hidden="true" />
-            )}
-            <span>Manual URL &amp; Engine Launcher</span>
-          </button>
-          <span className="font-mono text-3xs text-cd-faint">
-            Active runtime:{" "}
-            {availableEngines.find((e) => e.id === launchProvider)?.name ??
-              launchProvider}
-          </span>
-        </div>
-        {showManualLaunch ? (
-          <form
-            onSubmit={handleLaunch}
-            className="flex flex-wrap items-end gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
-          >
-            <div className="min-w-[220px] flex-1">
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Target URL
-              </label>
-              <input
-                type="text"
-                value={launchUrl}
-                onChange={(e) => setLaunchUrl(e.target.value)}
-                placeholder="https://www.linkedin.com/jobs/..."
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
-              />
-            </div>
-            <div className="w-56">
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Browser Runtime
-              </label>
-              <select
-                value={launchProvider}
-                onChange={(e) => setLaunchProvider(e.target.value)}
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              >
-                {availableEngines.length > 0 ? (
-                  availableEngines.map((eng) => (
-                    <option
-                      key={eng.id}
-                      value={eng.id}
-                      disabled={!eng.configured}
-                    >
-                      {eng.name}
-                      {eng.recommended ? " ★" : ""}
-                      {!eng.configured ? " (add key)" : ""}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value="docker_chromium">
-                      Docker Chromium (Local)
-                    </option>
-                    <option value="browserless">Browserless Cloud</option>
-                    <option value="anchor">Anchor Browser</option>
-                    <option value="kernel">Kernel Cloud Browser</option>
-                  </>
-                )}
-              </select>
-            </div>
-            <div className="w-40">
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Mode
-              </label>
-              <select
-                value={launchKind}
-                onChange={(e) =>
-                  setLaunchKind(e.target.value as "general" | "job_apply")
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              >
-                <option value="general">General / Login</option>
-                <option value="job_apply">Job Applier (Gated)</option>
-              </select>
-            </div>
-            <Button type="submit" variant="primary">
-              <Play className="size-3.5" aria-hidden="true" />
-              <span>Launch Browser</span>
-            </Button>
-          </form>
-        ) : null}
-      </div>
-
       <Tabs
         value={activeTab}
         onValueChange={(v) =>
@@ -939,48 +838,11 @@ export default function BrowserPage() {
                     <span>
                       {activeSessionId
                         ? "Waiting for first live frame from browser…"
-                        : "Ask JARVIS on the right to open any site (or use Manual Launcher above) to stream live frames here."}
+                        : "Ask JARVIS on the right to open any site. JARVIS will ask in chat whether to use Local Docker or Cloud Browser."}
                     </span>
                   </div>
                 )}
               </div>
-
-              {activeSessionId ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!typeInput.trim()) return;
-                    void sendControl("input", {
-                      input: { type: "type", text: typeInput },
-                    });
-                    setTypeInput("");
-                  }}
-                  className="flex gap-2"
-                >
-                  <input
-                    type="text"
-                    value={typeInput}
-                    onChange={(e) => setTypeInput(e.target.value)}
-                    placeholder="Type directly into viewport & press Send (or click inside preview above)…"
-                    className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-1.5 font-mono text-xs text-cd-text outline-none"
-                  />
-                  <Button type="submit" variant="outline" size="sm">
-                    Send Keys
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      void sendControl("input", {
-                        input: { type: "keypress", key: "Enter" },
-                      })
-                    }
-                  >
-                    Enter
-                  </Button>
-                </form>
-              ) : null}
 
               <div className="border-t border-cd-line pt-3">
                 <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
@@ -1054,6 +916,34 @@ export default function BrowserPage() {
                         </div>
                       ) : null}
                       <p className="whitespace-pre-wrap">{m.content}</p>
+                      {m.browserOptions && m.browserOptions.length > 0 ? (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5">
+                          {m.browserOptions.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={copilotBusy || !opt.configured}
+                              onClick={() =>
+                                void handleCopilotSend(opt.name, {
+                                  provider: opt.id,
+                                  pendingUrl: m.pendingUrl,
+                                  pendingInstruction: m.pendingInstruction,
+                                })
+                              }
+                              title={
+                                opt.configured
+                                  ? opt.cost || opt.name
+                                  : `Missing ${opt.missingKey || "API key"}`
+                              }
+                              className="rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              {opt.kind === "local" ? "Local Docker" : "Cloud"}{" "}
+                              · {opt.name}
+                              {!opt.configured ? " (add key)" : ""}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 ))}
