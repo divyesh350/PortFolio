@@ -78,18 +78,18 @@ export class SmartPauseDetector {
     this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 920;
     this.minSpeechMs = options.minSpeechMs ?? 240;
     this.calibrationMs = options.calibrationMs ?? 320;
-    this.reset();
   }
 
-  reset(now = Date.now()): void {
-    this.startedAt = now;
+  reset(now?: number): void {
+    const ts = now ?? Date.now();
+    this.startedAt = ts;
     this.noiseFloor = 0.04;
     this.speakingActive = false;
     this.hasSpoken = false;
     this.speechStartedAt = 0;
     this.totalSpeechMs = 0;
-    this.lastSpeechAt = now;
-    this.lastFrameAt = now;
+    this.lastSpeechAt = ts;
+    this.lastFrameAt = ts;
   }
 
   markTranscriptActivity(now = Date.now()): void {
@@ -103,6 +103,11 @@ export class SmartPauseDetector {
     transcript = "",
     now = Date.now(),
   ): SmartPauseSnapshot {
+    if (this.startedAt === 0) {
+      this.startedAt = now;
+      this.lastSpeechAt = now;
+      this.lastFrameAt = now;
+    }
     const dt = Math.max(0, Math.min(250, now - this.lastFrameAt));
     this.lastFrameAt = now;
 
