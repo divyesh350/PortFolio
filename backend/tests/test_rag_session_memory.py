@@ -10,7 +10,8 @@ from app.services.research_router import check_research_clarification
 def test_research_clarification_asks_on_vague_business_query() -> None:
     q = check_research_clarification("Can your research on the businesses")
     assert q is not None
-    assert "type of businesses" in q.lower()
+    assert "type of businesses" in q["question"].lower()
+    assert len(q["options"]) >= 2
 
 
 def test_research_clarification_allows_specific_query() -> None:

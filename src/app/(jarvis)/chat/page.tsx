@@ -33,6 +33,7 @@ import {
   AgentModelBar,
   splitModelSelection,
 } from "@/components/jarvis/agent-model-bar";
+import { ExecutionTracePanel } from "@/components/jarvis/chat/execution-trace-panel";
 import {
   JarvisPageHeader,
   JarvisStatusBanner,
@@ -51,6 +52,7 @@ import type {
 import { VoiceStagePanel } from "@/components/jarvis/voice/voice-stage";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 import { formatIstTime } from "@/lib/ist-format";
@@ -72,6 +74,7 @@ interface MessageMetadata {
   regions?: string[];
   model?: string;
   needsClarification?: boolean;
+  clarificationOptions?: string[];
   proposals?: TurnProposalDto[];
   browserChoice?: BrowserChoiceDto | null;
   browserLaunched?: BrowserLaunchedDto | null;
@@ -105,6 +108,7 @@ export default function JarvisChatPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [turnEventOffset, setTurnEventOffset] = useState(0);
   const [assistantName, setAssistantName] = useState("JARVIS");
   const [agentId, setAgentId] = useState("auto");
   const [modelValue, setModelValue] = useState("");
@@ -118,6 +122,12 @@ export default function JarvisChatPage() {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const tempSeqRef = useRef(0);
+
+  const {
+    activeRuns,
+    events: liveEvents,
+    connected: sseConnected,
+  } = useJarvisLiveStream();
 
   const loadSessions = useCallback(async (preferredId?: string | null) => {
     try {
@@ -323,6 +333,7 @@ export default function JarvisChatPage() {
 
     setInput("");
     setIsLoading(true);
+    setTurnEventOffset(liveEvents.length);
     setNotice(null);
 
     let sid = activeSessionId;
@@ -365,6 +376,7 @@ export default function JarvisChatPage() {
           regions?: string[];
           model?: string;
           needsClarification?: boolean;
+          clarificationOptions?: string[];
           proposals?: TurnProposalDto[];
           browserChoice?: BrowserChoiceDto | null;
           browserLaunched?: BrowserLaunchedDto | null;
@@ -383,6 +395,7 @@ export default function JarvisChatPage() {
               regions: data.regions,
               model: data.model,
               needsClarification: data.needsClarification,
+              clarificationOptions: data.clarificationOptions,
               proposals: data.proposals,
               browserChoice: data.browserChoice,
               browserLaunched: data.browserLaunched,
@@ -722,6 +735,30 @@ export default function JarvisChatPage() {
                         ) : (
                           <JarvisMarkdown content={msg.content} />
                         )}
+                        {msg.role === "assistant" &&
+                        msg.metadata?.clarificationOptions &&
+                        msg.metadata.clarificationOptions.length > 0 ? (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {msg.metadata.clarificationOptions.map((opt) => (
+                              <button
+                                key={opt}
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => void sendPrompt(opt)}
+                                className="rounded-full border border-cd-line-strong bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-3xs text-cd-text transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink disabled:opacity-50"
+                              >
+                                {opt}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {msg.role === "assistant" && msg.metadata?.runId ? (
+                          <ExecutionTracePanel
+                            events={liveEvents.filter(
+                              (e) => e.runId === msg.metadata?.runId,
+                            )}
+                          />
+                        ) : null}
                         {msg.role === "assistant" && msg.metadata ? (
                           <TurnActionCards
                             proposals={msg.metadata.proposals}
@@ -807,6 +844,23 @@ export default function JarvisChatPage() {
                 );
               })
             )}
+            {isLoading || voice.voiceState === "thinking" ? (
+              <div className="flex justify-start">
+                <div className="w-full max-w-[85%]">
+                  <ExecutionTracePanel
+                    isLive
+                    connected={sseConnected}
+                    events={
+                      activeRuns[0]?.id
+                        ? liveEvents.filter(
+                            (e) => e.runId === activeRuns[0]?.id,
+                          )
+                        : liveEvents.slice(turnEventOffset)
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
             <div ref={messagesEndRef} />
           </div>
 

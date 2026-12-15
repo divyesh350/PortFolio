@@ -512,15 +512,20 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 ok = r.is_success
                 detail = "DeepSeek API reachable" if ok else f"HTTP {r.status_code}"
             elif norm == "nvidia":
-                r = await client.post(
-                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                r = await client.get(
+                    "https://integrate.api.nvidia.com/v1/models",
                     headers={"Authorization": f"Bearer {value}"},
-                    json={
-                        "model": "nvidia/nemotron-3.5-bolt-e4b",
-                        "messages": [{"role": "user", "content": "hi"}],
-                        "max_tokens": 1,
-                    },
                 )
+                if r.status_code in (404, 405):
+                    r = await client.post(
+                        "https://integrate.api.nvidia.com/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {value}"},
+                        json={
+                            "model": "google/gemma-3-12b-it",
+                            "messages": [{"role": "user", "content": "hi"}],
+                            "max_tokens": 8,
+                        },
+                    )
                 ok = r.is_success
                 detail = "NVIDIA NIM API reachable" if ok else f"HTTP {r.status_code}"
             elif norm == "firecrawl":

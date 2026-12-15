@@ -109,6 +109,7 @@ export function TodayHudClient() {
     model: string;
     agents?: string[];
     regions: string[];
+    clarificationOptions?: string[];
     proposals?: TurnProposalDto[];
     browserChoice?: BrowserChoiceDto | null;
     browserLaunched?: BrowserLaunchedDto | null;
@@ -301,6 +302,7 @@ export function TodayHudClient() {
           model: string;
           agents?: string[];
           regions: string[];
+          clarificationOptions?: string[];
           proposals?: TurnProposalDto[];
           browserChoice?: BrowserChoiceDto | null;
           browserLaunched?: BrowserLaunchedDto | null;
@@ -312,6 +314,7 @@ export function TodayHudClient() {
           model: data.model,
           agents: data.agents,
           regions: data.regions ?? [],
+          clarificationOptions: data.clarificationOptions,
           proposals: data.proposals,
           browserChoice: data.browserChoice,
           browserLaunched: data.browserLaunched,
@@ -1178,6 +1181,22 @@ export function TodayHudClient() {
             <div className="max-h-56 overflow-y-auto text-cd-text">
               <JarvisMarkdown content={lastReply.reply} compact />
             </div>
+            {lastReply.clarificationOptions &&
+            lastReply.clarificationOptions.length > 0 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {lastReply.clarificationOptions.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={turning}
+                    onClick={() => void handleTurn(opt)}
+                    className="rounded-full border border-cd-line-strong bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-3xs text-cd-text transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink disabled:opacity-50"
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <TurnActionCards
               proposals={lastReply.proposals}
               resolvedStatuses={decidedProposals}

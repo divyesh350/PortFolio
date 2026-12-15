@@ -183,12 +183,19 @@ _GENERIC_BUSINESS_NOUNS = {
 }
 
 
-def check_research_clarification(query: str) -> str | None:
-    """Return a concise clarifying question if a research query is too vague to execute."""
+def check_research_clarification(query: str) -> dict[str, Any] | None:
+    """Return a clarifying question + selectable answer options if a research query is too vague."""
     cleaned = re.sub(r"[^\w\s]", " ", query.lower()).strip()
     tokens = [t for t in cleaned.split() if t and t not in _RESEARCH_FILLER_WORDS]
     if not tokens:
-        return "What topic, company, or question would you like me to research?"
+        return {
+            "question": "What topic, company, or question would you like me to research?",
+            "options": [
+                "Find cafes without websites in Indiranagar, Bengaluru",
+                "Latest AI & developer tools news today",
+                "Analyze competitor landscape for SaaS",
+            ],
+        }
 
     has_location_preposition = bool(re.search(r"\b(?:in|near|at|around)\s+\w+", cleaned))
     non_generic = [t for t in tokens if t not in _GENERIC_BUSINESS_NOUNS]
@@ -197,10 +204,28 @@ def check_research_clarification(query: str) -> str | None:
         not non_generic or not has_location_preposition
     ):
         if not non_generic:
-            return (
-                "What type of businesses would you like me to research, and in which city or area?"
-            )
-        return f"Got it — which city or area should I search for {' '.join(non_generic)}?"
+            return {
+                "question": (
+                    "What type of businesses would you like me to research, "
+                    "and in which city or area?"
+                ),
+                "options": [
+                    "Cafes without websites in Indiranagar, Bengaluru",
+                    "Dental clinics without websites in Bengaluru",
+                    "Gyms without websites in Mumbai",
+                    "Salons without websites in Pune",
+                ],
+            }
+        niche = " ".join(non_generic)
+        return {
+            "question": f"Got it — which city or area should I search for {niche}?",
+            "options": [
+                f"{niche} in Indiranagar, Bengaluru",
+                f"{niche} in Koramangala, Bengaluru",
+                f"{niche} in Mumbai",
+                f"{niche} in Pune",
+            ],
+        }
     return None
 
 

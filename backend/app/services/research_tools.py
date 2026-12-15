@@ -360,21 +360,32 @@ async def find_businesses_without_website(
 
     if places_key:
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://places.googleapis.com/v1/places:searchText",
-                    headers={
-                        "X-Goog-Api-Key": places_key,
-                        "X-Goog-FieldMask": (
-                            "places.id,places.displayName,places.formattedAddress,"
-                            "places.nationalPhoneNumber,places.websiteUri,places.rating,"
-                            "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName"
-                        ),
-                    },
-                    json={"textQuery": query, "maxResultCount": min(20, max(5, limit))},
-                )
-                if resp.is_success:
-                    for place in resp.json().get("places", []):
+            async with httpx.AsyncClient(timeout=25.0) as client:
+                page_token: str | None = None
+                for _page in range(3):
+                    body: dict[str, Any] = {
+                        "textQuery": query,
+                        "maxResultCount": 20,
+                    }
+                    if page_token:
+                        body["pageToken"] = page_token
+                    resp = await client.post(
+                        "https://places.googleapis.com/v1/places:searchText",
+                        headers={
+                            "X-Goog-Api-Key": places_key,
+                            "X-Goog-FieldMask": (
+                                "places.id,places.displayName,places.formattedAddress,"
+                                "places.nationalPhoneNumber,places.websiteUri,places.rating,"
+                                "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,"
+                                "nextPageToken"
+                            ),
+                        },
+                        json=body,
+                    )
+                    if not resp.is_success:
+                        break
+                    payload = resp.json()
+                    for place in payload.get("places", []):
                         item = {
                             "name": (place.get("displayName") or {}).get("text") or "Unknown",
                             "category": (place.get("primaryTypeDisplayName") or {}).get("text")
@@ -390,6 +401,10 @@ async def find_businesses_without_website(
                             leads_without_site.append(item)
                         else:
                             leads_with_site.append(item)
+                    page_token = payload.get("nextPageToken")
+                    if not page_token or len(leads_without_site) >= limit:
+                        break
+                if leads_without_site or leads_with_site:
                     return {
                         "source": "google_places",
                         "query": query,

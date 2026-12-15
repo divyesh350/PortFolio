@@ -787,7 +787,8 @@ async def _run_deterministic_fallback(
         clarification = check_research_clarification(prompt)
         if clarification:
             outputs["clarification"] = {
-                "question": clarification,
+                "question": clarification["question"],
+                "options": clarification.get("options") or [],
                 "intent": "research",
             }
         else:
@@ -1036,7 +1037,8 @@ async def run_neural_turn(
             tool_outputs.update(fallback_out)
         else:
             tool_transcript: list[dict[str, Any]] = []
-            for _step in range(3):
+            max_rounds = 4
+            for step_idx in range(max_rounds):
                 calls = llm_res.get("tool_calls") or []
                 if not calls:
                     break
@@ -1052,7 +1054,7 @@ async def run_neural_turn(
                         prompt=clean_prompt,
                         browser_provider_choice=browser_provider,
                     )
-                    tool_transcript.append({"tool": tname, "result": tres})
+                    tool_transcript.append({"tool": tname, "args": targs, "result": tres})
                     tool_outputs[f"{tname}_{len(tool_transcript)}"] = tres
                     if isinstance(tres, dict):
                         if tres.get("proposalId"):
@@ -1064,27 +1066,36 @@ async def run_neural_turn(
                         if tres.get("noteSaved"):
                             notes_saved.append(tres)
 
-                # Synthesize final answer grounded in tool results
-                synth_res = await call_llm(
+                allow_more_tools = step_idx < (max_rounds - 1)
+                llm_res = await call_llm(
                     db,
                     redis_client,
                     system_prompt=system_prompt,
                     user_prompt=(
                         f"User request: {clean_prompt}\n\n"
-                        f"Executed tool results:\n{json.dumps(tool_transcript, default=str)[:6500]}\n\n"
-                        "Provide a clear, concise final response. If proposals were queued, summarize them for approval. "
+                        f"Executed tool results so far (step {step_idx + 1}/{max_rounds}):\n"
+                        f"{json.dumps(tool_transcript, default=str)[:7500]}\n\n"
+                        + (
+                            "If you need more data (e.g. a broader search or another tool), call the next tool NOW. "
+                            "Do NOT say 'Running search now...' or promise future tool calls in text without calling a tool. "
+                            if allow_more_tools
+                            else ""
+                        )
+                        + "Otherwise, provide a clear, concise final response grounded in the results above. "
+                        "If proposals were queued, summarize them for approval. "
                         "If browser provider options were returned, briefly present the recommended engine and ask which one to launch."
                     ),
                     history=history,
-                    tools=None,
+                    tools=_TOOL_DECLARATIONS if allow_more_tools else None,
                     agent_id=active_agents[0] if agent_id != "auto" else "auto",
                     provider_override=provider_override,
                     model_override=model_override,
                 )
-                if synth_res.get("text"):
-                    reply_text = str(synth_res["text"]).strip()
-                    model_used = str(synth_res.get("model") or model_used)
-                break
+                if llm_res.get("text"):
+                    reply_text = str(llm_res["text"]).strip()
+                    model_used = str(llm_res.get("model") or model_used)
+                if not (llm_res.get("tool_calls") or []):
+                    break
 
         # Collect any fallback proposals/browser cards
         for val in tool_outputs.values():
@@ -1126,6 +1137,11 @@ async def run_neural_turn(
         )
 
         needs_clarification = "clarification" in tool_outputs
+        clarification_options = (
+            list(tool_outputs["clarification"].get("options") or [])
+            if needs_clarification and isinstance(tool_outputs.get("clarification"), dict)
+            else []
+        )
 
         metadata_payload = {
             "runId": handle.run.id,
@@ -1133,6 +1149,7 @@ async def run_neural_turn(
             "regions": regions,
             "model": model_used,
             "needsClarification": needs_clarification,
+            "clarificationOptions": clarification_options,
             "proposals": queued_proposals,
             "browserChoice": browser_choice_card,
             "browserLaunched": browser_launched_card,
@@ -1185,6 +1202,7 @@ async def run_neural_turn(
             "notesSaved": notes_saved,
             "skillSuggestion": skill_suggestion,
             "needsClarification": needs_clarification,
+            "clarificationOptions": clarification_options,
             "latencyMs": finished.latencyMs,
         }
     except Exception as exc:
