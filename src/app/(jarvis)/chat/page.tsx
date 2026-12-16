@@ -113,6 +113,11 @@ export default function JarvisChatPage() {
   const [agentId, setAgentId] = useState("auto");
   const [modelValue, setModelValue] = useState("");
   const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
+  const [voicePrefs, setVoicePrefs] = useState({
+    speechLocale: "hinglish",
+    silenceDurationMs: 700,
+    voiceCallAutoSend: true,
+  });
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [saveDialogTarget, setSaveDialogTarget] = useState<{
     messageId: string;
@@ -180,8 +185,21 @@ export default function JarvisChatPage() {
       .then(async ([sessRes, setRes]) => {
         if (!active) return;
         if (setRes.ok) {
-          const s = (await setRes.json()) as { assistantName?: string };
+          const s = (await setRes.json()) as {
+            assistantName?: string;
+            voiceCallAutoSend?: boolean;
+            voiceFallbackConfig?: {
+              speechLocale?: string;
+              turnDetection?: { silenceDurationMs?: number };
+            };
+          };
           if (s.assistantName) setAssistantName(s.assistantName);
+          const vc = s.voiceFallbackConfig ?? {};
+          setVoicePrefs({
+            speechLocale: vc.speechLocale ?? "hinglish",
+            silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
+            voiceCallAutoSend: s.voiceCallAutoSend ?? true,
+          });
         }
         if (sessRes.ok) {
           const list = (await sessRes.json()) as ChatSessionDto[];
@@ -322,6 +340,9 @@ export default function JarvisChatPage() {
     providerOverride,
     modelOverride,
     autoSpeak: true,
+    defaultLiveMode: voicePrefs.voiceCallAutoSend,
+    silenceDurationMs: voicePrefs.silenceDurationMs,
+    speechLocale: voicePrefs.speechLocale,
     onTurnResult: () => {
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);

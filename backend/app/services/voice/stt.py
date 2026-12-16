@@ -3,20 +3,6 @@ File: stt.py
 Description: Unified Speech-to-Text (STT) service with multi-provider automatic fallback
              across ElevenLabs Scribe, Fish Audio ASR, Groq Whisper, and Google Gemini.
 
-Responsibilities:
-    - Resolve DB-backed secrets (`elevenlabs`, `fish_audio_tts`, `groq`, `gemini`).
-    - Honor `JarvisSettings.modelPreferences["voice"]` (`providerOverrides.stt`, `sttOrder`).
-    - Execute batch transcription with fallback on 429, 402, 5xx, timeout, and network error.
-    - Mint realtime streaming STT tokens (ElevenLabs Scribe v2 Realtime) for browser live calls.
-
-Dependencies:
-    - httpx
-    - redis.asyncio
-    - sqlalchemy.ext.asyncio
-    - app.core.utils
-    - app.services.secrets
-    - app.services.voice.providers
-
 Author: Divyesh
 Created: 2026-12-15
 """
@@ -38,6 +24,14 @@ from app.services.secrets import resolve_many_secrets
 from app.services.voice.base import make_traceparent
 from app.services.voice.providers.elevenlabs import ElevenLabsProvider
 from app.services.voice.providers.fish_audio import FishAudioProvider
+from app.services.voice.speech_locale import (
+    GEMINI_HINGLISH_PROMPT,
+    WHISPER_HINGLISH_PROMPT,
+    is_misdetected_for_locale,
+    normalize_speech_locale,
+    stt_iso6391,
+    stt_order_for_locale,
+)
 from app.services.voice.types import (
     DEFAULT_STT_ORDER,
     STTRequest,
@@ -71,9 +65,35 @@ class STTService:
             ex=60 * 60 * 24 * 45,
         )
 
-    async def _transcribe_groq(self, api_key: str, request: STTRequest) -> STTResponse:
+    def _resolve_language(self, request: STTRequest, speech_locale: str) -> tuple[str | None, str]:
+        """Return (iso6391 language hint, normalized speech locale)."""
+        locale = normalize_speech_locale(speech_locale)
+        if request.language:
+            lang = request.language.strip()
+            if "-" in lang:
+                lang = lang.split("-")[0]
+            return lang, locale
+        iso = stt_iso6391(locale)
+        return iso, locale
+
+    async def _transcribe_groq(
+        self,
+        api_key: str,
+        request: STTRequest,
+        *,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> STTResponse:
         t0 = time.monotonic()
         trace_id, _ = make_traceparent()
+        data: dict[str, str] = {
+            "model": "whisper-large-v3-turbo",
+            "response_format": "json",
+        }
+        if language:
+            data["language"] = language
+        if prompt:
+            data["prompt"] = prompt
         async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
@@ -85,7 +105,7 @@ class STTService:
                         request.content_type or "audio/webm",
                     )
                 },
-                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+                data=data,
             )
         if not resp.is_success:
             raise VoiceProviderError(
@@ -106,12 +126,22 @@ class STTService:
             provider="groq",
             model="whisper-large-v3-turbo",
             latency_ms=max(1, int((time.monotonic() - t0) * 1000)),
+            language_code=language,
         )
 
-    async def _transcribe_gemini(self, api_key: str, request: STTRequest) -> STTResponse:
+    async def _transcribe_gemini(
+        self,
+        api_key: str,
+        request: STTRequest,
+        *,
+        prompt_text: str | None = None,
+    ) -> STTResponse:
         t0 = time.monotonic()
         b64 = base64.b64encode(request.audio_bytes).decode("ascii")
         mime = request.content_type if request.content_type.startswith("audio/") else "audio/webm"
+        instruction = prompt_text or (
+            "Transcribe the user's speech accurately. Return ONLY the transcript text."
+        )
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"gemini-2.5-flash:generateContent?key={api_key}"
@@ -121,9 +151,7 @@ class STTService:
                 {
                     "role": "user",
                     "parts": [
-                        {
-                            "text": "Transcribe the user's speech accurately. Return ONLY the transcript text."
-                        },
+                        {"text": instruction},
                         {"inlineData": {"mimeType": mime, "data": b64}},
                     ],
                 }
@@ -151,8 +179,79 @@ class STTService:
             latency_ms=max(1, int((time.monotonic() - t0) * 1000)),
         )
 
+    async def _run_provider(
+        self,
+        prov: str,
+        secrets: dict[str, str | None],
+        req: STTRequest,
+        *,
+        language: str | None,
+        locale: str,
+        merged: dict[str, Any],
+    ) -> STTResponse:
+        if prov == "elevenlabs" and secrets.get("elevenlabs"):
+            el = ElevenLabsProvider(
+                VoiceProviderConfig(
+                    name="elevenlabs",
+                    priority=1,
+                    enabled=True,
+                    api_key=secrets["elevenlabs"],
+                    timeout_ms=int(merged.get("timeoutMs", 30000)),
+                )
+            )
+            stt_req = STTRequest(
+                audio_bytes=req.audio_bytes,
+                filename=req.filename,
+                content_type=req.content_type,
+                language=language,
+                diarize=req.diarize,
+                provider=req.provider,
+            )
+            return await el.transcribe_audio(stt_req)
+        if prov == "fish-audio" and secrets.get("fish_audio_tts"):
+            fish = FishAudioProvider(
+                VoiceProviderConfig(
+                    name="fish-audio",
+                    priority=2,
+                    enabled=True,
+                    api_key=secrets["fish_audio_tts"],
+                    timeout_ms=int(merged.get("timeoutMs", 30000)),
+                )
+            )
+            stt_req = STTRequest(
+                audio_bytes=req.audio_bytes,
+                filename=req.filename,
+                content_type=req.content_type,
+                language=language,
+                diarize=req.diarize,
+                provider=req.provider,
+            )
+            return await fish.transcribe_audio(stt_req)
+        if prov == "groq" and secrets.get("groq"):
+            whisper_prompt = (
+                WHISPER_HINGLISH_PROMPT
+                if normalize_speech_locale(locale) in ("hinglish", "hi")
+                else None
+            )
+            return await self._transcribe_groq(
+                secrets["groq"] or "",
+                req,
+                language=language,
+                prompt=whisper_prompt,
+            )
+        if prov == "gemini" and secrets.get("gemini"):
+            gem_prompt = (
+                GEMINI_HINGLISH_PROMPT
+                if normalize_speech_locale(locale) in ("hinglish", "hi")
+                else None
+            )
+            return await self._transcribe_gemini(
+                secrets["gemini"] or "", req, prompt_text=gem_prompt
+            )
+        raise VoiceProviderError(f"STT provider '{prov}' not configured.", provider=prov)
+
     async def transcribe(self, request: STTRequest) -> STTResponse:
-        """Transcribe audio with fallback: ElevenLabs Scribe -> Fish ASR -> Groq -> Gemini."""
+        """Transcribe audio with fallback and Hinglish-aware provider ordering."""
         if not request.audio_bytes:
             raise VoiceProviderError(
                 "Empty audio payload.", provider="none", status_code=400, retryable=False
@@ -166,15 +265,19 @@ class STTService:
             else None
         )
         merged = merge_voice_fallback_config(raw_prefs)
+        speech_locale = str(merged.get("speechLocale") or "hinglish")
+        language_hint, locale = self._resolve_language(request, speech_locale)
+
         override_stt = merged["providerOverrides"].get("stt", "auto")
         req_prov = normalize_provider_name(request.provider) or (
             None if override_stt == "auto" else override_stt
         )
 
+        base_order = list(merged.get("sttOrder") or DEFAULT_STT_ORDER)
         order: list[str] = []
         if req_prov and req_prov != "auto":
             order.append(req_prov)
-        for item in merged.get("sttOrder") or DEFAULT_STT_ORDER:
+        for item in stt_order_for_locale(locale, base_order):
             norm = normalize_provider_name(item) or item
             if norm not in order:
                 order.append(norm)
@@ -182,49 +285,35 @@ class STTService:
         last_err: VoiceProviderError | None = None
         attempted = 0
         for prov in order:
+            if prov == "elevenlabs" and not secrets.get("elevenlabs"):
+                continue
+            if prov == "fish-audio" and not secrets.get("fish_audio_tts"):
+                continue
+            if prov == "groq" and not secrets.get("groq"):
+                continue
+            if prov == "gemini" and not secrets.get("gemini"):
+                continue
             try:
-                if prov == "elevenlabs" and secrets.get("elevenlabs"):
-                    attempted += 1
-                    el = ElevenLabsProvider(
-                        VoiceProviderConfig(
-                            name="elevenlabs",
-                            priority=1,
-                            enabled=True,
-                            api_key=secrets["elevenlabs"],
-                            timeout_ms=int(merged.get("timeoutMs", 30000)),
-                        )
+                attempted += 1
+                res = await self._run_provider(
+                    prov,
+                    secrets,
+                    request,
+                    language=language_hint,
+                    locale=locale,
+                    merged=merged,
+                )
+                if is_misdetected_for_locale(locale, res.language_code):
+                    logger.warning(
+                        "STT '%s' mis-detected language %s for locale %s; retrying",
+                        prov,
+                        res.language_code,
+                        locale,
                     )
-                    res = await el.transcribe_audio(request)
-                    res.fallback_count = attempted - 1
-                    await self._record_usage("elevenlabs", True)
-                    return res
-                if prov == "fish-audio" and secrets.get("fish_audio_tts"):
-                    attempted += 1
-                    fish = FishAudioProvider(
-                        VoiceProviderConfig(
-                            name="fish-audio",
-                            priority=2,
-                            enabled=True,
-                            api_key=secrets["fish_audio_tts"],
-                            timeout_ms=int(merged.get("timeoutMs", 30000)),
-                        )
-                    )
-                    res = await fish.transcribe_audio(request)
-                    res.fallback_count = attempted - 1
-                    await self._record_usage("fish-audio", True)
-                    return res
-                if prov == "groq" and secrets.get("groq"):
-                    attempted += 1
-                    res = await self._transcribe_groq(secrets["groq"] or "", request)
-                    res.fallback_count = attempted - 1
-                    await self._record_usage("groq", True)
-                    return res
-                if prov == "gemini" and secrets.get("gemini"):
-                    attempted += 1
-                    res = await self._transcribe_gemini(secrets["gemini"] or "", request)
-                    res.fallback_count = attempted - 1
-                    await self._record_usage("gemini", True)
-                    return res
+                    continue
+                res.fallback_count = attempted - 1
+                await self._record_usage(prov, True)
+                return res
             except VoiceProviderError as exc:
                 last_err = exc
                 await self._record_usage(prov, False)

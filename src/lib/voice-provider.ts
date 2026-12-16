@@ -222,6 +222,7 @@ export interface FallbackConfig {
   excludedProviders: VoiceProviderName[];
   providerVoices?: Record<string, string>;
   providerModels?: Record<string, string>;
+  speechLocale?: string;
 }
 
 export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
@@ -257,8 +258,9 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     type: "server_vad",
     threshold: 0.5,
     prefixPaddingMs: 300,
-    silenceDurationMs: 1350,
+    silenceDurationMs: 700,
   },
+  speechLocale: "hinglish",
   excludedProviders: ["browser-speech-synthesis", "kokoro"],
   providerVoices: {
     "fish-audio": "",

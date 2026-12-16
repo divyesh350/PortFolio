@@ -20,6 +20,11 @@ import {
   type PausePhase,
 } from "@/lib/audio-dsp";
 import { voiceClient } from "@/lib/voice-client";
+import {
+  browserRecognitionBcp47,
+  normalizeSpeechLocale,
+  sttIso6391,
+} from "@/lib/speech-locale";
 import type {
   BrowserChoiceDto,
   BrowserLaunchedDto,
@@ -83,6 +88,7 @@ interface UseJarvisVoiceOptions {
   autoSpeak?: boolean;
   defaultLiveMode?: boolean;
   silenceDurationMs?: number;
+  speechLocale?: string;
   onEnergy?: (rms: number) => void;
   onTurnResult?: (res: VoiceTurnResult) => void;
 }
@@ -94,7 +100,8 @@ export function useJarvisVoice({
   sessionId = null,
   autoSpeak = true,
   defaultLiveMode = true,
-  silenceDurationMs = 1350,
+  silenceDurationMs = 700,
+  speechLocale = "hinglish",
   onEnergy,
   onTurnResult,
 }: UseJarvisVoiceOptions) {
@@ -107,6 +114,12 @@ export function useJarvisVoice({
   const [error, setError] = useState<string | null>(null);
   const [speakEnabled, setSpeakEnabled] = useState(autoSpeak);
   const [liveMode, setLiveMode] = useState(defaultLiveMode);
+  const [prevDefaultLiveMode, setPrevDefaultLiveMode] =
+    useState(defaultLiveMode);
+  if (defaultLiveMode !== prevDefaultLiveMode) {
+    setPrevDefaultLiveMode(defaultLiveMode);
+    setLiveMode(defaultLiveMode);
+  }
   const [bars, setBars] = useState<number[]>(() => new Array(16).fill(0.08));
 
   const voiceStateRef = useRef<VoiceState>("idle");
@@ -121,9 +134,9 @@ export function useJarvisVoice({
   const bargeRafRef = useRef<number | null>(null);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
   const dspPipelineRef = useRef<CleanedAudioPipeline | null>(null);
-  const pauseDetectorRef = useRef<SmartPauseDetector>(
-    new SmartPauseDetector({ baseSilenceMs: silenceDurationMs }),
-  );
+  const pauseDetectorRef = useRef<SmartPauseDetector | null>(null);
+  const speechLocaleRef = useRef(normalizeSpeechLocale(speechLocale));
+  const silenceMsRef = useRef(silenceDurationMs);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
@@ -137,6 +150,14 @@ export function useJarvisVoice({
   useEffect(() => {
     liveModeRef.current = liveMode;
   }, [liveMode]);
+
+  useEffect(() => {
+    speechLocaleRef.current = normalizeSpeechLocale(speechLocale);
+  }, [speechLocale]);
+
+  useEffect(() => {
+    silenceMsRef.current = silenceDurationMs;
+  }, [silenceDurationMs]);
 
   useEffect(() => {
     onEnergyRef.current = onEnergy;
@@ -402,88 +423,6 @@ export function useJarvisVoice({
     [playAudioBase64, setVState],
   );
 
-  const executeTextTurn = useCallback(
-    async (transcript: string) => {
-      const clean = transcript.trim();
-      if (!clean) {
-        setVState("idle");
-        return;
-      }
-      cancelledRef.current = false;
-      turnAbortRef.current?.abort();
-      const ctrl = new AbortController();
-      turnAbortRef.current = ctrl;
-      setVState("thinking");
-      setLastTranscript(clean);
-      setError(null);
-      try {
-        const res = await fetch("/api/jarvis/voice/turn", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            transcript: clean,
-            agentId,
-            sessionId: sessionId || null,
-            providerOverride: providerOverride || null,
-            modelOverride: modelOverride || null,
-            speakReply: speakEnabled,
-            saveMessages: true,
-          }),
-          signal: ctrl.signal,
-        });
-        if (!res.ok) {
-          throw new Error(`Voice turn failed (${res.status})`);
-        }
-        const data = (await res.json()) as VoiceTurnResult & {
-          audioBase64?: string | null;
-          needsClarification?: boolean;
-          cancelled?: boolean;
-        };
-        if (cancelledRef.current || data.cancelled) {
-          setVState("idle");
-          return;
-        }
-        onTurnResultRef.current?.(data);
-        if (data.voiceEngine) {
-          setVoiceEngineLabel(data.voiceEngine);
-        }
-        shouldResumeListenRef.current = Boolean(
-          liveModeRef.current || data.needsClarification,
-        );
-        if (speakEnabled) {
-          await playAudioBase64(
-            data.audioBase64 ?? "",
-            stripMarkdownForSpeech(data.reply),
-          );
-        } else if (shouldResumeListenRef.current) {
-          shouldResumeListenRef.current = false;
-          void startListeningRef.current?.();
-        } else {
-          setVState("idle");
-        }
-      } catch (err) {
-        if (
-          cancelledRef.current ||
-          (err instanceof Error && err.name === "AbortError")
-        ) {
-          setVState("idle");
-          return;
-        }
-        setError(err instanceof Error ? err.message : "Voice execution failed");
-        setVState("idle");
-      }
-    },
-    [
-      agentId,
-      modelOverride,
-      playAudioBase64,
-      providerOverride,
-      sessionId,
-      setVState,
-      speakEnabled,
-    ],
-  );
-
   const executeAudioBlob = useCallback(
     async (blob: Blob) => {
       cancelledRef.current = false;
@@ -500,6 +439,8 @@ export function useJarvisVoice({
         if (providerOverride) form.append("providerOverride", providerOverride);
         if (modelOverride) form.append("modelOverride", modelOverride);
         form.append("speakReply", String(speakEnabled));
+        const lang = sttIso6391(speechLocaleRef.current);
+        if (lang) form.append("language", lang);
 
         const res = await fetch("/api/jarvis/voice/audio-turn", {
           method: "POST",
@@ -511,11 +452,6 @@ export function useJarvisVoice({
             setVState("idle");
             return;
           }
-          const fallbackTxt = transcriptAccRef.current.trim();
-          if (fallbackTxt) {
-            await executeTextTurn(fallbackTxt);
-            return;
-          }
           const detail = (await res.json().catch(() => ({}))) as {
             detail?: string;
           };
@@ -525,12 +461,16 @@ export function useJarvisVoice({
           audioBase64?: string | null;
           needsClarification?: boolean;
           cancelled?: boolean;
+          ttsError?: string;
         };
         if (cancelledRef.current || data.cancelled) {
           setVState("idle");
           return;
         }
         setLastTranscript(data.transcript);
+        if (data.ttsError) {
+          setError(data.ttsError);
+        }
         if (data.voiceEngine) {
           setVoiceEngineLabel(data.voiceEngine);
         }
@@ -563,7 +503,6 @@ export function useJarvisVoice({
     },
     [
       agentId,
-      executeTextTurn,
       modelOverride,
       playAudioBase64,
       providerOverride,
@@ -579,15 +518,11 @@ export function useJarvisVoice({
     if (rec && rec.state !== "inactive") {
       rec.stop();
     } else {
-      const txt = transcriptAccRef.current.trim();
       releaseMic();
-      if (txt) {
-        void executeTextTurn(txt);
-      } else {
-        setVState("idle");
-      }
+      setError("No audio recording in progress.");
+      setVState("idle");
     }
-  }, [executeTextTurn, releaseMic, setVState]);
+  }, [releaseMic, setVState]);
 
   const startListening = useCallback(async () => {
     stopPlayback();
@@ -595,7 +530,12 @@ export function useJarvisVoice({
     setInterimTranscript("");
     setPausePhase("calibrating");
     transcriptAccRef.current = "";
-    pauseDetectorRef.current.reset();
+    pauseDetectorRef.current = new SmartPauseDetector({
+      baseSilenceMs: silenceMsRef.current,
+    });
+    pauseDetectorRef.current.reset(
+      typeof performance !== "undefined" ? performance.now() : 0,
+    );
     autoSendingRef.current = false;
     cancelledRef.current = false;
 
@@ -616,13 +556,16 @@ export function useJarvisVoice({
       let lastPhase: PausePhase = "calibrating";
       const meterLoop = () => {
         if (voiceStateRef.current !== "listening") return;
+        const detector = pauseDetectorRef.current;
+        if (!detector) return;
         const { voiceEnergy, bars: nextBars } = pipeline.sampleSpeechBands();
         onEnergyRef.current?.(voiceEnergy);
         setBars(nextBars);
 
-        const snap = pauseDetectorRef.current.update(
+        const snap = detector.update(
           voiceEnergy,
           transcriptAccRef.current,
+          typeof performance !== "undefined" ? performance.now() : 0,
         );
         pipeline.applyNoiseGate(snap.speakingActive, snap.noiseFloor);
         noiseFloorRef.current = snap.noiseFloor;
@@ -666,7 +609,7 @@ export function useJarvisVoice({
           const sr = new SR();
           sr.continuous = true;
           sr.interimResults = true;
-          sr.lang = "en-US";
+          sr.lang = browserRecognitionBcp47(speechLocaleRef.current);
           sr.onresult = (ev: SpeechRecEventLike) => {
             let full = "";
             for (let i = 0; i < ev.results.length; i += 1) {
@@ -674,7 +617,9 @@ export function useJarvisVoice({
             }
             const trimmed = full.trim();
             if (trimmed) {
-              pauseDetectorRef.current.markTranscriptActivity();
+              pauseDetectorRef.current?.markTranscriptActivity(
+                typeof performance !== "undefined" ? performance.now() : 0,
+              );
             }
             transcriptAccRef.current = trimmed;
             setInterimTranscript(trimmed);
@@ -704,13 +649,13 @@ export function useJarvisVoice({
         const blob = new Blob(chunksRef.current, {
           type: recorder.mimeType || "audio/webm",
         });
-        const capturedText = transcriptAccRef.current.trim();
         releaseMic();
-        if (capturedText.length >= 2) {
-          void executeTextTurn(capturedText);
-        } else if (blob.size > 512) {
+        if (blob.size > 256) {
           void executeAudioBlob(blob);
         } else {
+          setError(
+            "No speech captured — speak closer to the mic or check permissions.",
+          );
           setVState("idle");
         }
       };
@@ -724,7 +669,6 @@ export function useJarvisVoice({
     }
   }, [
     executeAudioBlob,
-    executeTextTurn,
     releaseMic,
     setVState,
     stopListeningAndSend,

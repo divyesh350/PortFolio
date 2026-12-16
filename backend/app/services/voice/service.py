@@ -64,6 +64,10 @@ from app.services.voice.providers import (
     OpenAITTSProvider,
 )
 from app.services.voice.registry import VoiceProviderRegistry
+from app.services.voice.speech_locale import (
+    elevenlabs_agent_language,
+    is_plausible_elevenlabs_voice_id,
+)
 from app.services.voice.types import (
     DEFAULT_PROVIDER_MODELS,
     DEFAULT_PROVIDER_VOICES,
@@ -189,9 +193,12 @@ class VoiceService:
         registry.register_factory("edge-tts", EdgeTTSProvider)
 
         def _voice_for(name: str, fallback: str) -> str:
+            pv = provider_voices.get(name) or DEFAULT_PROVIDER_VOICES.get(name, fallback)
             if active_provider == name and active_voice_id:
+                if name == "elevenlabs" and not is_plausible_elevenlabs_voice_id(active_voice_id):
+                    return pv
                 return active_voice_id
-            return provider_voices.get(name) or DEFAULT_PROVIDER_VOICES.get(name, fallback)
+            return pv
 
         configs = [
             VoiceProviderConfig(
@@ -594,17 +601,46 @@ class VoiceService:
                     await prov.publish_voice_agent(selected_id)
         else:
             try:
-                voice_id = (
-                    settings_row.activeVoiceId if settings_row else None
-                ) or prov.config.default_voice_id
-                selected_id = await prov.create_voice_agent(
-                    VoiceAgentConfig(
-                        name=f"{assistant_name} Recruiter AI",
-                        system_prompt=RECRUITER_SYSTEM_PROMPT,
-                        voice_id=voice_id or "",
-                        model="live-3" if norm == "fish-audio" else "eleven_flash_v2_5",
-                    )
+                raw_prefs = (
+                    settings_row.modelPreferences.get("voice")
+                    if settings_row and isinstance(settings_row.modelPreferences, dict)
+                    else None
                 )
+                merged_voice = merge_voice_fallback_config(raw_prefs)
+                speech_loc = str(merged_voice.get("speechLocale") or "hinglish")
+                if norm == "elevenlabs" and isinstance(prov, ElevenLabsProvider):
+                    voice_id = prov._resolve_voice_id(prov.config.default_voice_id)
+                    if not is_plausible_elevenlabs_voice_id(voice_id):
+                        voice_id = await prov._pick_account_voice_id()
+                    selected_id = await prov.create_voice_agent(
+                        VoiceAgentConfig(
+                            name=f"{assistant_name} Recruiter AI",
+                            system_prompt=RECRUITER_SYSTEM_PROMPT,
+                            voice_id=voice_id,
+                            model="eleven_flash_v2_5",
+                            metadata={
+                                "language": elevenlabs_agent_language(speech_loc),
+                                "speechLocale": speech_loc,
+                            },
+                        )
+                    )
+                else:
+                    active_pv = (
+                        normalize_provider_name(settings_row.activeVoiceProvider)
+                        if settings_row
+                        else None
+                    )
+                    voice_id = prov.config.default_voice_id or (
+                        settings_row.activeVoiceId if settings_row and active_pv == norm else ""
+                    )
+                    selected_id = await prov.create_voice_agent(
+                        VoiceAgentConfig(
+                            name=f"{assistant_name} Recruiter AI",
+                            system_prompt=RECRUITER_SYSTEM_PROMPT,
+                            voice_id=voice_id or "",
+                            model="live-3" if norm == "fish-audio" else "eleven_flash_v2_5",
+                        )
+                    )
                 action = "created"
             except VoiceProviderError as exc:
                 return {
@@ -719,13 +755,26 @@ class VoiceService:
                         ensured = await self.ensure_provider_agent_id("elevenlabs")
                         saved_agent = str(ensured.get("agentId") or "").strip()
                     if not saved_agent:
+                        raw_prefs = (
+                            settings_row.modelPreferences.get("voice")
+                            if settings_row and isinstance(settings_row.modelPreferences, dict)
+                            else None
+                        )
+                        merged_voice = merge_voice_fallback_config(raw_prefs)
+                        speech_loc = str(merged_voice.get("speechLocale") or "hinglish")
+                        el_voice = cand._resolve_voice_id(cand.config.default_voice_id)
+                        if not is_plausible_elevenlabs_voice_id(el_voice):
+                            el_voice = await cand._pick_account_voice_id()
                         saved_agent = await cand.create_voice_agent(
                             VoiceAgentConfig(
                                 name=f"Recruiter AI - {username}",
                                 system_prompt=RECRUITER_SYSTEM_PROMPT,
-                                voice_id=(settings_row.activeVoiceId if settings_row else "")
-                                or cand.config.default_voice_id,
+                                voice_id=el_voice,
                                 model="eleven_flash_v2_5",
+                                metadata={
+                                    "language": elevenlabs_agent_language(speech_loc),
+                                    "speechLocale": speech_loc,
+                                },
                             )
                         )
                     session = await cand.create_agent_session(saved_agent)

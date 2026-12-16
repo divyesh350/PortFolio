@@ -126,7 +126,7 @@ DEFAULT_TURN_DETECTION: dict[str, Any] = {
     "type": "server_vad",
     "threshold": 0.5,
     "prefixPaddingMs": 300,
-    "silenceDurationMs": 1350,
+    "silenceDurationMs": 700,
 }
 
 DEFAULT_VOICE_FALLBACK_CONFIG: dict[str, Any] = {
@@ -148,6 +148,7 @@ DEFAULT_VOICE_FALLBACK_CONFIG: dict[str, Any] = {
     "excludedProviders": ["browser-speech-synthesis", "kokoro"],
     "providerVoices": dict(DEFAULT_PROVIDER_VOICES),
     "providerModels": dict(DEFAULT_PROVIDER_MODELS),
+    "speechLocale": "hinglish",
 }
 
 
@@ -173,6 +174,7 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         "excludedProviders": list(DEFAULT_VOICE_FALLBACK_CONFIG["excludedProviders"]),
         "providerVoices": dict(DEFAULT_PROVIDER_VOICES),
         "providerModels": dict(DEFAULT_PROVIDER_MODELS),
+        "speechLocale": DEFAULT_VOICE_FALLBACK_CONFIG["speechLocale"],
     }
     if not isinstance(raw, dict):
         return base
@@ -235,6 +237,8 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             norm = normalize_provider_name(str(k))
             if norm and isinstance(v, str):
                 base["providerVoices"][norm] = v.strip()
+    if isinstance(raw.get("speechLocale"), str) and raw["speechLocale"].strip():
+        base["speechLocale"] = raw["speechLocale"].strip().lower()
     if isinstance(raw.get("providerModels"), dict):
         for k, v in raw["providerModels"].items():
             norm = normalize_provider_name(str(k))

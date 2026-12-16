@@ -35,6 +35,10 @@ from app.services.voice.base import (
     make_traceparent,
     make_tts_response,
 )
+from app.services.voice.speech_locale import (
+    elevenlabs_agent_language,
+    is_plausible_elevenlabs_voice_id,
+)
 from app.services.voice.types import (
     RealtimeTokenResponse,
     STTRequest,
@@ -51,6 +55,34 @@ from app.services.voice.types import (
 
 class ElevenLabsProvider(BaseVoiceProvider):
     """ElevenLabs neural TTS, Scribe STT, Realtime tokens, and ElevenAgents provider."""
+
+    @staticmethod
+    def _normalize_stt_language_code(raw: str | None) -> str | None:
+        if not raw or not raw.strip():
+            return None
+        return raw.strip().split("-")[0].lower()
+
+    async def _pick_account_voice_id(self) -> str:
+        voices = await self.list_voices()
+        if voices:
+            return voices[0].id
+        return "21m00Tcm4TlvDq8ikWAM"
+
+    def _resolve_voice_id(self, request_voice: str | None) -> str:
+        for candidate in (
+            request_voice,
+            self.config.default_voice_id,
+            "21m00Tcm4TlvDq8ikWAM",
+        ):
+            if is_plausible_elevenlabs_voice_id(candidate):
+                return str(candidate).strip()
+        return "21m00Tcm4TlvDq8ikWAM"
+
+    async def _resolve_voice_id_async(self, request_voice: str | None) -> str:
+        resolved = self._resolve_voice_id(request_voice)
+        if is_plausible_elevenlabs_voice_id(resolved):
+            return resolved
+        return await self._pick_account_voice_id()
 
     @property
     def is_configured(self) -> bool:
@@ -71,27 +103,65 @@ class ElevenLabsProvider(BaseVoiceProvider):
             hdrs["traceparent"] = traceparent
         return hdrs
 
-    async def synthesize(self, request: TTSRequest) -> TTSResponse:
-        t0 = time.monotonic()
-        trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "eleven_turbo_v2_5"
-        voice_id = request.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
-        clean = clean_speech_text(request.text, max_chars=4000)
-
+    async def _post_tts(
+        self,
+        *,
+        voice_id: str,
+        model: str,
+        text: str,
+        traceparent: str,
+        trace_id: str,
+    ) -> httpx.Response:
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         headers = self._headers(traceparent=traceparent)
         headers["Accept"] = "audio/mpeg"
         payload: dict[str, Any] = {
-            "text": clean,
+            "text": text,
             "model_id": model,
             "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
         }
         async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
+            return await client.post(
                 f"{base_url}/v1/text-to-speech/{voice_id}",
                 headers=headers,
                 json=payload,
             )
+
+    async def synthesize(self, request: TTSRequest) -> TTSResponse:
+        t0 = time.monotonic()
+        trace_id, traceparent = make_traceparent()
+        model = request.model or self.config.default_model or "eleven_turbo_v2_5"
+        voice_id = await self._resolve_voice_id_async(request.voice_id)
+        clean = clean_speech_text(request.text, max_chars=4000)
+        if not clean:
+            raise VoiceProviderError(
+                "ElevenLabs TTS skipped: empty text after cleanup.",
+                provider=self.name,
+                status_code=400,
+                retryable=False,
+            )
+
+        resp = await self._post_tts(
+            voice_id=voice_id,
+            model=model,
+            text=clean,
+            traceparent=traceparent,
+            trace_id=trace_id,
+        )
+        if resp.status_code == 400:
+            retry_voice = await self._pick_account_voice_id()
+            retry_model = "eleven_multilingual_v2"
+            resp = await self._post_tts(
+                voice_id=retry_voice,
+                model=retry_model,
+                text=clean,
+                traceparent=traceparent,
+                trace_id=trace_id,
+            )
+            if resp.is_success:
+                voice_id = retry_voice
+                model = retry_model
+
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -143,8 +213,9 @@ class ElevenLabsProvider(BaseVoiceProvider):
         headers = self._headers(traceparent=traceparent, json_body=False)
 
         form_data: dict[str, str] = {"model_id": model}
-        if request.language:
-            form_data["language_code"] = request.language
+        lang = self._normalize_stt_language_code(request.language)
+        if lang:
+            form_data["language_code"] = lang
         if request.diarize:
             form_data["diarize"] = "true"
 
@@ -249,7 +320,12 @@ class ElevenLabsProvider(BaseVoiceProvider):
         """Create a hosted ElevenAgents conversational AI agent (`/v1/convai/agents/create`)."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        voice_id = config.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        voice_id = self._resolve_voice_id(
+            config.voice_id or self.config.default_voice_id,
+        )
+        agent_lang = config.metadata.get("language") or elevenlabs_agent_language(
+            str(config.metadata.get("speechLocale") or "hinglish")
+        )
         prompt_cfg: dict[str, Any] = {"prompt": config.system_prompt}
         if config.tools:
             prompt_cfg["tools"] = config.tools
@@ -262,7 +338,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
                         "firstMessage",
                         "Hello! I am JARVIS. How can I help you today?",
                     ),
-                    "language": config.metadata.get("language", "en"),
+                    "language": agent_lang,
                 },
                 "tts": {
                     "voice_id": voice_id,

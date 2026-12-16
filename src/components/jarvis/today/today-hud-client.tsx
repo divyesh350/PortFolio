@@ -128,6 +128,11 @@ export function TodayHudClient() {
   const [mobilePane, setMobilePane] = useState<"core" | "left" | "right">(
     "core",
   );
+  const [voicePrefs, setVoicePrefs] = useState({
+    speechLocale: "hinglish",
+    silenceDurationMs: 700,
+    voiceCallAutoSend: true,
+  });
   const [clocks, setClocks] = useState({
     ist: "--:--:--",
     istShort: "--:--",
@@ -219,6 +224,31 @@ export function TodayHudClient() {
       active = false;
     };
   }, [seedSnapshot]);
+
+  useEffect(() => {
+    void fetch("/api/jarvis/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          s: {
+            voiceCallAutoSend?: boolean;
+            voiceFallbackConfig?: {
+              speechLocale?: string;
+              turnDetection?: { silenceDurationMs?: number };
+            };
+          } | null,
+        ) => {
+          if (!s) return;
+          const vc = s.voiceFallbackConfig ?? {};
+          setVoicePrefs({
+            speechLocale: vc.speechLocale ?? "hinglish",
+            silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
+            voiceCallAutoSend: s.voiceCallAutoSend ?? true,
+          });
+        },
+      )
+      .catch(() => {});
+  }, []);
 
   // Refresh pulse/tool counts when runs complete
   const prevActiveCount = useRef(0);
@@ -355,6 +385,9 @@ export function TodayHudClient() {
     providerOverride: voiceProv,
     modelOverride: voiceModel,
     autoSpeak: true,
+    defaultLiveMode: voicePrefs.voiceCallAutoSend,
+    silenceDurationMs: voicePrefs.silenceDurationMs,
+    speechLocale: voicePrefs.speechLocale,
     onEnergy: (rms) => {
       coreRef.current?.setAudioEnergy(rms);
     },
@@ -582,7 +615,7 @@ export function TodayHudClient() {
       />
 
       {/* Top Center Header & Status Chip */}
-      <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+      <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         <JarvisHudNav compact />
         <div className="text-center">
           <h1 className="text-xl font-semibold tracking-[0.16em] text-cd-text uppercase">
@@ -602,7 +635,7 @@ export function TodayHudClient() {
                     : "bg-cd-warn",
               )}
             />
-            <span className="max-w-[340px] truncate">{statusText}</span>
+            <span className="max-w-85 truncate">{statusText}</span>
           </div>
         </div>
 
@@ -635,9 +668,9 @@ export function TodayHudClient() {
       {/* Left Floating Rail */}
       <aside
         className={cn(
-          "absolute inset-y-4 left-4 z-20 w-[264px] flex-col gap-2.5 overflow-y-auto",
+          "absolute inset-y-4 left-4 z-20 w-66 flex-col gap-2.5 overflow-y-auto",
           mobilePane === "left"
-            ? "top-36 right-4 bottom-28 flex w-auto lg:inset-y-4 lg:right-auto lg:w-[264px]"
+            ? "top-36 right-4 bottom-28 flex w-auto lg:inset-y-4 lg:right-auto lg:w-66"
             : "hidden lg:flex",
         )}
       >
@@ -877,9 +910,9 @@ export function TodayHudClient() {
       {/* Right Floating Rail */}
       <aside
         className={cn(
-          "absolute inset-y-4 right-4 z-20 w-[316px] flex-col gap-2.5 overflow-hidden",
+          "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-hidden",
           mobilePane === "right"
-            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-[316px]"
+            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
             : "hidden lg:flex",
         )}
       >
@@ -1182,9 +1215,9 @@ export function TodayHudClient() {
       </aside>
 
       {/* Bottom Center Command Dock */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-[336px] lg:left-[284px]">
+      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         {voice.voiceState !== "idle" || voice.error ? (
-          <div className="pointer-events-auto w-full max-w-[600px]">
+          <div className="pointer-events-auto w-full max-w-150">
             <VoiceStagePanel
               compact
               voiceState={voice.voiceState}
@@ -1216,7 +1249,7 @@ export function TodayHudClient() {
         ) : null}
 
         {lastReply ? (
-          <div className="pointer-events-auto w-full max-w-[600px] rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
+          <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                 {lastReply.model}
@@ -1332,7 +1365,7 @@ export function TodayHudClient() {
             e.preventDefault();
             void handleTurn(promptInput);
           }}
-          className="pointer-events-auto flex w-full max-w-[600px] gap-2"
+          className="pointer-events-auto flex w-full max-w-150 gap-2"
         >
           <button
             type="button"

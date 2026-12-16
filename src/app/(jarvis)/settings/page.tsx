@@ -37,9 +37,11 @@ import {
   DEFAULT_FALLBACK_CONFIG,
   type FallbackConfig,
   type VoiceHealthResponse,
+  type VoiceInfo,
   type VoiceProviderName,
   type VoiceUsageResponse,
 } from "@/lib/voice-provider";
+import { SPEECH_LOCALE_OPTIONS } from "@/lib/speech-locale";
 
 interface SecretItem {
   keyName: string;
@@ -142,6 +144,12 @@ export default function SettingsPage() {
     null,
   );
   const [voiceUsage, setVoiceUsage] = useState<VoiceUsageResponse | null>(null);
+  const [fishVoices, setFishVoices] = useState<VoiceInfo[]>([]);
+  const [elevenVoices, setElevenVoices] = useState<VoiceInfo[]>([]);
+  const [voiceListErrors, setVoiceListErrors] = useState<{
+    fish?: string;
+    eleven?: string;
+  }>({});
   const [voiceTesting, setVoiceTesting] = useState(false);
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailEmail, setGmailEmail] = useState<string | null>(null);
@@ -171,6 +179,29 @@ export default function SettingsPage() {
       text: msgMap[oauthErr] || `Google OAuth error: ${oauthErr}`,
     };
   });
+
+  const loadProviderVoiceLists = useCallback(async () => {
+    const errors: { fish?: string; eleven?: string } = {};
+    try {
+      setFishVoices(await voiceClient.listVoices("fish-audio"));
+    } catch (err) {
+      errors.fish =
+        err instanceof Error
+          ? err.message
+          : "Could not load Fish Audio voices (check API key).";
+      setFishVoices([]);
+    }
+    try {
+      setElevenVoices(await voiceClient.listVoices("elevenlabs"));
+    } catch (err) {
+      errors.eleven =
+        err instanceof Error
+          ? err.message
+          : "Could not load ElevenLabs voices (check API key).";
+      setElevenVoices([]);
+    }
+    setVoiceListErrors(errors);
+  }, []);
 
   const loadAll = useCallback(async () => {
     try {
@@ -237,10 +268,11 @@ export default function SettingsPage() {
         setGoogleServices(gm.services ?? null);
         setGmailLastSyncAt(gm.lastSyncAt ?? null);
       }
+      await loadProviderVoiceLists();
     } catch {
       setNotice({ tone: "bad", text: "Failed to load settings." });
     }
-  }, []);
+  }, [loadProviderVoiceLists]);
 
   useEffect(() => {
     let active = true;
@@ -308,6 +340,7 @@ export default function SettingsPage() {
           setGoogleServices(gm.services ?? null);
           setGmailLastSyncAt(gm.lastSyncAt ?? null);
         }
+        await loadProviderVoiceLists();
       })
       .catch(() => {
         if (active)
@@ -316,7 +349,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadProviderVoiceLists]);
 
   const handleSaveSecret = async (keyName: string) => {
     const val = (secretDrafts[keyName] || "").trim();
@@ -726,7 +759,7 @@ export default function SettingsPage() {
                             agentModelOverrides: next,
                           });
                         }}
-                        className="max-w-[190px] rounded-md border border-cd-line bg-cd-surface px-2 py-1 font-mono text-3xs text-cd-text outline-none"
+                        className="max-w-47.5 rounded-md border border-cd-line bg-cd-surface px-2 py-1 font-mono text-3xs text-cd-text outline-none"
                       >
                         <option value="">Auto (Rotate Free Best)</option>
                         {configuredProviders.map((prov) => (
@@ -921,6 +954,30 @@ export default function SettingsPage() {
             </div>
             <div>
               <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Speech language (STT)
+              </label>
+              <select
+                value={formData.voiceFallbackConfig.speechLocale ?? "hinglish"}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      speechLocale: e.target.value,
+                    },
+                  })
+                }
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              >
+                {SPEECH_LOCALE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
                 Voice Engine Mode
               </label>
               <select
@@ -1071,33 +1128,16 @@ export default function SettingsPage() {
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-            {(
-              [
-                {
-                  key: "fish-audio",
-                  label: "Fish Audio Voice / Reference ID",
-                  placeholder: "optional cloned voice reference_id",
-                },
-                {
-                  key: "murf",
-                  label: "Murf Default Voice ID",
-                  placeholder: "en-US-ken",
-                },
-                {
-                  key: "elevenlabs",
-                  label: "ElevenLabs Default Voice ID",
-                  placeholder: "21m00Tcm4TlvDq8ikWAM",
-                },
-              ] as const
-            ).map((vp) => (
-              <div key={vp.key}>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  {vp.label}
-                </label>
-                <input
-                  type="text"
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Fish Audio voice
+              </label>
+              {fishVoices.length > 0 ? (
+                <select
                   value={
-                    formData.voiceFallbackConfig.providerVoices?.[vp.key] ?? ""
+                    formData.voiceFallbackConfig.providerVoices?.[
+                      "fish-audio"
+                    ] ?? ""
                   }
                   onChange={(e) =>
                     setFormData({
@@ -1107,16 +1147,138 @@ export default function SettingsPage() {
                         providerVoices: {
                           ...(formData.voiceFallbackConfig.providerVoices ??
                             {}),
-                          [vp.key]: e.target.value,
+                          "fish-audio": e.target.value,
                         },
                       },
                     })
                   }
-                  placeholder={vp.placeholder}
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                >
+                  <option value="">Account default</option>
+                  {fishVoices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                      {v.language ? ` · ${v.language}` : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={
+                    formData.voiceFallbackConfig.providerVoices?.[
+                      "fish-audio"
+                    ] ?? ""
+                  }
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      voiceFallbackConfig: {
+                        ...formData.voiceFallbackConfig,
+                        providerVoices: {
+                          ...(formData.voiceFallbackConfig.providerVoices ??
+                            {}),
+                          "fish-audio": e.target.value,
+                        },
+                      },
+                    })
+                  }
+                  placeholder="Fish reference_id (load voices via API key)"
                   className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
                 />
-              </div>
-            ))}
+              )}
+              {voiceListErrors.fish ? (
+                <p className="mt-1 font-mono text-3xs text-cd-muted">
+                  {voiceListErrors.fish}
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Murf default voice ID
+              </label>
+              <input
+                type="text"
+                value={formData.voiceFallbackConfig.providerVoices?.murf ?? ""}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      providerVoices: {
+                        ...(formData.voiceFallbackConfig.providerVoices ?? {}),
+                        murf: e.target.value,
+                      },
+                    },
+                  })
+                }
+                placeholder="en-US-ken"
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                ElevenLabs voice
+              </label>
+              {elevenVoices.length > 0 ? (
+                <select
+                  value={
+                    formData.voiceFallbackConfig.providerVoices?.elevenlabs ??
+                    ""
+                  }
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      voiceFallbackConfig: {
+                        ...formData.voiceFallbackConfig,
+                        providerVoices: {
+                          ...(formData.voiceFallbackConfig.providerVoices ??
+                            {}),
+                          elevenlabs: e.target.value,
+                        },
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                >
+                  <option value="">Account default</option>
+                  {elevenVoices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                      {v.language ? ` · ${v.language}` : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={
+                    formData.voiceFallbackConfig.providerVoices?.elevenlabs ??
+                    ""
+                  }
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      voiceFallbackConfig: {
+                        ...formData.voiceFallbackConfig,
+                        providerVoices: {
+                          ...(formData.voiceFallbackConfig.providerVoices ??
+                            {}),
+                          elevenlabs: e.target.value,
+                        },
+                      },
+                    })
+                  }
+                  placeholder="21m00Tcm4TlvDq8ikWAM"
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                />
+              )}
+              {voiceListErrors.eleven ? (
+                <p className="mt-1 font-mono text-3xs text-cd-muted">
+                  {voiceListErrors.eleven}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-4 border-t border-cd-line pt-4 md:grid-cols-3">

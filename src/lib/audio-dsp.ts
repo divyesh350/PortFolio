@@ -73,15 +73,16 @@ export class SmartPauseDetector {
   private lastFrameAt = 0;
 
   constructor(options: SmartPauseOptions = {}) {
-    this.baseSilenceMs = options.baseSilenceMs ?? 1350;
-    this.thinkingSilenceMs = options.thinkingSilenceMs ?? 2150;
-    this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 920;
+    this.baseSilenceMs = options.baseSilenceMs ?? 700;
+    this.thinkingSilenceMs = options.thinkingSilenceMs ?? 1800;
+    this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 450;
     this.minSpeechMs = options.minSpeechMs ?? 240;
     this.calibrationMs = options.calibrationMs ?? 320;
   }
 
   reset(now?: number): void {
-    const ts = now ?? Date.now();
+    const ts =
+      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     this.startedAt = ts;
     this.noiseFloor = 0.04;
     this.speakingActive = false;
@@ -92,26 +93,30 @@ export class SmartPauseDetector {
     this.lastFrameAt = ts;
   }
 
-  markTranscriptActivity(now = Date.now()): void {
+  markTranscriptActivity(now?: number): void {
+    const ts =
+      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     this.hasSpoken = true;
     this.totalSpeechMs = Math.max(this.totalSpeechMs, this.minSpeechMs);
-    this.lastSpeechAt = now;
+    this.lastSpeechAt = ts;
   }
 
   update(
     voiceEnergy: number,
     transcript = "",
-    now = Date.now(),
+    now?: number,
   ): SmartPauseSnapshot {
+    const clock =
+      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     if (this.startedAt === 0) {
-      this.startedAt = now;
-      this.lastSpeechAt = now;
-      this.lastFrameAt = now;
+      this.startedAt = clock;
+      this.lastSpeechAt = clock;
+      this.lastFrameAt = clock;
     }
-    const dt = Math.max(0, Math.min(250, now - this.lastFrameAt));
-    this.lastFrameAt = now;
+    const dt = Math.max(0, Math.min(250, clock - this.lastFrameAt));
+    this.lastFrameAt = clock;
 
-    const calibrating = now - this.startedAt < this.calibrationMs;
+    const calibrating = clock - this.startedAt < this.calibrationMs;
     if (calibrating) {
       this.noiseFloor = this.noiseFloor * 0.8 + voiceEnergy * 0.2;
       return {
@@ -123,15 +128,15 @@ export class SmartPauseDetector {
       };
     }
 
-    const onsetThreshold = Math.max(0.1, this.noiseFloor * 2.15 + 0.045);
-    const sustainThreshold = Math.max(0.07, this.noiseFloor * 1.55 + 0.025);
+    const onsetThreshold = Math.max(0.085, this.noiseFloor * 1.95 + 0.035);
+    const sustainThreshold = Math.max(0.06, this.noiseFloor * 1.45 + 0.02);
 
     if (!this.speakingActive && voiceEnergy >= onsetThreshold) {
       this.speakingActive = true;
-      this.speechStartedAt = now;
-      this.lastSpeechAt = now;
+      this.speechStartedAt = clock;
+      this.lastSpeechAt = clock;
     } else if (this.speakingActive && voiceEnergy >= sustainThreshold) {
-      this.lastSpeechAt = now;
+      this.lastSpeechAt = clock;
       this.totalSpeechMs += dt;
       if (
         this.totalSpeechMs >= this.minSpeechMs ||
@@ -141,7 +146,7 @@ export class SmartPauseDetector {
       }
     } else if (this.speakingActive && voiceEnergy < sustainThreshold) {
       // Allow 220ms hangover before dropping speakingActive so brief consonant gaps stay smooth
-      if (now - this.lastSpeechAt > 220) {
+      if (clock - this.lastSpeechAt > 220) {
         this.speakingActive = false;
         if (this.totalSpeechMs < this.minSpeechMs && !transcript.trim()) {
           // Transient cough/click ignored
@@ -159,7 +164,7 @@ export class SmartPauseDetector {
     if (!this.hasSpoken) {
       return {
         phase:
-          this.speakingActive && now - this.speechStartedAt > 40
+          this.speakingActive && clock - this.speechStartedAt > 40
             ? "speaking"
             : "listening",
         voiceEnergy,
@@ -169,7 +174,7 @@ export class SmartPauseDetector {
       };
     }
 
-    const silenceMs = now - this.lastSpeechAt;
+    const silenceMs = clock - this.lastSpeechAt;
     if (this.speakingActive || silenceMs < 260) {
       return {
         phase: "speaking",

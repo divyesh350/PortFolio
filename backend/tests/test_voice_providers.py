@@ -361,6 +361,9 @@ def test_unified_voice_http_routes(monkeypatch: Any) -> None:
 async def test_stt_fallback_from_elevenlabs_scribe_to_groq(monkeypatch: Any) -> None:
     monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
+        "voice": {"speechLocale": "en-IN", "sttOrder": ["elevenlabs", "groq"]},
+    }
     await upsert_secret(db, "elevenlabs", "el_stt_key_1234")  # type: ignore[arg-type]
     await upsert_secret(db, "groq", "gsk_stt_key_5678")  # type: ignore[arg-type]
 
@@ -368,8 +371,15 @@ async def test_stt_fallback_from_elevenlabs_scribe_to_groq(monkeypatch: Any) -> 
         del self, request, model
         raise VoiceProviderError("429", provider="elevenlabs", status_code=429, rate_limited=True)
 
-    async def ok_groq(self: Any, api_key: str, request: STTRequest) -> STTResponse:
-        del self, api_key, request
+    async def ok_groq(
+        self: Any,
+        api_key: str,
+        request: STTRequest,
+        *,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> STTResponse:
+        del self, api_key, request, language, prompt
         return STTResponse(
             text="Transcribed via Groq fallback",
             provider="groq",
@@ -521,3 +531,79 @@ def test_auto_discover_and_provision_agent_ids_on_secret_save(monkeypatch: Any) 
     assert results["elevenlabs"]["action"] == "existing"
     assert results["fish-audio"]["agentId"] == "agt_fish_created"
     assert results["fish-audio"]["action"] == "existing"
+
+
+def test_speech_locale_maps_hinglish_to_hi() -> None:
+    from app.services.voice.speech_locale import (
+        browser_recognition_bcp47,
+        is_plausible_elevenlabs_voice_id,
+        stt_iso6391,
+        stt_order_for_locale,
+    )
+
+    assert stt_iso6391("hinglish") == "hi"
+    assert stt_iso6391("hi-IN") == "hi"
+    assert browser_recognition_bcp47("hinglish") == "hi-IN"
+    assert stt_order_for_locale("hinglish", ["elevenlabs", "groq"])[0] == "groq"
+    assert is_plausible_elevenlabs_voice_id("21m00Tcm4TlvDq8ikWAM") is True
+    assert is_plausible_elevenlabs_voice_id("en-US-ChristopherNeural") is False
+
+
+@pytest.mark.asyncio
+async def test_groq_stt_receives_language_hint(monkeypatch: Any) -> None:
+    from app.services.voice.speech_locale import WHISPER_HINGLISH_PROMPT
+
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    prefs = {
+        "voice": {
+            "speechLocale": "hinglish",
+            "sttOrder": ["groq"],
+        }
+    }
+    db.rows[JarvisSettings][0].modelPreferences = prefs  # type: ignore[index]
+    await upsert_secret(db, "groq", "gsk_test_lang_123")  # type: ignore[arg-type]
+
+    captured: dict[str, str] = {}
+
+    async def spy_groq(
+        self: Any,
+        api_key: str,
+        request: STTRequest,
+        *,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> STTResponse:
+        del self, api_key, request
+        if language:
+            captured["language"] = language
+        if prompt:
+            captured["prompt"] = prompt
+        return STTResponse(
+            text="namaste",
+            provider="groq",
+            model="whisper-large-v3-turbo",
+            latency_ms=10,
+            language_code="hi",
+        )
+
+    monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_groq", spy_groq)
+    stt = STTService(db, FakeRedis())  # type: ignore[arg-type]
+    res = await stt.transcribe(STTRequest(audio_bytes=b"audio-bytes"))
+    assert res.text == "namaste"
+    assert captured.get("language") == "hi"
+    assert captured.get("prompt") == WHISPER_HINGLISH_PROMPT
+
+
+def test_elevenlabs_rejects_edge_voice_id() -> None:
+    from app.services.voice.providers.elevenlabs import ElevenLabsProvider
+
+    prov = ElevenLabsProvider(
+        VoiceProviderConfig(
+            name="elevenlabs",
+            priority=1,
+            enabled=True,
+            api_key="test",
+            default_voice_id="en-US-ChristopherNeural",
+        )
+    )
+    assert prov._resolve_voice_id("en-US-ChristopherNeural") == "21m00Tcm4TlvDq8ikWAM"

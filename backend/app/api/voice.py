@@ -34,6 +34,9 @@ from app.db.session import get_db_session
 from app.services.orchestrator import run_neural_turn
 from app.services.secrets import resolve_many_secrets
 from app.services.voice import STTRequest, STTService, TTSRequest, VoiceProviderError, VoiceService
+from app.services.voice.base import clean_speech_text
+from app.services.voice.speech_locale import stt_iso6391
+from app.services.voice.types import merge_voice_fallback_config
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +59,17 @@ class VoiceTurnRequest(BaseModel):
     sessionId: str | None = None
 
 
+async def _stt_language_hint(db: AsyncSession) -> str | None:
+    settings_row = await get_jarvis_settings(db, create_if_missing=False)
+    raw_prefs = (
+        settings_row.modelPreferences.get("voice")
+        if settings_row and isinstance(settings_row.modelPreferences, dict)
+        else None
+    )
+    merged = merge_voice_fallback_config(raw_prefs)
+    return stt_iso6391(str(merged.get("speechLocale") or "hinglish"))
+
+
 async def _transcribe_audio_bytes(
     db: AsyncSession,
     audio_bytes: bytes,
@@ -65,11 +79,13 @@ async def _transcribe_audio_bytes(
     redis_client: Redis | None = None,
 ) -> tuple[str, str]:
     try:
+        lang = await _stt_language_hint(db)
         res = await STTService(db, redis_client).transcribe(
             STTRequest(
                 audio_bytes=audio_bytes,
                 filename=filename,
                 content_type=content_type,
+                language=lang,
             )
         )
         return res.text, f"{res.provider}/{res.model}"
@@ -224,11 +240,15 @@ async def voice_turn(
         and turn_res.get("reply")
     ):
         try:
+            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=600)
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(
-                db, str(turn_res["reply"]), redis_client=redis_client
+                db, speak_text, redis_client=redis_client
             )
             if mp3_bytes:
                 audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
+        except VoiceProviderError as exc:
+            logger.warning("TTS synthesis failed: %s", exc)
+            turn_res = {**turn_res, "ttsError": str(exc)}
         except Exception as exc:
             logger.warning("TTS synthesis failed (falling back to browser speech): %s", exc)
 
@@ -251,19 +271,26 @@ async def voice_audio_turn(
     modelOverride: Annotated[str | None, Form()] = None,
     speakReply: Annotated[bool, Form()] = True,
     sessionId: Annotated[str | None, Form()] = None,
+    language: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Single-request audio upload -> STT -> Multi-Agent Orchestrator -> TTS MP3 response."""
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio upload.")
     redis_client = getattr(request.app.state, "redis", None)
-    transcript, stt_provider = await _transcribe_audio_bytes(
-        db,
-        raw,
-        file.filename or "voice.webm",
-        file.content_type or "audio/webm",
-        redis_client=redis_client,
-    )
+    lang_hint = language or await _stt_language_hint(db)
+    try:
+        res_stt = await STTService(db, redis_client).transcribe(
+            STTRequest(
+                audio_bytes=raw,
+                filename=file.filename or "voice.webm",
+                content_type=file.content_type or "audio/webm",
+                language=lang_hint,
+            )
+        )
+        transcript, stt_provider = res_stt.text, f"{res_stt.provider}/{res_stt.model}"
+    except VoiceProviderError as exc:
+        raise HTTPException(status_code=exc.status_code or 503, detail=str(exc)) from exc
     turn_res = await run_neural_turn(
         db,
         redis_client,
@@ -285,11 +312,15 @@ async def voice_audio_turn(
         and turn_res.get("reply")
     ):
         try:
+            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=600)
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(
-                db, str(turn_res["reply"]), redis_client=redis_client
+                db, speak_text, redis_client=redis_client
             )
             if mp3_bytes:
                 audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
+        except VoiceProviderError as exc:
+            logger.warning("TTS synthesis failed: %s", exc)
+            turn_res = {**turn_res, "ttsError": str(exc)}
         except Exception as exc:
             logger.warning("TTS synthesis failed: %s", exc)
 
