@@ -397,7 +397,7 @@ async def upsert_secret(
     if spec is None:
         raise ValueError(f"Unsupported secret key '{key_name}'.")
 
-    trimmed = (raw_value or "").strip()
+    trimmed = (raw_value or "").strip().strip("\"'")
     if not trimmed:
         raise ValueError("Secret value cannot be empty.")
 
@@ -680,12 +680,9 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 ok = r.is_success
                 detail = "Fish Audio key verified" if ok else f"HTTP {r.status_code}"
             elif norm == "elevenlabs":
-                r = await client.get(
-                    "https://api.elevenlabs.io/v1/user",
-                    headers={"xi-api-key": value},
-                )
-                ok = r.is_success
-                detail = "ElevenLabs key verified" if ok else f"HTTP {r.status_code}"
+                from app.services.voice.providers.elevenlabs import probe_elevenlabs_key
+
+                ok, detail = await probe_elevenlabs_key(client, value)
             elif norm == "azure_speech":
                 region = (await resolve_secret(db, "azure_speech_region")) or "eastus"
                 r = await client.get(

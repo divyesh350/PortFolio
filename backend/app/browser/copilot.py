@@ -1,12 +1,12 @@
 """
 File: copilot.py
 Description: JARVIS Browser Copilot — translates natural-language chat instructions
-             into direct browser launches and live Playwright actions, asking the
-             user whenever required details (URL, login/takeover, or form fields)
-             are missing.
+             into dynamic browser session start/stop commands and live Playwright actions,
+             without static URLs, asking the user whenever required details are missing.
 
 Dependencies:
     - app.browser.session_manager
+    - app.core.utils
     - app.services.candidate_profile
     - app.services.llm_router
 
@@ -16,9 +16,13 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote_plus
 
 from redis.asyncio import Redis
 from sqlalchemy import select
@@ -29,9 +33,12 @@ from app.browser.session_manager import (
     create_browser_session,
     send_session_command,
 )
+from app.core.utils import get_jarvis_settings
 from app.db.models.jarvis import BrowserSession
 from app.services.candidate_profile import get_or_create_candidate_profile
 from app.services.llm_router import call_llm
+
+logger = logging.getLogger(__name__)
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _DOMAIN_RE = re.compile(
@@ -42,7 +49,27 @@ _DOMAIN_RE = re.compile(
 _ACTIVE_STATUSES = ("queued", "running", "paused", "takeover", "review")
 
 _OPEN_CMD_RE = re.compile(
-    r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\s+(?:the\s+|this\s+)?(.+)$",
+    r"^(?:open|launch|go\s+to|visit|navigate\s+to|browse|start)\s+"
+    r"(?:(?:a|the|this)\s+)?(?:(?:new|fresh)\s+)?(?:(?:browser|tab|session)\s+)?"
+    r"(?:(?:for|on|to|at)\s+)?(?:(?:the|this)\s+)?(.+)$",
+    re.IGNORECASE,
+)
+_BARE_START_RE = re.compile(
+    r"^(?:start|launch|open|create)\s*(?:a\s+|the\s+)?(?:new\s+|fresh\s+)?(?:browser|session|tab)?\s*$",
+    re.IGNORECASE,
+)
+_NEW_SESSION_HINT_RE = re.compile(
+    r"\b(?:new\s+(?:browser|session|tab)|fresh\s+(?:browser|session)|start\s+new|launch\s+new|open\s+in\s+new)\b",
+    re.IGNORECASE,
+)
+_STOP_CMD_RE = re.compile(
+    r"^(?:stop|close|kill|end|quit|terminate|shut\s*down)"
+    r"(?:\s+(?:the\s+|this\s+|current\s+|active\s+)?(?:browser|session|tab|all(?:\s+sessions)?))?"
+    r"(?:\s+([a-z0-9.-]+))?\s*$",
+    re.IGNORECASE,
+)
+_SEARCH_OPEN_RE = re.compile(
+    r"^(?:search(?:\s+for)?|look\s+up|google)\s+(.+)$",
     re.IGNORECASE,
 )
 
@@ -61,7 +88,7 @@ def _extract_explicit_url(text: str) -> str | None:
 def _extract_followup_instruction(text: str) -> str | None:
     """Extract a post-navigation instruction from compound prompts like 'open spotify and play lover'."""
     m = re.match(
-        r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\s+.+?\s+(?:and|then|,)\s+(.+)$",
+        r"^(?:open|launch|go\s+to|visit|navigate\s+to|browse|start)\s+.+?\s+(?:and|then|,)\s+(.+)$",
         text.strip(),
         re.IGNORECASE,
     )
@@ -78,52 +105,72 @@ async def _resolve_dynamic_open_target(
     message: str,
     *,
     has_active_session: bool,
+    awaiting_target_url: bool = False,
 ) -> tuple[str | None, str | None]:
-    """Dynamically resolve a target URL and optional follow-up action for any site name."""
-    explicit = _extract_explicit_url(message)
-    followup = _extract_followup_instruction(message)
+    """Dynamically resolve a target URL and optional follow-up action for any user command."""
+    cleaned = message.strip()
+    explicit = _extract_explicit_url(cleaned)
+    followup = _extract_followup_instruction(cleaned)
     if explicit:
         return explicit, followup
 
-    open_m = _OPEN_CMD_RE.match(message.strip())
-    if not open_m:
+    if _BARE_START_RE.match(cleaned):
         return None, None
 
-    # Extract the site phrase before any 'and/then/,'
-    raw_target = re.split(r"\s+(?:and|then|,)\s+", open_m.group(1).strip(), maxsplit=1)[0].strip()
-    if not raw_target:
+    if not has_active_session:
+        search_m = _SEARCH_OPEN_RE.match(cleaned)
+        if search_m:
+            query = search_m.group(1).strip()
+            if query:
+                return f"https://www.google.com/search?q={quote_plus(query)}", None
+
+    open_m = _OPEN_CMD_RE.match(cleaned)
+    raw_target = ""
+    if open_m:
+        raw_target = re.split(r"\s+(?:and|then|,)\s+", open_m.group(1).strip(), maxsplit=1)[
+            0
+        ].strip()
+    elif awaiting_target_url and not has_active_session:
+        raw_target = re.split(r"\s+(?:and|then|,)\s+", cleaned, maxsplit=1)[0].strip()
+    else:
+        return None, None
+
+    if not raw_target or raw_target.lower() in ("browser", "session", "tab", "it"):
         return None, None
 
     # Ask the LLM to resolve any dynamic site/app name to its canonical HTTPS URL
-    llm_res = await call_llm(
-        db,
-        redis_client,
-        system_prompt=(
-            "Resolve the user's browser request into a canonical HTTPS URL and optional follow-up action. "
-            'Respond with ONLY valid JSON: {"url": "https://...", "followup": "..." or null}. '
-            "If the user is referring to a button/link on the current page rather than a website, "
-            'return {"url": null, "followup": null}.'
-        ),
-        user_prompt=f"Has active page: {has_active_session}\nInstruction: {message}",
-        history=[],
-        tools=None,
-        agent_id="browser",
-    )
-    raw_txt = str(llm_res.get("text") or "").strip()
-    if raw_txt:
-        json_m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
-        if json_m:
-            try:
-                parsed = json.loads(json_m.group(0))
-                if isinstance(parsed, dict) and parsed.get("url"):
-                    resolved_url = str(parsed["url"]).strip()
-                    if resolved_url.startswith(("http://", "https://")):
-                        llm_followup = parsed.get("followup")
-                        return resolved_url, (
-                            str(llm_followup).strip() if llm_followup else followup
-                        )
-            except json.JSONDecodeError:
-                pass
+    try:
+        llm_res = await call_llm(
+            db,
+            redis_client,
+            system_prompt=(
+                "Resolve the user's browser request into a canonical HTTPS URL and optional follow-up action. "
+                'Respond with ONLY valid JSON: {"url": "https://...", "followup": "..." or null}. '
+                "If the user is referring to a button/link on the current page rather than a website, "
+                'return {"url": null, "followup": null}.'
+            ),
+            user_prompt=f"Has active page: {has_active_session}\nInstruction: {cleaned}",
+            history=[],
+            tools=None,
+            agent_id="browser",
+        )
+        raw_txt = str(llm_res.get("text") or "").strip()
+        if raw_txt:
+            json_m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
+            if json_m:
+                try:
+                    parsed = json.loads(json_m.group(0))
+                    if isinstance(parsed, dict) and parsed.get("url"):
+                        resolved_url = str(parsed["url"]).strip()
+                        if resolved_url.startswith(("http://", "https://")):
+                            llm_followup = parsed.get("followup")
+                            return resolved_url, (
+                                str(llm_followup).strip() if llm_followup else followup
+                            )
+                except json.JSONDecodeError:
+                    pass
+    except Exception as exc:
+        logger.warning("Dynamic URL LLM resolution fell back to deterministic slug: %s", exc)
 
     # Deterministic dynamic fallback when LLM is unavailable:
     # Single-word site name -> https://www.<name>.com/ (or Google search for multi-word phrases)
@@ -131,8 +178,6 @@ async def _resolve_dynamic_open_target(
     if " " not in raw_target and clean_slug:
         return f"https://www.{clean_slug}.com/", followup
     if not has_active_session and raw_target:
-        from urllib.parse import quote_plus
-
         return f"https://www.google.com/search?q={quote_plus(raw_target)}", followup
     return None, None
 
@@ -219,6 +264,62 @@ def _deterministic_plan(
     }
 
 
+async def plan_page_instruction(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    instruction: str,
+    elements: list[str],
+    current_url: str,
+    page_title: str = "",
+    excerpt: str = "",
+    history: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Generate a single- or multi-step Playwright action plan for a live page."""
+    plan: dict[str, Any] | None = None
+    try:
+        llm_res = await call_llm(
+            db,
+            redis_client,
+            system_prompt=(
+                "You are JARVIS Browser Copilot controlling a live Playwright browser. "
+                "Given the current page snapshot and the user's instruction, respond with ONLY valid JSON:\n"
+                '{"action":"click|fill|navigate|scroll|press|back|ask_user|takeover|done",'
+                '"target":"ref like e1 or visible label","value":"text or URL","submit":false,'
+                '"steps":[{"action":"fill|click|press|navigate|scroll","target":"...","value":"...","submit":false}],'
+                '"missingFields":[],"reply":"concise response to user"}\n'
+                "Use `steps` (up to 4 sequential actions) when the instruction needs multiple steps "
+                "(e.g. fill a search box and press Enter, or click Search then type). "
+                "If login/OTP/CAPTCHA or missing user info is required, use action='ask_user' or 'takeover' and ask clearly."
+            ),
+            user_prompt=(
+                f"Current URL: {current_url}\nTitle: {page_title}\n"
+                "Interactive elements:\n" + "\n".join(elements[:35]) + "\n\n"
+                f"Page text excerpt:\n{excerpt}\n\n"
+                f"User instruction: {instruction}"
+            ),
+            history=history or [],
+            tools=None,
+            agent_id="browser",
+        )
+        raw_txt = str(llm_res.get("text") or "").strip()
+        if raw_txt:
+            json_m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
+            if json_m:
+                try:
+                    parsed = json.loads(json_m.group(0))
+                    if isinstance(parsed, dict) and parsed.get("action"):
+                        plan = parsed
+                except json.JSONDecodeError:
+                    plan = None
+    except Exception as exc:
+        logger.warning("Browser planner LLM call failed, falling back to deterministic: %s", exc)
+
+    if plan is None:
+        plan = _deterministic_plan(instruction, elements, current_url=current_url)
+    return plan
+
+
 def _detect_provider_choice(
     text: str,
     opts: dict[str, Any],
@@ -292,6 +393,141 @@ def _build_browser_choice_response(
     }
 
 
+async def _handle_stop_command(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    *,
+    clean_msg: str,
+    active_session: BrowserSession | None,
+) -> dict[str, Any] | None:
+    """Detect and execute user commands to stop one or all active browser sessions."""
+    low = clean_msg.lower()
+    stop_match = _STOP_CMD_RE.match(clean_msg)
+    has_stop_phrase = bool(
+        stop_match
+        or any(
+            k in low
+            for k in (
+                "stop browser",
+                "stop the browser",
+                "stop session",
+                "stop the session",
+                "close browser",
+                "close session",
+                "kill session",
+                "end session",
+                "quit browser",
+                "stop all sessions",
+            )
+        )
+    )
+    if not has_stop_phrase:
+        return None
+
+    if "all" in low:
+        all_active = (
+            (
+                await db.execute(
+                    select(BrowserSession)
+                    .where(BrowserSession.status.in_(_ACTIVE_STATUSES))
+                    .order_by(BrowserSession.startedAt.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not all_active:
+            return {
+                "reply": "No active browser sessions are currently running.",
+                "sessionId": None,
+                "sessionStatus": "idle",
+                "actionExecuted": "kill",
+                "needsInput": False,
+            }
+        for row in all_active:
+            await send_session_command(db, redis_client, row.id, "kill")
+        return {
+            "reply": f"Stopped {len(all_active)} active browser session(s).",
+            "sessionId": None,
+            "stoppedSessionId": all_active[0].id,
+            "sessionStatus": "stopped",
+            "actionExecuted": "kill",
+            "needsInput": False,
+        }
+
+    site_hint = (stop_match.group(1) or "").strip().lower() if stop_match else ""
+    target = active_session
+    if site_hint and site_hint not in ("browser", "session", "tab", "it", "now", "all"):
+        matched = (
+            await db.execute(
+                select(BrowserSession)
+                .where(
+                    BrowserSession.status.in_(_ACTIVE_STATUSES),
+                    BrowserSession.site.ilike(f"%{site_hint}%"),
+                )
+                .order_by(BrowserSession.startedAt.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if matched is not None:
+            target = matched
+
+    if target is None:
+        target = (
+            await db.execute(
+                select(BrowserSession)
+                .where(BrowserSession.status.in_(_ACTIVE_STATUSES))
+                .order_by(BrowserSession.startedAt.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    if target is None:
+        return {
+            "reply": "No active browser session is currently running.",
+            "sessionId": None,
+            "sessionStatus": "idle",
+            "needsInput": False,
+        }
+
+    await send_session_command(db, redis_client, target.id, "kill")
+    return {
+        "reply": f"Stopped browser session for {target.site}.",
+        "sessionId": None,
+        "stoppedSessionId": target.id,
+        "sessionStatus": "stopped",
+        "actionExecuted": "kill",
+        "needsInput": False,
+    }
+
+
+async def _is_session_responsive(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    session: BrowserSession,
+) -> bool:
+    """Quickly verify whether a running session's worker responds on Redis."""
+    if redis_client is None:
+        return True
+    if session.status == "queued":
+        # Freshly queued sessions may still be starting Chromium
+        age_sec = (datetime.now(UTC) - session.startedAt).total_seconds()
+        if age_sec < 12.0:
+            return True
+    res = await send_session_command(
+        db,
+        redis_client,
+        session.id,
+        "ping",
+        wait_for_ack=True,
+        timeout_sec=2.5,
+    )
+    if res.get("ok"):
+        return True
+    err = str(res.get("error") or "").lower()
+    return "timed out" not in err
+
+
 async def run_browser_copilot_turn(
     db: AsyncSession,
     redis_client: Redis | None,
@@ -307,7 +543,7 @@ async def run_browser_copilot_turn(
     clean_msg = message.strip()
     if not clean_msg:
         return {
-            "reply": "Tell me which site to open or what to do in the browser.",
+            "reply": "Tell me which website or task to run in the browser.",
             "needsInput": True,
             "missingFields": ["instruction"],
         }
@@ -324,24 +560,47 @@ async def run_browser_copilot_turn(
             )
         ).scalar_one_or_none()
 
-    # Recover pending URL from explicit param or recent assistant browser-choice message
-    recovered_pending_url = (pending_url or "").strip() or None
-    if not recovered_pending_url and history:
-        for item in reversed(history[-4:]):
-            if (
-                item.get("role") == "assistant"
-                and "which browser" in (item.get("content") or "").lower()
-            ):
-                recovered_pending_url = _extract_explicit_url(item.get("content") or "")
-                if recovered_pending_url:
-                    break
+    # 1. Handle Stop / Close / Kill commands immediately before any open/URL logic
+    stop_res = await _handle_stop_command(
+        db,
+        redis_client,
+        clean_msg=clean_msg,
+        active_session=active_session,
+    )
+    if stop_res is not None:
+        return stop_res
 
-    # Dynamically resolve any site name, domain, or URL + optional follow-up action
+    # 2. Handle bare Start commands without a target site/URL
+    if _BARE_START_RE.match(clean_msg) and not (pending_url or "").strip():
+        return {
+            "reply": "Which website or URL should I open in the new browser session?",
+            "needsInput": True,
+            "missingFields": ["targetUrl"],
+            "sessionId": active_session.id if active_session else None,
+        }
+
+    # Recover pending URL or targetUrl-request state from recent assistant messages
+    recovered_pending_url = (pending_url or "").strip() or None
+    awaiting_target_url = False
+    if history:
+        for item in reversed(history[-4:]):
+            if item.get("role") == "assistant":
+                content_low = (item.get("content") or "").lower()
+                if not recovered_pending_url and "which browser" in content_low:
+                    recovered_pending_url = _extract_explicit_url(item.get("content") or "")
+                if "which website or url" in content_low:
+                    awaiting_target_url = True
+                break
+
+    wants_fresh_session = bool(_NEW_SESSION_HINT_RE.search(clean_msg))
+
+    # 3. Dynamically resolve any site name, domain, or URL + optional follow-up action
     explicit_url, followup_instruction = await _resolve_dynamic_open_target(
         db,
         redis_client,
         pending_instruction or clean_msg,
-        has_active_session=active_session is not None,
+        has_active_session=active_session is not None and not wants_fresh_session,
+        awaiting_target_url=awaiting_target_url,
     )
     if not explicit_url and recovered_pending_url:
         explicit_url = recovered_pending_url
@@ -352,8 +611,10 @@ async def run_browser_copilot_turn(
         explicit_url
         and (
             active_session is None
+            or wants_fresh_session
             or recovered_pending_url is not None
-            or re.match(r"^(?:open|launch|go\s+to|visit|navigate\s+to|start)\b", low)
+            or bool(_OPEN_CMD_RE.match(clean_msg))
+            or bool(_SEARCH_OPEN_RE.match(clean_msg))
         )
     )
 
@@ -386,10 +647,7 @@ async def run_browser_copilot_turn(
 
         if not explicit_url:
             return {
-                "reply": (
-                    "Which website or URL should I open? For example: "
-                    '"Open GitHub", "Go to linkedin.com/jobs", or "Open Spotify".'
-                ),
+                "reply": "Which website or URL should I open?",
                 "needsInput": True,
                 "missingFields": ["targetUrl"],
             }
@@ -397,97 +655,121 @@ async def run_browser_copilot_turn(
         if (
             active_session is not None
             and wants_new_open
+            and not wants_fresh_session
             and not provider
             and not recovered_pending_url
         ):
-            # Navigate the existing live session directly instead of spawning a duplicate
-            nav_res = await send_session_command(
-                db,
-                redis_client,
-                active_session.id,
-                "browser_act",
-                {"act": "navigate", "value": explicit_url},
-                wait_for_ack=True,
-                timeout_sec=25.0,
-            )
-            ok = bool(nav_res.get("ok"))
-            err_msg = str(nav_res.get("error") or "")
-            if not ok and "timed out" in err_msg.lower():
-                # Existing session's worker is stale/unresponsive; close it and ask which browser to launch fresh
+            alive = await _is_session_responsive(db, redis_client, active_session)
+            if not alive:
                 active_session.status = "stopped"
-                await db.commit()
-                opts = await list_browser_provider_options(
-                    db, site=explicit_url, session_kind="job_apply" if is_job else "general"
+                active_session.stage = "stale_worker"
+                active_session.endedAt = datetime.now(UTC)
+                with contextlib.suppress(Exception):
+                    await db.commit()
+                active_session = None
+            else:
+                # Navigate the live session directly
+                nav_res = await send_session_command(
+                    db,
+                    redis_client,
+                    active_session.id,
+                    "browser_act",
+                    {"act": "navigate", "value": explicit_url},
+                    wait_for_ack=True,
+                    timeout_sec=18.0,
                 )
-                return _build_browser_choice_response(
-                    explicit_url,
-                    pending_instruction or clean_msg,
-                    opts,
-                    prefix_note="The previous browser session was unresponsive and has been closed.",
-                )
-            if not ok or not followup_instruction:
-                return {
-                    "reply": (
-                        f"Navigated to {nav_res.get('currentUrl') or explicit_url}."
-                        if ok
-                        else f"Could not navigate: {err_msg or 'session busy'}."
-                    ),
-                    "sessionId": active_session.id,
-                    "sessionStatus": active_session.status,
-                    "url": nav_res.get("currentUrl") or explicit_url,
-                    "title": nav_res.get("title"),
-                    "actionExecuted": "navigate" if ok else None,
-                    "needsInput": not ok,
-                }
-            # Continue into the live snapshot + planner for the follow-up instruction
-            clean_msg = followup_instruction
-            low = clean_msg.lower()
+                ok = bool(nav_res.get("ok"))
+                err_msg = str(nav_res.get("error") or "")
+                if not ok and "timed out" in err_msg.lower():
+                    active_session.status = "stopped"
+                    active_session.stage = "stale_worker"
+                    active_session.endedAt = datetime.now(UTC)
+                    with contextlib.suppress(Exception):
+                        await db.commit()
+                    active_session = None
+                elif not ok or not followup_instruction:
+                    return {
+                        "reply": (
+                            f"Navigated to {nav_res.get('currentUrl') or explicit_url}."
+                            if ok
+                            else f"Could not navigate: {err_msg or 'session busy'}."
+                        ),
+                        "sessionId": active_session.id,
+                        "sessionStatus": active_session.status,
+                        "url": nav_res.get("currentUrl") or explicit_url,
+                        "title": nav_res.get("title"),
+                        "actionExecuted": "navigate" if ok else None,
+                        "needsInput": not ok,
+                    }
+                else:
+                    # Continue into the live snapshot + planner for the follow-up instruction
+                    clean_msg = followup_instruction
+                    low = clean_msg.lower()
 
-        opts = await list_browser_provider_options(
-            db, site=explicit_url, session_kind="job_apply" if is_job else "general"
-        )
-        chosen_provider = (provider or "").strip() or None
-        if not chosen_provider:
-            chosen_provider, choice_err = _detect_provider_choice(clean_msg, opts)
-            if choice_err:
+        if active_session is None or wants_fresh_session or provider or recovered_pending_url:
+            opts = await list_browser_provider_options(
+                db, site=explicit_url, session_kind="job_apply" if is_job else "general"
+            )
+            chosen_provider = (provider or "").strip() or None
+            if not chosen_provider:
+                chosen_provider, choice_err = _detect_provider_choice(clean_msg, opts)
+                if choice_err:
+                    return _build_browser_choice_response(
+                        explicit_url,
+                        pending_instruction or clean_msg,
+                        opts,
+                        prefix_note=choice_err,
+                        session_id=active_session.id if active_session else None,
+                    )
+
+            if not chosen_provider:
+                settings_row = await get_jarvis_settings(db)
+                pref = (
+                    (settings_row.defaultBrowserProvider or "").strip()
+                    if settings_row is not None
+                    else ""
+                )
+                configured_opts = [o for o in (opts.get("options") or []) if o.get("configured")]
+                if pref and pref != "ask" and any(o["id"] == pref for o in configured_opts):
+                    chosen_provider = pref
+                elif len(configured_opts) == 1:
+                    chosen_provider = str(configured_opts[0]["id"])
+
+            if not chosen_provider:
                 return _build_browser_choice_response(
                     explicit_url,
                     pending_instruction or clean_msg,
                     opts,
-                    prefix_note=choice_err,
                     session_id=active_session.id if active_session else None,
                 )
 
-        if not chosen_provider:
-            return _build_browser_choice_response(
-                explicit_url,
-                pending_instruction or clean_msg,
-                opts,
-                session_id=active_session.id if active_session else None,
+            launched = await create_browser_session(
+                db,
+                redis_client,
+                url=explicit_url,
+                provider=chosen_provider,
+                mode="job_apply" if is_job else "general",
+                session_kind="job_apply" if is_job else "general",
+                goal_prompt=pending_instruction or clean_msg,
+                pending_goal=followup_instruction or "",
             )
+            goal_note = f' and queued "{followup_instruction}"' if followup_instruction else ""
+            return {
+                "reply": (
+                    f"Started {launched['provider']} session for {launched['url']}{goal_note}. "
+                    "Live preview is streaming on the left — tell me what to click, search, or say 'stop' to close it."
+                ),
+                "launched": True,
+                "sessionId": launched["sessionId"],
+                "sessionStatus": launched.get("status", "queued"),
+                "url": launched["url"],
+                "actionExecuted": "launch",
+                "needsInput": False,
+            }
 
-        launched = await create_browser_session(
-            db,
-            redis_client,
-            url=explicit_url,
-            provider=chosen_provider,
-            mode="job_apply" if is_job else "general",
-            session_kind="job_apply" if is_job else "general",
-            goal_prompt=pending_instruction or clean_msg,
-        )
-        return {
-            "reply": (
-                f"Launched {launched['provider']} for {launched['url']}. "
-                "Live preview is streaming on the left — tell me what to click, search, or fill."
-            ),
-            "launched": True,
-            "sessionId": launched["sessionId"],
-            "sessionStatus": launched.get("status", "queued"),
-            "url": launched["url"],
-            "needsInput": False,
-        }
+    assert active_session is not None
 
-    # Active session control shortcuts
+    # 4. Active session control shortcuts
     if any(k in low for k in ("take over", "let me login", "i will login", "manual control")):
         await send_session_command(db, redis_client, active_session.id, "takeover")
         return {
@@ -521,15 +803,6 @@ async def run_browser_copilot_turn(
             "actionExecuted": "capture_cookies",
             "needsInput": False,
         }
-    if any(k in low for k in ("stop browser", "close browser", "kill session")):
-        await send_session_command(db, redis_client, active_session.id, "kill")
-        return {
-            "reply": "Stopped the browser session.",
-            "sessionId": active_session.id,
-            "sessionStatus": "completed",
-            "actionExecuted": "kill",
-            "needsInput": False,
-        }
 
     if active_session.status in ("takeover", "paused"):
         return {
@@ -543,7 +816,25 @@ async def run_browser_copilot_turn(
             "missingFields": ["resume"],
         }
 
-    # Capture live interactive snapshot
+    # 5. Verify worker responsiveness quickly, then capture live interactive snapshot
+    if not await _is_session_responsive(db, redis_client, active_session):
+        active_session.status = "stopped"
+        active_session.stage = "stale_worker"
+        active_session.endedAt = datetime.now(UTC)
+        with contextlib.suppress(Exception):
+            await db.commit()
+        return {
+            "reply": (
+                "The previous browser session was unresponsive and has been closed. "
+                "Tell me which website or URL to open next."
+            ),
+            "sessionId": None,
+            "stoppedSessionId": active_session.id,
+            "sessionStatus": "stopped",
+            "needsInput": True,
+            "missingFields": ["targetUrl"],
+        }
+
     snap = await send_session_command(
         db,
         redis_client,
@@ -557,7 +848,7 @@ async def run_browser_copilot_turn(
         return {
             "reply": (
                 f"The live browser session is not responding ({snap['error']}). "
-                "Click Stop or Launch a new session to reconnect."
+                "Say 'stop' or tell me a new URL to launch a fresh session."
             ),
             "sessionId": active_session.id,
             "sessionStatus": active_session.status,
@@ -572,45 +863,16 @@ async def run_browser_copilot_turn(
     page_title = str(snap.get("title") or "")
     excerpt = str(snap.get("textExcerpt") or "")[:900]
 
-    plan: dict[str, Any] | None = None
-    if elements or snap.get("ok"):
-        llm_res = await call_llm(
-            db,
-            redis_client,
-            system_prompt=(
-                "You are JARVIS Browser Copilot controlling a live Playwright browser. "
-                "Given the current page snapshot and the user's instruction, respond with ONLY valid JSON:\n"
-                '{"action":"click|fill|navigate|scroll|press|back|ask_user|takeover|done",'
-                '"target":"ref like e1 or visible label","value":"text or URL","submit":false,'
-                '"steps":[{"action":"fill|click|press|navigate|scroll","target":"...","value":"...","submit":false}],'
-                '"missingFields":[],"reply":"concise response to user"}\n'
-                "Use `steps` (up to 3 sequential actions) when the instruction needs multiple steps "
-                "(e.g. fill a search box and press Enter, or click Search then type). "
-                "If login/OTP/CAPTCHA or missing user info is required, use action='ask_user' or 'takeover' and ask clearly."
-            ),
-            user_prompt=(
-                f"Current URL: {current_url}\nTitle: {page_title}\n"
-                f"Interactive elements:\n" + "\n".join(elements[:35]) + "\n\n"
-                f"Page text excerpt:\n{excerpt}\n\n"
-                f"User instruction: {clean_msg}"
-            ),
-            history=history or [],
-            tools=None,
-            agent_id="browser",
-        )
-        raw_txt = str(llm_res.get("text") or "").strip()
-        if raw_txt:
-            json_m = re.search(r"\{.*\}", raw_txt, re.DOTALL)
-            if json_m:
-                try:
-                    parsed = json.loads(json_m.group(0))
-                    if isinstance(parsed, dict) and parsed.get("action"):
-                        plan = parsed
-                except json.JSONDecodeError:
-                    plan = None
-
-    if plan is None:
-        plan = _deterministic_plan(clean_msg, elements, current_url=current_url)
+    plan = await plan_page_instruction(
+        db,
+        redis_client,
+        instruction=clean_msg,
+        elements=elements,
+        current_url=current_url,
+        page_title=page_title,
+        excerpt=excerpt,
+        history=history,
+    )
 
     act = str(plan.get("action") or "ask_user").lower()
     if act in ("ask_user", "done"):
@@ -639,7 +901,7 @@ async def run_browser_copilot_turn(
 
     raw_steps = plan.get("steps")
     steps_to_run: list[dict[str, Any]] = (
-        [s for s in raw_steps if isinstance(s, dict) and s.get("action")][:3]
+        [s for s in raw_steps if isinstance(s, dict) and s.get("action")][:4]
         if isinstance(raw_steps, list) and raw_steps
         else [
             {

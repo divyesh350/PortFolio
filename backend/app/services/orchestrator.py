@@ -879,17 +879,6 @@ def _extract_url_from_prompt(prompt: str) -> str | None:
     dm = _DOMAIN_RE.search(prompt)
     if dm:
         return f"https://{dm.group(1)}"
-    low = prompt.lower()
-    if "linkedin" in low:
-        return "https://www.linkedin.com/jobs/"
-    if "naukri" in low:
-        return "https://www.naukri.com/"
-    if "wellfound" in low:
-        return "https://wellfound.com/jobs"
-    if "indeed" in low:
-        return "https://www.indeed.com/"
-    if "gmail" in low:
-        return "https://mail.google.com/"
     return None
 
 
@@ -1241,7 +1230,27 @@ async def _execute_tool_call(
         return prop
 
     if name == "browser_open_or_apply":
-        url = str(args.get("url") or _extract_url_from_prompt(prompt) or "https://www.google.com")
+        from app.browser.copilot import _resolve_dynamic_open_target
+
+        raw_url = str(args.get("url") or "").strip()
+        followup_goal = ""
+        if not raw_url:
+            raw_url = _extract_url_from_prompt(prompt) or ""
+        if not raw_url:
+            resolved_url, resolved_followup = await _resolve_dynamic_open_target(
+                db, redis_client, prompt, has_active_session=False
+            )
+            raw_url = resolved_url or ""
+            followup_goal = resolved_followup or ""
+        if not raw_url:
+            return {
+                "clarification": {
+                    "question": "Which website or URL should I open in the browser?",
+                    "options": [],
+                    "intent": "browser",
+                }
+            }
+        url = raw_url
         kind = str(
             args.get("sessionKind")
             or ("job_apply" if "apply" in prompt.lower() or "job" in prompt.lower() else "general")
@@ -1273,7 +1282,7 @@ async def _execute_tool_call(
                     "url": url,
                     "site": site,
                     "sessionKind": kind,
-                    "goalPrompt": str(args.get("goalPrompt") or prompt),
+                    "goalPrompt": str(args.get("goalPrompt") or followup_goal or prompt),
                     **opts,
                 }
             }
@@ -1295,6 +1304,7 @@ async def _execute_tool_call(
             mode=kind,
             session_kind=kind,
             goal_prompt=str(args.get("goalPrompt") or prompt),
+            pending_goal=followup_goal,
         )
         await handle.emit(
             "tool_done",
@@ -1449,16 +1459,19 @@ async def _run_deterministic_fallback(
     low = prompt.lower()
 
     if "browser" in agents:
-        url = _extract_url_from_prompt(prompt) or "https://www.linkedin.com/jobs/"
-        outputs["browser"] = await _execute_tool_call(
+        browser_res = await _execute_tool_call(
             db,
             redis_client,
             handle,
             name="browser_open_or_apply",
-            args={"url": url},
+            args={},
             prompt=prompt,
             browser_provider_choice=browser_provider_choice,
         )
+        if isinstance(browser_res, dict) and browser_res.get("clarification"):
+            outputs["clarification"] = browser_res["clarification"]
+        else:
+            outputs["browser"] = browser_res
 
     if "gmail" in agents:
         outputs["gmail"] = await _execute_tool_call(

@@ -109,7 +109,9 @@ def append_step_log(session_row: BrowserSession, message: str) -> None:
         list(current.get("steps", [])) if isinstance(current, dict) else []
     )
     steps.append({"ts": datetime.now(UTC).isoformat(), "message": message[:300]})
-    session_row.stepLogJson = {"steps": steps[-80:]}
+    next_log: dict[str, Any] = dict(current) if isinstance(current, dict) else {}
+    next_log["steps"] = steps[-80:]
+    session_row.stepLogJson = next_log
 
 
 async def publish_screencast_frame(
@@ -387,8 +389,11 @@ async def send_session_command(
         session_row.status = "paused"
         await db.commit()
     elif act in ("kill", "stop"):
-        await redis_delete(redis_client, browser_lock_key(session_id))
+        await redis_delete(
+            redis_client, browser_lock_key(session_id), browser_latest_frame_key(session_id)
+        )
         session_row.status = "stopped"
+        session_row.stage = "stopped"
         session_row.endedAt = datetime.now(UTC)
         append_step_log(session_row, "Session stopped by user")
         await db.commit()
@@ -399,11 +404,16 @@ async def send_session_command(
         return {"ok": True, "dispatched": False, "reason": "Redis not available"}
 
     if not wait_for_ack:
-        await redis_client.publish(browser_ctrl_channel(session_id), json.dumps(message))
-        return {"ok": True, "dispatched": True, "action": act}
+        with contextlib.suppress(RedisError, OSError):
+            await redis_client.publish(browser_ctrl_channel(session_id), json.dumps(message))
+            return {"ok": True, "dispatched": True, "action": act}
+        return {"ok": True, "dispatched": False, "reason": "Redis publish unavailable"}
 
-    pubsub = redis_client.pubsub()
-    await pubsub.subscribe(browser_ack_channel(cmd_id))
+    try:
+        pubsub = redis_client.pubsub()
+        await pubsub.subscribe(browser_ack_channel(cmd_id))
+    except (RedisError, OSError):
+        return {"ok": False, "error": "Redis pubsub unavailable for browser command."}
     try:
         await redis_client.publish(browser_ctrl_channel(session_id), json.dumps(message))
         deadline = asyncio.get_running_loop().time() + timeout_sec
@@ -412,6 +422,8 @@ async def send_session_command(
             if msg and isinstance(msg.get("data"), str):
                 return json.loads(msg["data"])
         return {"ok": False, "error": "Browser action timed out waiting for worker ack."}
+    except (RedisError, OSError, json.JSONDecodeError) as exc:
+        return {"ok": False, "error": f"Browser control channel error: {exc}"}
     finally:
         with contextlib.suppress(Exception):
             await pubsub.unsubscribe(browser_ack_channel(cmd_id))
@@ -427,6 +439,7 @@ async def create_browser_session(
     mode: str = "general",
     session_kind: str = "general",
     goal_prompt: str = "",
+    pending_goal: str = "",
 ) -> dict[str, Any]:
     """Create a `BrowserSession` row and enqueue execution on the ARQ browser worker."""
     del goal_prompt
@@ -436,6 +449,10 @@ async def create_browser_session(
         raise ValueError(f"Blocked internal/private host: {host}")
 
     site = host.removeprefix("www.").split(":")[0]
+    clean_pending = (pending_goal or "").strip()
+    initial_log: dict[str, Any] | None = (
+        {"steps": [], "pendingGoal": clean_pending} if clean_pending else None
+    )
     row = BrowserSession(
         provider=provider,
         providerUsed=provider,
@@ -447,6 +464,7 @@ async def create_browser_session(
         executionMode="cdp",
         status="queued",
         stage="queued",
+        stepLogJson=initial_log,
     )
     db.add(row)
     await db.commit()

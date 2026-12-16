@@ -25,7 +25,9 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
 from typing import Annotated, Any
 
@@ -56,6 +58,7 @@ from app.core.security import (
 )
 from app.core.utils import get_jarvis_settings, get_redis
 from app.db.session import get_db_session
+from app.services.orchestrator import run_neural_turn
 from app.services.voice import (
     STTRequest,
     STTService,
@@ -65,6 +68,8 @@ from app.services.voice import (
     VoiceService,
     merge_voice_fallback_config,
 )
+from app.services.voice.base import clean_speech_text
+from app.services.voice.speech_locale import stt_iso6391
 
 router = APIRouter(prefix="/api/voice", tags=["unified-voice"])
 
@@ -232,13 +237,167 @@ async def realtime_tts_ws(
     websocket: WebSocket,
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> None:
-    """Duplex WebSocket endpoint streaming TTS chunks for incoming text segments."""
+    """Duplex live-call WebSocket: audio/text turns -> STT -> Orchestrator -> Fish/ElevenLabs TTS stream."""
     if _authorize_ws(websocket) is None:
         await websocket.close(code=4401)
         return
     await websocket.accept()
     redis_client = getattr(websocket.app.state, "redis", None)
     svc = VoiceService(db, redis_client)
+    active_task: asyncio.Task[None] | None = None
+    cancel_event = asyncio.Event()
+
+    async def _cancel_active() -> None:
+        nonlocal active_task
+        cancel_event.set()
+        if active_task is not None and not active_task.done():
+            active_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await active_task
+        active_task = None
+
+    async def _stream_tts_over_ws(
+        text: str,
+        *,
+        voice_id: str | None = None,
+        model: str | None = None,
+        provider: str | None = None,
+    ) -> None:
+        tts_req = TTSRequest(
+            text=text,
+            voice_id=voice_id,
+            model=model,
+            provider=provider,
+            use_case="realtime",
+            is_live_call=True,
+            cache_ttl_sec=0,
+        )
+        sent_meta = False
+        async for chunk, provider_name, fb_count in svc.stream_synthesize(tts_req):
+            if cancel_event.is_set():
+                return
+            if not sent_meta:
+                await websocket.send_json(
+                    {"type": "meta", "provider": provider_name, "fallbackCount": fb_count}
+                )
+                sent_meta = True
+            await websocket.send_json(
+                {
+                    "type": "audio",
+                    "provider": provider_name,
+                    "fallbackCount": fb_count,
+                    "chunkBase64": base64.b64encode(chunk).decode("ascii"),
+                }
+            )
+        if not cancel_event.is_set():
+            await websocket.send_json({"type": "flush"})
+
+    async def _run_live_turn(msg: dict[str, Any], msg_type: str) -> None:
+        try:
+            transcript = str(msg.get("transcript") or msg.get("text") or "").strip()
+            stt_provider: str | None = None
+            if msg_type == "audio_turn":
+                audio_b64 = str(msg.get("audioBase64") or "").strip()
+                if not audio_b64:
+                    await websocket.send_json({"type": "error", "detail": "Empty audio payload."})
+                    return
+                raw_bytes = base64.b64decode(audio_b64)
+                lang_hint = msg.get("language")
+                if not lang_hint:
+                    settings_row = await get_jarvis_settings(db, create_if_missing=False)
+                    raw_prefs = (
+                        settings_row.modelPreferences.get("voice")
+                        if settings_row and isinstance(settings_row.modelPreferences, dict)
+                        else None
+                    )
+                    merged = merge_voice_fallback_config(raw_prefs)
+                    lang_hint = stt_iso6391(str(merged.get("speechLocale") or "hinglish"))
+                res_stt = await STTService(db, redis_client).transcribe(
+                    STTRequest(
+                        audio_bytes=raw_bytes,
+                        filename=str(msg.get("filename") or "voice.webm"),
+                        content_type=str(msg.get("contentType") or "audio/webm"),
+                        language=lang_hint,
+                    )
+                )
+                transcript = res_stt.text.strip()
+                stt_provider = f"{res_stt.provider}/{res_stt.model}"
+                if cancel_event.is_set():
+                    return
+                await websocket.send_json(
+                    {
+                        "type": "transcript",
+                        "text": transcript,
+                        "sttProvider": stt_provider,
+                    }
+                )
+
+            if not transcript:
+                await websocket.send_json({"type": "error", "detail": "No speech detected."})
+                return
+
+            async def _is_cancelled() -> bool:
+                return cancel_event.is_set()
+
+            turn_res = await run_neural_turn(
+                db,
+                redis_client,
+                prompt=transcript,
+                save_messages=bool(msg.get("saveMessages", True)),
+                agent_id=str(msg.get("agentId") or "auto"),
+                provider_override=msg.get("providerOverride"),
+                model_override=msg.get("modelOverride"),
+                session_id=msg.get("sessionId"),
+                disconnect_check=_is_cancelled,
+            )
+            if cancel_event.is_set() or turn_res.get("cancelled"):
+                return
+            await websocket.send_json(
+                {
+                    "type": "turn_result",
+                    **turn_res,
+                    "transcript": transcript,
+                    "sttProvider": stt_provider,
+                }
+            )
+            if bool(msg.get("speakReply", True)) and turn_res.get("reply"):
+                speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=700)
+                if speak_text:
+                    await _stream_tts_over_ws(
+                        speak_text,
+                        voice_id=msg.get("voiceId"),
+                        model=msg.get("model"),
+                        provider=msg.get("provider"),
+                    )
+        except asyncio.CancelledError:
+            raise
+        except VoiceProviderError as exc:
+            if not cancel_event.is_set():
+                with contextlib.suppress(Exception):
+                    await websocket.send_json({"type": "error", "detail": str(exc)})
+        except Exception as exc:
+            if not cancel_event.is_set():
+                with contextlib.suppress(Exception):
+                    await websocket.send_json({"type": "error", "detail": str(exc)})
+
+    async def _run_raw_tts(msg: dict[str, Any]) -> None:
+        try:
+            text = str(msg.get("text") or "").strip()
+            if not text:
+                return
+            await _stream_tts_over_ws(
+                text,
+                voice_id=msg.get("voiceId"),
+                model=msg.get("model"),
+                provider=msg.get("provider"),
+            )
+        except asyncio.CancelledError:
+            raise
+        except VoiceProviderError as exc:
+            if not cancel_event.is_set():
+                with contextlib.suppress(Exception):
+                    await websocket.send_json({"type": "error", "detail": str(exc)})
+
     try:
         while True:
             raw = await websocket.receive_text()
@@ -247,40 +406,29 @@ async def realtime_tts_ws(
             except json.JSONDecodeError:
                 msg = {"type": "text", "text": raw}
 
-            msg_type = msg.get("type", "text")
+            msg_type = str(msg.get("type") or "text")
             if msg_type == "close":
+                await _cancel_active()
                 await websocket.close()
                 return
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
                 continue
-
-            text = str(msg.get("text") or "").strip()
-            if not text:
+            if msg_type == "cancel":
+                await _cancel_active()
+                await websocket.send_json({"type": "cancelled"})
                 continue
-            tts_req = TTSRequest(
-                text=text,
-                voice_id=msg.get("voiceId"),
-                model=msg.get("model"),
-                provider=msg.get("provider"),
-                use_case="realtime",
-                is_live_call=True,
-                cache_ttl_sec=0,
-            )
-            try:
-                async for chunk, provider_name, fb_count in svc.stream_synthesize(tts_req):
-                    await websocket.send_json(
-                        {
-                            "type": "audio",
-                            "provider": provider_name,
-                            "fallbackCount": fb_count,
-                            "chunkBase64": base64.b64encode(chunk).decode("ascii"),
-                        }
-                    )
-                await websocket.send_json({"type": "flush"})
-            except VoiceProviderError as exc:
-                await websocket.send_json({"type": "error", "detail": str(exc)})
+            if msg_type in ("audio_turn", "text_turn"):
+                await _cancel_active()
+                cancel_event.clear()
+                active_task = asyncio.create_task(_run_live_turn(msg, msg_type))
+                continue
+
+            await _cancel_active()
+            cancel_event.clear()
+            active_task = asyncio.create_task(_run_raw_tts(msg))
     except WebSocketDisconnect:
+        await _cancel_active()
         return
 
 

@@ -1,11 +1,126 @@
-"""Unit tests for dynamic Browser Copilot URL resolution and deterministic planning."""
+"""Unit tests for dynamic Browser Copilot URL resolution, start/stop commands, frame endpoint, and multi-chat persistence."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+from fastapi import Request
+
+from app.api.browser import (
+    BrowserChatCreateRequest,
+    BrowserChatUpdateRequest,
+    CopilotTurnRequest,
+    browser_copilot_turn,
+    create_browser_chat,
+    delete_browser_chat,
+    get_browser_session_frame,
+    list_browser_chat_messages,
+    list_browser_chats,
+    update_browser_chat,
+)
+from app.browser import copilot as copilot_mod
 from app.browser.copilot import (
     _deterministic_plan,
     _extract_explicit_url,
     _extract_followup_instruction,
+    run_browser_copilot_turn,
+)
+from app.core.security import AdminSessionPayload
+from app.db.models.jarvis import BrowserSession, JarvisChatSession, JarvisMessage
+from tests.fakes import FakeRedis, FakeResult
+
+
+class _FakeDb:
+    """In-memory async session double supporting multi-table Browser Copilot & Chat tests."""
+
+    def __init__(self, initial: dict[type[Any], list[Any]] | None = None) -> None:
+        self.rows: dict[type[Any], list[Any]] = initial or {}
+        self.added: list[Any] = []
+        self.deleted: list[Any] = []
+
+    def add(self, obj: Any) -> None:
+        now = datetime.now(UTC)
+        if getattr(obj, "id", None) is None:
+            obj.id = f"id-{len(self.added) + 1}"
+        for ts_attr in ("createdAt", "updatedAt", "lastMessageAt", "startedAt"):
+            if hasattr(obj, ts_attr) and getattr(obj, ts_attr, None) is None:
+                setattr(obj, ts_attr, now)
+        if isinstance(obj, JarvisChatSession) and obj.pinned is None:
+            obj.pinned = False
+        if isinstance(obj, JarvisChatSession) and obj.archived is None:
+            obj.archived = False
+        self.rows.setdefault(type(obj), []).append(obj)
+        self.added.append(obj)
+
+    async def delete(self, obj: Any) -> None:
+        self.deleted.append(obj)
+        bucket = self.rows.get(type(obj), [])
+        if obj in bucket:
+            bucket.remove(obj)
+        if isinstance(obj, JarvisChatSession):
+            msgs = self.rows.get(JarvisMessage, [])
+            self.rows[JarvisMessage] = [m for m in msgs if m.sessionId != obj.id]
+
+    async def flush(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def refresh(self, obj: Any) -> None:
+        del obj
+        return None
+
+    async def execute(self, stmt: Any) -> FakeResult:
+        stmt_str = str(stmt)
+        if 'FROM "BrowserSession"' in stmt_str:
+            items = list(self.rows.get(BrowserSession, []))
+            if "WHERE" in stmt_str and len(items) == 1:
+                return FakeResult(scalar=items[0], scalars_list=items)
+            active = [
+                b
+                for b in items
+                if b.status in ("queued", "running", "paused", "takeover", "review")
+            ]
+            return FakeResult(
+                scalar=active[0] if active else (items[0] if items else None),
+                scalars_list=items,
+            )
+        if 'FROM "JarvisChatSession"' in stmt_str:
+            items = [
+                c
+                for c in self.rows.get(JarvisChatSession, [])
+                if c.agentId == "browser_copilot" and not c.archived
+            ]
+            return FakeResult(scalar=items[0] if items else None, scalars_list=items)
+        if 'FROM "JarvisMessage"' in stmt_str:
+            msgs = list(self.rows.get(JarvisMessage, []))
+            if "count(" in stmt_str.lower():
+                counts: dict[str, int] = {}
+                for m in msgs:
+                    if m.sessionId:
+                        counts[m.sessionId] = counts.get(m.sessionId, 0) + 1
+                return FakeResult(rows=list(counts.items()))
+            return FakeResult(scalar=msgs[-1] if msgs else None, scalars_list=msgs)
+        return FakeResult(scalar=None, scalars_list=[])
+
+
+def _fake_request(redis_client: Any = None) -> Request:
+    app = SimpleNamespace(state=SimpleNamespace(redis=redis_client))
+    return SimpleNamespace(
+        app=app,
+        is_disconnected=_always_connected,
+    )  # type: ignore[return-value]
+
+
+async def _always_connected() -> bool:
+    return False
+
+
+_ADMIN = AdminSessionPayload(
+    sub="admin", email="admin@test.local", name="Admin", role="admin", sid="sid-1"
 )
 
 
@@ -33,3 +148,146 @@ def test_deterministic_plan_handles_play_and_search_with_searchbox() -> None:
     assert plan["target"] == "e1"
     assert plan["value"] == "lover song"
     assert plan["submit"] is True
+
+
+async def test_get_browser_session_frame_without_redis_image_does_not_500() -> None:
+    sess = BrowserSession(
+        id="sess-1",
+        provider="docker_chromium",
+        providerUsed="docker_chromium",
+        site="spotify.com",
+        sourceUrl="https://open.spotify.com/",
+        targetUrl="https://open.spotify.com/",
+        status="running",
+        stage="launching_chromium",
+    )
+    db = _FakeDb({BrowserSession: [sess]})
+    redis = FakeRedis()
+    res = await get_browser_session_frame(
+        "sess-1",
+        _fake_request(redis),
+        _ADMIN,
+        db,  # type: ignore[arg-type]
+    )
+    assert res["sessionId"] == "sess-1"
+    assert res["status"] == "running"
+    assert res["imageBase64"] is None
+
+
+async def test_copilot_bare_start_asks_target_without_static_urls() -> None:
+    db = _FakeDb()
+    res = await run_browser_copilot_turn(
+        db,  # type: ignore[arg-type]
+        None,
+        message="start session",
+    )
+    assert res["needsInput"] is True
+    assert res["missingFields"] == ["targetUrl"]
+    assert "github.com" not in res["reply"].lower()
+    assert "linkedin.com" not in res["reply"].lower()
+
+
+async def test_copilot_dynamic_open_and_stop_session(monkeypatch: Any) -> None:
+    async def _fake_call_llm(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args, kwargs
+        return {"text": '{"url": "https://open.spotify.com/", "followup": "play lover"}'}
+
+    async def _fake_opts(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args, kwargs
+        return {
+            "recommended": "docker_chromium",
+            "hasSavedCookies": False,
+            "options": [
+                {
+                    "id": "docker_chromium",
+                    "name": "Docker Chromium (Local)",
+                    "configured": True,
+                    "cost": "Free",
+                    "recommended": True,
+                }
+            ],
+        }
+
+    async def _fake_enqueue(*args: Any, **kwargs: Any) -> bool:
+        del args, kwargs
+        return True
+
+    monkeypatch.setattr(copilot_mod, "call_llm", _fake_call_llm)
+    monkeypatch.setattr(copilot_mod, "list_browser_provider_options", _fake_opts)
+    monkeypatch.setattr("app.browser.session_manager.enqueue_arq_job", _fake_enqueue)
+
+    db = _FakeDb()
+    launched = await run_browser_copilot_turn(
+        db,  # type: ignore[arg-type]
+        None,
+        message="open the spotify and play lover",
+    )
+    assert launched["launched"] is True
+    assert launched["url"] == "https://open.spotify.com/"
+    assert launched["actionExecuted"] == "launch"
+    created_sess = db.rows[BrowserSession][0]
+    assert created_sess.stepLogJson == {"steps": [], "pendingGoal": "play lover"}
+
+    stopped = await run_browser_copilot_turn(
+        db,  # type: ignore[arg-type]
+        None,
+        message="stop",
+        session_id=created_sess.id,
+    )
+    assert stopped["actionExecuted"] == "kill"
+    assert stopped["sessionStatus"] == "stopped"
+    assert created_sess.status == "stopped"
+
+
+async def test_multi_chat_create_persist_rename_and_delete(monkeypatch: Any) -> None:
+    async def _fake_opts(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args, kwargs
+        return {
+            "recommended": "docker_chromium",
+            "hasSavedCookies": False,
+            "options": [{"id": "docker_chromium", "name": "Docker Chromium", "configured": True}],
+        }
+
+    async def _fake_enqueue(*args: Any, **kwargs: Any) -> bool:
+        del args, kwargs
+        return True
+
+    monkeypatch.setattr(copilot_mod, "list_browser_provider_options", _fake_opts)
+    monkeypatch.setattr("app.browser.session_manager.enqueue_arq_job", _fake_enqueue)
+
+    db = _FakeDb()
+    req = _fake_request(None)
+
+    c1 = await create_browser_chat(BrowserChatCreateRequest(title="New Browser Chat"), _ADMIN, db)  # type: ignore[arg-type]
+    c2 = await create_browser_chat(BrowserChatCreateRequest(title="Second Chat"), _ADMIN, db)  # type: ignore[arg-type]
+    assert len(await list_browser_chats(_ADMIN, db)) == 2  # type: ignore[arg-type]
+
+    turn = await browser_copilot_turn(
+        CopilotTurnRequest(message="open https://news.ycombinator.com", chatId=c1["id"]),
+        req,
+        _ADMIN,
+        db,  # type: ignore[arg-type]
+    )
+    assert turn["chatId"] == c1["id"]
+    assert "news.ycombinator.com" in turn["chatTitle"]
+    msgs = await list_browser_chat_messages(c1["id"], _ADMIN, db)  # type: ignore[arg-type]
+    assert len(msgs) == 2
+    assert msgs[0]["role"] == "user"
+    assert msgs[1]["role"] == "assistant"
+
+    renamed = await update_browser_chat(
+        c2["id"],
+        BrowserChatUpdateRequest(title="Neon Research", pinned=True),
+        _ADMIN,
+        db,  # type: ignore[arg-type]
+    )
+    assert renamed["title"] == "Neon Research"
+    assert renamed["pinned"] is True
+
+    deleted = await delete_browser_chat(c1["id"], req, _ADMIN, db)  # type: ignore[arg-type]
+    assert deleted["ok"] is True
+    remaining = await list_browser_chats(_ADMIN, db)  # type: ignore[arg-type]
+    assert len(remaining) == 1
+    assert remaining[0]["id"] == c2["id"]
+    # Deleting c1 also stopped its exclusive active browser session
+    assert db.rows[BrowserSession][0].status == "stopped"

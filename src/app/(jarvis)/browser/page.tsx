@@ -1,8 +1,8 @@
 /**
  * @file page.tsx
  * @description JARVIS Browser Automation Control — Live CDP Screencast Dock with
- *              Take Over login, Portable Session Cookie Capture across Docker Chromium,
- *              Browserless, Anchor & Kernel, Desktop Cookie Importer, and Job Applier Profile.
+ *              Multi-Chat Copilot threads, user-command Start/Stop sessions, dynamic URL
+ *              resolution, Take Over login, Portable Session Cookie Vault, and Job Applier Profile.
  */
 
 "use client";
@@ -10,19 +10,27 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Bot,
+  Check,
   Cookie,
   Globe,
   Hand,
   KeyRound,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Pin,
   Play,
+  Plus,
   RefreshCw,
   Save,
+  Search,
   Send,
   ShieldCheck,
   Square,
   Trash2,
   UserCheck,
+  X,
 } from "lucide-react";
 import {
   JarvisPageShell,
@@ -37,7 +45,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { StatStrip, type StatStripItem } from "@/components/ui/stat-strip";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { formatIstDateTime } from "@/lib/ist-format";
+import { cn } from "@/lib/cn";
+import { formatIstDateTime, formatIstTime } from "@/lib/ist-format";
 
 interface Session {
   id: string;
@@ -124,6 +133,41 @@ interface CopilotMessage {
   browserOptions?: BrowserChoiceOption[];
 }
 
+interface BrowserChatDto {
+  id: string;
+  title: string;
+  pinned: boolean;
+  archived: boolean;
+  messageCount?: number;
+  browserSessionId?: string | null;
+  browserSessionStatus?: string | null;
+  lastMessageAt: string;
+  createdAt: string;
+}
+
+const ACTIVE_SESSION_STATUSES = new Set([
+  "queued",
+  "running",
+  "paused",
+  "takeover",
+  "review",
+]);
+
+const TERMINAL_SESSION_STATUSES = new Set([
+  "stopped",
+  "completed",
+  "submitted",
+  "failed",
+  "idle_expired",
+]);
+
+const WELCOME_MESSAGE: CopilotMessage = {
+  id: "welcome",
+  role: "assistant",
+  content:
+    'Tell me what to open or do in the browser. Say "start <site or url>" to launch a session and "stop" anytime to close it.',
+};
+
 export default function BrowserPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
@@ -139,6 +183,14 @@ export default function BrowserPage() {
     "live" | "sessions" | "vault" | "profile" | "sites" | "providers"
   >("live");
 
+  // Multi-chat sidebar state (mirrors /chat page)
+  const [chats, setChats] = useState<BrowserChatDto[]>([]);
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [chatSearch, setChatSearch] = useState("");
+  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+
   // Live Dock state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [liveFrameB64, setLiveFrameB64] = useState<string | null>(null);
@@ -150,12 +202,7 @@ export default function BrowserPage() {
 
   // JARVIS Browser Copilot chat state
   const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>([
-    {
-      id: "welcome",
-      role: "assistant",
-      content:
-        'Tell me what to do in the browser — e.g. "Open GitHub and search for fastapi" or "Go to linkedin.com/jobs". If I need anything from you, I will ask right here.',
-    },
+    WELCOME_MESSAGE,
   ]);
   const [copilotInput, setCopilotInput] = useState("");
   const [copilotBusy, setCopilotBusy] = useState(false);
@@ -163,7 +210,7 @@ export default function BrowserPage() {
   const copilotAbortRef = useRef<AbortController | null>(null);
 
   // Desktop Cookie Importer
-  const [importSite, setImportSite] = useState("linkedin.com");
+  const [importSite, setImportSite] = useState("");
   const [importJson, setImportJson] = useState("");
   const [importAccount, setImportAccount] = useState("");
 
@@ -182,28 +229,50 @@ export default function BrowserPage() {
     expectedSalary: "",
   });
 
+  const loadChatMessages = useCallback(async (chatId: string) => {
+    try {
+      const res = await fetch(
+        `/api/browser/chats/${encodeURIComponent(chatId)}/messages`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const rows = (await res.json()) as CopilotMessage[];
+      setCopilotMessages(rows.length > 0 ? rows : [WELCOME_MESSAGE]);
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to load browser chat history." });
+    }
+  }, []);
+
+  const loadChats = useCallback(async (preferredId?: string | null) => {
+    try {
+      const res = await fetch("/api/browser/chats", { cache: "no-store" });
+      if (!res.ok) return [];
+      const list = (await res.json()) as BrowserChatDto[];
+      setChats(list);
+      if (preferredId && list.some((c) => c.id === preferredId)) {
+        setActiveChatId(preferredId);
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  }, []);
+
   const fetchData = useCallback(async () => {
     try {
-      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes] = await Promise.all([
-        fetch("/api/browser/sessions", { cache: "no-store" }),
-        fetch("/api/browser/sites", { cache: "no-store" }),
-        fetch("/api/browser/providers", { cache: "no-store" }),
-        fetch("/api/browser/connections", { cache: "no-store" }),
-        fetch("/api/browser/vault", { cache: "no-store" }),
-        fetch("/api/browser/providers/available", { cache: "no-store" }),
-        fetch("/api/browser/candidate-profile", { cache: "no-store" }),
-      ]);
+      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes] =
+        await Promise.all([
+          fetch("/api/browser/sessions", { cache: "no-store" }),
+          fetch("/api/browser/sites", { cache: "no-store" }),
+          fetch("/api/browser/providers", { cache: "no-store" }),
+          fetch("/api/browser/connections", { cache: "no-store" }),
+          fetch("/api/browser/vault", { cache: "no-store" }),
+          fetch("/api/browser/providers/available", { cache: "no-store" }),
+          fetch("/api/browser/candidate-profile", { cache: "no-store" }),
+          fetch("/api/browser/chats", { cache: "no-store" }),
+        ]);
       if (sRes.ok) {
-        const list = (await sRes.json()) as Session[];
-        setSessions(list);
-        if (!activeSessionId) {
-          const running = list.find((s) =>
-            ["queued", "running", "paused", "takeover", "review"].includes(
-              s.status,
-            ),
-          );
-          if (running) setActiveSessionId(running.id);
-        }
+        setSessions((await sRes.json()) as Session[]);
       }
       if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
       if (pRes.ok) setProviderConfigs((await pRes.json()) as ProviderConfig[]);
@@ -233,6 +302,9 @@ export default function BrowserPage() {
           expectedSalary: String(cp.expectedSalary ?? ""),
         });
       }
+      if (chRes.ok) {
+        setChats((await chRes.json()) as BrowserChatDto[]);
+      }
     } catch {
       setNotice({
         tone: "bad",
@@ -241,10 +313,15 @@ export default function BrowserPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeSessionId]);
+  }, []);
 
   useEffect(() => {
     let active = true;
+    const requestedSession =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("session")
+        : null;
+
     Promise.all([
       fetch("/api/browser/sessions", { cache: "no-store" }),
       fetch("/api/browser/sites", { cache: "no-store" }),
@@ -253,18 +330,14 @@ export default function BrowserPage() {
       fetch("/api/browser/vault", { cache: "no-store" }),
       fetch("/api/browser/providers/available", { cache: "no-store" }),
       fetch("/api/browser/candidate-profile", { cache: "no-store" }),
+      fetch("/api/browser/chats", { cache: "no-store" }),
     ])
-      .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes]) => {
+      .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes]) => {
         if (!active) return;
+        let sessionList: Session[] = [];
         if (sRes.ok) {
-          const list = (await sRes.json()) as Session[];
-          setSessions(list);
-          const running = list.find((s) =>
-            ["queued", "running", "paused", "takeover", "review"].includes(
-              s.status,
-            ),
-          );
-          if (running) setActiveSessionId((prev) => prev ?? running.id);
+          sessionList = (await sRes.json()) as Session[];
+          setSessions(sessionList);
         }
         if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
         if (pRes.ok)
@@ -294,6 +367,37 @@ export default function BrowserPage() {
             expectedSalary: String(cp.expectedSalary ?? ""),
           });
         }
+
+        let chatList: BrowserChatDto[] = [];
+        if (chRes.ok) {
+          chatList = (await chRes.json()) as BrowserChatDto[];
+          setChats(chatList);
+        }
+
+        if (requestedSession) {
+          setActiveSessionId(requestedSession);
+          const matchedChat = chatList.find(
+            (c) => c.browserSessionId === requestedSession,
+          );
+          if (matchedChat) {
+            setActiveChatId(matchedChat.id);
+            await loadChatMessages(matchedChat.id);
+          }
+        } else if (chatList.length > 0) {
+          const firstChat = chatList[0];
+          if (firstChat) {
+            setActiveChatId(firstChat.id);
+            await loadChatMessages(firstChat.id);
+            if (
+              firstChat.browserSessionId &&
+              firstChat.browserSessionStatus &&
+              ACTIVE_SESSION_STATUSES.has(firstChat.browserSessionStatus)
+            ) {
+              setActiveSessionId(firstChat.browserSessionId);
+              setLiveStatus(firstChat.browserSessionStatus);
+            }
+          }
+        }
       })
       .catch(() => {
         if (active) {
@@ -309,7 +413,7 @@ export default function BrowserPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadChatMessages]);
 
   // Subscribe to SSE screencast frames + resilient frame polling fallback for activeSessionId
   useEffect(() => {
@@ -320,7 +424,20 @@ export default function BrowserPage() {
       return;
     }
     let cancelled = false;
+    let pollTimer: number | null = null;
+    let es: EventSource | null = null;
     setLiveFrameB64(null);
+
+    const stopStreaming = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (es !== null) {
+        es.close();
+        es = null;
+      }
+    };
 
     const fetchLatestFrame = async () => {
       try {
@@ -335,7 +452,12 @@ export default function BrowserPage() {
           stepLogJson?: { steps?: Array<{ ts: string; message: string }> };
         };
         if (data.imageBase64) setLiveFrameB64(data.imageBase64);
-        if (data.status) setLiveStatus(data.status);
+        if (data.status) {
+          setLiveStatus(data.status);
+          if (TERMINAL_SESSION_STATUSES.has(data.status)) {
+            stopStreaming();
+          }
+        }
         if (data.stepLogJson?.steps) setLiveSteps(data.stepLogJson.steps);
       } catch {
         // ignore transient polling errors
@@ -343,13 +465,11 @@ export default function BrowserPage() {
     };
 
     void fetchLatestFrame();
-    const pollTimer = window.setInterval(() => {
+    pollTimer = window.setInterval(() => {
       void fetchLatestFrame();
     }, 2000);
 
-    const es = new EventSource(
-      `/api/browser/sessions/${activeSessionId}/stream`,
-    );
+    es = new EventSource(`/api/browser/sessions/${activeSessionId}/stream`);
     es.addEventListener("snapshot", (ev) => {
       try {
         const data = JSON.parse(ev.data) as {
@@ -360,6 +480,9 @@ export default function BrowserPage() {
         if (data.session) {
           setLiveStatus(data.session.status);
           setLiveSteps(data.session.stepLogJson?.steps ?? []);
+          if (TERMINAL_SESSION_STATUSES.has(data.session.status)) {
+            stopStreaming();
+          }
         }
       } catch {
         // ignore
@@ -374,7 +497,12 @@ export default function BrowserPage() {
           stepLogJson?: { steps?: Array<{ ts: string; message: string }> };
         };
         if (data.imageBase64) setLiveFrameB64(data.imageBase64);
-        if (data.status) setLiveStatus(data.status);
+        if (data.status) {
+          setLiveStatus(data.status);
+          if (TERMINAL_SESSION_STATUSES.has(data.status)) {
+            stopStreaming();
+          }
+        }
         if (data.stepLogJson?.steps) setLiveSteps(data.stepLogJson.steps);
       } catch {
         // ignore
@@ -382,14 +510,121 @@ export default function BrowserPage() {
     });
     return () => {
       cancelled = true;
-      window.clearInterval(pollTimer);
-      es.close();
+      stopStreaming();
     };
   }, [activeSessionId]);
 
   useEffect(() => {
     copilotEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [copilotMessages]);
+
+  const selectChat = async (chat: BrowserChatDto) => {
+    setActiveChatId(chat.id);
+    await loadChatMessages(chat.id);
+    if (chat.browserSessionId) {
+      setActiveSessionId(chat.browserSessionId);
+      setLiveStatus(chat.browserSessionStatus || "idle");
+    } else {
+      setActiveSessionId(null);
+      setLiveStatus("idle");
+      setLiveFrameB64(null);
+      setLiveSteps([]);
+    }
+  };
+
+  const handleCreateChat = async (): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/browser/chats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New Browser Chat" }),
+      });
+      if (!res.ok) return null;
+      const created = (await res.json()) as BrowserChatDto;
+      setChats((prev) => [created, ...prev]);
+      setActiveChatId(created.id);
+      setCopilotMessages([WELCOME_MESSAGE]);
+      setActiveSessionId(null);
+      setLiveStatus("idle");
+      setLiveFrameB64(null);
+      setLiveSteps([]);
+      return created.id;
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to create browser chat." });
+      return null;
+    }
+  };
+
+  const handleRenameChat = async (chatId: string) => {
+    const clean = editingTitle.trim();
+    setEditingChatId(null);
+    if (!clean) return;
+    try {
+      const res = await fetch(
+        `/api/browser/chats/${encodeURIComponent(chatId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: clean }),
+        },
+      );
+      if (res.ok) {
+        const updated = (await res.json()) as BrowserChatDto;
+        setChats((prev) =>
+          prev.map((c) => (c.id === chatId ? { ...c, ...updated } : c)),
+        );
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to rename browser chat." });
+    }
+  };
+
+  const handleTogglePinChat = async (chat: BrowserChatDto) => {
+    try {
+      const res = await fetch(
+        `/api/browser/chats/${encodeURIComponent(chat.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pinned: !chat.pinned }),
+        },
+      );
+      if (res.ok) {
+        await loadChats(activeChatId);
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to update browser chat." });
+    }
+  };
+
+  const handleDeleteChat = async (chatId: string) => {
+    try {
+      const res = await fetch(
+        `/api/browser/chats/${encodeURIComponent(chatId)}`,
+        { method: "DELETE" },
+      );
+      if (res.ok) {
+        const remaining = chats.filter((c) => c.id !== chatId);
+        setChats(remaining);
+        if (activeChatId === chatId) {
+          const next = remaining[0] ?? null;
+          if (next) {
+            await selectChat(next);
+          } else {
+            setActiveChatId(null);
+            setCopilotMessages([WELCOME_MESSAGE]);
+            setActiveSessionId(null);
+            setLiveStatus("idle");
+            setLiveFrameB64(null);
+            setLiveSteps([]);
+          }
+        }
+        await fetchData();
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Failed to delete browser chat." });
+    }
+  };
 
   const handleCopilotStop = () => {
     copilotAbortRef.current?.abort();
@@ -417,6 +652,11 @@ export default function BrowserPage() {
     if (!msg || copilotBusy) return;
     if (!rawText) setCopilotInput("");
 
+    let cid = activeChatId;
+    if (!cid) {
+      cid = await handleCreateChat();
+    }
+
     const lastPending = [...copilotMessages]
       .reverse()
       .find((m) => m.role === "assistant" && m.pendingUrl);
@@ -443,6 +683,7 @@ export default function BrowserPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: msg,
+          chatId: cid,
           sessionId: activeSessionId,
           provider: opts?.provider ?? null,
           pendingUrl: opts?.pendingUrl ?? lastPending?.pendingUrl ?? null,
@@ -455,7 +696,10 @@ export default function BrowserPage() {
       if (res.ok) {
         const data = (await res.json()) as {
           reply: string;
+          chatId?: string;
+          chatTitle?: string;
           sessionId?: string | null;
+          stoppedSessionId?: string | null;
           sessionStatus?: string;
           needsInput?: boolean;
           missingFields?: string[];
@@ -465,7 +709,22 @@ export default function BrowserPage() {
           pendingInstruction?: string | null;
           browserOptions?: BrowserChoiceOption[];
         };
-        if (data.sessionId && data.sessionId !== activeSessionId) {
+        if (
+          data.actionExecuted === "kill" ||
+          data.sessionStatus === "stopped" ||
+          data.sessionStatus === "idle"
+        ) {
+          if (
+            !data.stoppedSessionId ||
+            data.stoppedSessionId === activeSessionId ||
+            !data.sessionId
+          ) {
+            setActiveSessionId(null);
+            setLiveStatus(data.sessionStatus || "stopped");
+            setLiveFrameB64(null);
+            setLiveSteps([]);
+          }
+        } else if (data.sessionId && data.sessionId !== activeSessionId) {
           setActiveSessionId(data.sessionId);
           setActiveTab("live");
         }
@@ -528,14 +787,37 @@ export default function BrowserPage() {
   const sendControl = async (
     action: string,
     extra: Record<string, unknown> = {},
+    targetSessionId?: string,
   ) => {
-    if (!activeSessionId) return;
-    await fetch(`/api/browser/sessions/${activeSessionId}/control`, {
+    const sid = targetSessionId ?? activeSessionId;
+    if (!sid) return;
+    await fetch(`/api/browser/sessions/${sid}/control`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action, ...extra }),
     });
+    if ((action === "kill" || action === "stop") && sid === activeSessionId) {
+      setLiveStatus("stopped");
+      setActiveSessionId(null);
+      setLiveFrameB64(null);
+      setLiveSteps([]);
+    }
     await fetchData();
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    const res = await fetch(`/api/browser/sessions/${sessionId}`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(null);
+        setLiveStatus("idle");
+        setLiveFrameB64(null);
+        setLiveSteps([]);
+      }
+      await fetchData();
+    }
   };
 
   const handleCaptureCookies = async () => {
@@ -571,10 +853,10 @@ export default function BrowserPage() {
     try {
       const parsed = JSON.parse(importJson) as unknown;
       const cookies = Array.isArray(parsed) ? parsed : [];
-      if (cookies.length === 0) {
+      if (cookies.length === 0 || !importSite.trim()) {
         setNotice({
           tone: "bad",
-          text: "Paste a valid JSON array of cookies exported from your browser.",
+          text: "Provide a site domain and a valid JSON array of cookies.",
         });
         return;
       }
@@ -678,6 +960,12 @@ export default function BrowserPage() {
   ).length;
   const activeVaultCount = vaultEntries.filter((v) => !v.revokedAt).length;
 
+  const filteredChats = chatSearch.trim()
+    ? chats.filter((c) =>
+        c.title.toLowerCase().includes(chatSearch.trim().toLowerCase()),
+      )
+    : chats;
+
   const stats: StatStripItem[] = [
     {
       id: "sessions",
@@ -725,7 +1013,7 @@ export default function BrowserPage() {
       <PageHeader
         eyebrow="JARVIS · Execution & Job Applier"
         title="Multi-Browser Dock & Cookie Vault"
-        description="Launch Docker Chromium, Browserless, Anchor, or Kernel; take over to log in; catch cookies for cross-browser reuse; and manage Job Applier autofill."
+        description="Start and stop browser sessions with natural-language commands, manage multiple persistent browser chats, take over to log in, and reuse encrypted cookies across runtimes."
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
@@ -757,263 +1045,456 @@ export default function BrowserPage() {
         </TabsList>
 
         <TabsContent value="live">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="flex flex-col gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-7">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
-                  <span>Session: {activeSessionId || "None"}</span>
-                  <Badge dot tone={statusTone(liveStatus)}>
-                    {liveStatus}
-                  </Badge>
+          <div className="flex gap-4">
+            {/* Multi-Chat Sidebar (same pattern as /chat) */}
+            {sidebarOpen ? (
+              <aside className="flex h-[560px] w-60 shrink-0 flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:h-auto max-md:shadow-2xl">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
+                    Browser Chats
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateChat()}
+                      title="New Browser Chat"
+                      className="inline-flex items-center gap-1 rounded-lg bg-cd-btn-bg px-2 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                    >
+                      <Plus className="size-3" aria-hidden="true" />
+                      <span>New</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(false)}
+                      aria-label="Hide browser chats sidebar"
+                      className="rounded-lg p-1 text-cd-muted hover:text-cd-text"
+                    >
+                      <PanelLeftClose className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {activeSessionId ? (
+
+                <div className="relative mb-2.5">
+                  <Search
+                    className="pointer-events-none absolute top-2.5 left-2.5 size-3 text-cd-muted"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Search chats…"
+                    className="w-full rounded-lg border border-cd-line bg-cd-bg/80 py-1.5 pr-2.5 pl-7 font-mono text-3xs text-cd-text placeholder:text-cd-faint focus:border-cd-text focus:outline-none"
+                  />
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+                  {filteredChats.length === 0 ? (
+                    <p className="px-2 py-6 text-center font-mono text-3xs text-cd-muted">
+                      No browser chats yet. Click &ldquo;New&rdquo; or run a
+                      command.
+                    </p>
+                  ) : (
+                    filteredChats.map((c) => {
+                      const isActive = c.id === activeChatId;
+                      const isEditing = editingChatId === c.id;
+                      const hasLive =
+                        c.browserSessionStatus &&
+                        ACTIVE_SESSION_STATUSES.has(c.browserSessionStatus);
+                      return (
+                        <div
+                          key={c.id}
+                          className={cn(
+                            "group flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-2 transition-colors",
+                            isActive
+                              ? "border-cd-text bg-cd-bg/90 text-cd-text"
+                              : "border-transparent text-cd-muted hover:border-cd-line hover:bg-cd-bg/50 hover:text-cd-text",
+                          )}
+                        >
+                          {isEditing ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void handleRenameChat(c.id);
+                              }}
+                              className="flex flex-1 items-center gap-1"
+                            >
+                              <input
+                                type="text"
+                                value={editingTitle}
+                                onChange={(e) =>
+                                  setEditingTitle(e.target.value)
+                                }
+                                autoFocus
+                                className="min-w-0 flex-1 rounded-sm border border-cd-line bg-cd-surface px-1.5 py-0.5 text-xs text-cd-text focus:border-cd-text focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                aria-label="Save title"
+                                className="p-0.5 text-cd-ok"
+                              >
+                                <Check className="size-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingChatId(null)}
+                                aria-label="Cancel rename"
+                                className="p-0.5 text-cd-muted"
+                              >
+                                <X className="size-3" />
+                              </button>
+                            </form>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void selectChat(c)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  {c.pinned ? (
+                                    <Pin
+                                      className="size-2.5 shrink-0 text-cd-text"
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  {hasLive ? (
+                                    <span
+                                      className="size-1.5 shrink-0 rounded-full bg-cd-ok"
+                                      title={`Session ${c.browserSessionStatus}`}
+                                    />
+                                  ) : null}
+                                  <span className="truncate text-xs font-medium">
+                                    {c.title}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-3xs text-cd-faint">
+                                  <span>{c.messageCount ?? 0} msgs</span>
+                                  <span>·</span>
+                                  <span>
+                                    {formatIstTime(c.lastMessageAt) || "recent"}
+                                  </span>
+                                </div>
+                              </button>
+                              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTogglePinChat(c)}
+                                  title={c.pinned ? "Unpin" : "Pin"}
+                                  aria-label={c.pinned ? "Unpin" : "Pin"}
+                                  className="rounded-sm p-1 text-cd-muted hover:text-cd-text"
+                                >
+                                  <Pin className="size-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingChatId(c.id);
+                                    setEditingTitle(c.title);
+                                  }}
+                                  title="Rename"
+                                  aria-label="Rename"
+                                  className="rounded-sm p-1 text-cd-muted hover:text-cd-text"
+                                >
+                                  <Pencil className="size-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteChat(c.id)}
+                                  title="Delete"
+                                  aria-label="Delete"
+                                  className="rounded-sm p-1 text-cd-muted hover:text-cd-bad"
+                                >
+                                  <Trash2 className="size-3" />
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </aside>
+            ) : null}
+
+            <div className="grid min-w-0 flex-1 grid-cols-1 gap-5 lg:grid-cols-12">
+              <div className="flex flex-col gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
+                    {!sidebarOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => setSidebarOpen(true)}
+                        aria-label="Open browser chats sidebar"
+                        className="rounded-lg border border-cd-line bg-cd-bg p-1 text-cd-text hover:border-cd-text"
+                      >
+                        <PanelLeftOpen
+                          className="size-3.5"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : null}
+                    <span>Session: {activeSessionId || "None"}</span>
+                    <Badge dot tone={statusTone(liveStatus)}>
+                      {liveStatus}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeSessionId ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          void sendControl("browser_act", {
+                            act: "snapshot",
+                            waitForAck: true,
+                          })
+                        }
+                        title="Refresh live screenshot"
+                      >
+                        <RefreshCw className="size-3" aria-hidden="true" />
+                        <span>Refresh</span>
+                      </Button>
+                    ) : null}
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() =>
-                        void sendControl("browser_act", {
-                          act: "snapshot",
-                          waitForAck: true,
-                        })
-                      }
-                      title="Refresh live screenshot"
+                      disabled={!activeSessionId}
+                      onClick={() => void sendControl("takeover")}
                     >
-                      <RefreshCw className="size-3" aria-hidden="true" />
-                      <span>Refresh</span>
+                      <Hand className="size-3" aria-hidden="true" />
+                      <span>Take Over</span>
                     </Button>
-                  ) : null}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!activeSessionId}
-                    onClick={() => void sendControl("takeover")}
-                  >
-                    <Hand className="size-3" aria-hidden="true" />
-                    <span>Take Over</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!activeSessionId}
-                    onClick={() => void sendControl("resume")}
-                  >
-                    <Play className="size-3" aria-hidden="true" />
-                    <span>Resume</span>
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={!activeSessionId}
-                    onClick={() => void handleCaptureCookies()}
-                  >
-                    <Cookie className="size-3" aria-hidden="true" />
-                    <span>Save Cookies</span>
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!activeSessionId}
-                    onClick={() => void sendControl("kill")}
-                  >
-                    <Square className="size-3" aria-hidden="true" />
-                    <span>Stop</span>
-                  </Button>
-                </div>
-              </div>
-
-              <div className="relative aspect-video overflow-hidden rounded-lg border border-cd-line bg-cd-bg">
-                {liveFrameB64 ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    ref={imgRef}
-                    src={`data:image/jpeg;base64,${liveFrameB64}`}
-                    alt="Live browser CDP stream"
-                    onClick={handleCanvasClick}
-                    className="size-full cursor-crosshair object-contain"
-                  />
-                ) : (
-                  <div className="flex size-full flex-col items-center justify-center p-6 text-center font-mono text-xs text-cd-muted">
-                    <Globe className="mb-2 size-6 text-cd-faint" />
-                    <span>
-                      {activeSessionId
-                        ? "Waiting for first live frame from browser…"
-                        : "Ask JARVIS on the right to open any site. JARVIS will ask in chat whether to use Local Docker or Cloud Browser."}
-                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!activeSessionId}
+                      onClick={() => void sendControl("resume")}
+                    >
+                      <Play className="size-3" aria-hidden="true" />
+                      <span>Resume</span>
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={!activeSessionId}
+                      onClick={() => void handleCaptureCookies()}
+                    >
+                      <Cookie className="size-3" aria-hidden="true" />
+                      <span>Save Cookies</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!activeSessionId}
+                      onClick={() => void sendControl("kill")}
+                    >
+                      <Square className="size-3" aria-hidden="true" />
+                      <span>Stop</span>
+                    </Button>
                   </div>
-                )}
-              </div>
-
-              <div className="border-t border-cd-line pt-3">
-                <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
-                  Live Step Log ({liveSteps.length})
                 </div>
-                <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-2xs">
-                  {liveSteps.length === 0 ? (
-                    <p className="text-cd-faint">No steps recorded yet.</p>
+
+                <div className="relative aspect-video overflow-hidden rounded-lg border border-cd-line bg-cd-bg">
+                  {liveFrameB64 ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      ref={imgRef}
+                      src={`data:image/jpeg;base64,${liveFrameB64}`}
+                      alt="Live browser CDP stream"
+                      onClick={handleCanvasClick}
+                      className="size-full cursor-crosshair object-contain"
+                    />
                   ) : (
-                    liveSteps.map((st, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-md border border-cd-line bg-cd-bg/60 px-2.5 py-1 text-cd-text"
-                      >
-                        {st.message}
-                      </div>
-                    ))
+                    <div className="flex size-full flex-col items-center justify-center p-6 text-center font-mono text-xs text-cd-muted">
+                      <Globe className="mb-2 size-6 text-cd-faint" />
+                      <span>
+                        {activeSessionId
+                          ? "Waiting for first live frame from browser…"
+                          : "Tell JARVIS on the right what site or task to run. Sessions start and stop from your commands."}
+                      </span>
+                    </div>
                   )}
                 </div>
-              </div>
-            </div>
 
-            {/* Right Side: JARVIS Browser Copilot Chat */}
-            <div className="flex h-[560px] flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-5">
-              <div className="mb-3 flex items-center justify-between gap-2 border-b border-cd-line pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Bot className="size-4 text-cd-text" aria-hidden="true" />
-                  <div>
-                    <div className="font-mono text-3xs tracking-label text-cd-text uppercase">
-                      JARVIS Browser Copilot
-                    </div>
-                    <div className="text-2xs text-cd-muted">
-                      Executes instructions directly in the live browser
-                    </div>
+                <div className="border-t border-cd-line pt-3">
+                  <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                    Live Step Log ({liveSteps.length})
+                  </div>
+                  <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-2xs">
+                    {liveSteps.length === 0 ? (
+                      <p className="text-cd-faint">No steps recorded yet.</p>
+                    ) : (
+                      liveSteps.map((st, idx) => (
+                        <div
+                          key={idx}
+                          className="rounded-md border border-cd-line bg-cd-bg/60 px-2.5 py-1 text-cd-text"
+                        >
+                          {st.message}
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
-                {activeSessionId ? (
-                  <Badge dot tone="ok">
-                    Linked
-                  </Badge>
-                ) : (
-                  <Badge>Ready</Badge>
-                )}
               </div>
 
-              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
-                {copilotMessages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                  >
-                    <div
-                      className={`max-w-[90%] rounded-xl border px-3 py-2 text-xs/relaxed ${
-                        m.role === "user"
-                          ? "border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
-                          : m.needsInput
-                            ? "border-cd-warn/50 bg-cd-bg/85 text-cd-text"
-                            : "border-cd-line bg-cd-bg/75 text-cd-text"
-                      }`}
-                    >
-                      {m.needsInput ? (
-                        <div className="text-cd-warn mb-1 font-mono text-3xs tracking-label uppercase">
-                          Input Needed
-                          {m.missingFields?.length
-                            ? ` · ${m.missingFields.join(", ")}`
-                            : ""}
-                        </div>
-                      ) : m.actionExecuted ? (
-                        <div className="mb-1 font-mono text-3xs tracking-label text-cd-ok uppercase">
-                          Executed · {m.actionExecuted}
-                        </div>
-                      ) : null}
-                      <p className="whitespace-pre-wrap">{m.content}</p>
-                      {m.browserOptions && m.browserOptions.length > 0 ? (
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          {m.browserOptions.map((opt) => (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              disabled={copilotBusy || !opt.configured}
-                              onClick={() =>
-                                void handleCopilotSend(opt.name, {
-                                  provider: opt.id,
-                                  pendingUrl: m.pendingUrl,
-                                  pendingInstruction: m.pendingInstruction,
-                                })
-                              }
-                              title={
-                                opt.configured
-                                  ? opt.cost || opt.name
-                                  : `Missing ${opt.missingKey || "API key"}`
-                              }
-                              className="rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:cursor-not-allowed disabled:opacity-45"
-                            >
-                              {opt.kind === "local" ? "Local Docker" : "Cloud"}{" "}
-                              · {opt.name}
-                              {!opt.configured ? " (add key)" : ""}
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
+              {/* Right Side: JARVIS Browser Copilot Chat */}
+              <div className="flex h-[560px] flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-5">
+                <div className="mb-3 flex items-center justify-between gap-2 border-b border-cd-line pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Bot className="size-4 text-cd-text" aria-hidden="true" />
+                    <div>
+                      <div className="font-mono text-3xs tracking-label text-cd-text uppercase">
+                        JARVIS Browser Copilot
+                      </div>
+                      <div className="text-2xs text-cd-muted">
+                        Starts, controls, and stops live browser sessions
+                      </div>
                     </div>
                   </div>
-                ))}
-                {copilotBusy ? (
-                  <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted">
-                    <Loader2 className="size-3 animate-spin" />
-                    <span>Executing in browser…</span>
+                  {activeSessionId ? (
+                    <Badge dot tone="ok">
+                      Linked
+                    </Badge>
+                  ) : (
+                    <Badge>Ready</Badge>
+                  )}
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+                  {copilotMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                    >
+                      <div
+                        className={`max-w-[90%] rounded-xl border px-3 py-2 text-xs/relaxed ${
+                          m.role === "user"
+                            ? "border-cd-btn-bg bg-cd-btn-bg text-cd-btn-ink"
+                            : m.needsInput
+                              ? "border-cd-warn/50 bg-cd-bg/85 text-cd-text"
+                              : "border-cd-line bg-cd-bg/75 text-cd-text"
+                        }`}
+                      >
+                        {m.needsInput ? (
+                          <div className="text-cd-warn mb-1 font-mono text-3xs tracking-label uppercase">
+                            Input Needed
+                            {m.missingFields?.length
+                              ? ` · ${m.missingFields.join(", ")}`
+                              : ""}
+                          </div>
+                        ) : m.actionExecuted ? (
+                          <div className="mb-1 font-mono text-3xs tracking-label text-cd-ok uppercase">
+                            Executed · {m.actionExecuted}
+                          </div>
+                        ) : null}
+                        <p className="whitespace-pre-wrap">{m.content}</p>
+                        {m.browserOptions && m.browserOptions.length > 0 ? (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {m.browserOptions.map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={copilotBusy || !opt.configured}
+                                onClick={() =>
+                                  void handleCopilotSend(opt.name, {
+                                    provider: opt.id,
+                                    pendingUrl: m.pendingUrl,
+                                    pendingInstruction: m.pendingInstruction,
+                                  })
+                                }
+                                title={
+                                  opt.configured
+                                    ? opt.cost || opt.name
+                                    : `Missing ${opt.missingKey || "API key"}`
+                                }
+                                className="rounded-lg border border-cd-line bg-cd-surface px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:cursor-not-allowed disabled:opacity-45"
+                              >
+                                {opt.kind === "local"
+                                  ? "Local Docker"
+                                  : "Cloud"}{" "}
+                                · {opt.name}
+                                {!opt.configured ? " (add key)" : ""}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                  {copilotBusy ? (
+                    <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted">
+                      <Loader2 className="size-3 animate-spin" />
+                      <span>Executing in browser…</span>
+                    </div>
+                  ) : null}
+                  <div ref={copilotEndRef} />
+                </div>
+
+                {activeSessionId ? (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-cd-line pt-2.5">
+                    {(
+                      [
+                        "Take Over",
+                        "Resume",
+                        "Save Cookies",
+                        "Stop Session",
+                      ] as const
+                    ).map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        disabled={copilotBusy}
+                        onClick={() => void handleCopilotSend(q)}
+                        className="rounded-full border border-cd-line bg-cd-bg/70 px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
+                      >
+                        {q}
+                      </button>
+                    ))}
                   </div>
                 ) : null}
-                <div ref={copilotEndRef} />
-              </div>
 
-              <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-cd-line pt-2.5">
-                {[
-                  "Open GitHub",
-                  "Open LinkedIn Jobs",
-                  "Take Over to Login",
-                  "Save Cookies",
-                ].map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    disabled={copilotBusy}
-                    onClick={() => void handleCopilotSend(q)}
-                    className="rounded-full border border-cd-line bg-cd-bg/70 px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
-                  >
-                    {q}
-                  </button>
-                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleCopilotSend();
+                  }}
+                  className="mt-2.5 flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={copilotInput}
+                    onChange={(e) => setCopilotInput(e.target.value)}
+                    placeholder="Tell JARVIS what to open, do, or stop…"
+                    className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
+                  />
+                  {copilotBusy ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={handleCopilotStop}
+                    >
+                      <Square
+                        className="size-3 fill-current"
+                        aria-hidden="true"
+                      />
+                      <span>Stop</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      disabled={!copilotInput.trim()}
+                    >
+                      <Send className="size-3.5" aria-hidden="true" />
+                      <span>Run</span>
+                    </Button>
+                  )}
+                </form>
               </div>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleCopilotSend();
-                }}
-                className="mt-2.5 flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={copilotInput}
-                  onChange={(e) => setCopilotInput(e.target.value)}
-                  placeholder="Tell JARVIS what to open, click, search, or fill…"
-                  className="min-w-0 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
-                />
-                {copilotBusy ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleCopilotStop}
-                  >
-                    <Square
-                      className="size-3 fill-current"
-                      aria-hidden="true"
-                    />
-                    <span>Stop</span>
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="sm"
-                    disabled={!copilotInput.trim()}
-                  >
-                    <Send className="size-3.5" aria-hidden="true" />
-                    <span>Run</span>
-                  </Button>
-                )}
-              </form>
             </div>
           </div>
         </TabsContent>
@@ -1029,7 +1510,7 @@ export default function BrowserPage() {
                 <EmptyState
                   icon={<Globe className="size-4" aria-hidden="true" />}
                   title="No browser sessions recorded"
-                  description="Launch Docker Chromium, Browserless, Anchor, or Kernel above."
+                  description="Tell JARVIS Browser Copilot what site to open in Live Dock."
                 />
               </div>
             ) : (
@@ -1062,16 +1543,40 @@ export default function BrowserPage() {
                           {formatIstDateTime(s.startedAt) ?? s.startedAt}
                         </td>
                         <td className="px-5 py-3.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setActiveSessionId(s.id);
-                              setActiveTab("live");
-                            }}
-                          >
-                            Inspect
-                          </Button>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setActiveSessionId(s.id);
+                                setLiveStatus(s.status);
+                                setActiveTab("live");
+                              }}
+                            >
+                              Inspect
+                            </Button>
+                            {ACTIVE_SESSION_STATUSES.has(s.status) ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  void sendControl("kill", {}, s.id)
+                                }
+                              >
+                                <Square className="size-3" aria-hidden="true" />
+                                <span>Stop</span>
+                              </Button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSession(s.id)}
+                              title="Delete session"
+                              aria-label="Delete session"
+                              className="rounded-md border border-cd-line p-1.5 text-cd-muted hover:border-cd-bad hover:text-cd-bad"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1105,7 +1610,7 @@ export default function BrowserPage() {
                   type="text"
                   value={importSite}
                   onChange={(e) => setImportSite(e.target.value)}
-                  placeholder="linkedin.com"
+                  placeholder="domain.com"
                   className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
                 />
               </div>
@@ -1117,7 +1622,7 @@ export default function BrowserPage() {
                   type="text"
                   value={importAccount}
                   onChange={(e) => setImportAccount(e.target.value)}
-                  placeholder="divyesh@gmail.com"
+                  placeholder="user@domain.com"
                   className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
                 />
               </div>
@@ -1129,7 +1634,7 @@ export default function BrowserPage() {
                   rows={5}
                   value={importJson}
                   onChange={(e) => setImportJson(e.target.value)}
-                  placeholder='[{"name":"li_at","value":"...","domain":".linkedin.com","path":"/"}]'
+                  placeholder='[{"name":"session","value":"...","domain":".domain.com","path":"/"}]'
                   className="w-full rounded-lg border border-cd-line bg-cd-bg p-2.5 font-mono text-xs text-cd-text outline-none"
                 />
               </div>
@@ -1148,7 +1653,7 @@ export default function BrowserPage() {
                   <EmptyState
                     icon={<Cookie className="size-4" aria-hidden="true" />}
                     title="No cookies captured yet"
-                    description="Log in via Take Over and click Catch & Save Cookies, or import cookies on the left."
+                    description="Log in via Take Over and click Save Cookies, or import cookies on the left."
                   />
                 </div>
               ) : (

@@ -54,6 +54,56 @@ from app.services.voice.types import (
 )
 
 
+def _parse_elevenlabs_error(resp: httpx.Response) -> tuple[str, str]:
+    try:
+        body = resp.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if isinstance(detail, dict):
+            return str(detail.get("status") or ""), str(detail.get("message") or "")
+        if isinstance(detail, str):
+            return "", detail
+    except ValueError:
+        pass
+    return "", (resp.text or "").strip()[:160]
+
+
+async def probe_elevenlabs_key(
+    client: httpx.AsyncClient,
+    api_key: str,
+    *,
+    base_url: str = "https://api.elevenlabs.io",
+) -> tuple[bool, str]:
+    """Verify an ElevenLabs API key, handling scoped keys without `user_read`."""
+    hdrs = {"xi-api-key": api_key}
+    r = await client.get(f"{base_url}/v1/user", headers=hdrs, timeout=8.0)
+    if r.is_success:
+        return True, "ElevenLabs key verified"
+
+    status, message = _parse_elevenlabs_error(r)
+    if r.status_code in (401, 403) and (
+        status == "missing_permissions" or "missing the permission" in message.lower()
+    ):
+        for ep, label in (
+            ("/v1/models", "ElevenLabs key verified (scoped; models readable)"),
+            ("/v1/voices", "ElevenLabs key verified (scoped; voices readable)"),
+        ):
+            alt = await client.get(f"{base_url}{ep}", headers=hdrs, timeout=8.0)
+            if alt.is_success:
+                return True, label
+            alt_status, alt_msg = _parse_elevenlabs_error(alt)
+            if alt.status_code in (401, 403) and (
+                alt_status == "missing_permissions" or "missing the permission" in alt_msg.lower()
+            ):
+                continue
+            return (
+                False,
+                f"HTTP {alt.status_code}: {alt_msg}" if alt_msg else f"HTTP {alt.status_code}",
+            )
+        return True, "ElevenLabs key authenticated (TTS-only scope; user_read disabled)"
+
+    return False, f"HTTP {r.status_code}: {message}" if message else f"HTTP {r.status_code}"
+
+
 class ElevenLabsProvider(BaseVoiceProvider):
     """ElevenLabs neural TTS, Scribe STT, Realtime tokens, and ElevenAgents provider."""
 
@@ -530,23 +580,21 @@ class ElevenLabsProvider(BaseVoiceProvider):
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         try:
             client = get_http_client()
-            r = await client.get(
-                f"{base_url}/v1/user",
-                headers={"xi-api-key": self.config.api_key or ""},
-                timeout=5.0,
+            ok, probe_detail = await probe_elevenlabs_key(
+                client,
+                self.config.api_key or "",
+                base_url=base_url,
             )
             return VoiceProviderHealth(
                 provider=self.name,
-                healthy=r.is_success,
+                healthy=ok,
                 configured=True,
                 latency_ms=int((time.monotonic() - t0) * 1000),
                 supports_streaming=True,
                 supports_realtime=True,
                 supports_voice_cloning=True,
                 supports_voice_agents=True,
-                detail="ElevenLabs TTS, Scribe & ConvAI ready"
-                if r.is_success
-                else f"HTTP {r.status_code}",
+                detail="ElevenLabs TTS, Scribe & ConvAI ready" if ok else probe_detail,
             )
         except httpx.HTTPError as exc:
             return VoiceProviderHealth(

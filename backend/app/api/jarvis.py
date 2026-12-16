@@ -870,7 +870,7 @@ async def list_chat_sessions(
     include_archived: bool = Query(default=False, alias="includeArchived"),
 ) -> list[dict[str, Any]]:
     """List JARVIS chat sessions ordered by pinned status and recent activity."""
-    stmt = select(JarvisChatSession)
+    stmt = select(JarvisChatSession).where(JarvisChatSession.agentId != "browser_copilot")
     if not include_archived:
         stmt = stmt.where(JarvisChatSession.archived.is_(False))
     rows = (

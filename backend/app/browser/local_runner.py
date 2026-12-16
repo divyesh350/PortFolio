@@ -343,6 +343,88 @@ async def forward_takeover_input(page: Any, input_event: dict[str, Any]) -> None
             await page.keyboard.press(key[:40])
 
 
+async def execute_pending_goal_on_page(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    session_row: BrowserSession,
+    page: Any,
+) -> None:
+    """Execute an initial follow-up goal stored in `stepLogJson.pendingGoal` after page load."""
+    current_log = session_row.stepLogJson
+    if not isinstance(current_log, dict):
+        return
+    pending_goal = str(current_log.get("pendingGoal") or "").strip()
+    if not pending_goal:
+        return
+
+    cleaned_log = {k: v for k, v in current_log.items() if k != "pendingGoal"}
+    session_row.stepLogJson = cleaned_log
+    await db.commit()
+
+    from app.browser.copilot import plan_page_instruction
+
+    snap = await execute_page_action(page, action="snapshot")
+    elements = list(snap.get("interactiveElements") or [])
+    current_url = str(snap.get("currentUrl") or page.url)
+    page_title = str(snap.get("title") or "")
+    excerpt = str(snap.get("textExcerpt") or "")[:900]
+
+    plan = await plan_page_instruction(
+        db,
+        redis_client,
+        instruction=pending_goal,
+        elements=elements,
+        current_url=current_url,
+        page_title=page_title,
+        excerpt=excerpt,
+    )
+    act = str(plan.get("action") or "").lower()
+    if act in ("ask_user", "done", "takeover", ""):
+        if plan.get("reply"):
+            append_step_log(session_row, f"Goal note: {str(plan['reply'])[:180]}")
+            await db.commit()
+        return
+
+    raw_steps = plan.get("steps")
+    steps_to_run: list[dict[str, Any]] = (
+        [s for s in raw_steps if isinstance(s, dict) and s.get("action")][:4]
+        if isinstance(raw_steps, list) and raw_steps
+        else [
+            {
+                "action": act,
+                "target": str(plan.get("target") or ""),
+                "value": str(plan.get("value") or ""),
+                "submit": bool(plan.get("submit")),
+            }
+        ]
+    )
+    for step in steps_to_run:
+        step_act = str(step.get("action") or act).lower()
+        res = await execute_page_action(
+            page,
+            action=step_act,
+            target=str(step.get("target") or ""),
+            value=str(step.get("value") or ""),
+            submit=bool(step.get("submit")),
+        )
+        session_row.sourceUrl = str(page.url)
+        session_row.targetUrl = str(page.url)
+        append_step_log(
+            session_row,
+            f"Auto-step {step_act}: {'ok' if res.get('ok') else res.get('error', 'failed')}",
+        )
+        await db.commit()
+        await emit_screenshot_frame(
+            page,
+            redis_client,
+            session_row.id,
+            status=session_row.status,
+            stage=session_row.stage,
+        )
+        if not res.get("ok"):
+            break
+
+
 async def execute_local_browser_session(
     db: AsyncSession,
     redis_client: Redis | None,
@@ -399,13 +481,20 @@ async def execute_local_browser_session(
         await db.commit()
         return {"ok": False, "error": "Concurrent local Docker browser limit reached."}
 
+    target_url = (getattr(session_row, "targetUrl", None) or session_row.sourceUrl or "").strip()
+    if not target_url:
+        session_row.status = "failed"
+        session_row.errorKind = "missing_target_url"
+        session_row.stage = "rejected"
+        session_row.endedAt = datetime.now(UTC)
+        append_step_log(session_row, "Rejected: no target URL provided")
+        await db.commit()
+        return {"ok": False, "error": "No target URL specified for browser session."}
+
     started_mono = time.monotonic()
 
     session_row.status = "running"
     session_row.stage = "launching_chromium"
-    target_url = (
-        getattr(session_row, "targetUrl", None) or session_row.sourceUrl or "https://example.com"
-    )
     append_step_log(session_row, f"Launching local Indian-IP Chromium for {target_url}")
     await db.commit()
 
@@ -417,167 +506,148 @@ async def execute_local_browser_session(
     submit_approved_event = asyncio.Event()
     latest_frame_bytes: bytes | None = None
 
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
-        )
-        context = await browser.new_context(
-            viewport={"width": 1280, "height": 720},
-            user_agent=(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            ),
-        )
-        await context.route("**/*", ssrf_route_guard)
-        cookies = await load_vault_cookies_for_site(db, session_row.site)
-        if cookies:
-            await context.add_cookies(cookies)  # type: ignore[arg-type]
+    async def _publish_status_snapshot() -> None:
+        if redis_client is None:
+            return
+        with contextlib.suppress(RedisError, OSError):
+            await redis_client.publish(
+                browser_frames_channel(session_id),
+                json.dumps(
+                    {
+                        "type": "status",
+                        "sessionId": session_id,
+                        "status": session_row.status,
+                        "stage": session_row.stage,
+                        "stepLogJson": session_row.stepLogJson,
+                    }
+                ),
+            )
 
-        page = await context.new_page()
-        cdp = await context.new_cdp_session(page)
+    browser = None
+    context = None
+    cdp = None
+    ctrl_task: asyncio.Task[None] | None = None
+    idle_task: asyncio.Task[None] | None = None
 
-        async def _on_frame(params: dict[str, Any]) -> None:
-            nonlocal latest_frame_bytes
-            frame_id = params.get("sessionId")
-            data_b64 = str(params.get("data") or "")
-            if frame_id is not None:
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+            )
+            context = await browser.new_context(
+                viewport={"width": 1280, "height": 720},
+                user_agent=(
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                ),
+            )
+            await context.route("**/*", ssrf_route_guard)
+            cookies = await load_vault_cookies_for_site(db, session_row.site)
+            if cookies:
                 with contextlib.suppress(Exception):
-                    await cdp.send("Page.screencastFrameAck", {"sessionId": frame_id})
-            if data_b64 and throttle.should_emit():
-                with contextlib.suppress(ValueError):
-                    latest_frame_bytes = base64.b64decode(data_b64)
-                await publish_screencast_frame(
-                    redis_client,
-                    session_id,
-                    data_b64,
-                    status=session_row.status,
-                    stage=session_row.stage,
-                )
+                    await context.add_cookies(cookies)  # type: ignore[arg-type]
 
-        cdp.on("Page.screencastFrame", lambda params: asyncio.create_task(_on_frame(params)))
-        await cdp.send(
-            "Page.startScreencast",
-            {
-                "format": "jpeg",
-                "quality": 60,
-                "maxWidth": 1280,
-                "maxHeight": 720,
-                "everyNthFrame": 1,
-            },
-        )
+            page = await context.new_page()
+            cdp = await context.new_cdp_session(page)
 
-        async def _publish_status_snapshot() -> None:
-            if redis_client is None:
-                return
-            with contextlib.suppress(RedisError, OSError):
-                await redis_client.publish(
-                    browser_frames_channel(session_id),
-                    json.dumps(
-                        {
-                            "type": "status",
-                            "sessionId": session_id,
-                            "status": session_row.status,
-                            "stage": session_row.stage,
-                            "stepLogJson": session_row.stepLogJson,
-                        }
-                    ),
-                )
+            async def _on_frame(params: dict[str, Any]) -> None:
+                nonlocal latest_frame_bytes
+                frame_id = params.get("sessionId")
+                data_b64 = str(params.get("data") or "")
+                if frame_id is not None:
+                    with contextlib.suppress(Exception):
+                        await cdp.send("Page.screencastFrameAck", {"sessionId": frame_id})
+                if data_b64 and throttle.should_emit():
+                    with contextlib.suppress(ValueError):
+                        latest_frame_bytes = base64.b64decode(data_b64)
+                    await publish_screencast_frame(
+                        redis_client,
+                        session_id,
+                        data_b64,
+                        status=session_row.status,
+                        stage=session_row.stage,
+                    )
 
-        async def _control_listener() -> None:
-            if redis_client is None:
-                return
-            pubsub = redis_client.pubsub()
-            await pubsub.subscribe(browser_ctrl_channel(session_id))
-            try:
-                async for raw_msg in pubsub.listen():
-                    if stop_event.is_set():
-                        break
-                    if raw_msg.get("type") != "message":
-                        continue
-                    try:
-                        cmd = json.loads(str(raw_msg.get("data") or "{}"))
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(cmd, dict):
-                        continue
-                    act = str(cmd.get("action") or "").lower()
-                    if act in ("submit", "approve_submit"):
-                        idle_tracker.touch()
-                        submit_approved_event.set()
-                    elif act in ("kill", "stop"):
-                        stop_event.set()
-                        break
-                    elif act in ("pause", "takeover", "resume", "human_done"):
-                        idle_tracker.touch()
-                    elif act == "capture_cookies":
-                        idle_tracker.touch()
+            cdp.on("Page.screencastFrame", lambda params: asyncio.create_task(_on_frame(params)))
+            await cdp.send(
+                "Page.startScreencast",
+                {
+                    "format": "jpeg",
+                    "quality": 60,
+                    "maxWidth": 1280,
+                    "maxHeight": 720,
+                    "everyNthFrame": 1,
+                },
+            )
+
+            async def _control_listener() -> None:
+                if redis_client is None:
+                    return
+                pubsub = redis_client.pubsub()
+                await pubsub.subscribe(browser_ctrl_channel(session_id))
+                try:
+                    async for raw_msg in pubsub.listen():
+                        if stop_event.is_set():
+                            break
+                        if raw_msg.get("type") != "message":
+                            continue
+                        try:
+                            cmd = json.loads(str(raw_msg.get("data") or "{}"))
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(cmd, dict):
+                            continue
+                        act = str(cmd.get("action") or "").lower()
                         cmd_id = str(cmd.get("cmdId") or "").strip()
-                        live_cookies = await context.cookies()
-                        domain = urlparse(str(page.url)).hostname or session_row.site
-                        ack_cap = await store_cookies_in_vault(
-                            db,
-                            site=session_row.site,
-                            domain_filter=domain,
-                            cookies=[dict(c) for c in live_cookies],
-                            provider_name="docker_chromium",
-                        )
-                        append_step_log(
-                            session_row,
-                            f"Captured {ack_cap['cookieCount']} cookies into portable Session Vault",
-                        )
-                        await db.commit()
-                        await _publish_status_snapshot()
-                        if cmd_id:
-                            with contextlib.suppress(RedisError, OSError):
-                                await redis_client.publish(
-                                    browser_ack_channel(cmd_id), json.dumps(ack_cap)
-                                )
-                    elif act == "input" and isinstance(cmd.get("input"), dict):
-                        idle_tracker.touch()
-                        await forward_takeover_input(page, cmd["input"])
-                        await emit_screenshot_frame(
-                            page,
-                            redis_client,
-                            session_id,
-                            status=session_row.status,
-                            stage=session_row.stage,
-                        )
-                    elif act == "browser_act":
-                        cmd_id = str(cmd.get("cmdId") or "").strip()
-                        lock_val = await redis_get_str(redis_client, browser_lock_key(session_id))
-                        await db.refresh(session_row)
-                        if lock_val or session_row.status in ("takeover", "paused"):
-                            ack_res: dict[str, Any] = {
-                                "ok": False,
-                                "blockedByUserControl": True,
-                                "status": lock_val or session_row.status,
-                                "message": "Session is under user Take Over or Pause control.",
-                            }
-                        else:
+                        if act == "ping":
+                            if cmd_id:
+                                with contextlib.suppress(RedisError, OSError):
+                                    await redis_client.publish(
+                                        browser_ack_channel(cmd_id),
+                                        json.dumps(
+                                            {"ok": True, "action": "ping", "url": str(page.url)}
+                                        ),
+                                    )
+                        elif act in ("submit", "approve_submit"):
                             idle_tracker.touch()
-                            sub_act = str(cmd.get("act") or "extract_text")
-                            sub_target = str(cmd.get("target") or "")
-                            sub_value = str(cmd.get("value") or "")
-                            try:
-                                ack_res = await execute_page_action(
-                                    page,
-                                    action=sub_act,
-                                    target=sub_target,
-                                    value=sub_value,
-                                    submit=bool(cmd.get("submit")),
-                                )
-                            except Exception as exc:
-                                ack_res = {"ok": False, "error": str(exc)[:300]}
+                            submit_approved_event.set()
+                        elif act in ("kill", "stop"):
+                            stop_event.set()
+                            if cmd_id:
+                                with contextlib.suppress(RedisError, OSError):
+                                    await redis_client.publish(
+                                        browser_ack_channel(cmd_id),
+                                        json.dumps({"ok": True, "action": "kill"}),
+                                    )
+                            break
+                        elif act in ("pause", "takeover", "resume", "human_done"):
+                            idle_tracker.touch()
+                        elif act == "capture_cookies":
+                            idle_tracker.touch()
+                            live_cookies = await context.cookies()
+                            domain = urlparse(str(page.url)).hostname or session_row.site
+                            ack_cap = await store_cookies_in_vault(
+                                db,
+                                site=session_row.site,
+                                domain_filter=domain,
+                                cookies=[dict(c) for c in live_cookies],
+                                provider_name="docker_chromium",
+                            )
                             append_step_log(
                                 session_row,
-                                f"{sub_act} ({sub_target or 'page'}): {'ok' if ack_res.get('ok') else ack_res.get('error', 'failed')}",
+                                f"Captured {ack_cap['cookieCount']} cookies into portable Session Vault",
                             )
-                            session_row.sourceUrl = str(page.url)
-                            session_row.targetUrl = str(page.url)
-                            session_row.stage = "interactive"
                             await db.commit()
                             await _publish_status_snapshot()
+                            if cmd_id:
+                                with contextlib.suppress(RedisError, OSError):
+                                    await redis_client.publish(
+                                        browser_ack_channel(cmd_id), json.dumps(ack_cap)
+                                    )
+                        elif act == "input" and isinstance(cmd.get("input"), dict):
+                            idle_tracker.touch()
+                            await forward_takeover_input(page, cmd["input"])
                             await emit_screenshot_frame(
                                 page,
                                 redis_client,
@@ -585,36 +655,78 @@ async def execute_local_browser_session(
                                 status=session_row.status,
                                 stage=session_row.stage,
                             )
-                        if cmd_id:
-                            with contextlib.suppress(RedisError, OSError):
-                                await redis_client.publish(
-                                    browser_ack_channel(cmd_id), json.dumps(ack_res)
+                        elif act == "browser_act":
+                            lock_val = await redis_get_str(
+                                redis_client, browser_lock_key(session_id)
+                            )
+                            await db.refresh(session_row)
+                            if lock_val or session_row.status in ("takeover", "paused"):
+                                ack_res: dict[str, Any] = {
+                                    "ok": False,
+                                    "blockedByUserControl": True,
+                                    "status": lock_val or session_row.status,
+                                    "message": "Session is under user Take Over or Pause control.",
+                                }
+                            else:
+                                idle_tracker.touch()
+                                sub_act = str(cmd.get("act") or "extract_text")
+                                sub_target = str(cmd.get("target") or "")
+                                sub_value = str(cmd.get("value") or "")
+                                try:
+                                    ack_res = await execute_page_action(
+                                        page,
+                                        action=sub_act,
+                                        target=sub_target,
+                                        value=sub_value,
+                                        submit=bool(cmd.get("submit")),
+                                    )
+                                except Exception as exc:
+                                    ack_res = {"ok": False, "error": str(exc)[:300]}
+                                append_step_log(
+                                    session_row,
+                                    f"{sub_act} ({sub_target or 'page'}): {'ok' if ack_res.get('ok') else ack_res.get('error', 'failed')}",
                                 )
-            except (RedisError, asyncio.CancelledError, OSError):
-                pass
-            finally:
-                with contextlib.suppress(RedisError, OSError):
-                    await pubsub.unsubscribe(browser_ctrl_channel(session_id))
-                    if hasattr(pubsub, "aclose"):
-                        await pubsub.aclose()
+                                session_row.sourceUrl = str(page.url)
+                                session_row.targetUrl = str(page.url)
+                                session_row.stage = "interactive"
+                                await db.commit()
+                                await _publish_status_snapshot()
+                                await emit_screenshot_frame(
+                                    page,
+                                    redis_client,
+                                    session_id,
+                                    status=session_row.status,
+                                    stage=session_row.stage,
+                                )
+                            if cmd_id:
+                                with contextlib.suppress(RedisError, OSError):
+                                    await redis_client.publish(
+                                        browser_ack_channel(cmd_id), json.dumps(ack_res)
+                                    )
+                except (RedisError, asyncio.CancelledError, OSError):
+                    pass
+                finally:
+                    with contextlib.suppress(RedisError, OSError):
+                        await pubsub.unsubscribe(browser_ctrl_channel(session_id))
+                        if hasattr(pubsub, "aclose"):
+                            await pubsub.aclose()
 
-        async def _idle_watchdog() -> None:
-            while not stop_event.is_set():
-                await asyncio.sleep(5.0)
-                if idle_tracker.is_expired():
-                    session_row.status = "idle_expired"
-                    session_row.stage = "idle_timeout"
-                    session_row.endedAt = datetime.now(UTC)
-                    append_step_log(session_row, "Closed automatically after 10 minutes idle")
-                    with contextlib.suppress(Exception):
-                        await db.commit()
-                    await _publish_status_snapshot()
-                    stop_event.set()
-                    break
+            async def _idle_watchdog() -> None:
+                while not stop_event.is_set():
+                    await asyncio.sleep(5.0)
+                    if idle_tracker.is_expired():
+                        session_row.status = "idle_expired"
+                        session_row.stage = "idle_timeout"
+                        session_row.endedAt = datetime.now(UTC)
+                        append_step_log(session_row, "Closed automatically after 10 minutes idle")
+                        with contextlib.suppress(Exception):
+                            await db.commit()
+                        await _publish_status_snapshot()
+                        stop_event.set()
+                        break
 
-        ctrl_task = asyncio.create_task(_control_listener())
-        idle_task = asyncio.create_task(_idle_watchdog())
-        try:
+            ctrl_task = asyncio.create_task(_control_listener())
+            idle_task = asyncio.create_task(_idle_watchdog())
             try:
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=12000)
                 title = await page.title()
@@ -647,6 +759,7 @@ async def execute_local_browser_session(
             is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"
 
             if not is_job_apply:
+                await execute_pending_goal_on_page(db, redis_client, session_row, page)
                 session_row.stage = "ready"
                 await db.commit()
                 await _publish_status_snapshot()
@@ -720,34 +833,37 @@ async def execute_local_browser_session(
                     session_row.stage = "completed"
                     session_row.endedAt = datetime.now(UTC)
                     await db.commit()
-        except Exception as exc:
-            session_row.status = "failed"
-            session_row.stage = "error"
-            session_row.endedAt = datetime.now(UTC)
-            append_step_log(session_row, f"Browser session failed: {str(exc)[:180]}")
-            with contextlib.suppress(Exception):
-                await db.commit()
-            await _publish_status_snapshot()
-        finally:
-            stop_event.set()
+    except Exception as exc:
+        session_row.status = "failed"
+        session_row.stage = "error"
+        session_row.endedAt = datetime.now(UTC)
+        append_step_log(session_row, f"Browser session failed: {str(exc)[:180]}")
+        with contextlib.suppress(Exception):
+            await db.commit()
+        await _publish_status_snapshot()
+    finally:
+        stop_event.set()
+        if ctrl_task is not None:
             ctrl_task.cancel()
-            idle_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await ctrl_task
+        if idle_task is not None:
+            idle_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await idle_task
+        if cdp is not None:
             with contextlib.suppress(Exception):
                 await cdp.send("Page.stopScreencast")
+        if context is not None:
             with contextlib.suppress(Exception):
                 await context.close()
+        if browser is not None:
             with contextlib.suppress(Exception):
                 await browser.close()
-            await release_browser_lock(redis_client, session_id)
-            await redis_delete(redis_client, browser_latest_frame_key(session_id))
-            elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))
-            with contextlib.suppress(Exception):
-                await record_browser_minutes(
-                    db, "default", elapsed_mins, provider="docker_chromium"
-                )
+        await release_browser_lock(redis_client, session_id)
+        await redis_delete(redis_client, browser_latest_frame_key(session_id))
+        elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))
+        with contextlib.suppress(Exception):
+            await record_browser_minutes(db, "default", elapsed_mins, provider="docker_chromium")
 
     return {"ok": True, "sessionId": session_id, "status": session_row.status}

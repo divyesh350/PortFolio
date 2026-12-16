@@ -56,10 +56,10 @@ export function VoiceStagePanel({
     : pausePhase === "calibrating"
       ? "Calibrating room noise…"
       : pausePhase === "speaking"
-        ? "Hearing you · noise gate active"
+        ? "Hearing you · auto-sends when you pause"
         : pausePhase === "thinking_pause"
-          ? "Paused — listening if you have more…"
-          : "Live listening · auto-sends on pause";
+          ? "Paused — sending shortly…"
+          : "Live Call · speak naturally (auto-sends on pause)";
 
   const statusLabel =
     voiceState === "listening"
@@ -69,7 +69,7 @@ export function VoiceStagePanel({
         : voiceState === "speaking"
           ? `Speaking${voiceEngineLabel ? ` (${voiceEngineLabel})` : ""} · talk or tap to interrupt`
           : liveMode
-            ? "Live Voice ready · noise-filtered"
+            ? "Live Call ready · Fish Audio / ElevenLabs"
             : "Voice ready · tap mic or Orb";
 
   return (
@@ -185,14 +185,16 @@ export function VoiceStagePanel({
               type="button"
               onClick={onStopAll ?? onStopPlayback}
               title={
-                voiceState === "listening"
-                  ? "Cancel listening without sending"
-                  : "Stop AI execution"
+                liveMode
+                  ? "End live voice call"
+                  : voiceState === "listening"
+                    ? "Cancel listening without sending"
+                    : "Stop AI execution"
               }
               className="inline-flex items-center gap-1 rounded-lg border border-cd-line bg-cd-bg px-2.5 py-1 font-mono text-3xs font-semibold text-cd-text uppercase transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
               <Square className="size-2.5 fill-current" aria-hidden="true" />
-              <span>Stop</span>
+              <span>{liveMode ? "End Call" : "Stop"}</span>
             </button>
           ) : null}
 

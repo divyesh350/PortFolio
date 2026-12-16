@@ -81,6 +81,26 @@ export function stripMarkdownForSpeech(text: string): string {
     .trim();
 }
 
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
 interface UseJarvisVoiceOptions {
   agentId: string;
   providerOverride: string | null;
@@ -125,6 +145,7 @@ export function useJarvisVoice({
 
   const voiceStateRef = useRef<VoiceState>("idle");
   const liveModeRef = useRef(defaultLiveMode);
+  const inLiveCallRef = useRef(false);
   const shouldResumeListenRef = useRef(false);
   const autoSendingRef = useRef(false);
   const startListeningRef = useRef<(() => Promise<void>) | null>(null);
@@ -132,7 +153,9 @@ export function useJarvisVoice({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const bargeStreamRef = useRef<MediaStream | null>(null);
   const bargePipelineRef = useRef<CleanedAudioPipeline | null>(null);
-  const bargeRafRef = useRef<number | null>(null);
+  const bargeTimerRef = useRef<number | null>(null);
+  const vadTimerRef = useRef<number | null>(null);
+  const liveWsRef = useRef<WebSocket | null>(null);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
   const dspPipelineRef = useRef<CleanedAudioPipeline | null>(null);
   const pauseDetectorRef = useRef<SmartPauseDetector | null>(null);
@@ -181,14 +204,18 @@ export function useJarvisVoice({
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
     onEnergyRef.current?.(0);
     setBars(new Array(16).fill(0.08));
   }, []);
 
   const stopBargeInMonitor = useCallback(() => {
-    if (bargeRafRef.current !== null) {
-      cancelAnimationFrame(bargeRafRef.current);
-      bargeRafRef.current = null;
+    if (bargeTimerRef.current !== null) {
+      window.clearInterval(bargeTimerRef.current);
+      bargeTimerRef.current = null;
     }
     bargePipelineRef.current?.close();
     bargePipelineRef.current = null;
@@ -203,6 +230,13 @@ export function useJarvisVoice({
   const stopPlayback = useCallback(() => {
     shouldResumeListenRef.current = false;
     stopBargeInMonitor();
+    if (liveWsRef.current && liveWsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        liveWsRef.current.send(JSON.stringify({ type: "cancel" }));
+      } catch {
+        // ignore
+      }
+    }
     if (audioElRef.current) {
       audioElRef.current.pause();
       audioElRef.current.currentTime = 0;
@@ -219,7 +253,11 @@ export function useJarvisVoice({
     }
   }, [setVState, stopBargeInMonitor, stopEnergyLoop]);
 
-  const releaseMic = useCallback(() => {
+  const stopUtteranceCapture = useCallback(() => {
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
     if (speechRecRef.current) {
       try {
         speechRecRef.current.stop();
@@ -228,6 +266,13 @@ export function useJarvisVoice({
       }
       speechRecRef.current = null;
     }
+    mediaRecorderRef.current = null;
+    stopEnergyLoop();
+  }, [stopEnergyLoop]);
+
+  const releaseMic = useCallback(() => {
+    inLiveCallRef.current = false;
+    stopUtteranceCapture();
     dspPipelineRef.current?.close();
     dspPipelineRef.current = null;
     if (mediaStreamRef.current) {
@@ -236,9 +281,15 @@ export function useJarvisVoice({
       }
       mediaStreamRef.current = null;
     }
-    mediaRecorderRef.current = null;
-    stopEnergyLoop();
-  }, [stopEnergyLoop]);
+    if (liveWsRef.current) {
+      try {
+        liveWsRef.current.close();
+      } catch {
+        // ignore
+      }
+      liveWsRef.current = null;
+    }
+  }, [stopUtteranceCapture]);
 
   const startBargeInMonitor = useCallback(async () => {
     stopBargeInMonitor();
@@ -250,18 +301,24 @@ export function useJarvisVoice({
       return;
     }
     try {
-      const stream = await requestCleanMicStream();
-      if (voiceStateRef.current !== "speaking") {
-        for (const t of stream.getTracks()) t.stop();
-        return;
+      let pipe = dspPipelineRef.current;
+      if (!pipe) {
+        const stream = await requestCleanMicStream();
+        if (voiceStateRef.current !== "speaking") {
+          for (const t of stream.getTracks()) t.stop();
+          return;
+        }
+        bargeStreamRef.current = stream;
+        pipe = createNoiseCleanedAudioPipeline(stream);
+        bargePipelineRef.current = pipe;
       }
-      bargeStreamRef.current = stream;
-      const pipe = createNoiseCleanedAudioPipeline(stream);
-      bargePipelineRef.current = pipe;
+      if (pipe.context.state === "suspended") {
+        void pipe.context.resume().catch(() => {});
+      }
       let speechAboveSince = 0;
-      const threshold = Math.max(0.24, noiseFloorRef.current * 3.0);
+      const threshold = Math.max(0.22, noiseFloorRef.current * 2.8 + 0.04);
 
-      const monitor = () => {
+      bargeTimerRef.current = window.setInterval(() => {
         if (voiceStateRef.current !== "speaking" || !liveModeRef.current) {
           stopBargeInMonitor();
           return;
@@ -270,17 +327,14 @@ export function useJarvisVoice({
         const now = Date.now();
         if (voiceEnergy >= threshold) {
           if (speechAboveSince === 0) speechAboveSince = now;
-          if (now - speechAboveSince >= 260) {
+          if (now - speechAboveSince >= 220) {
             stopPlayback();
             void startListeningRef.current?.();
-            return;
           }
         } else {
           speechAboveSince = 0;
         }
-        bargeRafRef.current = requestAnimationFrame(monitor);
-      };
-      bargeRafRef.current = requestAnimationFrame(monitor);
+      }, 40);
     } catch {
       // Ignore if mic unavailable during playback
     }
@@ -577,6 +631,347 @@ export function useJarvisVoice({
     [streamSpeechPlayback],
   );
 
+  const ensureLiveWs = useCallback(async (): Promise<WebSocket | null> => {
+    const existing = liveWsRef.current;
+    if (existing && existing.readyState === WebSocket.OPEN) {
+      return existing;
+    }
+    if (typeof window === "undefined" || typeof WebSocket === "undefined") {
+      return null;
+    }
+    if (existing) {
+      try {
+        existing.close();
+      } catch {
+        // ignore
+      }
+      liveWsRef.current = null;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/api/voice/realtime/ws`;
+    return new Promise<WebSocket | null>((resolve) => {
+      let settled = false;
+      const ws = new WebSocket(wsUrl);
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          try {
+            ws.close();
+          } catch {
+            // ignore
+          }
+          resolve(null);
+        }
+      }, 2500);
+      ws.onopen = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        liveWsRef.current = ws;
+        resolve(ws);
+      };
+      ws.onerror = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(null);
+      };
+    });
+  }, []);
+
+  const runLiveWsTurn = useCallback(
+    async (
+      payload: Record<string, unknown>,
+      signal: AbortSignal,
+    ): Promise<boolean> => {
+      if (!liveModeRef.current || !speakEnabled) {
+        return false;
+      }
+      const ws = await ensureLiveWs();
+      if (!ws || ws.readyState !== WebSocket.OPEN || signal.aborted) {
+        return false;
+      }
+
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        let receivedResult = false;
+        let startedPlayback = false;
+        let mseFailed = false;
+        const collectedChunks: BlobPart[] = [];
+        let mediaSource: MediaSource | null = null;
+        let sourceBuffer: SourceBuffer | null = null;
+        let appendQueue: Promise<void> = Promise.resolve();
+        let activeAudio: HTMLAudioElement | null = null;
+
+        const finishAll = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          ws.removeEventListener("message", onMessage);
+          ws.removeEventListener("close", onClose);
+          ws.removeEventListener("error", onSocketError);
+          signal.removeEventListener("abort", onAbort);
+          resolve(ok);
+        };
+
+        const finishPlayback = () => {
+          stopBargeInMonitor();
+          stopEnergyLoop();
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
+          }
+          audioElRef.current = null;
+          if (
+            !cancelledRef.current &&
+            (shouldResumeListenRef.current || inLiveCallRef.current) &&
+            liveModeRef.current
+          ) {
+            shouldResumeListenRef.current = false;
+            void startListeningRef.current?.();
+          } else {
+            setVState("idle");
+          }
+        };
+
+        const startEnergyTick = () => {
+          const tick = () => {
+            if (!audioElRef.current || audioElRef.current.paused) {
+              stopEnergyLoop();
+              return;
+            }
+            const t = performance.now() * 0.01;
+            const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
+            onEnergyRef.current?.(level);
+            setBars(
+              Array.from(
+                { length: 16 },
+                (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
+              ),
+            );
+            rafRef.current = requestAnimationFrame(tick);
+          };
+          rafRef.current = requestAnimationFrame(tick);
+        };
+
+        const supportsMse =
+          typeof MediaSource !== "undefined" &&
+          MediaSource.isTypeSupported("audio/mpeg");
+
+        const initMseIfNeeded = () => {
+          if (!supportsMse || mseFailed || mediaSource) return;
+          try {
+            const ms = new MediaSource();
+            mediaSource = ms;
+            const url = URL.createObjectURL(ms);
+            objectUrlRef.current = url;
+            const audio = new Audio(url);
+            activeAudio = audio;
+            audioElRef.current = audio;
+            setVState("speaking");
+            audio.onended = finishPlayback;
+            audio.onerror = finishPlayback;
+            ms.addEventListener(
+              "sourceopen",
+              () => {
+                try {
+                  sourceBuffer = ms.addSourceBuffer("audio/mpeg");
+                } catch {
+                  mseFailed = true;
+                }
+              },
+              { once: true },
+            );
+          } catch {
+            mseFailed = true;
+          }
+        };
+
+        const enqueueMseChunk = (bytes: Uint8Array) => {
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          collectedChunks.push(copy.buffer);
+          initMseIfNeeded();
+          appendQueue = appendQueue.then(
+            () =>
+              new Promise<void>((res) => {
+                if (mseFailed || !mediaSource || !sourceBuffer) {
+                  res();
+                  return;
+                }
+                const sb = sourceBuffer;
+                const done = () => {
+                  sb.removeEventListener("updateend", done);
+                  sb.removeEventListener("error", fail);
+                  res();
+                };
+                const fail = () => {
+                  sb.removeEventListener("updateend", done);
+                  sb.removeEventListener("error", fail);
+                  mseFailed = true;
+                  res();
+                };
+                sb.addEventListener("updateend", done, { once: true });
+                sb.addEventListener("error", fail, { once: true });
+                try {
+                  sb.appendBuffer(copy.buffer);
+                } catch {
+                  mseFailed = true;
+                  done();
+                }
+              }),
+          );
+          if (!startedPlayback && activeAudio && !mseFailed) {
+            startedPlayback = true;
+            startEnergyTick();
+            void activeAudio.play().catch(() => {});
+            void startBargeInMonitor();
+          }
+        };
+
+        const onAbort = () => {
+          try {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "cancel" }));
+            }
+          } catch {
+            // ignore
+          }
+          finishAll(receivedResult);
+        };
+
+        const onClose = () => {
+          if (liveWsRef.current === ws) liveWsRef.current = null;
+          finishAll(receivedResult);
+        };
+
+        const onSocketError = () => {
+          if (liveWsRef.current === ws) liveWsRef.current = null;
+          finishAll(receivedResult);
+        };
+
+        const onMessage = (ev: MessageEvent) => {
+          if (cancelledRef.current || signal.aborted) {
+            finishAll(true);
+            return;
+          }
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const mType = String(msg.type ?? "");
+          if (mType === "transcript") {
+            const txt = String(msg.text ?? "").trim();
+            if (txt) setLastTranscript(txt);
+            return;
+          }
+          if (mType === "turn_result") {
+            receivedResult = true;
+            const tr = msg as unknown as VoiceTurnResult & {
+              needsClarification?: boolean;
+            };
+            if (tr.transcript) setLastTranscript(tr.transcript);
+            onTurnResultRef.current?.(tr);
+            shouldResumeListenRef.current = Boolean(
+              liveModeRef.current || tr.needsClarification,
+            );
+            return;
+          }
+          if (mType === "meta") {
+            if (typeof msg.provider === "string" && msg.provider) {
+              setVoiceEngineLabel(msg.provider);
+            }
+            return;
+          }
+          if (mType === "audio" && typeof msg.chunkBase64 === "string") {
+            if (typeof msg.provider === "string" && msg.provider) {
+              setVoiceEngineLabel(msg.provider);
+            }
+            const bytes = decodeBase64Bytes(msg.chunkBase64);
+            enqueueMseChunk(bytes);
+            return;
+          }
+          if (mType === "flush") {
+            void appendQueue.then(async () => {
+              if (!mseFailed && mediaSource?.readyState === "open") {
+                try {
+                  mediaSource.endOfStream();
+                } catch {
+                  // ignore
+                }
+                finishAll(true);
+                return;
+              }
+              if (collectedChunks.length > 0) {
+                if (objectUrlRef.current) {
+                  URL.revokeObjectURL(objectUrlRef.current);
+                }
+                const blobUrl = URL.createObjectURL(
+                  new Blob(collectedChunks, { type: "audio/mpeg" }),
+                );
+                objectUrlRef.current = blobUrl;
+                const audio = new Audio(blobUrl);
+                audioElRef.current = audio;
+                setVState("speaking");
+                startEnergyTick();
+                audio.onended = finishPlayback;
+                audio.onerror = finishPlayback;
+                await audio.play().catch(() => finishPlayback());
+                void startBargeInMonitor();
+              } else {
+                finishPlayback();
+              }
+              finishAll(true);
+            });
+            return;
+          }
+          if (mType === "cancelled") {
+            finishAll(true);
+            return;
+          }
+          if (mType === "error") {
+            const detail = String(msg.detail ?? "Live voice error");
+            if (!receivedResult) {
+              setError(detail);
+              finishAll(false);
+            } else {
+              // Turn succeeded but TTS failed; fall back to client TTS
+              const lastReplyText =
+                typeof msg.reply === "string" ? msg.reply : "";
+              if (lastReplyText) {
+                void streamSpeechPlayback(lastReplyText, signal);
+              } else {
+                finishPlayback();
+              }
+              finishAll(true);
+            }
+          }
+        };
+
+        ws.addEventListener("message", onMessage);
+        ws.addEventListener("close", onClose);
+        ws.addEventListener("error", onSocketError);
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        try {
+          ws.send(JSON.stringify(payload));
+        } catch {
+          finishAll(false);
+        }
+      });
+    },
+    [
+      ensureLiveWs,
+      setVState,
+      speakEnabled,
+      startBargeInMonitor,
+      stopBargeInMonitor,
+      stopEnergyLoop,
+      streamSpeechPlayback,
+    ],
+  );
+
   const executeTextTurn = useCallback(
     async (transcript: string) => {
       cancelledRef.current = false;
@@ -586,6 +981,22 @@ export function useJarvisVoice({
       setVState("thinking");
       setError(null);
       try {
+        const handledByWs = await runLiveWsTurn(
+          {
+            type: "text_turn",
+            transcript,
+            saveMessages: true,
+            agentId,
+            sessionId: sessionId ?? undefined,
+            providerOverride,
+            modelOverride,
+            speakReply: speakEnabled,
+          },
+          ctrl.signal,
+        );
+        if (handledByWs) {
+          return;
+        }
         const res = await fetch("/api/jarvis/turn", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -646,13 +1057,22 @@ export function useJarvisVoice({
           return;
         }
         setError(err instanceof Error ? err.message : "Voice turn error");
-        setVState("idle");
+        if (inLiveCallRef.current && liveModeRef.current) {
+          window.setTimeout(() => {
+            if (inLiveCallRef.current && !cancelledRef.current) {
+              void startListeningRef.current?.();
+            }
+          }, 300);
+        } else {
+          setVState("idle");
+        }
       }
     },
     [
       agentId,
       modelOverride,
       providerOverride,
+      runLiveWsTurn,
       sessionId,
       setVState,
       speakEnabled,
@@ -669,6 +1089,29 @@ export function useJarvisVoice({
       setVState("thinking");
       setError(null);
       try {
+        const lang = sttIso6391(speechLocaleRef.current);
+        if (liveModeRef.current && speakEnabled) {
+          const audioBase64 = await blobToBase64(blob);
+          const handledByWs = await runLiveWsTurn(
+            {
+              type: "audio_turn",
+              audioBase64,
+              filename: "voice.webm",
+              contentType: blob.type || "audio/webm",
+              agentId,
+              sessionId: sessionId ?? undefined,
+              providerOverride,
+              modelOverride,
+              language: lang,
+              speakReply: true,
+              saveMessages: true,
+            },
+            ctrl.signal,
+          );
+          if (handledByWs) {
+            return;
+          }
+        }
         const form = new FormData();
         form.append("file", blob, "voice.webm");
         form.append("agentId", agentId);
@@ -677,7 +1120,6 @@ export function useJarvisVoice({
         if (modelOverride) form.append("modelOverride", modelOverride);
         // Stream TTS via /api/voice/stream once reply text returns instead of waiting for full MP3 base64
         form.append("speakReply", "false");
-        const lang = sttIso6391(speechLocaleRef.current);
         if (lang) form.append("language", lang);
 
         const res = await fetch("/api/jarvis/voice/audio-turn", {
@@ -740,7 +1182,15 @@ export function useJarvisVoice({
           return;
         }
         setError(err instanceof Error ? err.message : "Voice turn error");
-        setVState("idle");
+        if (inLiveCallRef.current && liveModeRef.current) {
+          window.setTimeout(() => {
+            if (inLiveCallRef.current && !cancelledRef.current) {
+              void startListeningRef.current?.();
+            }
+          }, 300);
+        } else {
+          setVState("idle");
+        }
       }
     },
     [
@@ -748,6 +1198,7 @@ export function useJarvisVoice({
       modelOverride,
       playAudioBase64,
       providerOverride,
+      runLiveWsTurn,
       sessionId,
       setVState,
       speakEnabled,
@@ -771,16 +1222,9 @@ export function useJarvisVoice({
     stopPlayback();
     setError(null);
     setInterimTranscript("");
-    setPausePhase("calibrating");
     transcriptAccRef.current = "";
     finalTranscriptRef.current = "";
     finalConfidenceRef.current = 0;
-    pauseDetectorRef.current = new SmartPauseDetector({
-      baseSilenceMs: silenceMsRef.current,
-    });
-    pauseDetectorRef.current.reset(
-      typeof performance !== "undefined" ? performance.now() : 0,
-    );
     autoSendingRef.current = false;
     cancelledRef.current = false;
 
@@ -790,17 +1234,63 @@ export function useJarvisVoice({
     }
 
     try {
-      const rawStream = await requestCleanMicStream();
-      mediaStreamRef.current = rawStream;
+      const existingStream = mediaStreamRef.current;
+      const existingPipe = dspPipelineRef.current;
+      const hasActiveMic = Boolean(
+        inLiveCallRef.current &&
+        liveModeRef.current &&
+        existingStream &&
+        existingPipe &&
+        existingStream.getAudioTracks().some((t) => t.readyState === "live"),
+      );
+
+      let pipeline: CleanedAudioPipeline;
+      if (hasActiveMic && existingPipe) {
+        pipeline = existingPipe;
+        if (pipeline.context.state === "suspended") {
+          void pipeline.context.resume().catch(() => {});
+        }
+        if (!pauseDetectorRef.current) {
+          pauseDetectorRef.current = new SmartPauseDetector({
+            baseSilenceMs: silenceMsRef.current,
+          });
+        }
+        pauseDetectorRef.current.resetTurn(
+          typeof performance !== "undefined" ? performance.now() : 0,
+        );
+        setPausePhase("listening");
+      } else {
+        const rawStream = await requestCleanMicStream();
+        mediaStreamRef.current = rawStream;
+        pipeline = createNoiseCleanedAudioPipeline(rawStream);
+        dspPipelineRef.current = pipeline;
+        pauseDetectorRef.current = new SmartPauseDetector({
+          baseSilenceMs: silenceMsRef.current,
+        });
+        pauseDetectorRef.current.reset(
+          typeof performance !== "undefined" ? performance.now() : 0,
+        );
+        setPausePhase("calibrating");
+        if (liveModeRef.current) {
+          inLiveCallRef.current = true;
+          void ensureLiveWs();
+        }
+      }
+
       setVState("listening");
 
-      // Web Audio DSP chain: High-Pass + Low-Pass + Compressor + Noise Gate + Speech-Band VAD
-      const pipeline = createNoiseCleanedAudioPipeline(rawStream);
-      dspPipelineRef.current = pipeline;
-
-      let lastPhase: PausePhase = "calibrating";
-      const meterLoop = () => {
-        if (voiceStateRef.current !== "listening") return;
+      let lastPhase: PausePhase = hasActiveMic ? "listening" : "calibrating";
+      if (vadTimerRef.current !== null) {
+        window.clearInterval(vadTimerRef.current);
+      }
+      vadTimerRef.current = window.setInterval(() => {
+        if (voiceStateRef.current !== "listening") {
+          if (vadTimerRef.current !== null) {
+            window.clearInterval(vadTimerRef.current);
+            vadTimerRef.current = null;
+          }
+          return;
+        }
         const detector = pauseDetectorRef.current;
         if (!detector) return;
         const { voiceEnergy, bars: nextBars } = pipeline.sampleSpeechBands();
@@ -828,12 +1318,8 @@ export function useJarvisVoice({
         ) {
           autoSendingRef.current = true;
           stopListeningAndSend();
-          return;
         }
-
-        rafRef.current = requestAnimationFrame(meterLoop);
-      };
-      rafRef.current = requestAnimationFrame(meterLoop);
+      }, 40);
 
       // Optional live interim Web Speech captions
       const SR =
@@ -880,6 +1366,7 @@ export function useJarvisVoice({
             if (trimmed) {
               pauseDetectorRef.current?.markTranscriptActivity(
                 typeof performance !== "undefined" ? performance.now() : 0,
+                trimmed,
               );
             }
             transcriptAccRef.current = trimmed;
@@ -919,11 +1406,17 @@ export function useJarvisVoice({
         });
         const browserFinal = finalTranscriptRef.current.trim();
         const browserConf = finalConfidenceRef.current;
-        releaseMic();
+        if (inLiveCallRef.current && liveModeRef.current) {
+          stopUtteranceCapture();
+        } else {
+          releaseMic();
+        }
         if (browserFinal.length >= 2 && browserConf >= 0.78) {
           void executeTextTurn(browserFinal);
         } else if (blob.size > 256) {
           void executeAudioBlob(blob);
+        } else if (inLiveCallRef.current && liveModeRef.current) {
+          void startListeningRef.current?.();
         } else {
           setError(
             "No speech captured — speak closer to the mic or check permissions.",
@@ -940,12 +1433,14 @@ export function useJarvisVoice({
       );
     }
   }, [
+    ensureLiveWs,
     executeAudioBlob,
     executeTextTurn,
     releaseMic,
     setVState,
     stopListeningAndSend,
     stopPlayback,
+    stopUtteranceCapture,
   ]);
 
   useEffect(() => {

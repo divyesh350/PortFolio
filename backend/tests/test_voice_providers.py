@@ -655,3 +655,47 @@ def test_elevenlabs_rejects_edge_voice_id() -> None:
         )
     )
     assert prov._resolve_voice_id("en-US-ChristopherNeural") == "21m00Tcm4TlvDq8ikWAM"
+
+
+@pytest.mark.asyncio
+async def test_probe_elevenlabs_key_accepts_scoped_key_and_surfaces_invalid_detail() -> None:
+    import httpx
+
+    from app.services.voice.providers.elevenlabs import probe_elevenlabs_key
+
+    def _scoped_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/user":
+            return httpx.Response(
+                401,
+                json={
+                    "detail": {
+                        "status": "missing_permissions",
+                        "message": "The API key you used is missing the permission user_read.",
+                    }
+                },
+            )
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json=[{"model_id": "eleven_flash_v2_5"}])
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_scoped_handler)) as client:
+        ok, detail = await probe_elevenlabs_key(client, "sk_scoped_123")
+        assert ok is True
+        assert "scoped" in detail
+
+    def _invalid_handler(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            401,
+            json={
+                "detail": {
+                    "status": "invalid_api_key",
+                    "message": "Invalid API key",
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_invalid_handler)) as client:
+        ok_bad, detail_bad = await probe_elevenlabs_key(client, "sk_bad_123")
+        assert ok_bad is False
+        assert detail_bad == "HTTP 401: Invalid API key"

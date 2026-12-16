@@ -71,13 +71,14 @@ export class SmartPauseDetector {
   private totalSpeechMs = 0;
   private lastSpeechAt = 0;
   private lastFrameAt = 0;
+  private lastTranscript = "";
 
   constructor(options: SmartPauseOptions = {}) {
     this.baseSilenceMs = options.baseSilenceMs ?? 700;
     this.thinkingSilenceMs = options.thinkingSilenceMs ?? 1800;
     this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 450;
-    this.minSpeechMs = options.minSpeechMs ?? 240;
-    this.calibrationMs = options.calibrationMs ?? 320;
+    this.minSpeechMs = options.minSpeechMs ?? 200;
+    this.calibrationMs = options.calibrationMs ?? 280;
   }
 
   reset(now?: number): void {
@@ -91,9 +92,31 @@ export class SmartPauseDetector {
     this.totalSpeechMs = 0;
     this.lastSpeechAt = ts;
     this.lastFrameAt = ts;
+    this.lastTranscript = "";
   }
 
-  markTranscriptActivity(now?: number): void {
+  /** Reset utterance state for the next turn in a live call without re-calibrating noiseFloor. */
+  resetTurn(now?: number): void {
+    const ts =
+      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
+    this.startedAt = ts - this.calibrationMs - 1;
+    this.speakingActive = false;
+    this.hasSpoken = false;
+    this.speechStartedAt = 0;
+    this.totalSpeechMs = 0;
+    this.lastSpeechAt = ts;
+    this.lastFrameAt = ts;
+    this.lastTranscript = "";
+  }
+
+  markTranscriptActivity(now?: number, transcript?: string): void {
+    if (transcript !== undefined) {
+      const cleaned = transcript.trim();
+      if (!cleaned || cleaned === this.lastTranscript) {
+        return;
+      }
+      this.lastTranscript = cleaned;
+    }
     const ts =
       now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     this.hasSpoken = true;
@@ -118,18 +141,26 @@ export class SmartPauseDetector {
 
     const calibrating = clock - this.startedAt < this.calibrationMs;
     if (calibrating) {
-      this.noiseFloor = this.noiseFloor * 0.8 + voiceEnergy * 0.2;
-      return {
-        phase: "calibrating",
-        voiceEnergy,
-        noiseFloor: this.noiseFloor,
-        speakingActive: false,
-        hasSpoken: false,
-      };
+      // If the user starts speaking immediately, exit calibration rather than inflating noiseFloor
+      if (voiceEnergy >= 0.22) {
+        this.startedAt = clock - this.calibrationMs;
+      } else {
+        this.noiseFloor = Math.min(
+          0.12,
+          this.noiseFloor * 0.8 + Math.min(voiceEnergy, 0.12) * 0.2,
+        );
+        return {
+          phase: "calibrating",
+          voiceEnergy,
+          noiseFloor: this.noiseFloor,
+          speakingActive: false,
+          hasSpoken: false,
+        };
+      }
     }
 
-    const onsetThreshold = Math.max(0.085, this.noiseFloor * 1.95 + 0.035);
-    const sustainThreshold = Math.max(0.06, this.noiseFloor * 1.45 + 0.02);
+    const onsetThreshold = Math.max(0.085, this.noiseFloor * 1.9 + 0.035);
+    const sustainThreshold = Math.max(0.07, this.noiseFloor * 1.6 + 0.03);
 
     if (!this.speakingActive && voiceEnergy >= onsetThreshold) {
       this.speakingActive = true;
@@ -145,8 +176,8 @@ export class SmartPauseDetector {
         this.hasSpoken = true;
       }
     } else if (this.speakingActive && voiceEnergy < sustainThreshold) {
-      // Allow 220ms hangover before dropping speakingActive so brief consonant gaps stay smooth
-      if (clock - this.lastSpeechAt > 220) {
+      // Allow 180ms hangover before dropping speakingActive so consonant gaps stay smooth
+      if (clock - this.lastSpeechAt > 180) {
         this.speakingActive = false;
         if (this.totalSpeechMs < this.minSpeechMs && !transcript.trim()) {
           // Transient cough/click ignored
@@ -156,7 +187,7 @@ export class SmartPauseDetector {
     } else if (!this.speakingActive) {
       // Slowly adapt ambient noise floor while user is silent
       this.noiseFloor = Math.min(
-        0.22,
+        0.16,
         this.noiseFloor * 0.96 + Math.min(voiceEnergy, onsetThreshold) * 0.04,
       );
     }
@@ -175,7 +206,7 @@ export class SmartPauseDetector {
     }
 
     const silenceMs = clock - this.lastSpeechAt;
-    if (this.speakingActive || silenceMs < 260) {
+    if (this.speakingActive || silenceMs < 180) {
       return {
         phase: "speaking",
         voiceEnergy,
@@ -245,6 +276,9 @@ export function createNoiseCleanedAudioPipeline(
     (window as unknown as { webkitAudioContext: typeof AudioContext })
       .webkitAudioContext;
   const ctx = new AudioCtx();
+  if (ctx.state === "suspended") {
+    void ctx.resume().catch(() => {});
+  }
   const source = ctx.createMediaStreamSource(rawStream);
 
   // Strip sub-95Hz AC hum, mic thumps, and desk rumble
@@ -279,8 +313,9 @@ export function createNoiseCleanedAudioPipeline(
 
   source.connect(highPass);
   highPass.connect(lowPass);
+  // Tap VAD analyser BEFORE the compressor so quiet room noise is not compressed upward into speech energy
+  lowPass.connect(analyser);
   lowPass.connect(compressor);
-  compressor.connect(analyser);
   compressor.connect(gate);
   gate.connect(dest);
 

@@ -500,10 +500,10 @@ async def _invoke_openai_compatible(
     resp.raise_for_status()
     data = resp.json()
 
-    choice = (data.get("choices") or [{}])[0]
-    msg = choice.get("message") or {}
-    text = (msg.get("content") or "").strip()
-    tool_calls_raw = msg.get("tool_calls") or []
+    choice = (data.get("choices") or [{}])[0] if isinstance(data, dict) else {}
+    msg = (choice.get("message") or {}) if isinstance(choice, dict) else {}
+    text = str(msg.get("content") or "").strip() if isinstance(msg, dict) else ""
+    tool_calls_raw = (msg.get("tool_calls") or []) if isinstance(msg, dict) else []
     parsed_calls: list[dict[str, Any]] = []
     for tc in tool_calls_raw:
         fn = tc.get("function") or {}
@@ -611,11 +611,13 @@ async def _invoke_gemini(
     resp.raise_for_status()
     data = resp.json()
 
-    parts = (
-        data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        if data.get("candidates")
-        else []
+    first_cand = (
+        (data.get("candidates") or [{}])[0]
+        if isinstance(data, dict) and data.get("candidates")
+        else {}
     )
+    cand_content = (first_cand.get("content") or {}) if isinstance(first_cand, dict) else {}
+    parts = (cand_content.get("parts") or []) if isinstance(cand_content, dict) else []
     text_chunks: list[str] = []
     parsed_calls: list[dict[str, Any]] = []
     for idx, part in enumerate(parts):
@@ -832,7 +834,7 @@ async def call_llm(
                 await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=120)
             else:
                 logger.warning("LLM error on %s/%s: %s", spec.provider, spec.model_id, exc)
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
+        except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
             logger.warning("LLM invocation failed for %s/%s: %s", spec.provider, spec.model_id, exc)
             await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
 
