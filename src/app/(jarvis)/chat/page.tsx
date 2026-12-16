@@ -132,6 +132,9 @@ export default function JarvisChatPage() {
   const {
     activeRuns,
     events: liveEvents,
+    streamingReplies,
+    skillSuggestions,
+    clearStreamingReply,
     connected: sseConnected,
   } = useJarvisLiveStream();
 
@@ -387,6 +390,7 @@ export default function JarvisChatPage() {
     if (!sid) {
       sid = await handleCreateSession();
     }
+    if (sid) clearStreamingReply(sid);
 
     tempSeqRef.current += 1;
     const tempId = `temp-${tempSeqRef.current}`;
@@ -439,6 +443,8 @@ export default function JarvisChatPage() {
         if (data.cancelled || ctrl.signal.aborted) {
           return;
         }
+        if (sid) clearStreamingReply(sid);
+        if (data.runId) clearStreamingReply(data.runId);
         setMessages((prev) => [
           ...prev,
           {
@@ -490,6 +496,34 @@ export default function JarvisChatPage() {
     : sessions;
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+
+  const pendingSkill = activeSessionId
+    ? skillSuggestions[activeSessionId]
+    : undefined;
+  let visibleMessages = messages;
+  if (pendingSkill) {
+    let lastAssistant = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === "assistant") {
+        lastAssistant = i;
+        break;
+      }
+    }
+    const target = lastAssistant >= 0 ? messages[lastAssistant] : undefined;
+    if (
+      target &&
+      target.metadata?.skillSuggestion?.proposalId !== pendingSkill.proposalId
+    ) {
+      visibleMessages = messages.map((item, i) =>
+        i === lastAssistant
+          ? {
+              ...item,
+              metadata: { ...item.metadata, skillSuggestion: pendingSkill },
+            }
+          : item,
+      );
+    }
+  }
 
   return (
     <div className="relative flex min-h-screen flex-col bg-cd-bg text-cd-text">
@@ -787,13 +821,13 @@ export default function JarvisChatPage() {
                 </div>
               </div>
             ) : (
-              messages.map((msg, idx) => {
+              visibleMessages.map((msg, idx) => {
                 const regions = msg.metadata?.regions ?? [];
                 const agents = msg.metadata?.agents ?? [];
                 const model = msg.metadata?.model;
                 const prevUserPrompt =
-                  idx > 0 && messages[idx - 1]?.role === "user"
-                    ? messages[idx - 1]?.content
+                  idx > 0 && visibleMessages[idx - 1]?.role === "user"
+                    ? visibleMessages[idx - 1]?.content
                     : undefined;
                 return (
                   <div
@@ -924,7 +958,21 @@ export default function JarvisChatPage() {
             )}
             {isLoading || voice.voiceState === "thinking" ? (
               <div className="flex justify-start">
-                <div className="w-full max-w-[85%]">
+                <div className="w-full max-w-[85%] space-y-2">
+                  {(() => {
+                    const liveText =
+                      (activeSessionId
+                        ? streamingReplies[activeSessionId]
+                        : undefined) ||
+                      (activeRuns[0]?.id
+                        ? streamingReplies[activeRuns[0].id]
+                        : undefined);
+                    return liveText ? (
+                      <div className="rounded-2xl rounded-tl-sm border border-cd-line bg-cd-surface/90 px-4 py-3 text-sm/relaxed text-cd-text backdrop-blur-md">
+                        <JarvisMarkdown content={liveText} />
+                      </div>
+                    ) : null;
+                  })()}
                   <ExecutionTracePanel
                     isLive
                     connected={sseConnected}

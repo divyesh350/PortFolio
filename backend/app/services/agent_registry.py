@@ -195,3 +195,45 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
         matched.insert(0, "browser")
 
     return matched[:4] if matched else ["obsidian", "life_os"]
+
+
+AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
+    "life_os": ("life_os_read", "propose_crud"),
+    "research": ("research", "obsidian_save_note"),
+    "obsidian": ("obsidian_save_note", "obsidian_create_canvas", "obsidian_link_project"),
+    "gmail": ("gmail_check_attention", "gmail_propose_send"),
+    "browser": ("browser_open_or_apply",),
+    "skills": (
+        "life_os_read",
+        "propose_crud",
+        "research",
+        "obsidian_save_note",
+        "browser_open_or_apply",
+    ),
+    "strategy": ("life_os_read", "research", "obsidian_save_note"),
+}
+
+_DEFAULT_AUTO_TOOLS: tuple[str, ...] = (
+    "life_os_read",
+    "propose_crud",
+    "research",
+    "obsidian_save_note",
+    "gmail_check_attention",
+    "browser_open_or_apply",
+)
+
+
+def get_tool_names_for_agents(agents: list[str], *, max_tools: int = 6) -> list[str]:
+    """Return deduplicated, order-preserving tool names sliced for the routed agents."""
+    selected: list[str] = []
+    seen: set[str] = set()
+    for agent_id in agents:
+        for tool_name in AGENT_TOOL_NAMES.get(agent_id, ()):
+            if tool_name not in seen:
+                seen.add(tool_name)
+                selected.append(tool_name)
+                if len(selected) >= max_tools:
+                    return selected
+    if not selected:
+        return list(_DEFAULT_AUTO_TOOLS[:max_tools])
+    return selected

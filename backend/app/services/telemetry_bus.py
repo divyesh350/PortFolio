@@ -25,6 +25,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -131,6 +132,33 @@ class TelemetryRunHandle:
         self._sequence = 0
         self._started_mono = time.monotonic()
         self.started_epoch = time.time()
+        self._emit_lock = asyncio.Lock()
+
+    async def emit_token(
+        self,
+        delta: str,
+        *,
+        region_id: str,
+        model: str,
+        session_id: str | None = None,
+        index: int = 0,
+        is_final: bool = False,
+    ) -> None:
+        """Broadcast an ephemeral streamed assistant token delta over Redis Pub/Sub without DB writes."""
+        if not delta and not is_final:
+            return
+        frame = {
+            "kind": "token",
+            "runId": self.run.id,
+            "sessionId": session_id,
+            "delta": delta,
+            "index": index,
+            "isFinal": is_final,
+            "model": model,
+            "regionId": region_id,
+            "run": serialize_run(self.run),
+        }
+        await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
 
     async def emit(
         self,
@@ -146,34 +174,35 @@ class TelemetryRunHandle:
         latency_ms: int | None = None,
     ) -> JarvisToolCallEvent:
         """Persist and broadcast an individual step/tool event for this run."""
-        self._sequence += 1
-        clean_summary = redact_secrets(summary)[:500]
-        clean_payload = redact_payload(payload) if payload is not None else None
-        event = JarvisToolCallEvent(
-            runId=self.run.id,
-            sequence=self._sequence,
-            eventType=event_type,
-            regionId=region_id,
-            toolId=tool_id,
-            toolName=tool_name,
-            orbitId=orbit_id,
-            status=status,
-            summary=clean_summary,
-            payloadJson=clean_payload,
-            latencyMs=latency_ms,
-        )
-        self.run.activeRegion = region_id
-        self.db.add(event)
-        await self.db.commit()
-        await self.db.refresh(event)
+        async with self._emit_lock:
+            self._sequence += 1
+            clean_summary = redact_secrets(summary)[:500]
+            clean_payload = redact_payload(payload) if payload is not None else None
+            event = JarvisToolCallEvent(
+                runId=self.run.id,
+                sequence=self._sequence,
+                eventType=event_type,
+                regionId=region_id,
+                toolId=tool_id,
+                toolName=tool_name,
+                orbitId=orbit_id,
+                status=status,
+                summary=clean_summary,
+                payloadJson=clean_payload,
+                latencyMs=latency_ms,
+            )
+            self.run.activeRegion = region_id
+            self.db.add(event)
+            await self.db.commit()
+            await self.db.refresh(event)
 
-        frame = {
-            "kind": "event",
-            "event": serialize_event(event),
-            "run": serialize_run(self.run),
-        }
-        await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
-        return event
+            frame = {
+                "kind": "event",
+                "event": serialize_event(event),
+                "run": serialize_run(self.run),
+            }
+            await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
+            return event
 
     async def finish(
         self,

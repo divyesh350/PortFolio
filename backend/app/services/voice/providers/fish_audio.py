@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -99,12 +100,13 @@ class FishAudioProvider(BaseVoiceProvider):
             payload["prosody"] = {"speed": max(0.5, min(2.0, request.speed))}
 
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/tts",
-                headers=self._tts_headers(model, traceparent),
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/tts",
+            headers=self._tts_headers(model, traceparent),
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -133,15 +135,14 @@ class FishAudioProvider(BaseVoiceProvider):
             payload["reference_id"] = voice_id
 
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with (
-            httpx.AsyncClient(timeout=self._timeout()) as client,
-            client.stream(
-                "POST",
-                f"{base_url}/v1/tts",
-                headers=self._tts_headers(model, traceparent),
-                json=payload,
-            ) as resp,
-        ):
+        client = get_http_client()
+        async with client.stream(
+            "POST",
+            f"{base_url}/v1/tts",
+            headers=self._tts_headers(model, traceparent),
+            json=payload,
+            timeout=self._timeout(),
+        ) as resp:
             if not resp.is_success:
                 await resp.aread()
                 raise self._classify_response_error(resp, trace_id=trace_id)
@@ -154,15 +155,16 @@ class FishAudioProvider(BaseVoiceProvider):
             return []
         _, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/model",
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "traceparent": traceparent,
-                },
-                params={"page_size": 25},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/model",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "traceparent": traceparent,
+            },
+            params={"page_size": 25},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         items = resp.json().get("items", []) if isinstance(resp.json(), dict) else []
@@ -198,22 +200,23 @@ class FishAudioProvider(BaseVoiceProvider):
             )
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/model",
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "traceparent": traceparent,
-                },
-                data={
-                    "title": name,
-                    "description": description or f"JARVIS voice clone: {name}",
-                    "type": "tts",
-                    "train_mode": "fast",
-                    "visibility": "private",
-                },
-                files={"voices": ("reference.wav", reference_audio, "audio/wav")},
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/model",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "traceparent": traceparent,
+            },
+            data={
+                "title": name,
+                "description": description or f"JARVIS voice clone: {name}",
+                "type": "tts",
+                "train_mode": "fast",
+                "visibility": "private",
+            },
+            files={"voices": ("reference.wav", reference_audio, "audio/wav")},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         data = resp.json()
@@ -223,11 +226,12 @@ class FishAudioProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.delete(
-                f"{base_url}/model/{voice_id}",
-                headers={"Authorization": f"Bearer {self.config.api_key}"},
-            )
+        client = get_http_client()
+        resp = await client.delete(
+            f"{base_url}/model/{voice_id}",
+            headers={"Authorization": f"Bearer {self.config.api_key}"},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
 
@@ -238,14 +242,15 @@ class FishAudioProvider(BaseVoiceProvider):
             return []
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/agent/agents",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "traceparent": traceparent,
-                },
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/agent/agents",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "traceparent": traceparent,
+            },
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         raw = resp.json()
@@ -285,12 +290,13 @@ class FishAudioProvider(BaseVoiceProvider):
             "name": config.name,
             "config": agent_cfg,
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/agent/agents",
-                headers=self._agents_headers(traceparent),
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/agent/agents",
+            headers=self._agents_headers(traceparent),
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         data = resp.json()
@@ -303,11 +309,12 @@ class FishAudioProvider(BaseVoiceProvider):
         """Publish a Fish Audio draft agent (`POST /v1/agent/agents/{id}/publish`)."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/agent/agents/{agent_id}/publish",
-                headers=self._agents_headers(traceparent),
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/agent/agents/{agent_id}/publish",
+            headers=self._agents_headers(traceparent),
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -315,12 +322,13 @@ class FishAudioProvider(BaseVoiceProvider):
         """Create a Fish Audio conversation session (`POST /v1/agent/sessions`)."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.fish.audio"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/agent/sessions",
-                headers=self._agents_headers(traceparent),
-                json={"agent_id": agent_id},
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/agent/sessions",
+            headers=self._agents_headers(traceparent),
+            json={"agent_id": agent_id},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         data = resp.json()
@@ -351,22 +359,23 @@ class FishAudioProvider(BaseVoiceProvider):
         data: dict[str, str] = {}
         if request.language:
             data["language"] = request.language
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/asr",
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "traceparent": traceparent,
-                },
-                data=data,
-                files={
-                    "audio": (
-                        request.filename or "voice.webm",
-                        request.audio_bytes,
-                        request.content_type or "audio/webm",
-                    )
-                },
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/asr",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "traceparent": traceparent,
+            },
+            data=data,
+            files={
+                "audio": (
+                    request.filename or "voice.webm",
+                    request.audio_bytes,
+                    request.content_type or "audio/webm",
+                )
+            },
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         payload = resp.json()
@@ -401,17 +410,19 @@ class FishAudioProvider(BaseVoiceProvider):
         token = self.config.api_key or self.config.agents_api_key
         base_url = self.config.base_url or "https://api.fish.audio"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            client = get_http_client()
+            r = await client.get(
+                f"{base_url}/wallet/self/api-credit",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=5.0,
+            )
+            if r.status_code in (404, 405):
                 r = await client.get(
-                    f"{base_url}/wallet/self/api-credit",
+                    f"{base_url}/model",
                     headers={"Authorization": f"Bearer {token}"},
+                    params={"page_size": 1},
+                    timeout=5.0,
                 )
-                if r.status_code in (404, 405):
-                    r = await client.get(
-                        f"{base_url}/model",
-                        headers={"Authorization": f"Bearer {token}"},
-                        params={"page_size": 1},
-                    )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

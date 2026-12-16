@@ -22,6 +22,7 @@ import time
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -67,13 +68,14 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
                 "speakingRate": max(0.25, min(4.0, request.speed)),
             },
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/text:synthesize",
-                params={"key": self.config.api_key},
-                headers={"Content-Type": "application/json", "traceparent": traceparent},
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/text:synthesize",
+            params={"key": self.config.api_key},
+            headers={"Content-Type": "application/json", "traceparent": traceparent},
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -100,11 +102,12 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return []
         base_url = self.config.base_url or "https://texttospeech.googleapis.com"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/voices",
-                params={"key": self.config.api_key, "languageCode": "en-US"},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/voices",
+            params={"key": self.config.api_key, "languageCode": "en-US"},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         items = resp.json().get("voices", [])
@@ -131,11 +134,12 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
             )
         base_url = self.config.base_url or "https://texttospeech.googleapis.com"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.get(
-                    f"{base_url}/v1/voices",
-                    params={"key": self.config.api_key or "", "languageCode": "en-US"},
-                )
+            client = get_http_client()
+            r = await client.get(
+                f"{base_url}/v1/voices",
+                params={"key": self.config.api_key or "", "languageCode": "en-US"},
+                timeout=5.0,
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

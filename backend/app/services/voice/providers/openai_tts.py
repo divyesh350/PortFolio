@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -74,16 +75,17 @@ class OpenAITTSProvider(BaseVoiceProvider):
             else "mp3",
             "speed": max(0.25, min(4.0, request.speed)),
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/audio/speech",
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "Content-Type": "application/json",
-                    "traceparent": traceparent,
-                },
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/audio/speech",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "Content-Type": "application/json",
+                "traceparent": traceparent,
+            },
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -113,19 +115,18 @@ class OpenAITTSProvider(BaseVoiceProvider):
         clean = clean_speech_text(request.text, max_chars=4096)
 
         base_url = self.config.base_url or "https://api.openai.com"
-        async with (
-            httpx.AsyncClient(timeout=self._timeout()) as client,
-            client.stream(
-                "POST",
-                f"{base_url}/v1/audio/speech",
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "Content-Type": "application/json",
-                    "traceparent": traceparent,
-                },
-                json={"model": model, "input": clean, "voice": voice_id, "response_format": "mp3"},
-            ) as resp,
-        ):
+        client = get_http_client()
+        async with client.stream(
+            "POST",
+            f"{base_url}/v1/audio/speech",
+            headers={
+                "Authorization": f"Bearer {self.config.api_key}",
+                "Content-Type": "application/json",
+                "traceparent": traceparent,
+            },
+            json={"model": model, "input": clean, "voice": voice_id, "response_format": "mp3"},
+            timeout=self._timeout(),
+        ) as resp:
             if not resp.is_success:
                 await resp.aread()
                 raise self._classify_response_error(resp, trace_id=trace_id)
@@ -151,11 +152,12 @@ class OpenAITTSProvider(BaseVoiceProvider):
             )
         base_url = self.config.base_url or "https://api.openai.com"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.get(
-                    f"{base_url}/v1/models",
-                    headers={"Authorization": f"Bearer {self.config.api_key or ''}"},
-                )
+            client = get_http_client()
+            r = await client.get(
+                f"{base_url}/v1/models",
+                headers={"Authorization": f"Bearer {self.config.api_key or ''}"},
+                timeout=5.0,
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

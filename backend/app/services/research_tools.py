@@ -16,7 +16,6 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 import re
@@ -27,6 +26,7 @@ from xml.etree import ElementTree as ET
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_http_client
 from app.services.secrets import resolve_secret
 
 logger = logging.getLogger(__name__)
@@ -60,78 +60,79 @@ async def web_search(
     firecrawl_key = await resolve_secret(db, "firecrawl")
     if firecrawl_key:
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.firecrawl.dev/v1/search",
-                    headers={"Authorization": f"Bearer {firecrawl_key}"},
-                    json={"query": clean_q, "limit": limit},
-                )
-                if resp.is_success:
-                    items = [
-                        {
-                            "title": str(it.get("title") or "Result"),
-                            "url": str(it.get("url") or ""),
-                            "snippet": str(it.get("description") or "")[:320],
-                        }
-                        for it in resp.json().get("data", [])[:limit]
-                    ]
-                    return {"provider": "firecrawl", "query": clean_q, "results": items}
+            client = get_http_client()
+            resp = await client.post(
+                "https://api.firecrawl.dev/v1/search",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+                json={"query": clean_q, "limit": limit},
+                timeout=20.0,
+            )
+            if resp.is_success:
+                items = [
+                    {
+                        "title": str(it.get("title") or "Result"),
+                        "url": str(it.get("url") or ""),
+                        "snippet": str(it.get("description") or "")[:320],
+                    }
+                    for it in resp.json().get("data", [])[:limit]
+                ]
+                return {"provider": "firecrawl", "query": clean_q, "results": items}
         except httpx.HTTPError as exc:
             logger.warning("Firecrawl search error: %s", exc)
 
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.tavily.com/search",
-                    json={"api_key": tavily_key, "query": clean_q, "max_results": limit},
-                )
-                if resp.is_success:
-                    items = [
-                        {
-                            "title": str(it.get("title") or "Result"),
-                            "url": str(it.get("url") or ""),
-                            "snippet": str(it.get("content") or "")[:320],
-                        }
-                        for it in resp.json().get("results", [])[:limit]
-                    ]
-                    return {"provider": "tavily", "query": clean_q, "results": items}
+            client = get_http_client()
+            resp = await client.post(
+                "https://api.tavily.com/search",
+                json={"api_key": tavily_key, "query": clean_q, "max_results": limit},
+                timeout=20.0,
+            )
+            if resp.is_success:
+                items = [
+                    {
+                        "title": str(it.get("title") or "Result"),
+                        "url": str(it.get("url") or ""),
+                        "snippet": str(it.get("content") or "")[:320],
+                    }
+                    for it in resp.json().get("results", [])[:limit]
+                ]
+                return {"provider": "tavily", "query": clean_q, "results": items}
         except httpx.HTTPError as exc:
             logger.warning("Tavily search error: %s", exc)
 
     # Lightweight DuckDuckGo HTML fallback (zero API key needed)
     results: list[dict[str, str]] = []
     try:
-        async with httpx.AsyncClient(
-            timeout=15.0,
-            follow_redirects=True,
+        client = get_http_client()
+        resp = await client.post(
+            "https://html.duckduckgo.com/html/",
+            data={"q": clean_q},
             headers={"User-Agent": "Mozilla/5.0 (compatible; JARVIS-Research/1.0)"},
-        ) as client:
-            resp = await client.post(
-                "https://html.duckduckgo.com/html/",
-                data={"q": clean_q},
+            follow_redirects=True,
+            timeout=15.0,
+        )
+        if resp.is_success:
+            links = re.findall(
+                r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
+                resp.text,
+                re.DOTALL,
             )
-            if resp.is_success:
-                links = re.findall(
-                    r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>',
-                    resp.text,
-                    re.DOTALL,
+            snippets = re.findall(
+                r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
+                resp.text,
+                re.DOTALL,
+            )
+            for idx, (href, raw_title) in enumerate(links[:limit]):
+                snip = snippets[idx] if idx < len(snippets) else ""
+                results.append(
+                    {
+                        "title": html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip(),
+                        "url": href,
+                        "snippet": html.unescape(_HTML_TAG_RE.sub("", snip)).strip()[:280],
+                    }
                 )
-                snippets = re.findall(
-                    r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>',
-                    resp.text,
-                    re.DOTALL,
-                )
-                for idx, (href, raw_title) in enumerate(links[:limit]):
-                    snip = snippets[idx] if idx < len(snippets) else ""
-                    results.append(
-                        {
-                            "title": html.unescape(_HTML_TAG_RE.sub("", raw_title)).strip(),
-                            "url": href,
-                            "snippet": html.unescape(_HTML_TAG_RE.sub("", snip)).strip()[:280],
-                        }
-                    )
     except httpx.HTTPError as exc:
         logger.warning("DuckDuckGo fallback search failed: %s", exc)
 
@@ -154,54 +155,56 @@ async def search_news(
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.tavily.com/search",
-                    json={
-                        "api_key": tavily_key,
-                        "query": clean_q,
-                        "topic": "news",
-                        "max_results": limit,
-                    },
-                )
-                if resp.is_success:
-                    items = [
-                        {
-                            "title": str(it.get("title") or "News"),
-                            "url": str(it.get("url") or ""),
-                            "snippet": str(it.get("content") or "")[:320],
-                            "publishedAt": str(it.get("published_date") or ""),
-                            "source": urlparse(str(it.get("url") or "")).netloc,
-                        }
-                        for it in resp.json().get("results", [])[:limit]
-                    ]
-                    if items:
-                        return {"provider": "tavily_news", "query": clean_q, "results": items}
+            client = get_http_client()
+            resp = await client.post(
+                "https://api.tavily.com/search",
+                json={
+                    "api_key": tavily_key,
+                    "query": clean_q,
+                    "topic": "news",
+                    "max_results": limit,
+                },
+                timeout=20.0,
+            )
+            if resp.is_success:
+                items = [
+                    {
+                        "title": str(it.get("title") or "News"),
+                        "url": str(it.get("url") or ""),
+                        "snippet": str(it.get("content") or "")[:320],
+                        "publishedAt": str(it.get("published_date") or ""),
+                        "source": urlparse(str(it.get("url") or "")).netloc,
+                    }
+                    for it in resp.json().get("results", [])[:limit]
+                ]
+                if items:
+                    return {"provider": "tavily_news", "query": clean_q, "results": items}
         except httpx.HTTPError as exc:
             logger.warning("Tavily news search error: %s", exc)
 
     firecrawl_key = await resolve_secret(db, "firecrawl")
     if firecrawl_key:
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.firecrawl.dev/v1/search",
-                    headers={"Authorization": f"Bearer {firecrawl_key}"},
-                    json={"query": f"{clean_q} news", "limit": limit},
-                )
-                if resp.is_success:
-                    items = [
-                        {
-                            "title": str(it.get("title") or "News"),
-                            "url": str(it.get("url") or ""),
-                            "snippet": str(it.get("description") or "")[:320],
-                            "publishedAt": "",
-                            "source": urlparse(str(it.get("url") or "")).netloc,
-                        }
-                        for it in resp.json().get("data", [])[:limit]
-                    ]
-                    if items:
-                        return {"provider": "firecrawl_news", "query": clean_q, "results": items}
+            client = get_http_client()
+            resp = await client.post(
+                "https://api.firecrawl.dev/v1/search",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+                json={"query": f"{clean_q} news", "limit": limit},
+                timeout=20.0,
+            )
+            if resp.is_success:
+                items = [
+                    {
+                        "title": str(it.get("title") or "News"),
+                        "url": str(it.get("url") or ""),
+                        "snippet": str(it.get("description") or "")[:320],
+                        "publishedAt": "",
+                        "source": urlparse(str(it.get("url") or "")).netloc,
+                    }
+                    for it in resp.json().get("data", [])[:limit]
+                ]
+                if items:
+                    return {"provider": "firecrawl_news", "query": clean_q, "results": items}
         except httpx.HTTPError as exc:
             logger.warning("Firecrawl news search error: %s", exc)
 
@@ -211,34 +214,35 @@ async def search_news(
         f"https://news.google.com/rss/search?q={quote_plus(clean_q)}&hl=en-IN&gl=IN&ceid=IN:en"
     )
     try:
-        async with httpx.AsyncClient(
-            timeout=15.0,
-            follow_redirects=True,
+        client = get_http_client()
+        resp = await client.get(
+            rss_url,
             headers={"User-Agent": "Mozilla/5.0 (compatible; JARVIS-Research/1.0)"},
-        ) as client:
-            resp = await client.get(rss_url)
-            if resp.is_success and resp.text:
-                root = ET.fromstring(resp.text)
-                for item in root.findall("./channel/item")[:limit]:
-                    raw_title = item.findtext("title") or "News"
-                    link = item.findtext("link") or ""
-                    pub_date = item.findtext("pubDate") or ""
-                    source_el = item.find("source")
-                    source_name = (
-                        source_el.text.strip() if source_el is not None and source_el.text else ""
-                    )
-                    raw_desc = item.findtext("description") or ""
-                    clean_desc = html.unescape(_HTML_TAG_RE.sub(" ", raw_desc))
-                    clean_desc = re.sub(r"\s+", " ", clean_desc).strip()[:280]
-                    items.append(
-                        {
-                            "title": html.unescape(raw_title).strip(),
-                            "url": link.strip(),
-                            "snippet": clean_desc,
-                            "publishedAt": pub_date.strip(),
-                            "source": source_name,
-                        }
-                    )
+            follow_redirects=True,
+            timeout=15.0,
+        )
+        if resp.is_success and resp.text:
+            root = ET.fromstring(resp.text)
+            for item in root.findall("./channel/item")[:limit]:
+                raw_title = item.findtext("title") or "News"
+                link = item.findtext("link") or ""
+                pub_date = item.findtext("pubDate") or ""
+                source_el = item.find("source")
+                source_name = (
+                    source_el.text.strip() if source_el is not None and source_el.text else ""
+                )
+                raw_desc = item.findtext("description") or ""
+                clean_desc = html.unescape(_HTML_TAG_RE.sub(" ", raw_desc))
+                clean_desc = re.sub(r"\s+", " ", clean_desc).strip()[:280]
+                items.append(
+                    {
+                        "title": html.unescape(raw_title).strip(),
+                        "url": link.strip(),
+                        "snippet": clean_desc,
+                        "publishedAt": pub_date.strip(),
+                        "source": source_name,
+                    }
+                )
     except (httpx.HTTPError, ET.ParseError) as exc:
         logger.warning("Google News RSS fallback failed: %s", exc)
 
@@ -265,74 +269,73 @@ async def scrape_website_deep(
 
     if firecrawl_key:
         try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                resp = await client.post(
-                    "https://api.firecrawl.dev/v1/scrape",
-                    headers={"Authorization": f"Bearer {firecrawl_key}"},
-                    json={"url": normalized, "formats": ["markdown"]},
+            client = get_http_client()
+            resp = await client.post(
+                "https://api.firecrawl.dev/v1/scrape",
+                headers={"Authorization": f"Bearer {firecrawl_key}"},
+                json={"url": normalized, "formats": ["markdown"]},
+                timeout=25.0,
+            )
+            if resp.is_success:
+                d = resp.json().get("data") or {}
+                md = str(d.get("markdown") or "")[:5000]
+                meta = d.get("metadata") or {}
+                pages.append(
+                    {
+                        "url": normalized,
+                        "title": str(meta.get("title") or parsed.netloc),
+                        "content": md,
+                    }
                 )
-                if resp.is_success:
-                    d = resp.json().get("data") or {}
-                    md = str(d.get("markdown") or "")[:5000]
-                    meta = d.get("metadata") or {}
-                    pages.append(
-                        {
-                            "url": normalized,
-                            "title": str(meta.get("title") or parsed.netloc),
-                            "content": md,
-                        }
-                    )
         except httpx.HTTPError as exc:
             logger.warning("Firecrawl scrape failed: %s", exc)
 
     if not pages:
         try:
-            async with httpx.AsyncClient(
-                timeout=15.0,
-                follow_redirects=True,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; JARVIS-Analyzer/1.0)"},
-            ) as client:
-                r = await client.get(normalized)
-                if r.is_success and "text/html" in r.headers.get("content-type", ""):
-                    title, text = _strip_html(r.text, max_chars=4000)
-                    pages.append(
-                        {"url": str(r.url), "title": title or parsed.netloc, "content": text}
-                    )
+            client = get_http_client()
+            req_headers = {"User-Agent": "Mozilla/5.0 (compatible; JARVIS-Analyzer/1.0)"}
+            r = await client.get(
+                normalized, headers=req_headers, follow_redirects=True, timeout=15.0
+            )
+            if r.is_success and "text/html" in r.headers.get("content-type", ""):
+                title, text = _strip_html(r.text, max_chars=4000)
+                pages.append({"url": str(r.url), "title": title or parsed.netloc, "content": text})
 
-                    if include_subpages:
-                        candidate_paths = []
-                        for href in _HREF_RE.findall(r.text):
-                            low = href.lower()
-                            if any(
-                                k in low
-                                for k in (
-                                    "/about",
-                                    "/pricing",
-                                    "/features",
-                                    "/product",
-                                    "/services",
-                                )
+                if include_subpages:
+                    candidate_paths = []
+                    for href in _HREF_RE.findall(r.text):
+                        low = href.lower()
+                        if any(
+                            k in low
+                            for k in (
+                                "/about",
+                                "/pricing",
+                                "/features",
+                                "/product",
+                                "/services",
+                            )
+                        ):
+                            full = urljoin(str(r.url), href)
+                            if (
+                                urlparse(full).netloc == parsed.netloc
+                                and full not in candidate_paths
                             ):
-                                full = urljoin(str(r.url), href)
-                                if (
-                                    urlparse(full).netloc == parsed.netloc
-                                    and full not in candidate_paths
-                                ):
-                                    candidate_paths.append(full)
-                            if len(candidate_paths) >= 3:
-                                break
-                        for sub_url in candidate_paths:
-                            try:
-                                sr = await client.get(sub_url)
-                                if sr.is_success and "text/html" in sr.headers.get(
-                                    "content-type", ""
-                                ):
-                                    stitle, stext = _strip_html(sr.text, max_chars=2200)
-                                    pages.append(
-                                        {"url": sub_url, "title": stitle, "content": stext}
-                                    )
-                            except httpx.HTTPError:
-                                continue
+                                candidate_paths.append(full)
+                        if len(candidate_paths) >= 3:
+                            break
+                    for sub_url in candidate_paths:
+                        try:
+                            sr = await client.get(
+                                sub_url,
+                                headers=req_headers,
+                                follow_redirects=True,
+                                timeout=15.0,
+                            )
+                            if sr.is_success and "text/html" in sr.headers.get("content-type", ""):
+                                stitle, stext = _strip_html(sr.text, max_chars=2200)
+                                pages.append({"url": sub_url, "title": stitle, "content": stext})
+                        except httpx.HTTPError:
+                            continue
         except httpx.HTTPError as exc:
             return {"ok": False, "url": normalized, "error": f"Failed to fetch website: {exc}"}
 
@@ -360,59 +363,60 @@ async def find_businesses_without_website(
 
     if places_key:
         try:
-            async with httpx.AsyncClient(timeout=25.0) as client:
-                page_token: str | None = None
-                for _page in range(3):
-                    body: dict[str, Any] = {
-                        "textQuery": query,
-                        "maxResultCount": 20,
+            client = get_http_client()
+            page_token: str | None = None
+            for _page in range(3):
+                body: dict[str, Any] = {
+                    "textQuery": query,
+                    "maxResultCount": 20,
+                }
+                if page_token:
+                    body["pageToken"] = page_token
+                resp = await client.post(
+                    "https://places.googleapis.com/v1/places:searchText",
+                    headers={
+                        "X-Goog-Api-Key": places_key,
+                        "X-Goog-FieldMask": (
+                            "places.id,places.displayName,places.formattedAddress,"
+                            "places.nationalPhoneNumber,places.websiteUri,places.rating,"
+                            "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,"
+                            "nextPageToken"
+                        ),
+                    },
+                    json=body,
+                    timeout=25.0,
+                )
+                if not resp.is_success:
+                    break
+                payload = resp.json()
+                for place in payload.get("places", []):
+                    item = {
+                        "name": (place.get("displayName") or {}).get("text") or "Unknown",
+                        "category": (place.get("primaryTypeDisplayName") or {}).get("text")
+                        or niche,
+                        "address": place.get("formattedAddress") or "",
+                        "phone": place.get("nationalPhoneNumber") or "",
+                        "rating": place.get("rating"),
+                        "reviews": place.get("userRatingCount"),
+                        "mapsUrl": place.get("googleMapsUri") or "",
+                        "websiteUri": place.get("websiteUri") or None,
                     }
-                    if page_token:
-                        body["pageToken"] = page_token
-                    resp = await client.post(
-                        "https://places.googleapis.com/v1/places:searchText",
-                        headers={
-                            "X-Goog-Api-Key": places_key,
-                            "X-Goog-FieldMask": (
-                                "places.id,places.displayName,places.formattedAddress,"
-                                "places.nationalPhoneNumber,places.websiteUri,places.rating,"
-                                "places.userRatingCount,places.googleMapsUri,places.primaryTypeDisplayName,"
-                                "nextPageToken"
-                            ),
-                        },
-                        json=body,
-                    )
-                    if not resp.is_success:
-                        break
-                    payload = resp.json()
-                    for place in payload.get("places", []):
-                        item = {
-                            "name": (place.get("displayName") or {}).get("text") or "Unknown",
-                            "category": (place.get("primaryTypeDisplayName") or {}).get("text")
-                            or niche,
-                            "address": place.get("formattedAddress") or "",
-                            "phone": place.get("nationalPhoneNumber") or "",
-                            "rating": place.get("rating"),
-                            "reviews": place.get("userRatingCount"),
-                            "mapsUrl": place.get("googleMapsUri") or "",
-                            "websiteUri": place.get("websiteUri") or None,
-                        }
-                        if not item["websiteUri"]:
-                            leads_without_site.append(item)
-                        else:
-                            leads_with_site.append(item)
-                    page_token = payload.get("nextPageToken")
-                    if not page_token or len(leads_without_site) >= limit:
-                        break
-                if leads_without_site or leads_with_site:
-                    return {
-                        "source": "google_places",
-                        "query": query,
-                        "withoutWebsiteCount": len(leads_without_site),
-                        "withWebsiteCount": len(leads_with_site),
-                        "leadsWithoutWebsite": leads_without_site[:limit],
-                        "sampleWithWebsite": leads_with_site[:3],
-                    }
+                    if not item["websiteUri"]:
+                        leads_without_site.append(item)
+                    else:
+                        leads_with_site.append(item)
+                page_token = payload.get("nextPageToken")
+                if not page_token or len(leads_without_site) >= limit:
+                    break
+            if leads_without_site or leads_with_site:
+                return {
+                    "source": "google_places",
+                    "query": query,
+                    "withoutWebsiteCount": len(leads_without_site),
+                    "withWebsiteCount": len(leads_with_site),
+                    "leadsWithoutWebsite": leads_without_site[:limit],
+                    "sampleWithWebsite": leads_with_site[:3],
+                }
         except httpx.HTTPError as exc:
             logger.warning("Google Places search failed: %s", exc)
 
@@ -451,21 +455,19 @@ async def _firecrawl_v2_request(
     if not firecrawl_key:
         return None
     try:
-        async with asyncio.timeout(request_timeout):
-            async with httpx.AsyncClient() as client:
-                resp = await client.post(
-                    f"{FIRECRAWL_V2_BASE}{endpoint}",
-                    headers={
-                        "Authorization": f"Bearer {firecrawl_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                )
-                if resp.is_success:
-                    return resp.json()
-                logger.warning(
-                    "Firecrawl v2 %s error: %s %s", endpoint, resp.status_code, resp.text[:200]
-                )
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}{endpoint}",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=request_timeout,
+        )
+        if resp.is_success:
+            return resp.json()
+        logger.warning("Firecrawl v2 %s error: %s %s", endpoint, resp.status_code, resp.text[:200])
     except (httpx.HTTPError, TimeoutError) as exc:
         logger.warning("Firecrawl v2 %s request failed: %s", endpoint, exc)
     return None
@@ -509,24 +511,23 @@ async def research_papers(
         }
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.get(
-                f"{FIRECRAWL_V2_BASE}/search/research/papers?{query_string}",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-            )
-            if resp.is_success:
-                data = resp.json()
-                papers = data.get("data", [])
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_research_index",
-                    "query": query,
-                    "count": len(papers),
-                    "papers": papers[:limit],
-                }
-            logger.warning(
-                "Research papers search failed: %s %s", resp.status_code, resp.text[:200]
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{FIRECRAWL_V2_BASE}/search/research/papers?{query_string}",
+            headers={"Authorization": f"Bearer {firecrawl_key}"},
+            timeout=20.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            papers = data.get("data", [])
+            return {
+                "ok": True,
+                "provider": "firecrawl_research_index",
+                "query": query,
+                "count": len(papers),
+                "papers": papers[:limit],
+            }
+        logger.warning("Research papers search failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Research papers request failed: %s", exc)
 
@@ -554,19 +555,20 @@ async def read_paper_passages(
 
     query_string = f"query={quote_plus(question)}&k={min(limit, 10)}"
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.get(
-                f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}?{query_string}",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-            )
-            if resp.is_success:
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_research_read",
-                    "paperId": paper_id,
-                    "data": resp.json(),
-                }
-            logger.warning("Read paper passages failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.get(
+            f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}?{query_string}",
+            headers={"Authorization": f"Bearer {firecrawl_key}"},
+            timeout=20.0,
+        )
+        if resp.is_success:
+            return {
+                "ok": True,
+                "provider": "firecrawl_research_read",
+                "paperId": paper_id,
+                "data": resp.json(),
+            }
+        logger.warning("Read paper passages failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Read paper passages request failed: %s", exc)
 
@@ -595,19 +597,20 @@ async def find_related_papers(
 
     query_string = f"intent={quote_plus(intent)}&mode={mode}&k={min(limit, 20)}"
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.get(
-                f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}/similar?{query_string}",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-            )
-            if resp.is_success:
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_research_related",
-                    "paperId": paper_id,
-                    "data": resp.json(),
-                }
-            logger.warning("Related papers failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.get(
+            f"{FIRECRAWL_V2_BASE}/search/research/papers/{quote_plus(paper_id)}/similar?{query_string}",
+            headers={"Authorization": f"Bearer {firecrawl_key}"},
+            timeout=20.0,
+        )
+        if resp.is_success:
+            return {
+                "ok": True,
+                "provider": "firecrawl_research_related",
+                "paperId": paper_id,
+                "data": resp.json(),
+            }
+        logger.warning("Related papers failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Related papers request failed: %s", exc)
 
@@ -635,14 +638,15 @@ async def lookup_protein(
     params = {"protein": protein, "organism": organism}
     query_string = "&".join(f"{k}={quote_plus(str(v))}" for k, v in params.items())
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                f"{FIRECRAWL_V2_BASE}/search/research/proteins?{query_string}",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-            )
-            if resp.is_success:
-                return {"ok": True, "provider": "firecrawl_protein", "data": resp.json()}
-            logger.warning("Protein lookup failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.get(
+            f"{FIRECRAWL_V2_BASE}/search/research/proteins?{query_string}",
+            headers={"Authorization": f"Bearer {firecrawl_key}"},
+            timeout=15.0,
+        )
+        if resp.is_success:
+            return {"ok": True, "provider": "firecrawl_protein", "data": resp.json()}
+        logger.warning("Protein lookup failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Protein lookup request failed: %s", exc)
 
@@ -672,25 +676,26 @@ async def search_developer(
         "limit": min(limit, 10),
     }
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/search",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                results = data.get("data", {}).get("web", [])
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_developer",
-                    "query": query,
-                    "results": results[:limit],
-                }
-            logger.warning("Developer search failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/search",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=20.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            results = data.get("data", {}).get("web", [])
+            return {
+                "ok": True,
+                "provider": "firecrawl_developer",
+                "query": query,
+                "results": results[:limit],
+            }
+        logger.warning("Developer search failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Developer search request failed: %s", exc)
 
@@ -720,25 +725,26 @@ async def search_gov(
         "limit": min(limit, 10),
     }
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/search",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                results = data.get("data", {}).get("web", [])
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_gov",
-                    "query": query,
-                    "results": results[:limit],
-                }
-            logger.warning("Gov search failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/search",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=20.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            results = data.get("data", {}).get("web", [])
+            return {
+                "ok": True,
+                "provider": "firecrawl_gov",
+                "query": query,
+                "results": results[:limit],
+            }
+        logger.warning("Gov search failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Gov search request failed: %s", exc)
 
@@ -774,27 +780,26 @@ async def find_alexandria_tools(
         payload["toolDetail"] = "summary"  # Get more metadata
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/search",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                tools = data.get("data", {}).get("tools", [])
-                return {
-                    "ok": True,
-                    "provider": "alexandria_discovery",
-                    "query": query,
-                    "tools": tools,
-                }
-            logger.warning(
-                "Alexandria tool discovery failed: %s %s", resp.status_code, resp.text[:200]
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/search",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=15.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            tools = data.get("data", {}).get("tools", [])
+            return {
+                "ok": True,
+                "provider": "alexandria_discovery",
+                "query": query,
+                "tools": tools,
+            }
+        logger.warning("Alexandria tool discovery failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Alexandria discovery request failed: %s", exc)
 
@@ -823,31 +828,30 @@ async def run_alexandria_tool(
         }
     }
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/scrape",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                alexandria_results = data.get("data", {}).get("alexandria", [])
-                return {
-                    "ok": True,
-                    "provider": f"alexandria_{provider}",
-                    "data": alexandria_results,
-                }
-            logger.warning(
-                "Alexandria tool execution failed: %s %s", resp.status_code, resp.text[:200]
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/scrape",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=30.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            alexandria_results = data.get("data", {}).get("alexandria", [])
             return {
-                "ok": False,
-                "error": f"HTTP {resp.status_code}",
+                "ok": True,
                 "provider": f"alexandria_{provider}",
+                "data": alexandria_results,
             }
+        logger.warning("Alexandria tool execution failed: %s %s", resp.status_code, resp.text[:200])
+        return {
+            "ok": False,
+            "error": f"HTTP {resp.status_code}",
+            "provider": f"alexandria_{provider}",
+        }
     except httpx.HTTPError as exc:
         logger.warning("Alexandria tool execution failed: %s", exc)
         return {"ok": False, "error": str(exc), "provider": f"alexandria_{provider}"}
@@ -902,24 +906,25 @@ async def run_firecrawl_agent(
             payload["exchange"]["toolkits"] = exchange_toolkits[:5]
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/agent",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                return {"ok": True, "provider": "firecrawl_agent", "data": data}
-            logger.warning("Firecrawl Agent failed: %s %s", resp.status_code, resp.text[:500])
-            return {
-                "ok": False,
-                "error": f"HTTP {resp.status_code}: {resp.text[:300]}",
-                "provider": "firecrawl_agent",
-            }
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/agent",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=120.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            return {"ok": True, "provider": "firecrawl_agent", "data": data}
+        logger.warning("Firecrawl Agent failed: %s %s", resp.status_code, resp.text[:500])
+        return {
+            "ok": False,
+            "error": f"HTTP {resp.status_code}: {resp.text[:300]}",
+            "provider": "firecrawl_agent",
+        }
     except httpx.HTTPError as exc:
         logger.warning("Firecrawl Agent request failed: %s", exc)
         return {"ok": False, "error": str(exc), "provider": "firecrawl_agent"}
@@ -935,18 +940,19 @@ async def check_agent_status(
         return {"ok": False, "error": "FIRECRAWL_API_KEY not configured"}
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                f"{FIRECRAWL_V2_BASE}/agent/{job_id}",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-            )
-            if resp.is_success:
-                return {"ok": True, "provider": "firecrawl_agent_status", "data": resp.json()}
-            return {
-                "ok": False,
-                "error": f"HTTP {resp.status_code}",
-                "provider": "firecrawl_agent_status",
-            }
+        client = get_http_client()
+        resp = await client.get(
+            f"{FIRECRAWL_V2_BASE}/agent/{job_id}",
+            headers={"Authorization": f"Bearer {firecrawl_key}"},
+            timeout=15.0,
+        )
+        if resp.is_success:
+            return {"ok": True, "provider": "firecrawl_agent_status", "data": resp.json()}
+        return {
+            "ok": False,
+            "error": f"HTTP {resp.status_code}",
+            "provider": "firecrawl_agent_status",
+        }
     except httpx.HTTPError as exc:
         return {"ok": False, "error": str(exc), "provider": "firecrawl_agent_status"}
 
@@ -1009,24 +1015,25 @@ async def scrape_url_structured(
         payload["actions"] = actions
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/scrape",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                return {
-                    "ok": True,
-                    "provider": "firecrawl_scrape_v2",
-                    "url": url,
-                    "data": data.get("data", {}),
-                }
-            logger.warning("Enhanced scrape failed: %s %s", resp.status_code, resp.text[:200])
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/scrape",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=60.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            return {
+                "ok": True,
+                "provider": "firecrawl_scrape_v2",
+                "url": url,
+                "data": data.get("data", {}),
+            }
+        logger.warning("Enhanced scrape failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Enhanced scrape request failed: %s", exc)
 
@@ -1086,36 +1093,37 @@ async def web_search_v2(
         payload["scrapeOptions"] = {"formats": scrape_formats}
 
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{FIRECRAWL_V2_BASE}/search",
-                headers={
-                    "Authorization": f"Bearer {firecrawl_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            if resp.is_success:
-                data = resp.json()
-                results_data = data.get("data", {})
-                # Normalize to existing format
-                web_results = results_data.get("web", [])
-                normalized = [
-                    {
-                        "title": str(item.get("title") or "Result"),
-                        "url": str(item.get("url") or ""),
-                        "snippet": str(item.get("description") or item.get("snippet") or "")[:320],
-                        "category": item.get("category"),
-                    }
-                    for item in web_results[:limit]
-                ]
-                return {
-                    "provider": "firecrawl_v2",
-                    "query": query,
-                    "results": normalized,
-                    "raw": results_data,  # Includes images, news, tools if requested
+        client = get_http_client()
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/search",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=30.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            results_data = data.get("data", {})
+            # Normalize to existing format
+            web_results = results_data.get("web", [])
+            normalized = [
+                {
+                    "title": str(item.get("title") or "Result"),
+                    "url": str(item.get("url") or ""),
+                    "snippet": str(item.get("description") or item.get("snippet") or "")[:320],
+                    "category": item.get("category"),
                 }
-            logger.warning("Firecrawl v2 search failed: %s %s", resp.status_code, resp.text[:200])
+                for item in web_results[:limit]
+            ]
+            return {
+                "provider": "firecrawl_v2",
+                "query": query,
+                "results": normalized,
+                "raw": results_data,  # Includes images, news, tools if requested
+            }
+        logger.warning("Firecrawl v2 search failed: %s %s", resp.status_code, resp.text[:200])
     except httpx.HTTPError as exc:
         logger.warning("Firecrawl v2 search request failed: %s", exc)
 

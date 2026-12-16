@@ -30,6 +30,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_http_client
 from app.db.models.cms import Experience, Project, ResumeDocument, SkillGroup
 from app.db.models.jarvis import KnowledgeEmbedding
 from app.services.secrets import resolve_secret
@@ -69,14 +70,14 @@ async def generate_gemini_embedding(db: AsyncSession, text: str) -> list[float] 
         "outputDimensionality": LOCKED_EMBEDDING_DIMS,
     }
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
-            if not resp.is_success:
-                return None
-            data = resp.json()
-            values = data.get("embedding", {}).get("values")
-            if isinstance(values, list) and len(values) == LOCKED_EMBEDDING_DIMS:
-                return [float(v) for v in values]
+        client = get_http_client()
+        resp = await client.post(url, json=payload, timeout=20.0)
+        if not resp.is_success:
+            return None
+        data = resp.json()
+        values = data.get("embedding", {}).get("values")
+        if isinstance(values, list) and len(values) == LOCKED_EMBEDDING_DIMS:
+            return [float(v) for v in values]
     except httpx.HTTPError as exc:
         logger.warning("Gemini embedding call failed: %s", exc)
     return None
@@ -124,8 +125,8 @@ async def parse_resume_pdf_with_gemini(db: AsyncSession, pdf_bytes: bytes) -> di
         },
     }
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            resp = await client.post(url, json=body)
+        client = get_http_client()
+        resp = await client.post(url, json=body, timeout=90.0)
     except httpx.HTTPError as exc:
         raise ValueError(f"Gemini resume extraction request failed: {exc}") from exc
 

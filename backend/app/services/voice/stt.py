@@ -19,7 +19,7 @@ import httpx
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_jarvis_settings, redis_incr, tenant_redis_key
+from app.core.utils import get_http_client, get_jarvis_settings, redis_incr, tenant_redis_key
 from app.services.secrets import resolve_many_secrets
 from app.services.voice.base import make_traceparent
 from app.services.voice.providers.elevenlabs import ElevenLabsProvider
@@ -94,19 +94,20 @@ class STTService:
             data["language"] = language
         if prompt:
             data["prompt"] = prompt
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            resp = await client.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                files={
-                    "file": (
-                        request.filename or "voice.webm",
-                        request.audio_bytes,
-                        request.content_type or "audio/webm",
-                    )
-                },
-                data=data,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            "https://api.groq.com/openai/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            files={
+                "file": (
+                    request.filename or "voice.webm",
+                    request.audio_bytes,
+                    request.content_type or "audio/webm",
+                )
+            },
+            data=data,
+            timeout=25.0,
+        )
         if not resp.is_success:
             raise VoiceProviderError(
                 f"Groq Whisper failed (HTTP {resp.status_code})",
@@ -157,8 +158,8 @@ class STTService:
                 }
             ]
         }
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            resp = await client.post(url, json=body)
+        client = get_http_client()
+        resp = await client.post(url, json=body, timeout=25.0)
         if not resp.is_success:
             raise VoiceProviderError(
                 f"Gemini audio transcription failed (HTTP {resp.status_code})",

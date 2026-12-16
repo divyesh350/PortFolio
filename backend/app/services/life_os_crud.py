@@ -20,9 +20,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from redis.asyncio import Redis
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import redis_delete, redis_get_str, redis_set_str, tenant_redis_key
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import (
     FinanceBudget,
@@ -39,6 +41,18 @@ from app.db.models.life_os import (
     WorkspaceProject,
 )
 
+LIFE_OS_SNAPSHOT_CACHE_KEY = "jarvis:cache:life_os:snapshot"
+LIFE_OS_SNAPSHOT_TTL_SEC = 60
+
+
+def _life_os_cache_key() -> str:
+    return tenant_redis_key(None, LIFE_OS_SNAPSHOT_CACHE_KEY)
+
+
+async def invalidate_life_os_snapshot_cache(redis_client: Redis | None) -> None:
+    """Invalidate the cached Life OS snapshot after a proposal decision or CRUD mutation."""
+    await redis_delete(redis_client, _life_os_cache_key())
+
 
 def _parse_dt(raw: Any) -> datetime | None:
     if not raw or not isinstance(raw, str):
@@ -48,8 +62,20 @@ def _parse_dt(raw: Any) -> datetime | None:
     return None
 
 
-async def read_life_os_snapshot(db: AsyncSession) -> dict[str, Any]:
+async def read_life_os_snapshot(
+    db: AsyncSession,
+    redis_client: Redis | None = None,
+) -> dict[str, Any]:
     """Return compact structured state across Projects, Tasks, Habits, Goals, Finance & Reminders."""
+    cache_key = _life_os_cache_key()
+    if redis_client is not None:
+        cached = await redis_get_str(redis_client, cache_key)
+        if cached:
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
+                parsed = json.loads(cached)
+                if isinstance(parsed, dict):
+                    return parsed
+
     projects = (
         (
             await db.execute(
@@ -106,7 +132,7 @@ async def read_life_os_snapshot(db: AsyncSession) -> dict[str, Any]:
     )
     areas = (await db.execute(select(LifeArea).limit(15))).scalars().all()
 
-    return {
+    snap = {
         "areas": [{"id": a.id, "slug": a.slug, "name": a.name} for a in areas],
         "projects": [
             {
@@ -174,6 +200,14 @@ async def read_life_os_snapshot(db: AsyncSession) -> dict[str, Any]:
             for r in reminders
         ],
     }
+    if redis_client is not None:
+        await redis_set_str(
+            redis_client,
+            cache_key,
+            json.dumps(snap, default=str),
+            ex=LIFE_OS_SNAPSHOT_TTL_SEC,
+        )
+    return snap
 
 
 async def _find_target_before(

@@ -106,6 +106,7 @@ export function TodayHudClient() {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [lastReply, setLastReply] = useState<{
     reply: string;
+    runId?: string;
     model: string;
     agents?: string[];
     regions: string[];
@@ -150,6 +151,8 @@ export function TodayHudClient() {
   const {
     activeRuns,
     events,
+    streamingReplies,
+    skillSuggestions,
     connected,
     activeToolIds,
     activeOrbitIds,
@@ -336,6 +339,7 @@ export function TodayHudClient() {
       if (res.ok) {
         const data = (await res.json()) as {
           reply: string;
+          runId?: string;
           cancelled?: boolean;
           model: string;
           agents?: string[];
@@ -350,6 +354,7 @@ export function TodayHudClient() {
         if (data.cancelled || ctrl.signal.aborted) return;
         setLastReply({
           reply: data.reply,
+          runId: data.runId,
           model: data.model,
           agents: data.agents,
           regions: data.regions ?? [],
@@ -394,6 +399,7 @@ export function TodayHudClient() {
     onTurnResult: (data) => {
       setLastReply({
         reply: data.reply,
+        runId: data.runId,
         model: data.model,
         agents: data.agents,
         regions: data.regions ?? [],
@@ -1248,6 +1254,20 @@ export function TodayHudClient() {
           </div>
         ) : null}
 
+        {(() => {
+          const liveText = activeRuns[0]?.id
+            ? streamingReplies[activeRuns[0].id]
+            : undefined;
+          if (!liveText || (!turning && voice.voiceState !== "thinking")) {
+            return null;
+          }
+          return (
+            <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line bg-cd-surface/90 p-3 text-xs text-cd-text backdrop-blur-md">
+              <JarvisMarkdown content={liveText} compact />
+            </div>
+          );
+        })()}
+
         {lastReply ? (
           <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
             <div className="mb-1 flex items-center justify-between gap-2">
@@ -1307,7 +1327,10 @@ export function TodayHudClient() {
               browserChoice={lastReply.browserChoice}
               browserLaunched={lastReply.browserLaunched}
               notesSaved={lastReply.notesSaved}
-              skillSuggestion={lastReply.skillSuggestion}
+              skillSuggestion={
+                lastReply.skillSuggestion ??
+                (lastReply.runId ? skillSuggestions[lastReply.runId] : null)
+              }
               onStateUpdated={() => void fetchToday(false)}
             />
             <SaveToObsidianDialog

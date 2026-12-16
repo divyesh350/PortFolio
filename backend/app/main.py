@@ -49,7 +49,7 @@ from app.api.unified_voice import router as unified_voice_router
 from app.api.voice import router as voice_router
 from app.core.config import get_settings
 from app.core.storage_guard import check_and_enforce_storage_budget
-from app.core.utils import close_arq_pools
+from app.core.utils import close_arq_pools, close_http_clients, get_http_client
 from app.db.models.jarvis import JarvisSettings
 from app.db.neon_sync import run_nightly_b2_backup
 from app.db.session import get_db_manager
@@ -191,6 +191,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db_mgr = get_db_manager()
     redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
     app.state.redis = redis_client
+    app.state.http_client = get_http_client()
 
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
     scheduler.add_job(
@@ -237,6 +238,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         vault_watcher.stop()
         scheduler.shutdown(wait=False)
+        await close_http_clients()
         await close_arq_pools()
         await redis_client.aclose()
         await db_mgr.close()

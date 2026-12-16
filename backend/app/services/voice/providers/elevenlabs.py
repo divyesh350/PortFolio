@@ -29,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -120,12 +121,13 @@ class ElevenLabsProvider(BaseVoiceProvider):
             "model_id": model,
             "voice_settings": {"stability": 0.5, "similarity_boost": 0.75},
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            return await client.post(
-                f"{base_url}/v1/text-to-speech/{voice_id}",
-                headers=headers,
-                json=payload,
-            )
+        client = get_http_client()
+        return await client.post(
+            f"{base_url}/v1/text-to-speech/{voice_id}",
+            headers=headers,
+            json=payload,
+            timeout=self._timeout(),
+        )
 
     async def synthesize(self, request: TTSRequest) -> TTSResponse:
         t0 = time.monotonic()
@@ -184,15 +186,14 @@ class ElevenLabsProvider(BaseVoiceProvider):
         headers = self._headers(traceparent=traceparent)
         headers["Accept"] = "audio/mpeg"
 
-        async with (
-            httpx.AsyncClient(timeout=self._timeout()) as client,
-            client.stream(
-                "POST",
-                f"{base_url}/v1/text-to-speech/{voice_id}/stream",
-                headers=headers,
-                json={"text": clean, "model_id": model},
-            ) as resp,
-        ):
+        client = get_http_client()
+        async with client.stream(
+            "POST",
+            f"{base_url}/v1/text-to-speech/{voice_id}/stream",
+            headers=headers,
+            json={"text": clean, "model_id": model},
+            timeout=self._timeout(),
+        ) as resp:
             if not resp.is_success:
                 await resp.aread()
                 raise self._classify_response_error(resp, trace_id=trace_id)
@@ -219,19 +220,20 @@ class ElevenLabsProvider(BaseVoiceProvider):
         if request.diarize:
             form_data["diarize"] = "true"
 
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/speech-to-text",
-                headers=headers,
-                data=form_data,
-                files={
-                    "file": (
-                        request.filename or "voice.webm",
-                        request.audio_bytes,
-                        request.content_type or "audio/webm",
-                    )
-                },
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/speech-to-text",
+            headers=headers,
+            data=form_data,
+            files={
+                "file": (
+                    request.filename or "voice.webm",
+                    request.audio_bytes,
+                    request.content_type or "audio/webm",
+                )
+            },
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -269,11 +271,12 @@ class ElevenLabsProvider(BaseVoiceProvider):
         """Mint a single-use token for browser WSS Scribe Realtime (`/v1/single-use-token/realtime_scribe`)."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/single-use-token/realtime_scribe",
-                headers=self._headers(traceparent=traceparent, json_body=False),
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/single-use-token/realtime_scribe",
+            headers=self._headers(traceparent=traceparent, json_body=False),
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         token = str(resp.json().get("token") or "")
@@ -292,12 +295,13 @@ class ElevenLabsProvider(BaseVoiceProvider):
             return []
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/convai/agents",
-                headers=self._headers(traceparent=traceparent, json_body=False),
-                params={"page_size": 50},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/convai/agents",
+            headers=self._headers(traceparent=traceparent, json_body=False),
+            params={"page_size": 50},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         agents = resp.json().get("agents", [])
@@ -346,12 +350,13 @@ class ElevenLabsProvider(BaseVoiceProvider):
                 },
             },
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/convai/agents/create",
-                headers=self._headers(traceparent=traceparent),
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/convai/agents/create",
+            headers=self._headers(traceparent=traceparent),
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         return str(resp.json().get("agent_id") or "")
@@ -370,12 +375,13 @@ class ElevenLabsProvider(BaseVoiceProvider):
                 "tts": {"voice_id": voice_id},
             },
         }
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.patch(
-                f"{base_url}/v1/convai/agents/{agent_id}",
-                headers=self._headers(traceparent=traceparent),
-                json=payload,
-            )
+        client = get_http_client()
+        resp = await client.patch(
+            f"{base_url}/v1/convai/agents/{agent_id}",
+            headers=self._headers(traceparent=traceparent),
+            json=payload,
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -383,12 +389,13 @@ class ElevenLabsProvider(BaseVoiceProvider):
         """Issue a short-lived signed WebSocket URL for an ElevenAgents browser call."""
         trace_id, traceparent = make_traceparent()
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/convai/conversation/get-signed-url",
-                headers=self._headers(traceparent=traceparent, json_body=False),
-                params={"agent_id": agent_id, "include_conversation_id": "true"},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/convai/conversation/get-signed-url",
+            headers=self._headers(traceparent=traceparent, json_body=False),
+            params={"agent_id": agent_id, "include_conversation_id": "true"},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
         data = resp.json()
@@ -444,11 +451,12 @@ class ElevenLabsProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return []
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/voices",
-                headers={"xi-api-key": self.config.api_key},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/voices",
+            headers={"xi-api-key": self.config.api_key},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         items = resp.json().get("voices", [])
@@ -481,13 +489,14 @@ class ElevenLabsProvider(BaseVoiceProvider):
                 retryable=False,
             )
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/voices/add",
-                headers={"xi-api-key": self.config.api_key},
-                data={"name": name, "description": description or f"JARVIS voice clone: {name}"},
-                files={"files": ("reference.mp3", reference_audio, "audio/mpeg")},
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/voices/add",
+            headers={"xi-api-key": self.config.api_key},
+            data={"name": name, "description": description or f"JARVIS voice clone: {name}"},
+            files={"files": ("reference.mp3", reference_audio, "audio/mpeg")},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         return str(resp.json().get("voice_id") or "")
@@ -496,11 +505,12 @@ class ElevenLabsProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return
         base_url = self.config.base_url or "https://api.elevenlabs.io"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.delete(
-                f"{base_url}/v1/voices/{voice_id}",
-                headers={"xi-api-key": self.config.api_key},
-            )
+        client = get_http_client()
+        resp = await client.delete(
+            f"{base_url}/v1/voices/{voice_id}",
+            headers={"xi-api-key": self.config.api_key},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
 
@@ -519,11 +529,12 @@ class ElevenLabsProvider(BaseVoiceProvider):
             )
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.get(
-                    f"{base_url}/v1/user",
-                    headers={"xi-api-key": self.config.api_key or ""},
-                )
+            client = get_http_client()
+            r = await client.get(
+                f"{base_url}/v1/user",
+                headers={"xi-api-key": self.config.api_key or ""},
+                timeout=5.0,
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

@@ -12,16 +12,44 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ExecutionRunDto,
+  SkillSuggestionDto,
   ToolCallEventDto,
 } from "@/components/jarvis/types";
 
 export interface TelemetryFrame {
-  kind: "event" | "run_status";
+  kind: "event" | "run_status" | "token" | "skill_suggestion";
   event?: ToolCallEventDto;
   run: ExecutionRunDto;
+  runId?: string;
+  sessionId?: string | null;
+  delta?: string;
+  index?: number;
+  isFinal?: boolean;
+  model?: string;
+  regionId?: string;
+}
+
+export interface TokenFrame {
+  kind: "token";
+  runId: string;
+  sessionId?: string | null;
+  delta: string;
+  index: number;
+  isFinal?: boolean;
+  model?: string;
+  regionId?: string;
+  run?: ExecutionRunDto;
+}
+
+export interface SkillSuggestionFrame {
+  kind: "skill_suggestion";
+  runId?: string;
+  sessionId?: string | null;
+  skillSuggestion?: SkillSuggestionDto | null;
 }
 
 type SignalListener = (event: ToolCallEventDto) => void;
+type TokenListener = (frame: TokenFrame) => void;
 
 export function useJarvisLiveStream(
   initialActiveRuns: ExecutionRunDto[] = [],
@@ -30,14 +58,38 @@ export function useJarvisLiveStream(
   const [activeRuns, setActiveRuns] =
     useState<ExecutionRunDto[]>(initialActiveRuns);
   const [events, setEvents] = useState<ToolCallEventDto[]>(initialEvents);
+  const [streamingReplies, setStreamingReplies] = useState<
+    Record<string, string>
+  >({});
+  const [skillSuggestions, setSkillSuggestions] = useState<
+    Record<string, SkillSuggestionDto>
+  >({});
   const [connected, setConnected] = useState(false);
   const listenersRef = useRef<Set<SignalListener>>(new Set());
+  const tokenListenersRef = useRef<Set<TokenListener>>(new Set());
 
   const subscribeSignals = useCallback((listener: SignalListener) => {
     listenersRef.current.add(listener);
     return () => {
       listenersRef.current.delete(listener);
     };
+  }, []);
+
+  const subscribeTokens = useCallback((listener: TokenListener) => {
+    tokenListenersRef.current.add(listener);
+    return () => {
+      tokenListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const clearStreamingReply = useCallback((key: string) => {
+    if (!key) return;
+    setStreamingReplies((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
   }, []);
 
   const seedSnapshot = useCallback(
@@ -102,10 +154,62 @@ export function useJarvisLiveStream(
         }
       });
 
+      const handleTokenFrame = (frame: TokenFrame) => {
+        if (closed) return;
+        const streamKey = frame.sessionId || frame.runId;
+        if (streamKey && frame.delta) {
+          setStreamingReplies((prev) => ({
+            ...prev,
+            [streamKey]: `${prev[streamKey] ?? ""}${frame.delta}`,
+          }));
+        }
+        for (const cb of tokenListenersRef.current) {
+          cb(frame);
+        }
+      };
+
+      const handleSkillFrame = (frame: SkillSuggestionFrame) => {
+        if (closed || !frame.skillSuggestion) return;
+        const suggestion = frame.skillSuggestion;
+        setSkillSuggestions((prev) => {
+          const next = { ...prev };
+          if (frame.sessionId) next[frame.sessionId] = suggestion;
+          if (frame.runId) next[frame.runId] = suggestion;
+          return next;
+        });
+      };
+
+      source.addEventListener("token", (msg: MessageEvent) => {
+        if (closed) return;
+        try {
+          const frame = JSON.parse(msg.data) as TokenFrame;
+          handleTokenFrame(frame);
+        } catch {
+          // Ignore malformed token frame
+        }
+      });
+
+      source.addEventListener("skill_suggestion", (msg: MessageEvent) => {
+        if (closed) return;
+        try {
+          handleSkillFrame(JSON.parse(msg.data) as SkillSuggestionFrame);
+        } catch {
+          // Ignore malformed skill frame
+        }
+      });
+
       source.addEventListener("telemetry", (msg: MessageEvent) => {
         if (closed) return;
         try {
           const frame = JSON.parse(msg.data) as TelemetryFrame;
+          if (frame.kind === "token") {
+            handleTokenFrame(frame as unknown as TokenFrame);
+            return;
+          }
+          if (frame.kind === "skill_suggestion") {
+            handleSkillFrame(frame as unknown as SkillSuggestionFrame);
+            return;
+          }
           if (frame.run) {
             setActiveRuns((prev) => {
               const filtered = prev.filter((r) => r.id !== frame.run.id);
@@ -162,10 +266,14 @@ export function useJarvisLiveStream(
   return {
     activeRuns,
     events,
+    streamingReplies,
+    skillSuggestions,
     connected,
     activeToolIds,
     activeOrbitIds,
     subscribeSignals,
+    subscribeTokens,
+    clearStreamingReply,
     seedSnapshot,
     pushLocalEvent,
   };

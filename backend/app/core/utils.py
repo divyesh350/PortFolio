@@ -27,6 +27,7 @@ import re
 from contextvars import ContextVar
 from typing import Any
 
+import httpx
 from arq import create_pool
 from arq.connections import ArqRedis, RedisSettings
 from fastapi import Request
@@ -39,6 +40,7 @@ from app.core.config import get_settings
 from app.db.models.jarvis import JarvisSettings
 
 _ARQ_POOLS: dict[int, ArqRedis] = {}
+_HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
 CURRENT_TENANT_ID: ContextVar[str] = ContextVar("current_tenant_id", default="default")
 DEFAULT_ASSISTANT_NAME = "JARVIS"
 ASSISTANT_NAME_MIN_LENGTH = 1
@@ -217,3 +219,26 @@ async def close_arq_pools() -> None:
     for pool in pools:
         with contextlib.suppress(RedisError, OSError, RuntimeError):
             await pool.aclose()
+
+
+def get_http_client() -> httpx.AsyncClient:
+    """Return a shared per-event-loop `httpx.AsyncClient` for LLM, research, STT, and TTS I/O."""
+    loop_id = id(asyncio.get_running_loop())
+    client = _HTTP_CLIENTS.get(loop_id)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(35.0, connect=10.0),
+            limits=httpx.Limits(max_connections=100, max_keepalive_connections=30),
+        )
+        _HTTP_CLIENTS[loop_id] = client
+    return client
+
+
+async def close_http_clients() -> None:
+    """Close all shared `httpx.AsyncClient` pools cleanly during shutdown."""
+    clients = list(_HTTP_CLIENTS.values())
+    _HTTP_CLIENTS.clear()
+    for client in clients:
+        with contextlib.suppress(httpx.HTTPError, OSError, RuntimeError):
+            if not client.is_closed:
+                await client.aclose()

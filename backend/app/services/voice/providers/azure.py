@@ -23,6 +23,7 @@ import time
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -70,18 +71,19 @@ class AzureSpeechProvider(BaseVoiceProvider):
             "</voice></speak>"
         )
 
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
-                headers={
-                    "Ocp-Apim-Subscription-Key": self.config.api_key,
-                    "Content-Type": "application/ssml+xml",
-                    "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3",
-                    "User-Agent": "jarvis-voice-provider",
-                    "traceparent": traceparent,
-                },
-                content=ssml.encode("utf-8"),
-            )
+        client = get_http_client()
+        resp = await client.post(
+            f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
+            headers={
+                "Ocp-Apim-Subscription-Key": self.config.api_key,
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "audio-24khz-96kbitrate-mono-mp3",
+                "User-Agent": "jarvis-voice-provider",
+                "traceparent": traceparent,
+            },
+            content=ssml.encode("utf-8"),
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -99,11 +101,12 @@ class AzureSpeechProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return []
         region = self._region()
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
-                headers={"Ocp-Apim-Subscription-Key": self.config.api_key},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
+            headers={"Ocp-Apim-Subscription-Key": self.config.api_key},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         items = resp.json()
@@ -134,11 +137,12 @@ class AzureSpeechProvider(BaseVoiceProvider):
             )
         region = self._region()
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.get(
-                    f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
-                    headers={"Ocp-Apim-Subscription-Key": self.config.api_key or ""},
-                )
+            client = get_http_client()
+            r = await client.get(
+                f"https://{region}.tts.speech.microsoft.com/cognitiveservices/voices/list",
+                headers={"Ocp-Apim-Subscription-Key": self.config.api_key or ""},
+                timeout=5.0,
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

@@ -281,7 +281,17 @@ async def stream_telemetry_events(
                     break
                 msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                 if msg and isinstance(msg.get("data"), str):
-                    yield f"event: telemetry\ndata: {msg['data']}\n\n"
+                    raw_data = msg["data"]
+                    if '"kind": "token"' in raw_data or '"kind":"token"' in raw_data:
+                        evt_name = "token"
+                    elif (
+                        '"kind": "skill_suggestion"' in raw_data
+                        or '"kind":"skill_suggestion"' in raw_data
+                    ):
+                        evt_name = "skill_suggestion"
+                    else:
+                        evt_name = "telemetry"
+                    yield f"event: {evt_name}\ndata: {raw_data}\n\n"
                 else:
                     yield ": ping\n\n"
                     await asyncio.sleep(0.5)

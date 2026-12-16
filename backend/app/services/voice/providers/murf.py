@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from app.core.utils import get_http_client
 from app.services.voice.base import (
     BaseVoiceProvider,
     clean_speech_text,
@@ -94,36 +95,37 @@ class MurfVoiceProvider(BaseVoiceProvider):
             # Murf rate ranges -50..50 percentage
             payload["rate"] = max(-50, min(50, int((request.speed - 1.0) * 50)))
 
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.post(
-                f"{base_url}/v1/speech/generate",
-                headers={
-                    "api-key": self.config.api_key or "",
-                    "Content-Type": "application/json",
-                    "traceparent": traceparent,
-                },
-                json=payload,
-            )
-            if not resp.is_success:
-                raise self._classify_response_error(resp, trace_id=trace_id)
+        client = get_http_client()
+        resp = await client.post(
+            f"{base_url}/v1/speech/generate",
+            headers={
+                "api-key": self.config.api_key or "",
+                "Content-Type": "application/json",
+                "traceparent": traceparent,
+            },
+            json=payload,
+            timeout=self._timeout(),
+        )
+        if not resp.is_success:
+            raise self._classify_response_error(resp, trace_id=trace_id)
 
-            content_type = resp.headers.get("content-type", "")
-            if "application/json" in content_type:
-                data = resp.json()
-                audio_url = data.get("audioFile")
-                if not audio_url:
-                    raise VoiceProviderError(
-                        "Murf API returned JSON without audioFile URL.",
-                        provider=self.name,
-                        retryable=True,
-                        trace_id=trace_id,
-                    )
-                audio_resp = await client.get(str(audio_url))
-                if not audio_resp.is_success:
-                    raise self._classify_response_error(audio_resp, trace_id=trace_id)
-                audio_bytes = audio_resp.content
-            else:
-                audio_bytes = resp.content
+        content_type = resp.headers.get("content-type", "")
+        if "application/json" in content_type:
+            data = resp.json()
+            audio_url = data.get("audioFile")
+            if not audio_url:
+                raise VoiceProviderError(
+                    "Murf API returned JSON without audioFile URL.",
+                    provider=self.name,
+                    retryable=True,
+                    trace_id=trace_id,
+                )
+            audio_resp = await client.get(str(audio_url), timeout=self._timeout())
+            if not audio_resp.is_success:
+                raise self._classify_response_error(audio_resp, trace_id=trace_id)
+            audio_bytes = audio_resp.content
+        else:
+            audio_bytes = resp.content
 
         return make_tts_response(
             audio=audio_bytes,
@@ -149,19 +151,18 @@ class MurfVoiceProvider(BaseVoiceProvider):
             "format": "MP3",
             "model": model,
         }
-        async with (
-            httpx.AsyncClient(timeout=self._timeout()) as client,
-            client.stream(
-                "POST",
-                f"{base_url}/v1/speech/stream",
-                headers={
-                    "api-key": self.config.api_key or "",
-                    "Content-Type": "application/json",
-                    "traceparent": traceparent,
-                },
-                json=payload,
-            ) as resp,
-        ):
+        client = get_http_client()
+        async with client.stream(
+            "POST",
+            f"{base_url}/v1/speech/stream",
+            headers={
+                "api-key": self.config.api_key or "",
+                "Content-Type": "application/json",
+                "traceparent": traceparent,
+            },
+            json=payload,
+            timeout=self._timeout(),
+        ) as resp:
             if not resp.is_success:
                 await resp.aread()
                 # Fall back to standard generate endpoint if stream endpoint unavailable
@@ -178,11 +179,12 @@ class MurfVoiceProvider(BaseVoiceProvider):
         if not self.config.api_key:
             return []
         base_url = self.config.base_url or "https://api.murf.ai"
-        async with httpx.AsyncClient(timeout=self._timeout()) as client:
-            resp = await client.get(
-                f"{base_url}/v1/speech/voices",
-                headers={"api-key": self.config.api_key},
-            )
+        client = get_http_client()
+        resp = await client.get(
+            f"{base_url}/v1/speech/voices",
+            headers={"api-key": self.config.api_key},
+            timeout=self._timeout(),
+        )
         if not resp.is_success:
             raise self._classify_response_error(resp)
         raw = resp.json()
@@ -214,11 +216,12 @@ class MurfVoiceProvider(BaseVoiceProvider):
             )
         base_url = self.config.base_url or "https://api.murf.ai"
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.get(
-                    f"{base_url}/v1/speech/voices",
-                    headers={"api-key": self.config.api_key or ""},
-                )
+            client = get_http_client()
+            r = await client.get(
+                f"{base_url}/v1/speech/voices",
+                headers={"api-key": self.config.api_key or ""},
+                timeout=5.0,
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,

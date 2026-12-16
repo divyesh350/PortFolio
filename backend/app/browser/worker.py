@@ -17,10 +17,17 @@ from typing import Any, ClassVar
 
 from arq.connections import RedisSettings
 from redis.asyncio import Redis
+from sqlalchemy import desc, select
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.browser.providers import execute_browser_session
 from app.core.config import get_settings
+from app.core.utils import close_http_clients
+from app.db.models.jarvis import JarvisMessage
 from app.db.session import get_db_manager
+from app.rag.session_memory import distill_turn_memory
+from app.services.skill_architect import maybe_suggest_skill_from_turn
+from app.services.telemetry_bus import _publish_live_frame
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +38,7 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
+    await close_http_clients()
     redis_client = ctx.get("redis")
     if redis_client is not None:
         await redis_client.aclose()
@@ -44,12 +52,88 @@ async def execute_browser_session_job(ctx: dict[str, Any], session_id: str) -> d
         return await execute_browser_session(db, redis_client, session_id)
 
 
+async def suggest_skill_from_turn_job(
+    ctx: dict[str, Any],
+    prompt: str,
+    agents_used: list[str],
+    tool_outputs: dict[str, Any],
+    run_id: str | None = None,
+    session_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Evaluate a completed turn off-path for reusable skill creation and publish SSE if found."""
+    maker = get_db_manager().get_active_session_maker()
+    redis_client = ctx.get("redis")
+    async with maker() as db:
+        suggestion = await maybe_suggest_skill_from_turn(
+            db,
+            redis_client,
+            prompt=prompt,
+            agents_used=agents_used,
+            tool_outputs=tool_outputs,
+        )
+        if suggestion:
+            stmt = select(JarvisMessage).where(JarvisMessage.role == "assistant")
+            if session_id:
+                stmt = stmt.where(JarvisMessage.sessionId == session_id)
+            recent = (
+                (await db.execute(stmt.order_by(desc(JarvisMessage.createdAt)).limit(6)))
+                .scalars()
+                .all()
+            )
+            target = next(
+                (msg for msg in recent if (msg.metadataJson or {}).get("runId") == run_id),
+                recent[0] if recent else None,
+            )
+            if target is not None:
+                meta = dict(target.metadataJson or {})
+                if not meta.get("skillSuggestion"):
+                    target.metadataJson = {**meta, "skillSuggestion": suggestion}
+                    flag_modified(target, "metadataJson")
+                    await db.commit()
+    if suggestion and redis_client is not None:
+        await _publish_live_frame(
+            redis_client,
+            {
+                "kind": "skill_suggestion",
+                "runId": run_id,
+                "sessionId": session_id,
+                "skillSuggestion": suggestion,
+            },
+            cache_in_recent=False,
+        )
+    return suggestion
+
+
+async def distill_turn_memory_job(
+    ctx: dict[str, Any],
+    session_id: str | None,
+    user_prompt: str,
+    assistant_reply: str,
+    tool_outputs: dict[str, Any],
+) -> dict[str, bool]:
+    """Persist per-session context and promote major memory off-path after reply delivery."""
+    del ctx
+    maker = get_db_manager().get_active_session_maker()
+    async with maker() as db:
+        return await distill_turn_memory(
+            db,
+            session_id=session_id,
+            user_prompt=user_prompt,
+            assistant_reply=assistant_reply,
+            tool_outputs=tool_outputs,
+        )
+
+
 def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(get_settings().redis_url)
 
 
 class WorkerSettings:
-    functions: ClassVar[list[Any]] = [execute_browser_session_job]
+    functions: ClassVar[list[Any]] = [
+        execute_browser_session_job,
+        suggest_skill_from_turn_job,
+        distill_turn_memory_job,
+    ]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = _redis_settings()

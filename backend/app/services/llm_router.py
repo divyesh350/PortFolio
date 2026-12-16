@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +29,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import get_http_client
 from app.db.models.jarvis import JarvisSettings
 from app.services.secrets import resolve_many_secrets
 
@@ -35,6 +37,24 @@ logger = logging.getLogger(__name__)
 
 COOLDOWN_PREFIX = "jarvis:llm:cooldown:"
 RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
+WRITE_TOOL_NAMES = frozenset({"propose_crud", "gmail_propose_send", "browser_open_or_apply"})
+_FAST_TOOL_MODEL_IDS = frozenset(
+    {
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "llama-3.3-70b-versatile",
+        "openai/gpt-oss-120b",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-bolt-e4b",
+        "z-ai/glm-5.3-flash",
+        "mistral-small-latest",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "gpt-4o-mini",
+        "claude-3-5-haiku-latest",
+        "google/gemini-2.5-flash",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,21 +68,25 @@ class ModelSpec:
     quality_score: int  # 1..100
     supports_tools: bool = True
     write_safe: bool = True
+    is_reasoning: bool = False
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
     # Free-first / Free-tier top models
-    ModelSpec("gemini", "gemini-2.5-pro", "Gemini 2.5 Pro (Free Tier)", "free", 94, True, True),
+    ModelSpec(
+        "gemini", "gemini-2.5-pro", "Gemini 2.5 Pro (Free Tier)", "free", 94, True, True, True
+    ),
     ModelSpec("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash (Free Tier)", "free", 90, True, True),
     ModelSpec("groq", "llama-3.3-70b-versatile", "Groq Llama 3.3 70B", "free", 88, True, True),
     ModelSpec("groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 91, True, True),
-    ModelSpec("groq", "qwen/qwen3-32b", "Groq Qwen 3 32B", "free", 85, True, True),
+    ModelSpec("groq", "qwen/qwen3-32b", "Groq Qwen 3 32B", "free", 85, True, True, True),
     ModelSpec(
         "openrouter",
         "qwen/qwen3-235b-a22b:free",
         "OpenRouter Qwen3 235B (Free)",
         "free",
         92,
+        True,
         True,
         True,
     ),
@@ -74,6 +98,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         93,
         False,
         False,
+        True,
     ),
     ModelSpec(
         "openrouter",
@@ -101,13 +126,13 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         "anthropic", "claude-sonnet-4-20250514", "Claude Sonnet 4", "flagship", 97, True, True
     ),
     ModelSpec("openai", "gpt-4o", "GPT-4o", "flagship", 95, True, True),
-    ModelSpec("openai", "o4-mini", "OpenAI o4-mini", "low_cost", 92, True, True),
+    ModelSpec("openai", "o4-mini", "OpenAI o4-mini", "low_cost", 92, True, True, True),
     ModelSpec("openai", "gpt-4o-mini", "GPT-4o mini", "low_cost", 84, True, True),
     ModelSpec(
         "anthropic", "claude-3-5-haiku-latest", "Claude 3.5 Haiku", "low_cost", 85, True, True
     ),
     ModelSpec("deepseek", "deepseek-chat", "DeepSeek V3 Chat", "low_cost", 89, True, True),
-    ModelSpec("deepseek", "deepseek-reasoner", "DeepSeek R1", "low_cost", 91, False, False),
+    ModelSpec("deepseek", "deepseek-reasoner", "DeepSeek R1", "low_cost", 91, False, False, True),
     ModelSpec(
         "openrouter",
         "google/gemini-2.5-flash",
@@ -142,6 +167,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         "NVIDIA Nemotron 3 Ultra 550B (Free · Deep Reasoning)",
         "free",
         94,
+        True,
         True,
         True,
     ),
@@ -196,6 +222,7 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         "NVIDIA MiniMax M3.1 Flash (Free · Reasoning)",
         "free",
         87,
+        True,
         True,
         True,
     ),
@@ -299,6 +326,8 @@ async def select_candidate_models(
     provider_override: str | None = None,
     model_override: str | None = None,
     require_tools: bool = False,
+    require_write_safe: bool = False,
+    prefer_fast_non_reasoning: bool = False,
 ) -> tuple[list[ModelSpec], dict[str, str]]:
     """Rank candidate models using free-first best policy + per-agent & user overrides."""
     keys = await get_configured_provider_keys(db)
@@ -326,7 +355,11 @@ async def select_candidate_models(
             eff_model = (str(ov.get("model") or "").strip()) or None
 
     pool = [
-        m for m in MODEL_CATALOG if m.provider in keys and (not require_tools or m.supports_tools)
+        m
+        for m in MODEL_CATALOG
+        if m.provider in keys
+        and (not require_tools or (m.supports_tools and not m.is_reasoning))
+        and (not require_write_safe or m.write_safe)
     ]
 
     # Filter out cooled-down models when healthy ones remain
@@ -338,7 +371,15 @@ async def select_candidate_models(
         else:
             healthy.append(m)
 
-    if policy == "best_quality":
+    if prefer_fast_non_reasoning:
+        # Tool-selection hops prioritize fast non-reasoning models while still keeping free first
+        def _fast_rank(m: ModelSpec) -> tuple[int, int, int]:
+            tier_rank = 0 if m.tier == "free" else 1
+            fast_rank = 0 if m.model_id in _FAST_TOOL_MODEL_IDS else 1
+            return (tier_rank, fast_rank, -m.quality_score)
+
+        healthy.sort(key=_fast_rank)
+    elif policy == "best_quality":
         healthy.sort(key=lambda m: m.quality_score, reverse=True)
     else:
         # Free-first best: free models with quality >= 85 rotate fairly, then lower free, then paid
@@ -355,16 +396,29 @@ async def select_candidate_models(
 
     ordered = healthy + cooled
 
-    # Pin explicit override at index 0 (even custom model id on a configured provider)
+    # Pin explicit override at index 0 only if it satisfies tool & write-safety constraints
     if eff_provider and eff_provider in keys:
         if eff_model:
-            pinned = next(
-                (m for m in ordered if m.provider == eff_provider and m.model_id == eff_model),
-                ModelSpec(eff_provider, eff_model, f"{eff_provider}/{eff_model}", "custom", 100),
+            catalog_match = next(
+                (
+                    m
+                    for m in MODEL_CATALOG
+                    if m.provider == eff_provider and m.model_id == eff_model
+                ),
+                None,
             )
-            ordered = [pinned] + [
-                m for m in ordered if not (m.provider == eff_provider and m.model_id == eff_model)
-            ]
+            pinned = catalog_match or ModelSpec(
+                eff_provider, eff_model, f"{eff_provider}/{eff_model}", "custom", 100
+            )
+            allowed = (
+                not require_tools or (pinned.supports_tools and not pinned.is_reasoning)
+            ) and (not require_write_safe or pinned.write_safe)
+            if allowed:
+                ordered = [pinned] + [
+                    m
+                    for m in ordered
+                    if not (m.provider == eff_provider and m.model_id == eff_model)
+                ]
         else:
             same_prov = [m for m in ordered if m.provider == eff_provider]
             other_prov = [m for m in ordered if m.provider != eff_provider]
@@ -384,26 +438,67 @@ async def _invoke_openai_compatible(
     model_id: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     extra_headers: dict[str, str] | None = None,
     max_tokens: int = 1200,
+    temperature: float = 0.25,
+    on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": messages,
-        "temperature": 0.25,
+        "temperature": temperature,
         "max_tokens": max_tokens,
     }
     if tools:
         payload["tools"] = tools
-        payload["tool_choice"] = "auto"
+        if isinstance(tool_choice, str) and tool_choice not in ("auto", "none", "required"):
+            payload["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
+        elif tool_choice is not None:
+            payload["tool_choice"] = tool_choice
+        else:
+            payload["tool_choice"] = "auto"
 
-    async with httpx.AsyncClient(timeout=35.0) as client:
-        resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
-        if resp.status_code in (402, 429, 503):
-            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
-        resp.raise_for_status()
-        data = resp.json()
+    client = get_http_client()
+    if on_token is not None and not tools:
+        stream_payload = {**payload, "stream": True}
+        chunks: list[str] = []
+        async with client.stream(
+            "POST",
+            f"{base_url}/chat/completions",
+            headers=headers,
+            json=stream_payload,
+            timeout=35.0,
+        ) as resp:
+            if resp.status_code in (402, 429, 503):
+                body_text = (await resp.aread()).decode("utf-8", errors="ignore")
+                raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{body_text[:160]}")
+            resp.raise_for_status()
+            async for raw_line in resp.aiter_lines():
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    ev = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                delta = ((ev.get("choices") or [{}])[0].get("delta") or {}).get("content")
+                if isinstance(delta, str) and delta:
+                    chunks.append(delta)
+                    await on_token(delta)
+        return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
+
+    resp = await client.post(
+        f"{base_url}/chat/completions", headers=headers, json=payload, timeout=35.0
+    )
+    if resp.status_code in (402, 429, 503):
+        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+    resp.raise_for_status()
+    data = resp.json()
 
     choice = (data.get("choices") or [{}])[0]
     msg = choice.get("message") or {}
@@ -434,9 +529,11 @@ async def _invoke_gemini(
     system_prompt: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     max_tokens: int = 1200,
+    temperature: float = 0.25,
+    on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
     contents: list[dict[str, Any]] = []
     for m in messages:
         role = "model" if m.get("role") == "assistant" else "user"
@@ -444,10 +541,14 @@ async def _invoke_gemini(
         if text:
             contents.append({"role": role, "parts": [{"text": text}]})
 
+    gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
+    if tools and "2.5-flash" in model_id:
+        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+
     body: dict[str, Any] = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": contents,
-        "generationConfig": {"temperature": 0.25, "maxOutputTokens": max_tokens},
+        "generationConfig": gen_cfg,
     }
     if tools:
         body["tools"] = [
@@ -462,13 +563,53 @@ async def _invoke_gemini(
                 ]
             }
         ]
+        if isinstance(tool_choice, str) and tool_choice not in ("auto", "none"):
+            body["toolConfig"] = {
+                "functionCallingConfig": {
+                    "mode": "ANY",
+                    "allowedFunctionNames": [tool_choice],
+                }
+            }
 
-    async with httpx.AsyncClient(timeout=35.0) as client:
-        resp = await client.post(url, json=body)
-        if resp.status_code in (402, 429, 503):
-            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
-        resp.raise_for_status()
-        data = resp.json()
+    client = get_http_client()
+    if on_token is not None and not tools:
+        stream_url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}"
+            f":streamGenerateContent?alt=sse&key={api_key}"
+        )
+        chunks: list[str] = []
+        async with client.stream("POST", stream_url, json=body, timeout=35.0) as resp:
+            if resp.status_code in (402, 429, 503):
+                body_text = (await resp.aread()).decode("utf-8", errors="ignore")
+                raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{body_text[:160]}")
+            resp.raise_for_status()
+            async for raw_line in resp.aiter_lines():
+                line = raw_line.strip()
+                if not line.startswith("data:"):
+                    continue
+                data_str = line[5:].strip()
+                try:
+                    ev = json.loads(data_str)
+                except json.JSONDecodeError:
+                    continue
+                parts = (
+                    ev.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    if ev.get("candidates")
+                    else []
+                )
+                for part in parts:
+                    if isinstance(part, dict) and part.get("text"):
+                        delta = str(part["text"])
+                        chunks.append(delta)
+                        await on_token(delta)
+        return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+    resp = await client.post(url, json=body, timeout=35.0)
+    if resp.status_code in (402, 429, 503):
+        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+    resp.raise_for_status()
+    data = resp.json()
 
     parts = (
         data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
@@ -501,7 +642,9 @@ async def _invoke_anthropic(
     system_prompt: str,
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     max_tokens: int = 1200,
+    temperature: float = 0.25,
 ) -> dict[str, Any]:
     anth_msgs = [
         {
@@ -514,6 +657,7 @@ async def _invoke_anthropic(
     body: dict[str, Any] = {
         "model": model_id,
         "max_tokens": max_tokens,
+        "temperature": temperature,
         "system": system_prompt,
         "messages": anth_msgs,
     }
@@ -528,16 +672,19 @@ async def _invoke_anthropic(
             }
             for t in tools
         ]
-    async with httpx.AsyncClient(timeout=35.0) as client:
-        resp = await client.post(
-            "https://api.anthropic.com/v1/messages",
-            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-            json=body,
-        )
-        if resp.status_code in (402, 429, 529):
-            raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
-        resp.raise_for_status()
-        data = resp.json()
+        if isinstance(tool_choice, str) and tool_choice not in ("auto", "none"):
+            body["tool_choice"] = {"type": "tool", "name": tool_choice}
+    client = get_http_client()
+    resp = await client.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+        json=body,
+        timeout=35.0,
+    )
+    if resp.status_code in (402, 429, 529):
+        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+    resp.raise_for_status()
+    data = resp.json()
 
     text_chunks: list[str] = []
     parsed_calls: list[dict[str, Any]] = []
@@ -563,19 +710,31 @@ async def call_llm(
     user_prompt: str,
     history: list[dict[str, str]] | None = None,
     tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | dict[str, Any] | None = None,
     agent_id: str = "auto",
     provider_override: str | None = None,
     model_override: str | None = None,
-    max_tokens: int = 1200,
+    max_tokens: int | None = None,
+    temperature: float | None = None,
+    on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Execute an LLM call with automatic free-first rotation and 429 cooldown failover."""
+    is_tool_hop = bool(tools)
+    has_write_tools = bool(
+        tools and any((t.get("function") or {}).get("name") in WRITE_TOOL_NAMES for t in tools)
+    )
+    eff_max_tokens = max_tokens if max_tokens is not None else (400 if is_tool_hop else 1200)
+    eff_temp = temperature if temperature is not None else (0.15 if is_tool_hop else 0.25)
+
     candidates, keys = await select_candidate_models(
         db,
         redis_client,
         agent_id=agent_id,
         provider_override=provider_override,
         model_override=model_override,
-        require_tools=bool(tools),
+        require_tools=is_tool_hop,
+        require_write_safe=has_write_tools,
+        prefer_fast_non_reasoning=is_tool_hop,
     )
     if not candidates:
         return {
@@ -617,7 +776,10 @@ async def call_llm(
                     system_prompt=system_prompt,
                     messages=chat_turns,
                     tools=tools,
-                    max_tokens=max_tokens,
+                    tool_choice=tool_choice,
+                    max_tokens=eff_max_tokens,
+                    temperature=eff_temp,
+                    on_token=on_token,
                 )
             elif spec.provider == "anthropic":
                 res = await _invoke_anthropic(
@@ -626,7 +788,9 @@ async def call_llm(
                     system_prompt=system_prompt,
                     messages=chat_turns,
                     tools=tools,
-                    max_tokens=max_tokens,
+                    tool_choice=tool_choice,
+                    max_tokens=eff_max_tokens,
+                    temperature=eff_temp,
                 )
             else:
                 extra = (
@@ -640,8 +804,11 @@ async def call_llm(
                     model_id=spec.model_id,
                     messages=messages_oa,
                     tools=tools,
+                    tool_choice=tool_choice,
                     extra_headers=extra,
-                    max_tokens=max_tokens,
+                    max_tokens=eff_max_tokens,
+                    temperature=eff_temp,
+                    on_token=on_token,
                 )
 
             if res.get("text") or res.get("tool_calls"):
