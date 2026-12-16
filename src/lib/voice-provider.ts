@@ -69,6 +69,26 @@ export interface TurnDetectionConfig {
   silenceDurationMs: number;
 }
 
+export interface LiveCallConfig {
+  autoSendCapMs: number;
+  autoSendExtendedMs: number;
+  autoSendAbsoluteMs: number;
+  maxUtteranceMs: number;
+  micAutoGainControl: boolean;
+  bargeInMinEnergy: number;
+  bargeInSustainMs: number;
+}
+
+export const DEFAULT_LIVE_CALL_CONFIG: LiveCallConfig = {
+  autoSendCapMs: 1600,
+  autoSendExtendedMs: 2400,
+  autoSendAbsoluteMs: 3000,
+  maxUtteranceMs: 20000,
+  micAutoGainControl: false,
+  bargeInMinEnergy: 0.32,
+  bargeInSustainMs: 450,
+};
+
 export interface VoiceProviderOverrides {
   tts: string;
   streaming: string;
@@ -223,6 +243,7 @@ export interface FallbackConfig {
   providerVoices?: Record<string, string>;
   providerModels?: Record<string, string>;
   speechLocale?: string;
+  liveCall?: LiveCallConfig;
 }
 
 export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
@@ -261,6 +282,7 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     silenceDurationMs: 700,
   },
   speechLocale: "en-IN",
+  liveCall: { ...DEFAULT_LIVE_CALL_CONFIG },
   excludedProviders: ["browser-speech-synthesis", "kokoro"],
   providerVoices: {
     "fish-audio": "",

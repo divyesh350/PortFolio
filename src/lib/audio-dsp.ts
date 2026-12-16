@@ -26,6 +26,23 @@ export interface SmartPauseOptions {
   sentenceEndSilenceMs?: number;
   minSpeechMs?: number;
   calibrationMs?: number;
+  /** Force send after caption unchanged this long (noisy rooms). */
+  autoSendCapMs?: number;
+  /** Longer cap when caption ends with and/um/comma. */
+  autoSendExtendedMs?: number;
+  /** Hard ceiling for caption-stability auto-send. */
+  autoSendAbsoluteMs?: number;
+  /** Max utterance duration when browser captions are unavailable. */
+  maxUtteranceMs?: number;
+}
+
+/** Shorter extension list for hard auto-send cap (not the full thinking-pause regex). */
+const AUTO_SEND_EXTENSION_RE = /(?:,|\b(?:and|um|uh|so))\s*$/i;
+
+export function isAutoSendExtensionTranscript(transcript: string): boolean {
+  const trimmed = transcript.trim();
+  if (!trimmed) return false;
+  return AUTO_SEND_EXTENSION_RE.test(trimmed);
 }
 
 export interface SmartPauseSnapshot {
@@ -62,6 +79,10 @@ export class SmartPauseDetector {
   private readonly sentenceEndSilenceMs: number;
   private readonly minSpeechMs: number;
   private readonly calibrationMs: number;
+  private readonly autoSendCapMs: number;
+  private readonly autoSendExtendedMs: number;
+  private readonly autoSendAbsoluteMs: number;
+  private readonly maxUtteranceMs: number;
 
   private startedAt = 0;
   private noiseFloor = 0.04;
@@ -72,6 +93,7 @@ export class SmartPauseDetector {
   private lastSpeechAt = 0;
   private lastFrameAt = 0;
   private lastTranscript = "";
+  private lastCaptionAt = 0;
 
   constructor(options: SmartPauseOptions = {}) {
     this.baseSilenceMs = options.baseSilenceMs ?? 700;
@@ -79,6 +101,58 @@ export class SmartPauseDetector {
     this.sentenceEndSilenceMs = options.sentenceEndSilenceMs ?? 450;
     this.minSpeechMs = options.minSpeechMs ?? 200;
     this.calibrationMs = options.calibrationMs ?? 280;
+    this.autoSendCapMs = options.autoSendCapMs ?? 1600;
+    this.autoSendExtendedMs = options.autoSendExtendedMs ?? 2400;
+    this.autoSendAbsoluteMs = options.autoSendAbsoluteMs ?? 3000;
+    this.maxUtteranceMs = options.maxUtteranceMs ?? 20000;
+  }
+
+  private commitSnapshot(voiceEnergy: number): SmartPauseSnapshot {
+    return {
+      phase: "commit",
+      voiceEnergy,
+      noiseFloor: this.noiseFloor,
+      speakingActive: false,
+      hasSpoken: true,
+    };
+  }
+
+  private noteCaptionChange(cleaned: string, clock: number): void {
+    if (!cleaned || cleaned === this.lastTranscript) return;
+    this.lastTranscript = cleaned;
+    this.lastCaptionAt = clock;
+  }
+
+  private captionStabilityCapMs(transcript: string): number {
+    const base = isAutoSendExtensionTranscript(transcript)
+      ? this.autoSendExtendedMs
+      : this.autoSendCapMs;
+    return Math.min(base, this.autoSendAbsoluteMs);
+  }
+
+  private tryCommitByCaptionOrMaxUtterance(
+    voiceEnergy: number,
+    transcript: string,
+    clock: number,
+  ): SmartPauseSnapshot | null {
+    const trimmed = (transcript.trim() || this.lastTranscript).trim();
+
+    if (trimmed.length >= 2 && this.lastCaptionAt > 0) {
+      const stableMs = clock - this.lastCaptionAt;
+      if (stableMs >= this.captionStabilityCapMs(trimmed)) {
+        return this.commitSnapshot(voiceEnergy);
+      }
+    }
+
+    if (
+      trimmed.length < 2 &&
+      this.speechStartedAt > 0 &&
+      clock - this.speechStartedAt >= this.maxUtteranceMs
+    ) {
+      return this.commitSnapshot(voiceEnergy);
+    }
+
+    return null;
   }
 
   reset(now?: number): void {
@@ -93,6 +167,7 @@ export class SmartPauseDetector {
     this.lastSpeechAt = ts;
     this.lastFrameAt = ts;
     this.lastTranscript = "";
+    this.lastCaptionAt = 0;
   }
 
   /** Reset utterance state for the next turn in a live call without re-calibrating noiseFloor. */
@@ -107,18 +182,19 @@ export class SmartPauseDetector {
     this.lastSpeechAt = ts;
     this.lastFrameAt = ts;
     this.lastTranscript = "";
+    this.lastCaptionAt = 0;
   }
 
   markTranscriptActivity(now?: number, transcript?: string): void {
+    const ts =
+      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     if (transcript !== undefined) {
       const cleaned = transcript.trim();
       if (!cleaned || cleaned === this.lastTranscript) {
         return;
       }
-      this.lastTranscript = cleaned;
+      this.noteCaptionChange(cleaned, ts);
     }
-    const ts =
-      now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     this.hasSpoken = true;
     this.totalSpeechMs = Math.max(this.totalSpeechMs, this.minSpeechMs);
     this.lastSpeechAt = ts;
@@ -205,6 +281,18 @@ export class SmartPauseDetector {
       };
     }
 
+    const incoming = transcript.trim();
+    if (incoming) {
+      this.noteCaptionChange(incoming, clock);
+    }
+
+    const forced = this.tryCommitByCaptionOrMaxUtterance(
+      voiceEnergy,
+      transcript,
+      clock,
+    );
+    if (forced) return forced;
+
     const silenceMs = clock - this.lastSpeechAt;
     if (this.speakingActive || silenceMs < 180) {
       return {
@@ -242,12 +330,19 @@ export class SmartPauseDetector {
   }
 }
 
-export async function requestCleanMicStream(): Promise<MediaStream> {
+export interface CleanMicConstraints {
+  autoGainControl?: boolean;
+}
+
+export async function requestCleanMicStream(
+  constraints: CleanMicConstraints = {},
+): Promise<MediaStream> {
+  const autoGainControl = constraints.autoGainControl ?? false;
   return navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true,
+      autoGainControl,
       channelCount: 1,
     },
   });

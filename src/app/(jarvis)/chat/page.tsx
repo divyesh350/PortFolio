@@ -53,6 +53,7 @@ import { VoiceStagePanel } from "@/components/jarvis/voice/voice-stage";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 import { formatIstTime } from "@/lib/ist-format";
@@ -117,6 +118,7 @@ export default function JarvisChatPage() {
     speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
+    liveCall: { ...DEFAULT_LIVE_CALL_CONFIG },
   });
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [saveDialogTarget, setSaveDialogTarget] = useState<{
@@ -194,6 +196,7 @@ export default function JarvisChatPage() {
             voiceFallbackConfig?: {
               speechLocale?: string;
               turnDetection?: { silenceDurationMs?: number };
+              liveCall?: typeof DEFAULT_LIVE_CALL_CONFIG;
             };
           };
           if (s.assistantName) setAssistantName(s.assistantName);
@@ -202,6 +205,10 @@ export default function JarvisChatPage() {
             speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
+            liveCall: {
+              ...DEFAULT_LIVE_CALL_CONFIG,
+              ...vc.liveCall,
+            },
           });
         }
         if (sessRes.ok) {
@@ -346,6 +353,7 @@ export default function JarvisChatPage() {
     defaultLiveMode: voicePrefs.voiceCallAutoSend,
     silenceDurationMs: voicePrefs.silenceDurationMs,
     speechLocale: voicePrefs.speechLocale,
+    liveCall: voicePrefs.liveCall,
     onTurnResult: () => {
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);
@@ -790,9 +798,13 @@ export default function JarvisChatPage() {
                       })()
                     : null
                 }
+                autoSendCapMs={voice.autoSendCapMs}
+                captionStatus={voice.captionStatus}
+                usingServerTranscription={voice.usingServerTranscription}
                 onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
                 onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
                 onToggleListening={voice.toggleListening}
+                onSendNow={voice.stopListeningAndSend}
                 onStopPlayback={voice.stopPlayback}
                 onStopAll={voice.stopAll}
               />
