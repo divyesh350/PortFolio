@@ -260,7 +260,7 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     prefixPaddingMs: 300,
     silenceDurationMs: 700,
   },
-  speechLocale: "hinglish",
+  speechLocale: "en-IN",
   excludedProviders: ["browser-speech-synthesis", "kokoro"],
   providerVoices: {
     "fish-audio": "",

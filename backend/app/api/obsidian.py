@@ -227,15 +227,22 @@ async def create_obsidian_note(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Create a new Markdown note in Obsidian and optionally link to a Life OS project."""
-    return await save_brainstorm_or_research_note(
-        db,
-        title=payload.title,
-        content=payload.content,
-        folder=payload.folder,
-        tags=payload.tags,
-        project_ref=payload.projectRef,
-        use_as_memory=payload.useAsMemory,
-    )
+    try:
+        return await save_brainstorm_or_research_note(
+            db,
+            title=payload.title,
+            content=payload.content,
+            folder=payload.folder,
+            tags=payload.tags,
+            project_ref=payload.projectRef,
+            use_as_memory=payload.useAsMemory,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Failed to write note to Obsidian vault: {exc}"
+        ) from exc
 
 
 @router.put("/notes/{path:path}")

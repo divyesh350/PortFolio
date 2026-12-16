@@ -148,7 +148,7 @@ DEFAULT_VOICE_FALLBACK_CONFIG: dict[str, Any] = {
     "excludedProviders": ["browser-speech-synthesis", "kokoro"],
     "providerVoices": dict(DEFAULT_PROVIDER_VOICES),
     "providerModels": dict(DEFAULT_PROVIDER_MODELS),
-    "speechLocale": "hinglish",
+    "speechLocale": "en-IN",
 }
 
 

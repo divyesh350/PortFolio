@@ -130,7 +130,7 @@ export function TodayHudClient() {
     "core",
   );
   const [voicePrefs, setVoicePrefs] = useState({
-    speechLocale: "hinglish",
+    speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
   });
@@ -244,7 +244,7 @@ export function TodayHudClient() {
           if (!s) return;
           const vc = s.voiceFallbackConfig ?? {};
           setVoicePrefs({
-            speechLocale: vc.speechLocale ?? "hinglish",
+            speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
           });

@@ -205,7 +205,9 @@ async def save_brainstorm_or_research_note(
         folder=folder,
         tags=tags or ["jarvis"],
     )
-    rel_path = str(res["relativePath"])
+    rel_path = str(res.get("relativePath") or res.get("relative_path") or "")
+    if not rel_path:
+        raise ValueError("Failed to determine relative path for saved Obsidian note.")
     abs_path = vault_service.resolve_safe_vault_path(vault_root, rel_path)
     await index_single_note(db, Path(rel_path), abs_path)
 
@@ -221,6 +223,7 @@ async def save_brainstorm_or_research_note(
 
     return {
         **res,
+        "relativePath": rel_path,
         "projectLink": link_info,
         "memoryIndexed": memory_indexed,
     }

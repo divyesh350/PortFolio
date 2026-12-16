@@ -25,8 +25,12 @@ from app.services.voice.base import make_traceparent
 from app.services.voice.providers.elevenlabs import ElevenLabsProvider
 from app.services.voice.providers.fish_audio import FishAudioProvider
 from app.services.voice.speech_locale import (
+    DEFAULT_SPEECH_LOCALE,
+    GEMINI_ENGLISH_PROMPT,
     GEMINI_HINGLISH_PROMPT,
     WHISPER_HINGLISH_PROMPT,
+    has_arabic_script,
+    has_indic_or_arabic_script,
     is_misdetected_for_locale,
     normalize_speech_locale,
     stt_iso6391,
@@ -261,15 +265,31 @@ class STTService:
             gem_prompt = (
                 GEMINI_HINGLISH_PROMPT
                 if normalize_speech_locale(locale) in ("hinglish", "hi")
-                else None
+                else GEMINI_ENGLISH_PROMPT
             )
             return await self._transcribe_gemini(
                 secrets["gemini"] or "", req, prompt_text=gem_prompt
             )
         raise VoiceProviderError(f"STT provider '{prov}' not configured.", provider=prov)
 
+    @staticmethod
+    def _is_provider_configured(prov: str, secrets: dict[str, str | None]) -> bool:
+        secret_map = {
+            "elevenlabs": "elevenlabs",
+            "fish-audio": "fish_audio_tts",
+            "groq": "groq",
+            "gemini": "gemini",
+        }
+        key = secret_map.get(prov)
+        return bool(key and secrets.get(key))
+
+    def _has_remaining_provider(
+        self, order: list[str], current_idx: int, secrets: dict[str, str | None]
+    ) -> bool:
+        return any(self._is_provider_configured(p, secrets) for p in order[current_idx + 1 :])
+
     async def transcribe(self, request: STTRequest) -> STTResponse:
-        """Transcribe audio with fallback and Hinglish-aware provider ordering."""
+        """Transcribe audio with fallback and locale-aware provider ordering."""
         if not request.audio_bytes:
             raise VoiceProviderError(
                 "Empty audio payload.", provider="none", status_code=400, retryable=False
@@ -283,7 +303,7 @@ class STTService:
             else None
         )
         merged = merge_voice_fallback_config(raw_prefs)
-        speech_locale = str(merged.get("speechLocale") or "hinglish")
+        speech_locale = str(merged.get("speechLocale") or DEFAULT_SPEECH_LOCALE)
         language_hint, locale = self._resolve_language(request, speech_locale)
 
         override_stt = merged["providerOverrides"].get("stt", "auto")
@@ -301,15 +321,10 @@ class STTService:
                 order.append(norm)
 
         last_err: VoiceProviderError | None = None
+        hinglish_fallback: STTResponse | None = None
         attempted = 0
-        for prov in order:
-            if prov == "elevenlabs" and not secrets.get("elevenlabs"):
-                continue
-            if prov == "fish-audio" and not secrets.get("fish_audio_tts"):
-                continue
-            if prov == "groq" and not secrets.get("groq"):
-                continue
-            if prov == "gemini" and not secrets.get("gemini"):
+        for idx, prov in enumerate(order):
+            if not self._is_provider_configured(prov, secrets):
                 continue
             try:
                 attempted += 1
@@ -321,13 +336,31 @@ class STTService:
                     locale=locale,
                     merged=merged,
                 )
-                if is_misdetected_for_locale(locale, res.language_code):
+                script_mismatch = (locale == "en-IN" and has_indic_or_arabic_script(res.text)) or (
+                    locale in ("hinglish", "hi") and has_arabic_script(res.text)
+                )
+                if is_misdetected_for_locale(locale, res.language_code) or script_mismatch:
                     logger.warning(
                         "STT '%s' mis-detected language %s for locale %s; retrying",
                         prov,
                         res.language_code,
                         locale,
                     )
+                    continue
+                # In Hinglish mode, Whisper with language=None can misclassify Indian-accented
+                # English as Hindi and output Devanagari transliteration. Verify with a remaining
+                # provider (e.g. Gemini) when available, keeping Groq's output as fallback.
+                lang_primary = (res.language_code or "").strip().lower().split("-")[0]
+                if (
+                    locale == "hinglish"
+                    and prov == "groq"
+                    and (lang_primary in ("hi", "hindi") or has_indic_or_arabic_script(res.text))
+                    and self._has_remaining_provider(order, idx, secrets)
+                ):
+                    logger.info(
+                        "STT 'groq' returned Hindi/Devanagari in hinglish mode; verifying via fallback"
+                    )
+                    hinglish_fallback = res
                     continue
                 res.fallback_count = attempted - 1
                 await self._record_usage(prov, True)
@@ -350,6 +383,9 @@ class STTService:
                 await self._record_usage(prov, False)
                 logger.warning("STT provider '%s' network error: %s", prov, exc)
 
+        if hinglish_fallback is not None:
+            await self._record_usage(hinglish_fallback.provider, True)
+            return hinglish_fallback
         if last_err is not None:
             raise last_err
         raise VoiceProviderError(

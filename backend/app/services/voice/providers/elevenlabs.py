@@ -230,7 +230,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "eleven_turbo_v2_5"
-        voice_id = request.voice_id or self.config.default_voice_id or "21m00Tcm4TlvDq8ikWAM"
+        voice_id = await self._resolve_voice_id_async(request.voice_id)
         clean = clean_speech_text(request.text, max_chars=4000)
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         headers = self._headers(traceparent=traceparent)
@@ -378,7 +378,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
             config.voice_id or self.config.default_voice_id,
         )
         agent_lang = config.metadata.get("language") or elevenlabs_agent_language(
-            str(config.metadata.get("speechLocale") or "hinglish")
+            str(config.metadata.get("speechLocale") or "en-IN")
         )
         prompt_cfg: dict[str, Any] = {"prompt": config.system_prompt}
         if config.tools:

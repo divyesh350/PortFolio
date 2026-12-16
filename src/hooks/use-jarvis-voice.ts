@@ -21,7 +21,9 @@ import {
 } from "@/lib/audio-dsp";
 import { voiceClient } from "@/lib/voice-client";
 import {
+  DEFAULT_SPEECH_LOCALE,
   browserRecognitionBcp47,
+  hasDevanagariOrArabicScript,
   normalizeSpeechLocale,
   sttIso6391,
 } from "@/lib/speech-locale";
@@ -122,7 +124,7 @@ export function useJarvisVoice({
   autoSpeak = true,
   defaultLiveMode = true,
   silenceDurationMs = 700,
-  speechLocale = "hinglish",
+  speechLocale = DEFAULT_SPEECH_LOCALE,
   onEnergy,
   onTurnResult,
 }: UseJarvisVoiceOptions) {
@@ -418,6 +420,26 @@ export function useJarvisVoice({
       } catch {
         stopBargeInMonitor();
         stopEnergyLoop();
+        audioElRef.current = null;
+        if (fallbackText) {
+          const cleanSpeech = stripMarkdownForSpeech(fallbackText).slice(
+            0,
+            600,
+          );
+          const played = await voiceClient.speakClientFallback(cleanSpeech, {
+            preferKokoro: true,
+            onEnd: () => {
+              if (shouldResumeListenRef.current && liveModeRef.current) {
+                shouldResumeListenRef.current = false;
+                void startListeningRef.current?.();
+              } else {
+                setVState("idle");
+              }
+            },
+            onError: () => setVState("idle"),
+          });
+          if (played) return;
+        }
         setVState("idle");
       }
     },
@@ -474,6 +496,9 @@ export function useJarvisVoice({
         };
         rafRef.current = requestAnimationFrame(tick);
       };
+
+      const collectedChunks: BlobPart[] = [];
+      let streamMetaReceived = false;
 
       try {
         const supportsMse =
@@ -533,6 +558,54 @@ export function useJarvisVoice({
             });
 
           let startedPlay = false;
+          let msePlayFailed = false;
+          for await (const frame of voiceClient.stream({
+            text: clean,
+            signal,
+          })) {
+            if (cancelledRef.current || signal?.aborted) return;
+            if (frame.type === "meta" && frame.provider) {
+              streamMetaReceived = true;
+              setVoiceEngineLabel(frame.provider);
+            } else if (frame.type === "audio" && frame.chunk) {
+              const copy = new Uint8Array(frame.chunk.byteLength);
+              copy.set(frame.chunk);
+              collectedChunks.push(copy.buffer);
+              if (!msePlayFailed) {
+                try {
+                  await appendChunk(frame.chunk);
+                  if (!startedPlay) {
+                    startedPlay = true;
+                    startEnergyTick();
+                    await audio.play();
+                    void startBargeInMonitor();
+                  }
+                } catch {
+                  msePlayFailed = true;
+                  audio.pause();
+                }
+              }
+            } else if (frame.type === "error") {
+              throw new Error(frame.detail || "TTS stream error");
+            }
+          }
+          if (!msePlayFailed && startedPlay) {
+            if (mediaSource.readyState === "open") {
+              mediaSource.endOfStream();
+            }
+            return;
+          }
+          if (objectUrlRef.current) {
+            URL.revokeObjectURL(objectUrlRef.current);
+            objectUrlRef.current = null;
+          }
+          audioElRef.current = null;
+          stopEnergyLoop();
+        }
+
+        // Non-MSE or MSE-fallback: play collected chunks or stream directly into a Blob URL
+        if (collectedChunks.length === 0 && !streamMetaReceived) {
+          setVState("speaking");
           for await (const frame of voiceClient.stream({
             text: clean,
             signal,
@@ -541,48 +614,22 @@ export function useJarvisVoice({
             if (frame.type === "meta" && frame.provider) {
               setVoiceEngineLabel(frame.provider);
             } else if (frame.type === "audio" && frame.chunk) {
-              await appendChunk(frame.chunk);
-              if (!startedPlay) {
-                startedPlay = true;
-                startEnergyTick();
-                void audio.play();
-                void startBargeInMonitor();
-              }
+              const copy = new Uint8Array(frame.chunk.byteLength);
+              copy.set(frame.chunk);
+              collectedChunks.push(copy.buffer);
             } else if (frame.type === "error") {
               throw new Error(frame.detail || "TTS stream error");
             }
           }
-          if (mediaSource.readyState === "open") {
-            mediaSource.endOfStream();
-          }
-          if (!startedPlay) {
-            finishPlayback();
-          }
-          return;
         }
-
-        // Non-MSE fallback: collect streamed chunks into a Blob URL
-        const chunks: BlobPart[] = [];
-        setVState("speaking");
-        for await (const frame of voiceClient.stream({ text: clean, signal })) {
-          if (cancelledRef.current || signal?.aborted) return;
-          if (frame.type === "meta" && frame.provider) {
-            setVoiceEngineLabel(frame.provider);
-          } else if (frame.type === "audio" && frame.chunk) {
-            const copy = new Uint8Array(frame.chunk.byteLength);
-            copy.set(frame.chunk);
-            chunks.push(copy.buffer);
-          } else if (frame.type === "error") {
-            throw new Error(frame.detail || "TTS stream error");
-          }
-        }
-        if (chunks.length > 0) {
+        if (collectedChunks.length > 0) {
           const blobUrl = URL.createObjectURL(
-            new Blob(chunks, { type: "audio/mpeg" }),
+            new Blob(collectedChunks, { type: "audio/mpeg" }),
           );
           objectUrlRef.current = blobUrl;
           const audio = new Audio(blobUrl);
           audioElRef.current = audio;
+          setVState("speaking");
           startEnergyTick();
           audio.onended = finishPlayback;
           audio.onerror = finishPlayback;
@@ -597,6 +644,25 @@ export function useJarvisVoice({
         ) {
           setVState("idle");
           return;
+        }
+        if (collectedChunks.length > 0) {
+          try {
+            const blobUrl = URL.createObjectURL(
+              new Blob(collectedChunks, { type: "audio/mpeg" }),
+            );
+            objectUrlRef.current = blobUrl;
+            const audio = new Audio(blobUrl);
+            audioElRef.current = audio;
+            setVState("speaking");
+            startEnergyTick();
+            audio.onended = finishPlayback;
+            audio.onerror = finishPlayback;
+            await audio.play();
+            void startBargeInMonitor();
+            return;
+          } catch {
+            // Fall through to client TTS fallback
+          }
         }
       }
 
@@ -695,11 +761,15 @@ export function useJarvisVoice({
       return new Promise<boolean>((resolve) => {
         let settled = false;
         let receivedResult = false;
+        let lastReplyText = "";
         let startedPlayback = false;
         let mseFailed = false;
+        let msePlaySucceeded = false;
+        let appendedCount = 0;
         const collectedChunks: BlobPart[] = [];
         let mediaSource: MediaSource | null = null;
         let sourceBuffer: SourceBuffer | null = null;
+        let sourceOpenPromise: Promise<void> | null = null;
         let appendQueue: Promise<void> = Promise.resolve();
         let activeAudio: HTMLAudioElement | null = null;
 
@@ -769,18 +839,31 @@ export function useJarvisVoice({
             audioElRef.current = audio;
             setVState("speaking");
             audio.onended = finishPlayback;
-            audio.onerror = finishPlayback;
-            ms.addEventListener(
-              "sourceopen",
-              () => {
-                try {
-                  sourceBuffer = ms.addSourceBuffer("audio/mpeg");
-                } catch {
+            audio.onerror = () => {
+              mseFailed = true;
+            };
+            sourceOpenPromise = new Promise<void>((resOpen) => {
+              ms.addEventListener(
+                "sourceopen",
+                () => {
+                  try {
+                    sourceBuffer = ms.addSourceBuffer("audio/mpeg");
+                  } catch {
+                    mseFailed = true;
+                  }
+                  resOpen();
+                },
+                { once: true },
+              );
+              ms.addEventListener(
+                "error",
+                () => {
                   mseFailed = true;
-                }
-              },
-              { once: true },
-            );
+                  resOpen();
+                },
+                { once: true },
+              );
+            });
           } catch {
             mseFailed = true;
           }
@@ -791,41 +874,48 @@ export function useJarvisVoice({
           copy.set(bytes);
           collectedChunks.push(copy.buffer);
           initMseIfNeeded();
-          appendQueue = appendQueue.then(
-            () =>
-              new Promise<void>((res) => {
-                if (mseFailed || !mediaSource || !sourceBuffer) {
-                  res();
-                  return;
-                }
-                const sb = sourceBuffer;
-                const done = () => {
-                  sb.removeEventListener("updateend", done);
-                  sb.removeEventListener("error", fail);
-                  res();
-                };
-                const fail = () => {
-                  sb.removeEventListener("updateend", done);
-                  sb.removeEventListener("error", fail);
-                  mseFailed = true;
-                  res();
-                };
-                sb.addEventListener("updateend", done, { once: true });
-                sb.addEventListener("error", fail, { once: true });
-                try {
-                  sb.appendBuffer(copy.buffer);
-                } catch {
-                  mseFailed = true;
-                  done();
-                }
-              }),
-          );
-          if (!startedPlayback && activeAudio && !mseFailed) {
-            startedPlayback = true;
-            startEnergyTick();
-            void activeAudio.play().catch(() => {});
-            void startBargeInMonitor();
-          }
+          appendQueue = appendQueue.then(async () => {
+            if (sourceOpenPromise) {
+              await sourceOpenPromise;
+            }
+            if (mseFailed || !mediaSource || !sourceBuffer) {
+              return;
+            }
+            const sb = sourceBuffer;
+            await new Promise<void>((res) => {
+              const done = () => {
+                sb.removeEventListener("updateend", done);
+                sb.removeEventListener("error", fail);
+                res();
+              };
+              const fail = () => {
+                sb.removeEventListener("updateend", done);
+                sb.removeEventListener("error", fail);
+                mseFailed = true;
+                res();
+              };
+              sb.addEventListener("updateend", done, { once: true });
+              sb.addEventListener("error", fail, { once: true });
+              try {
+                sb.appendBuffer(copy.buffer);
+                appendedCount += 1;
+              } catch {
+                mseFailed = true;
+                done();
+              }
+            });
+            if (!startedPlayback && activeAudio && !mseFailed) {
+              startedPlayback = true;
+              startEnergyTick();
+              try {
+                await activeAudio.play();
+                msePlaySucceeded = true;
+                void startBargeInMonitor();
+              } catch {
+                mseFailed = true;
+              }
+            }
+          });
         };
 
         const onAbort = () => {
@@ -871,6 +961,7 @@ export function useJarvisVoice({
             const tr = msg as unknown as VoiceTurnResult & {
               needsClarification?: boolean;
             };
+            lastReplyText = String(tr.reply ?? "");
             if (tr.transcript) setLastTranscript(tr.transcript);
             onTurnResultRef.current?.(tr);
             shouldResumeListenRef.current = Boolean(
@@ -894,7 +985,12 @@ export function useJarvisVoice({
           }
           if (mType === "flush") {
             void appendQueue.then(async () => {
-              if (!mseFailed && mediaSource?.readyState === "open") {
+              if (
+                !mseFailed &&
+                appendedCount > 0 &&
+                msePlaySucceeded &&
+                mediaSource?.readyState === "open"
+              ) {
                 try {
                   mediaSource.endOfStream();
                 } catch {
@@ -903,10 +999,16 @@ export function useJarvisVoice({
                 finishAll(true);
                 return;
               }
+              if (activeAudio) {
+                activeAudio.pause();
+                activeAudio = null;
+              }
+              if (objectUrlRef.current) {
+                URL.revokeObjectURL(objectUrlRef.current);
+                objectUrlRef.current = null;
+              }
+              audioElRef.current = null;
               if (collectedChunks.length > 0) {
-                if (objectUrlRef.current) {
-                  URL.revokeObjectURL(objectUrlRef.current);
-                }
                 const blobUrl = URL.createObjectURL(
                   new Blob(collectedChunks, { type: "audio/mpeg" }),
                 );
@@ -917,8 +1019,17 @@ export function useJarvisVoice({
                 startEnergyTick();
                 audio.onended = finishPlayback;
                 audio.onerror = finishPlayback;
-                await audio.play().catch(() => finishPlayback());
-                void startBargeInMonitor();
+                try {
+                  await audio.play();
+                  void startBargeInMonitor();
+                  finishAll(true);
+                  return;
+                } catch {
+                  // Fall through to stream/client TTS fallback
+                }
+              }
+              if (lastReplyText && speakEnabled) {
+                await streamSpeechPlayback(lastReplyText, signal);
               } else {
                 finishPlayback();
               }
@@ -936,11 +1047,13 @@ export function useJarvisVoice({
               setError(detail);
               finishAll(false);
             } else {
-              // Turn succeeded but TTS failed; fall back to client TTS
-              const lastReplyText =
-                typeof msg.reply === "string" ? msg.reply : "";
-              if (lastReplyText) {
-                void streamSpeechPlayback(lastReplyText, signal);
+              // Turn succeeded but TTS failed; fall back to HTTP TTS / client TTS
+              const fallbackReply =
+                typeof msg.reply === "string" && msg.reply
+                  ? msg.reply
+                  : lastReplyText;
+              if (fallbackReply && speakEnabled) {
+                void streamSpeechPlayback(fallbackReply, signal);
               } else {
                 finishPlayback();
               }
@@ -1263,6 +1376,9 @@ export function useJarvisVoice({
         const rawStream = await requestCleanMicStream();
         mediaStreamRef.current = rawStream;
         pipeline = createNoiseCleanedAudioPipeline(rawStream);
+        if (pipeline.context.state === "suspended") {
+          await pipeline.context.resume().catch(() => {});
+        }
         dspPipelineRef.current = pipeline;
         pauseDetectorRef.current = new SmartPauseDetector({
           baseSilenceMs: silenceMsRef.current,
@@ -1411,10 +1527,17 @@ export function useJarvisVoice({
         } else {
           releaseMic();
         }
-        if (browserFinal.length >= 2 && browserConf >= 0.78) {
+        const canUseBrowserFinal =
+          speechLocaleRef.current === "en-IN" &&
+          browserFinal.length >= 2 &&
+          browserConf >= 0.78 &&
+          !hasDevanagariOrArabicScript(browserFinal);
+        if (canUseBrowserFinal) {
           void executeTextTurn(browserFinal);
         } else if (blob.size > 256) {
           void executeAudioBlob(blob);
+        } else if (transcriptAccRef.current.trim().length >= 2) {
+          void executeTextTurn(transcriptAccRef.current.trim());
         } else if (inLiveCallRef.current && liveModeRef.current) {
           void startListeningRef.current?.();
         } else {

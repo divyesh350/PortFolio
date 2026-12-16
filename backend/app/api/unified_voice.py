@@ -293,6 +293,7 @@ async def realtime_tts_ws(
             await websocket.send_json({"type": "flush"})
 
     async def _run_live_turn(msg: dict[str, Any], msg_type: str) -> None:
+        last_reply = ""
         try:
             transcript = str(msg.get("transcript") or msg.get("text") or "").strip()
             stt_provider: str | None = None
@@ -311,7 +312,7 @@ async def realtime_tts_ws(
                         else None
                     )
                     merged = merge_voice_fallback_config(raw_prefs)
-                    lang_hint = stt_iso6391(str(merged.get("speechLocale") or "hinglish"))
+                    lang_hint = stt_iso6391(str(merged.get("speechLocale") or "en-IN"))
                 res_stt = await STTService(db, redis_client).transcribe(
                     STTRequest(
                         audio_bytes=raw_bytes,
@@ -352,6 +353,7 @@ async def realtime_tts_ws(
             )
             if cancel_event.is_set() or turn_res.get("cancelled"):
                 return
+            last_reply = str(turn_res.get("reply") or "")
             await websocket.send_json(
                 {
                     "type": "turn_result",
@@ -360,8 +362,8 @@ async def realtime_tts_ws(
                     "sttProvider": stt_provider,
                 }
             )
-            if bool(msg.get("speakReply", True)) and turn_res.get("reply"):
-                speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=700)
+            if bool(msg.get("speakReply", True)) and last_reply:
+                speak_text = clean_speech_text(last_reply, max_chars=700)
                 if speak_text:
                     await _stream_tts_over_ws(
                         speak_text,
@@ -374,11 +376,15 @@ async def realtime_tts_ws(
         except VoiceProviderError as exc:
             if not cancel_event.is_set():
                 with contextlib.suppress(Exception):
-                    await websocket.send_json({"type": "error", "detail": str(exc)})
+                    await websocket.send_json(
+                        {"type": "error", "detail": str(exc), "reply": last_reply}
+                    )
         except Exception as exc:
             if not cancel_event.is_set():
                 with contextlib.suppress(Exception):
-                    await websocket.send_json({"type": "error", "detail": str(exc)})
+                    await websocket.send_json(
+                        {"type": "error", "detail": str(exc), "reply": last_reply}
+                    )
 
     async def _run_raw_tts(msg: dict[str, Any]) -> None:
         try:

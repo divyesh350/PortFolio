@@ -21,8 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.research_tools import (
     find_businesses_without_website,
+    research_papers,
+    run_firecrawl_agent,
+    scrape_url_structured,
+    search_developer,
+    search_gov,
     search_news,
     web_search,
+    web_search_v2,
 )
 from app.services.secrets import resolve_secret
 
@@ -105,8 +111,38 @@ class ResearchTool(ABC):
 # =============================================================================
 
 
+_URL_IN_QUERY_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_LOCAL_PLACE_NOUN_RE = re.compile(
+    r"\b(?:cafes?|restaurants?|dentists?|doctors?|gyms?|coworking|spas?|salons?|"
+    r"clinics?|hotels?|shops?|stores?|real\s+estate|realtors?|builders?|plumbers?|"
+    r"baker(?:y|ies)|businesses?|companies|agencies)\b",
+    re.IGNORECASE,
+)
+_LOCAL_DISCOVERY_RE = re.compile(
+    r"\b(?:without\s+(?:a\s+)?website|no\s+website|near\s+me|nearby|local\s+business(?:es)?)\b",
+    re.IGNORECASE,
+)
+_LOCATION_PREP_RE = re.compile(r"\b(?:in|near|at|around)\s+[a-z]{2,}", re.IGNORECASE)
+
+
+def _is_local_business_query(query: str) -> bool:
+    """Return True only for genuine local business / lead-gen queries, not general 'in <year/topic>' queries."""
+    if _LOCAL_DISCOVERY_RE.search(query):
+        return True
+    if _LOCAL_PLACE_NOUN_RE.search(query) and (
+        _LOCATION_PREP_RE.search(query) or "local" in query.lower()
+    ):
+        # Avoid hijacking "companies in fintech" or "business in 2026" unless it's clearly local/physical
+        return not re.search(
+            r"\b(?:20\d{2}|fintech|saas|ai|tech|market|trends?|industry)\b",
+            query,
+            re.I,
+        )
+    return False
+
+
 class FirecrawlTool(ResearchTool):
-    """Firecrawl v2: Deep research, academic papers, code search, laws, agent."""
+    """Firecrawl v2: Deep research, URL scrape, academic papers, developer docs, gov/laws, agent."""
 
     category = "deep_research"
 
@@ -115,7 +151,6 @@ class FirecrawlTool(ResearchTool):
         self.base_url = "https://api.firecrawl.dev/v2"
 
     def can_handle(self, query: str) -> bool:
-        # Firecrawl handles almost everything as fallback
         return True
 
     async def execute(
@@ -124,15 +159,93 @@ class FirecrawlTool(ResearchTool):
         query: str,
         context: ResearchContext,
     ) -> ResearchResult:
-        # Delegate to existing web_search (upgraded to v2 below)
+        del context
+        ql = query.lower()
         try:
-            res = await web_search(db, query, limit=8)
+            url_m = _URL_IN_QUERY_RE.search(query)
+            if url_m:
+                target_url = url_m.group(0).rstrip(".,);")
+                scraped = await scrape_url_structured(db, target_url, formats=["markdown"])
+                if scraped.get("ok") and str(scraped.get("provider", "")).startswith("firecrawl"):
+                    payload = scraped.get("data") or {}
+                    md = str(payload.get("markdown") or "")[:5000]
+                    meta = payload.get("metadata") or {}
+                    return ResearchResult(
+                        provider=str(scraped.get("provider") or "firecrawl_scrape_v2"),
+                        query=query,
+                        data={
+                            "url": target_url,
+                            "pages": [
+                                {
+                                    "url": target_url,
+                                    "title": str(meta.get("title") or target_url),
+                                    "content": md,
+                                }
+                            ],
+                            "data": payload,
+                        },
+                        metadata={"tool": "scrape_url_structured", "version": "v2"},
+                    )
+
+            if "firecrawl agent" in ql:
+                agent_res = await run_firecrawl_agent(db, query)
+                if agent_res.get("ok"):
+                    return ResearchResult(
+                        provider="firecrawl_agent",
+                        query=query,
+                        data=agent_res.get("data") or {},
+                        metadata={"tool": "run_firecrawl_agent", "version": "v2"},
+                    )
+
+            # Route specialized Firecrawl v2 indices when keywords match
+            classifier = IntentClassifier()
+            cats = classifier.matched_categories(query)
+            primary_cat = cats[0] if cats else "general_web"
+
+            if primary_cat == "academic_papers":
+                papers_res = await research_papers(db, query, limit=8)
+                if papers_res.get("ok") and papers_res.get("papers"):
+                    return ResearchResult(
+                        provider=str(papers_res.get("provider") or "firecrawl_research_index"),
+                        query=query,
+                        data=papers_res,
+                        metadata={"tool": "research_papers", "version": "v2"},
+                    )
+
+            if primary_cat == "github_code":
+                dev_res = await search_developer(db, query, limit=8)
+                if dev_res.get("ok") and dev_res.get("results"):
+                    return ResearchResult(
+                        provider=str(dev_res.get("provider") or "firecrawl_developer"),
+                        query=query,
+                        data=dev_res,
+                        metadata={"tool": "search_developer", "version": "v2"},
+                    )
+
+            if primary_cat == "laws_regulations":
+                gov_res = await search_gov(db, query, limit=8)
+                if gov_res.get("ok") and gov_res.get("results"):
+                    return ResearchResult(
+                        provider=str(gov_res.get("provider") or "firecrawl_gov"),
+                        query=query,
+                        data=gov_res,
+                        metadata={"tool": "search_gov", "version": "v2"},
+                    )
+
+            res = await web_search_v2(db, query, limit=8, sources=["web"])
+            actual_provider = str(res.get("provider") or "")
+            if not actual_provider.startswith("firecrawl"):
+                raise ToolError(
+                    f"Firecrawl v2 did not produce results (fell back to '{actual_provider or 'none'}')"
+                )
             return ResearchResult(
-                provider="firecrawl_v2",
+                provider=actual_provider,
                 query=query,
                 data=res,
-                metadata={"tool": "web_search", "version": "v2"},
+                metadata={"tool": "web_search_v2", "version": "v2"},
             )
+        except ToolError:
+            raise
         except Exception as exc:
             raise ToolError(f"Firecrawl search failed: {exc}") from exc
 
@@ -238,37 +351,7 @@ class GooglePlacesTool(ResearchTool):
         self.api_key = api_key
 
     def can_handle(self, query: str) -> bool:
-        # Detect local business intent
-        local_keywords = [
-            "near me",
-            "in ",
-            " cafes",
-            " restaurants",
-            "dentists",
-            "doctors",
-            "gym",
-            "coworking",
-            "spa",
-            "salon",
-            "clinic",
-            "hotel",
-            "shop",
-            "store",
-            "business",
-            "local",
-            "nearby",
-            "area",
-            "city",
-            "indiranagar",
-            "koramangala",
-            "bengaluru",
-            "bangalore",
-            "mumbai",
-            "delhi",
-            "pune",
-        ]
-        ql = query.lower()
-        return any(kw in ql for kw in local_keywords)
+        return _is_local_business_query(query)
 
     async def execute(
         self,
@@ -276,40 +359,46 @@ class GooglePlacesTool(ResearchTool):
         query: str,
         context: ResearchContext,
     ) -> ResearchResult:
-        # Extract niche and location from query
+        del context
         niche, location = self._parse_query(query)
         try:
             res = await find_businesses_without_website(
                 db, niche=niche, location=location, limit=15
             )
+            source = str(res.get("source") or "google_places")
+            if source != "google_places":
+                raise ToolError(f"Google Places returned no direct results (fallback: {source})")
             return ResearchResult(
                 provider="google_places",
                 query=query,
                 data=res,
                 metadata={"tool": "find_businesses", "niche": niche, "location": location},
             )
+        except ToolError:
+            raise
         except Exception as exc:
             raise ToolError(f"Google Places search failed: {exc}") from exc
 
     def _parse_query(self, query: str) -> tuple[str, str]:
         """Extract niche and location from natural language query."""
-        # Simple heuristic: "X in Y" or "X near Y"
-        q = query.lower()
-        # Common patterns
+        q = re.sub(
+            r"\b(?:without\s+(?:a\s+)?website|no\s+website|find(?:\s+me)?)\b",
+            " ",
+            query.lower(),
+        )
+        q = re.sub(r"\s+", " ", q).strip()
         patterns = [
-            r"(.+?)\s+(?:in|near|at)\s+(.+)",
-            r"find\s+(.+?)\s+(?:in|near)\s+(.+)",
+            r"(.+?)\s+(?:in|near|at|around)\s+(.+)",
             r"best\s+(.+?)\s+(?:in|near)\s+(.+)",
         ]
         for pat in patterns:
             m = re.search(pat, q)
             if m:
-                return m.group(1).strip(), m.group(2).strip()
-        # Fallback: assume first part is niche, last part is location
+                return m.group(1).strip() or "local business", m.group(2).strip()
         words = q.split()
         if len(words) >= 3:
             return " ".join(words[:-1]), words[-1]
-        return query, "India"
+        return q or query, "India"
 
 
 class TavilyTool(ResearchTool):
@@ -384,33 +473,14 @@ class IntentClassifier:
     CATEGORY_KEYWORDS: ClassVar[dict[str, list[str]]] = {
         "local_business": [
             "near me",
-            " in ",
-            " cafes",
-            " restaurants",
-            "dentists",
-            "doctors",
-            "gym",
-            "coworking",
-            "spa",
-            "salon",
-            "clinic",
-            "hotel",
-            "shop",
-            "store",
-            "business",
-            "local",
+            "without website",
+            "without a website",
+            "no website",
+            "local business",
+            "local businesses",
             "nearby",
-            "area",
-            "city",
             "indiranagar",
             "koramangala",
-            "bengaluru",
-            "bangalore",
-            "mumbai",
-            "delhi",
-            "pune",
-            "chennai",
-            "hyderabad",
         ],
         "news_breaking": [
             "news",
@@ -462,27 +532,31 @@ class IntentClassifier:
         ],
     }
 
-    def classify(self, query: str) -> list[str]:
-        """Returns ordered tool category preferences for this query."""
+    def matched_categories(self, query: str) -> list[str]:
+        """Return matched intent categories ordered by match score descending."""
         ql = query.lower()
         scores: dict[str, int] = {}
+
+        if _is_local_business_query(query):
+            scores["local_business"] = 2
 
         for category, keywords in self.CATEGORY_KEYWORDS.items():
             score = sum(1 for kw in keywords if kw in ql)
             if score > 0:
-                scores[category] = score
+                scores[category] = scores.get(category, 0) + score
 
-        if not scores:
+        return sorted(scores.keys(), key=lambda c: scores[c], reverse=True)
+
+    def classify(self, query: str) -> list[str]:
+        """Returns ordered tool category preferences for this query."""
+        sorted_cats = self.matched_categories(query)
+        if not sorted_cats:
             return self.ROUTES["general_web"]
 
-        # Sort by score descending
-        sorted_cats = sorted(scores.keys(), key=lambda c: scores[c], reverse=True)
-        # Flatten to tool preferences
         prefs: list[str] = []
         for cat in sorted_cats:
             prefs.extend(self.ROUTES.get(cat, []))
-        # Deduplicate preserving order
-        seen = set()
+        seen: set[str] = set()
         return [p for p in prefs if not (p in seen or seen.add(p))]
 
 
@@ -639,12 +713,23 @@ class ResearchRouter:
             if tool_name not in preferred:
                 try:
                     return await tool.execute(db, clean_query, ctx)
-                except ToolError:
+                except ToolError as exc:
+                    last_error = exc
                     continue
 
-        raise NoToolAvailableError(
-            f"No configured tool could handle: {clean_query}. Last error: {last_error}"
-        )
+        # Final zero-key web fallback so chat never crashes when configured providers fail
+        try:
+            fallback_res = await web_search(db, clean_query, limit=8)
+            return ResearchResult(
+                provider=str(fallback_res.get("provider") or "duckduckgo_fallback"),
+                query=clean_query,
+                data=fallback_res,
+                metadata={"fallback": True, "reason": str(last_error) if last_error else None},
+            )
+        except Exception as exc:
+            raise NoToolAvailableError(
+                f"No configured tool could handle: {clean_query}. Last error: {last_error or exc}"
+            ) from exc
 
 
 # =============================================================================

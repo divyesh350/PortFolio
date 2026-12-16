@@ -599,12 +599,21 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 detail = "NVIDIA NIM API reachable" if ok else f"HTTP {r.status_code}"
             elif norm == "firecrawl":
                 r = await client.post(
-                    "https://api.firecrawl.dev/v1/search",
-                    headers={"Authorization": f"Bearer {value}"},
-                    json={"query": "test", "limit": 1},
+                    "https://api.firecrawl.dev/v2/search",
+                    headers={
+                        "Authorization": f"Bearer {value}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"query": "test", "limit": 1, "sources": ["web"]},
                 )
+                if r.status_code in (404, 410):
+                    r = await client.post(
+                        "https://api.firecrawl.dev/v1/search",
+                        headers={"Authorization": f"Bearer {value}"},
+                        json={"query": "test", "limit": 1},
+                    )
                 ok = r.is_success
-                detail = "Firecrawl search verified" if ok else f"HTTP {r.status_code}"
+                detail = "Firecrawl v2 search verified" if ok else f"HTTP {r.status_code}"
             elif norm == "tavily":
                 r = await client.post(
                     "https://api.tavily.com/search",

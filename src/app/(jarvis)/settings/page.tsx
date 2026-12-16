@@ -957,7 +957,7 @@ export default function SettingsPage() {
                 Speech language (STT)
               </label>
               <select
-                value={formData.voiceFallbackConfig.speechLocale ?? "hinglish"}
+                value={formData.voiceFallbackConfig.speechLocale ?? "en-IN"}
                 onChange={(e) =>
                   setFormData({
                     ...formData,

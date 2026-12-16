@@ -114,7 +114,7 @@ export default function JarvisChatPage() {
   const [modelValue, setModelValue] = useState("");
   const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const [voicePrefs, setVoicePrefs] = useState({
-    speechLocale: "hinglish",
+    speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
   });
@@ -199,7 +199,7 @@ export default function JarvisChatPage() {
           if (s.assistantName) setAssistantName(s.assistantName);
           const vc = s.voiceFallbackConfig ?? {};
           setVoicePrefs({
-            speechLocale: vc.speechLocale ?? "hinglish",
+            speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
           });

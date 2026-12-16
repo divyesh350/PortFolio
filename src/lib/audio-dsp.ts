@@ -320,6 +320,7 @@ export function createNoiseCleanedAudioPipeline(
   gate.connect(dest);
 
   const freqData = new Uint8Array(analyser.frequencyBinCount);
+  const timeData = new Uint8Array(analyser.fftSize);
   // Compute FFT bin range corresponding to human vocal band (~250Hz - 3600Hz)
   const binHz = ctx.sampleRate / analyser.fftSize;
   const minBin = Math.max(1, Math.floor(250 / binHz));
@@ -330,16 +331,35 @@ export function createNoiseCleanedAudioPipeline(
     cleanedStream: dest.stream,
     sampleSpeechBands: (barsOut) => {
       analyser.getByteFrequencyData(freqData);
+      analyser.getByteTimeDomainData(timeData);
 
       let voiceSum = 0;
       let voiceCount = 0;
+      const topBins: number[] = [];
       for (let b = minBin; b <= maxBin; b += 1) {
-        voiceSum += (freqData[b] ?? 0) / 255;
+        const val = (freqData[b] ?? 0) / 255;
+        voiceSum += val;
         voiceCount += 1;
+        topBins.push(val);
       }
+      topBins.sort((a, b) => b - a);
+      const topK = topBins.slice(0, 4);
+      const topMean =
+        topK.length > 0 ? topK.reduce((s, v) => s + v, 0) / topK.length : 0;
+      const bandMean = voiceSum / Math.max(1, voiceCount);
+
+      let sqSum = 0;
+      for (let i = 0; i < timeData.length; i += 1) {
+        const centered = ((timeData[i] ?? 128) - 128) / 128;
+        sqSum += centered * centered;
+      }
+      const timeRms = Math.sqrt(sqSum / Math.max(1, timeData.length));
+
+      // Blend full-band average with top-4 vocal formant bins and time-domain RMS
+      // so quiet laptop/headset mics reliably cross VAD onset without false-triggering on room hum
       const voiceEnergy = Math.min(
         1,
-        (voiceSum / Math.max(1, voiceCount)) * 1.55,
+        Math.max(bandMean * 1.55, topMean * 0.95, timeRms * 2.2),
       );
 
       const bars = barsOut ?? new Array<number>(16);
@@ -351,7 +371,7 @@ export function createNoiseCleanedAudioPipeline(
       return { voiceEnergy, bars };
     },
     applyNoiseGate: (speechActive, noiseFloor) => {
-      const targetGain = speechActive ? 1.0 : noiseFloor > 0.12 ? 0.12 : 0.25;
+      const targetGain = speechActive ? 1.0 : noiseFloor > 0.14 ? 0.2 : 0.45;
       const now = ctx.currentTime;
       gate.gain.setTargetAtTime(targetGain, now, speechActive ? 0.015 : 0.12);
     },

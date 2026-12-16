@@ -1,24 +1,28 @@
 /**
  * @file speech-locale.ts
- * @description Speech locale helpers for Hinglish / Indian English voice UX.
+ * @description Speech locale helpers for Indian English / Hinglish voice UX.
  */
 
-export type SpeechLocale = "hinglish" | "hi" | "en-IN";
+export type SpeechLocale = "en-IN" | "hinglish" | "hi";
+
+export const DEFAULT_SPEECH_LOCALE: SpeechLocale = "en-IN";
 
 export function normalizeSpeechLocale(
   raw: string | null | undefined,
 ): SpeechLocale {
-  if (!raw) return "hinglish";
+  if (!raw) return DEFAULT_SPEECH_LOCALE;
   const cleaned = raw.trim().toLowerCase().replace("_", "-");
   if (cleaned === "hinglish") return "hinglish";
-  if (cleaned === "hi" || cleaned === "hi-in") return "hi";
-  if (cleaned === "en-in" || cleaned === "en") return "en-IN";
-  return "hinglish";
+  if (cleaned === "hi" || cleaned.startsWith("hi-")) return "hi";
+  if (cleaned === "en" || cleaned.startsWith("en-")) return "en-IN";
+  return DEFAULT_SPEECH_LOCALE;
 }
 
 export function browserRecognitionBcp47(locale: SpeechLocale | string): string {
   const norm = normalizeSpeechLocale(locale);
-  return norm === "en-IN" ? "en-IN" : "hi-IN";
+  // Web Speech API is monolingual: hi-IN turns English speech into Devanagari,
+  // so keep both en-IN and hinglish on en-IN for live captions.
+  return norm === "hi" ? "hi-IN" : "en-IN";
 }
 
 export function sttIso6391(locale: SpeechLocale | string): string | undefined {
@@ -28,9 +32,13 @@ export function sttIso6391(locale: SpeechLocale | string): string | undefined {
   return undefined;
 }
 
+export function hasDevanagariOrArabicScript(text: string): boolean {
+  return /[\u0900-\u097F\u0600-\u06FF]/.test(text);
+}
+
 export const SPEECH_LOCALE_OPTIONS: Array<{ id: SpeechLocale; label: string }> =
   [
+    { id: "en-IN", label: "English (India)" },
     { id: "hinglish", label: "Hinglish (Hindi + English)" },
     { id: "hi", label: "Hindi" },
-    { id: "en-IN", label: "English (India)" },
   ];

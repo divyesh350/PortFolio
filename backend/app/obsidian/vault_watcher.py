@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from datetime import UTC, datetime
@@ -208,6 +209,9 @@ async def index_single_note(
 
     raw_text = raw_bytes.decode("utf-8", errors="replace")
     parsed = parse_markdown_note(raw_text, fallback_title=full_path.stem)
+    safe_frontmatter = (
+        json.loads(json.dumps(parsed.frontmatter, default=str)) if parsed.frontmatter else {}
+    )
     tags = sorted(set(parsed.tags) | set(extract_simple_tags(parsed.title, parsed.body)))[:12]
     chunks = chunk_markdown_heading_aware(parsed.body, max_chars=800, overlap=120) or [parsed.title]
 
@@ -247,7 +251,7 @@ async def index_single_note(
         existing_idx.contentHash = content_hash
         existing_idx.folder = folder_str
         existing_idx.title = parsed.title
-        existing_idx.frontmatterJson = parsed.frontmatter
+        existing_idx.frontmatterJson = safe_frontmatter
         existing_idx.tags = tags
         existing_idx.wikilinks = parsed.wikilinks
         existing_idx.isPublic = parsed.is_public
@@ -261,7 +265,7 @@ async def index_single_note(
                 folder=folder_str,
                 title=parsed.title,
                 contentHash=content_hash,
-                frontmatterJson=parsed.frontmatter,
+                frontmatterJson=safe_frontmatter,
                 tags=tags,
                 wikilinks=parsed.wikilinks,
                 isPublic=parsed.is_public,

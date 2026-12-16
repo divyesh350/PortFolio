@@ -607,7 +607,7 @@ class VoiceService:
                     else None
                 )
                 merged_voice = merge_voice_fallback_config(raw_prefs)
-                speech_loc = str(merged_voice.get("speechLocale") or "hinglish")
+                speech_loc = str(merged_voice.get("speechLocale") or "en-IN")
                 if norm == "elevenlabs" and isinstance(prov, ElevenLabsProvider):
                     voice_id = prov._resolve_voice_id(prov.config.default_voice_id)
                     if not is_plausible_elevenlabs_voice_id(voice_id):
@@ -761,7 +761,7 @@ class VoiceService:
                             else None
                         )
                         merged_voice = merge_voice_fallback_config(raw_prefs)
-                        speech_loc = str(merged_voice.get("speechLocale") or "hinglish")
+                        speech_loc = str(merged_voice.get("speechLocale") or "en-IN")
                         el_voice = cand._resolve_voice_id(cand.config.default_voice_id)
                         if not is_plausible_elevenlabs_voice_id(el_voice):
                             el_voice = await cand._pick_account_voice_id()

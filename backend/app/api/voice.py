@@ -67,7 +67,7 @@ async def _stt_language_hint(db: AsyncSession) -> str | None:
         else None
     )
     merged = merge_voice_fallback_config(raw_prefs)
-    return stt_iso6391(str(merged.get("speechLocale") or "hinglish"))
+    return stt_iso6391(str(merged.get("speechLocale") or "en-IN"))
 
 
 async def _transcribe_audio_bytes(

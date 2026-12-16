@@ -49,36 +49,141 @@ def _strip_html(raw_html: str, max_chars: int = 4500) -> tuple[str, str]:
     return title, cleaned[:max_chars]
 
 
-async def web_search(
-    db: AsyncSession,
+def _extract_firecrawl_v2_items(
+    payload: dict[str, Any], source_key: str = "web"
+) -> list[dict[str, Any]]:
+    """Normalize Firecrawl v2 `/v2/search` response `data` (dict or list) into item dicts."""
+    raw_data = payload.get("data")
+    if isinstance(raw_data, list):
+        return [it for it in raw_data if isinstance(it, dict)]
+    if isinstance(raw_data, dict):
+        items = (
+            raw_data.get(source_key)
+            or raw_data.get("web")
+            or raw_data.get("news")
+            or raw_data.get("results")
+            or []
+        )
+        if isinstance(items, list):
+            return [it for it in items if isinstance(it, dict)]
+    return []
+
+
+async def _firecrawl_search_http(
+    firecrawl_key: str,
     query: str,
     *,
-    limit: int = 6,
-) -> dict[str, Any]:
-    """Search the web via Firecrawl, Tavily, or DuckDuckGo HTML fallback."""
-    clean_q = query.strip()[:240]
-    firecrawl_key = await resolve_secret(db, "firecrawl")
-    if firecrawl_key:
+    limit: int = 8,
+    sources: list[str] | None = None,
+    categories: list[str] | None = None,
+    location: str | None = None,
+    tbs: str | None = None,
+    include_domains: list[str] | None = None,
+    exclude_domains: list[str] | None = None,
+    scrape_formats: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Execute Firecrawl v2 `/v2/search` with v1 fallback, returning normalized result or None."""
+    clean_q = query.strip()[:500]
+    payload: dict[str, Any] = {
+        "query": clean_q,
+        "limit": min(limit, 20),
+        "sources": sources or ["web"],
+    }
+    if categories:
+        payload["categories"] = categories
+    if location:
+        payload["location"] = {"country": location.upper()}
+    if tbs:
+        payload["tbs"] = tbs
+    if include_domains:
+        payload["includeDomains"] = include_domains
+    if exclude_domains:
+        payload["excludeDomains"] = exclude_domains
+    if scrape_formats:
+        payload["scrapeOptions"] = {"formats": scrape_formats}
+
+    client = get_http_client()
+    try:
+        resp = await client.post(
+            f"{FIRECRAWL_V2_BASE}/search",
+            headers={
+                "Authorization": f"Bearer {firecrawl_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=30.0,
+        )
+        if resp.is_success:
+            data = resp.json()
+            source_key = "news" if sources == ["news"] else "web"
+            raw_items = _extract_firecrawl_v2_items(data, source_key=source_key)
+            normalized = [
+                {
+                    "title": str(item.get("title") or "Result"),
+                    "url": str(item.get("url") or ""),
+                    "snippet": str(
+                        item.get("description") or item.get("snippet") or item.get("markdown") or ""
+                    )[:320],
+                    "category": item.get("category"),
+                    **({"markdown": str(item["markdown"])[:2000]} if item.get("markdown") else {}),
+                }
+                for item in raw_items[:limit]
+            ]
+            if normalized:
+                return {
+                    "provider": "firecrawl_v2",
+                    "query": clean_q,
+                    "results": normalized,
+                    "raw": data.get("data", {}),
+                }
+        else:
+            logger.warning("Firecrawl v2 search error: %s %s", resp.status_code, resp.text[:200])
+    except httpx.HTTPError as exc:
+        logger.warning("Firecrawl v2 search request failed: %s", exc)
+
+    # Fallback to Firecrawl v1 search only if no v2-exclusive filters were required
+    if not categories and sources in (None, ["web"]) and not tbs and not scrape_formats:
         try:
-            client = get_http_client()
-            resp = await client.post(
+            resp_v1 = await client.post(
                 "https://api.firecrawl.dev/v1/search",
                 headers={"Authorization": f"Bearer {firecrawl_key}"},
-                json={"query": clean_q, "limit": limit},
+                json={"query": clean_q[:240], "limit": limit},
                 timeout=20.0,
             )
-            if resp.is_success:
+            if resp_v1.is_success:
                 items = [
                     {
                         "title": str(it.get("title") or "Result"),
                         "url": str(it.get("url") or ""),
                         "snippet": str(it.get("description") or "")[:320],
                     }
-                    for it in resp.json().get("data", [])[:limit]
+                    for it in (resp_v1.json().get("data") or [])[:limit]
+                    if isinstance(it, dict)
                 ]
-                return {"provider": "firecrawl", "query": clean_q, "results": items}
+                if items:
+                    return {"provider": "firecrawl", "query": clean_q, "results": items}
+            else:
+                logger.warning(
+                    "Firecrawl v1 search error: %s %s", resp_v1.status_code, resp_v1.text[:200]
+                )
         except httpx.HTTPError as exc:
-            logger.warning("Firecrawl search error: %s", exc)
+            logger.warning("Firecrawl v1 search error: %s", exc)
+    return None
+
+
+async def web_search(
+    db: AsyncSession,
+    query: str,
+    *,
+    limit: int = 6,
+) -> dict[str, Any]:
+    """Search the web via Firecrawl v2/v1, Tavily, or DuckDuckGo HTML fallback."""
+    clean_q = query.strip()[:240]
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if firecrawl_key:
+        fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
+        if fc_res is not None:
+            return fc_res
 
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
@@ -184,29 +289,21 @@ async def search_news(
 
     firecrawl_key = await resolve_secret(db, "firecrawl")
     if firecrawl_key:
-        try:
-            client = get_http_client()
-            resp = await client.post(
-                "https://api.firecrawl.dev/v1/search",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
-                json={"query": f"{clean_q} news", "limit": limit},
-                timeout=20.0,
-            )
-            if resp.is_success:
-                items = [
-                    {
-                        "title": str(it.get("title") or "News"),
-                        "url": str(it.get("url") or ""),
-                        "snippet": str(it.get("description") or "")[:320],
-                        "publishedAt": "",
-                        "source": urlparse(str(it.get("url") or "")).netloc,
-                    }
-                    for it in resp.json().get("data", [])[:limit]
-                ]
-                if items:
-                    return {"provider": "firecrawl_news", "query": clean_q, "results": items}
-        except httpx.HTTPError as exc:
-            logger.warning("Firecrawl news search error: %s", exc)
+        fc_news = await _firecrawl_search_http(
+            firecrawl_key, clean_q, limit=limit, sources=["news"]
+        )
+        if fc_news is not None and fc_news.get("results"):
+            items = [
+                {
+                    "title": it.get("title", "News"),
+                    "url": it.get("url", ""),
+                    "snippet": it.get("snippet", ""),
+                    "publishedAt": "",
+                    "source": urlparse(str(it.get("url") or "")).netloc,
+                }
+                for it in fc_news["results"][:limit]
+            ]
+            return {"provider": "firecrawl_news", "query": clean_q, "results": items}
 
     # Zero-key Google News RSS fallback
     items: list[dict[str, str]] = []
@@ -271,22 +368,40 @@ async def scrape_website_deep(
         try:
             client = get_http_client()
             resp = await client.post(
-                "https://api.firecrawl.dev/v1/scrape",
-                headers={"Authorization": f"Bearer {firecrawl_key}"},
+                f"{FIRECRAWL_V2_BASE}/scrape",
+                headers={
+                    "Authorization": f"Bearer {firecrawl_key}",
+                    "Content-Type": "application/json",
+                },
                 json={"url": normalized, "formats": ["markdown"]},
-                timeout=25.0,
+                timeout=30.0,
             )
+            if not resp.is_success:
+                logger.warning(
+                    "Firecrawl v2 scrape failed (%s), trying v1: %s",
+                    resp.status_code,
+                    resp.text[:200],
+                )
+                resp = await client.post(
+                    "https://api.firecrawl.dev/v1/scrape",
+                    headers={"Authorization": f"Bearer {firecrawl_key}"},
+                    json={"url": normalized, "formats": ["markdown"]},
+                    timeout=25.0,
+                )
             if resp.is_success:
                 d = resp.json().get("data") or {}
                 md = str(d.get("markdown") or "")[:5000]
                 meta = d.get("metadata") or {}
-                pages.append(
-                    {
-                        "url": normalized,
-                        "title": str(meta.get("title") or parsed.netloc),
-                        "content": md,
-                    }
-                )
+                if md:
+                    pages.append(
+                        {
+                            "url": normalized,
+                            "title": str(meta.get("title") or parsed.netloc),
+                            "content": md,
+                        }
+                    )
+            else:
+                logger.warning("Firecrawl scrape failed: %s %s", resp.status_code, resp.text[:200])
         except httpx.HTTPError as exc:
             logger.warning("Firecrawl scrape failed: %s", exc)
 
@@ -1069,65 +1184,23 @@ async def web_search_v2(
     - scrape_formats: if provided, also scrapes each result (markdown, etc.)
     """
     firecrawl_key = await resolve_secret(db, "firecrawl")
-    if not firecrawl_key:
-        # Fallback to existing web_search (which tries Tavily, DuckDuckGo)
-        return await web_search(db, query, limit=limit)
-
-    payload: dict[str, Any] = {
-        "query": query.strip()[:500],
-        "limit": min(limit, 20),
-    }
-    if sources:
-        payload["sources"] = sources
-    if categories:
-        payload["categories"] = categories
-    if location:
-        payload["location"] = {"country": location.upper()}
-    if tbs:
-        payload["tbs"] = tbs
-    if include_domains:
-        payload["includeDomains"] = include_domains
-    if exclude_domains:
-        payload["excludeDomains"] = exclude_domains
-    if scrape_formats:
-        payload["scrapeOptions"] = {"formats": scrape_formats}
-
-    try:
-        client = get_http_client()
-        resp = await client.post(
-            f"{FIRECRAWL_V2_BASE}/search",
-            headers={
-                "Authorization": f"Bearer {firecrawl_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=30.0,
+    if firecrawl_key:
+        fc_res = await _firecrawl_search_http(
+            firecrawl_key,
+            query,
+            limit=limit,
+            sources=sources,
+            categories=categories,
+            location=location,
+            tbs=tbs,
+            include_domains=include_domains,
+            exclude_domains=exclude_domains,
+            scrape_formats=scrape_formats,
         )
-        if resp.is_success:
-            data = resp.json()
-            results_data = data.get("data", {})
-            # Normalize to existing format
-            web_results = results_data.get("web", [])
-            normalized = [
-                {
-                    "title": str(item.get("title") or "Result"),
-                    "url": str(item.get("url") or ""),
-                    "snippet": str(item.get("description") or item.get("snippet") or "")[:320],
-                    "category": item.get("category"),
-                }
-                for item in web_results[:limit]
-            ]
-            return {
-                "provider": "firecrawl_v2",
-                "query": query,
-                "results": normalized,
-                "raw": results_data,  # Includes images, news, tools if requested
-            }
-        logger.warning("Firecrawl v2 search failed: %s %s", resp.status_code, resp.text[:200])
-    except httpx.HTTPError as exc:
-        logger.warning("Firecrawl v2 search request failed: %s", exc)
+        if fc_res is not None:
+            return fc_res
 
-    # Fallback to v1
+    # Fallback to web_search (which tries Tavily, DuckDuckGo)
     return await web_search(db, query, limit=limit)
 
 

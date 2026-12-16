@@ -482,6 +482,9 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
             projected["url"] = data.get("url") or result.get("url")
             projected["summary"] = first_excerpt
             projected["pageCount"] = len(pages)
+        elif isinstance(data.get("data"), dict) and data["data"].get("markdown"):
+            projected["url"] = data.get("url") or result.get("url")
+            projected["summary"] = str(data["data"]["markdown"])[:240]
         elif data.get("data"):
             projected["summary"] = str(data.get("data"))[:240]
         return projected
@@ -2185,6 +2188,14 @@ def _build_deterministic_reply(
                     lines.append("Results:")
                     for item in data["results"][:4]:
                         lines.append(f"- [{item['title']}]({item['url']})")
+                # Scraped website pages (Firecrawl v2 scrape)
+                elif isinstance(data.get("pages"), list) and data["pages"]:
+                    for page in data["pages"][:2]:
+                        if isinstance(page, dict):
+                            p_title = page.get("title") or page.get("url") or "Scraped page"
+                            p_url = page.get("url") or data.get("url") or ""
+                            p_content = str(page.get("content") or "")[:600]
+                            lines.append(f"### [{p_title}]({p_url})\n{p_content}")
                 # Academic papers
                 elif data.get("papers"):
                     lines.append(f"Found {len(data['papers'])} papers:")

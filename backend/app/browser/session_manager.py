@@ -258,7 +258,9 @@ async def save_session_proof_and_obsidian(
             ],
             sources=[str(session_row.targetUrl or session_row.sourceUrl or "")],
         )
-        session_row.obsidianNotePath = str(res.get("relativePath") or "")
+        session_row.obsidianNotePath = str(
+            res.get("relativePath") or res.get("relative_path") or ""
+        )
     await db.commit()
 
 
