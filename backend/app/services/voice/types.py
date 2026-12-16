@@ -134,6 +134,8 @@ DEFAULT_LIVE_CALL: dict[str, Any] = {
     "autoSendExtendedMs": 2400,
     "autoSendAbsoluteMs": 3000,
     "maxUtteranceMs": 20000,
+    "utteranceCeilingMs": 12000,
+    "noCaptionCapMs": 6000,
     "micAutoGainControl": False,
     "bargeInMinEnergy": 0.32,
     "bargeInSustainMs": 450,
@@ -157,6 +159,12 @@ def merge_live_call_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     max_u = raw.get("maxUtteranceMs")
     if isinstance(max_u, int) and 3000 <= max_u <= 60000:
         base["maxUtteranceMs"] = max_u
+    ceil = raw.get("utteranceCeilingMs")
+    if isinstance(ceil, int) and 5000 <= ceil <= 60000:
+        base["utteranceCeilingMs"] = ceil
+    no_cap = raw.get("noCaptionCapMs")
+    if isinstance(no_cap, int) and 2000 <= no_cap <= 20000:
+        base["noCaptionCapMs"] = no_cap
     if isinstance(raw.get("micAutoGainControl"), bool):
         base["micAutoGainControl"] = raw["micAutoGainControl"]
     barge_e = raw.get("bargeInMinEnergy")

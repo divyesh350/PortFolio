@@ -74,6 +74,8 @@ export interface LiveCallConfig {
   autoSendExtendedMs: number;
   autoSendAbsoluteMs: number;
   maxUtteranceMs: number;
+  utteranceCeilingMs: number;
+  noCaptionCapMs: number;
   micAutoGainControl: boolean;
   bargeInMinEnergy: number;
   bargeInSustainMs: number;
@@ -84,6 +86,8 @@ export const DEFAULT_LIVE_CALL_CONFIG: LiveCallConfig = {
   autoSendExtendedMs: 2400,
   autoSendAbsoluteMs: 3000,
   maxUtteranceMs: 20000,
+  utteranceCeilingMs: 12000,
+  noCaptionCapMs: 6000,
   micAutoGainControl: false,
   bargeInMinEnergy: 0.32,
   bargeInSustainMs: 450,

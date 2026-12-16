@@ -826,3 +826,8 @@ def test_merge_live_call_config_defaults_and_clamps() -> None:
     assert merged["bargeInMinEnergy"] == DEFAULT_LIVE_CALL["bargeInMinEnergy"]
     assert merged["micAutoGainControl"] is True
     assert merge_live_call_config({"autoSendCapMs": 1200})["autoSendCapMs"] == 1200
+    assert (
+        merge_live_call_config({"utteranceCeilingMs": 99999})["utteranceCeilingMs"]
+        == DEFAULT_LIVE_CALL["utteranceCeilingMs"]
+    )
+    assert merge_live_call_config({"noCaptionCapMs": 7500})["noCaptionCapMs"] == 7500

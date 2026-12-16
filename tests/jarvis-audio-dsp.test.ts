@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { SmartPauseDetector } from "../src/lib/audio-dsp";
+import {
+  SmartPauseDetector,
+  transcriptAdvancesCaptionTimer,
+} from "../src/lib/audio-dsp";
 
 describe("SmartPauseDetector", () => {
   it("constructs without calling Date.now and commits after silence", () => {
@@ -139,15 +142,19 @@ describe("SmartPauseDetector", () => {
       calibrationMs: 0,
       minSpeechMs: 100,
       maxUtteranceMs: 20000,
+      noCaptionCapMs: 25000,
+      utteranceCeilingMs: 60000,
     });
     detector.reset(1000);
     detector.update(0.45, "", 1100);
     detector.update(0.45, "", 1250);
     for (let t = 1400; t <= 21000; t += 200) {
-      detector.update(0.09, "", t);
+      const wobble = t % 400 < 200 ? 0.09 : 0.12;
+      detector.update(wobble, "", t);
     }
     const snap = detector.update(0.09, "", 21101);
     assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "max-utterance");
   });
 
   it("commits on energy drop before maxUtterance when there is no caption", () => {
@@ -156,6 +163,8 @@ describe("SmartPauseDetector", () => {
       calibrationMs: 0,
       minSpeechMs: 100,
       maxUtteranceMs: 20000,
+      noCaptionCapMs: 20000,
+      utteranceCeilingMs: 60000,
     });
     detector.reset(1000);
     detector.update(0.45, "", 1100);
@@ -165,5 +174,76 @@ describe("SmartPauseDetector", () => {
     assert.equal(snap.phase, "thinking_pause");
     snap = detector.update(0.06, "", 2400);
     assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "silence");
+  });
+
+  it("commits at utterance ceiling when captions churn", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 100,
+      utteranceCeilingMs: 12000,
+    });
+    detector.reset(1000);
+    detector.update(0.12, "", 1100);
+    let text = "aa";
+    for (let t = 1300; t <= 13000; t += 300) {
+      text += "xx";
+      const energy = 0.081 + ((t / 100) % 12) * 0.01;
+      detector.update(energy, text, t);
+    }
+    const snap = detector.update(0.12, text, 13101);
+    assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "utterance-ceiling");
+  });
+
+  it("commits within no-caption cap on steady fan noise after speech burst", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 100,
+      noCaptionCapMs: 6000,
+      utteranceCeilingMs: 60000,
+    });
+    detector.reset(1000);
+    detector.update(0.45, "", 1100);
+    detector.update(0.45, "", 1250);
+    for (let t = 1300; t <= 7200; t += 40) {
+      detector.update(0.09, "", t);
+    }
+    const snap = detector.update(0.09, "", 7201);
+    assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "no-caption-cap");
+  });
+
+  it("does not plateau-commit during natural energy variation without captions", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 100,
+      noCaptionCapMs: 12000,
+      utteranceCeilingMs: 60000,
+    });
+    detector.reset(1000);
+    detector.update(0.45, "", 1100);
+    const energies = [0.22, 0.38, 0.18, 0.42, 0.25, 0.36, 0.2, 0.4];
+    let i = 0;
+    for (let t = 1200; t <= 5200; t += 40) {
+      const energy = energies[i % energies.length]!;
+      i += 1;
+      const snap = detector.update(energy, "", t);
+      assert.notEqual(snap.phase, "commit", `unexpected commit at ${t}`);
+    }
+    let snap = detector.update(0.04, "", 5600);
+    assert.equal(snap.phase, "thinking_pause");
+    snap = detector.update(0.04, "", 6500);
+    assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "silence");
+  });
+
+  it("transcriptAdvancesCaptionTimer ignores case and single-char flicker", () => {
+    assert.equal(transcriptAdvancesCaptionTimer("hello", "Hello"), false);
+    assert.equal(transcriptAdvancesCaptionTimer("hello", "hello,"), false);
+    assert.equal(transcriptAdvancesCaptionTimer("hello", "hello there"), true);
   });
 });

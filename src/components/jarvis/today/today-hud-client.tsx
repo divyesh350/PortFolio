@@ -1256,6 +1256,7 @@ export function TodayHudClient() {
               autoSendCapMs={voice.autoSendCapMs}
               captionStatus={voice.captionStatus}
               usingServerTranscription={voice.usingServerTranscription}
+              lastEndpointReason={voice.lastEndpointReason}
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
               onToggleListening={voice.toggleListening}

@@ -34,6 +34,37 @@ export interface SmartPauseOptions {
   autoSendAbsoluteMs?: number;
   /** Max utterance duration when browser captions are unavailable. */
   maxUtteranceMs?: number;
+  /** Hard stop for any utterance, regardless of caption churn. */
+  utteranceCeilingMs?: number;
+  /** Auto-send when no browser caption arrived this turn. */
+  noCaptionCapMs?: number;
+}
+
+const ENERGY_PLATEAU_MS = 1500;
+const ENERGY_PLATEAU_BAND = 0.15;
+
+export type EndpointReason =
+  | "caption-stable"
+  | "utterance-ceiling"
+  | "no-caption-cap"
+  | "energy-plateau"
+  | "max-utterance"
+  | "silence";
+
+/** Only reset caption-stability timing when the transcript grows or shifts materially. */
+export function transcriptAdvancesCaptionTimer(
+  previous: string,
+  next: string,
+): boolean {
+  const prev = previous.trim();
+  const trimmed = next.trim();
+  if (!trimmed) return false;
+  if (trimmed === prev) return false;
+  if (prev.length === 0 && trimmed.length >= 2) return true;
+  if (trimmed.length >= prev.length + 2) return true;
+  if (prev.toLowerCase() === trimmed.toLowerCase()) return false;
+  if (Math.abs(trimmed.length - prev.length) >= 2) return true;
+  return false;
 }
 
 /** Shorter extension list for hard auto-send cap (not the full thinking-pause regex). */
@@ -51,6 +82,7 @@ export interface SmartPauseSnapshot {
   noiseFloor: number;
   speakingActive: boolean;
   hasSpoken: boolean;
+  commitReason?: EndpointReason | null;
 }
 
 const TRAILING_HESITATION_RE =
@@ -83,6 +115,8 @@ export class SmartPauseDetector {
   private readonly autoSendExtendedMs: number;
   private readonly autoSendAbsoluteMs: number;
   private readonly maxUtteranceMs: number;
+  private readonly utteranceCeilingMs: number;
+  private readonly noCaptionCapMs: number;
 
   private startedAt = 0;
   private noiseFloor = 0.04;
@@ -94,6 +128,10 @@ export class SmartPauseDetector {
   private lastFrameAt = 0;
   private lastTranscript = "";
   private lastCaptionAt = 0;
+  private captionEverReceived = false;
+  private energyMean = 0;
+  private energySamples = 0;
+  private plateauBandSince: number | null = null;
 
   constructor(options: SmartPauseOptions = {}) {
     this.baseSilenceMs = options.baseSilenceMs ?? 700;
@@ -105,20 +143,38 @@ export class SmartPauseDetector {
     this.autoSendExtendedMs = options.autoSendExtendedMs ?? 2400;
     this.autoSendAbsoluteMs = options.autoSendAbsoluteMs ?? 3000;
     this.maxUtteranceMs = options.maxUtteranceMs ?? 20000;
+    this.utteranceCeilingMs = options.utteranceCeilingMs ?? 12000;
+    this.noCaptionCapMs = options.noCaptionCapMs ?? 6000;
   }
 
-  private commitSnapshot(voiceEnergy: number): SmartPauseSnapshot {
+  private resetEnergyPlateau(): void {
+    this.energyMean = 0;
+    this.energySamples = 0;
+    this.plateauBandSince = null;
+  }
+
+  private commitSnapshot(
+    voiceEnergy: number,
+    reason: EndpointReason,
+  ): SmartPauseSnapshot {
     return {
       phase: "commit",
       voiceEnergy,
       noiseFloor: this.noiseFloor,
       speakingActive: false,
       hasSpoken: true,
+      commitReason: reason,
     };
   }
 
   private noteCaptionChange(cleaned: string, clock: number): void {
-    if (!cleaned || cleaned === this.lastTranscript) return;
+    if (!cleaned) return;
+    if (cleaned.length >= 2) {
+      this.captionEverReceived = true;
+    }
+    if (!transcriptAdvancesCaptionTimer(this.lastTranscript, cleaned)) {
+      return;
+    }
     this.lastTranscript = cleaned;
     this.lastCaptionAt = clock;
   }
@@ -130,26 +186,78 @@ export class SmartPauseDetector {
     return Math.min(base, this.autoSendAbsoluteMs);
   }
 
-  private tryCommitByCaptionOrMaxUtterance(
+  private updateEnergyPlateauState(voiceEnergy: number, clock: number): void {
+    this.energySamples += 1;
+    this.energyMean +=
+      (voiceEnergy - this.energyMean) / Math.max(1, this.energySamples);
+    const mean = this.energyMean;
+    if (mean <= 0.01) {
+      this.plateauBandSince = null;
+      return;
+    }
+    const relativeDelta = Math.abs(voiceEnergy - mean) / mean;
+    if (relativeDelta <= ENERGY_PLATEAU_BAND) {
+      if (this.plateauBandSince === null) {
+        this.plateauBandSince = clock;
+      }
+    } else {
+      this.plateauBandSince = null;
+    }
+  }
+
+  private energyPlateauSatisfied(clock: number): boolean {
+    if (
+      this.speechStartedAt <= 0 ||
+      this.captionEverReceived ||
+      this.plateauBandSince === null
+    ) {
+      return false;
+    }
+    if (clock - this.speechStartedAt < ENERGY_PLATEAU_MS) {
+      return false;
+    }
+    return clock - this.plateauBandSince >= ENERGY_PLATEAU_MS;
+  }
+
+  private tryForcedCommit(
     voiceEnergy: number,
     transcript: string,
     clock: number,
   ): SmartPauseSnapshot | null {
+    if (
+      this.speechStartedAt > 0 &&
+      clock - this.speechStartedAt >= this.utteranceCeilingMs
+    ) {
+      return this.commitSnapshot(voiceEnergy, "utterance-ceiling");
+    }
+
     const trimmed = (transcript.trim() || this.lastTranscript).trim();
 
     if (trimmed.length >= 2 && this.lastCaptionAt > 0) {
       const stableMs = clock - this.lastCaptionAt;
       if (stableMs >= this.captionStabilityCapMs(trimmed)) {
-        return this.commitSnapshot(voiceEnergy);
+        return this.commitSnapshot(voiceEnergy, "caption-stable");
       }
     }
 
-    if (
-      trimmed.length < 2 &&
+    if (!this.captionEverReceived && this.speechStartedAt > 0) {
+      const utteranceAge = clock - this.speechStartedAt;
+      if (utteranceAge >= this.noCaptionCapMs) {
+        return this.commitSnapshot(voiceEnergy, "no-caption-cap");
+      }
+      this.updateEnergyPlateauState(voiceEnergy, clock);
+      if (this.energyPlateauSatisfied(clock)) {
+        return this.commitSnapshot(voiceEnergy, "energy-plateau");
+      }
+      if (utteranceAge >= this.maxUtteranceMs) {
+        return this.commitSnapshot(voiceEnergy, "max-utterance");
+      }
+    } else if (
+      !this.captionEverReceived &&
       this.speechStartedAt > 0 &&
       clock - this.speechStartedAt >= this.maxUtteranceMs
     ) {
-      return this.commitSnapshot(voiceEnergy);
+      return this.commitSnapshot(voiceEnergy, "max-utterance");
     }
 
     return null;
@@ -168,6 +276,8 @@ export class SmartPauseDetector {
     this.lastFrameAt = ts;
     this.lastTranscript = "";
     this.lastCaptionAt = 0;
+    this.captionEverReceived = false;
+    this.resetEnergyPlateau();
   }
 
   /** Reset utterance state for the next turn in a live call without re-calibrating noiseFloor. */
@@ -183,6 +293,8 @@ export class SmartPauseDetector {
     this.lastFrameAt = ts;
     this.lastTranscript = "";
     this.lastCaptionAt = 0;
+    this.captionEverReceived = false;
+    this.resetEnergyPlateau();
   }
 
   markTranscriptActivity(now?: number, transcript?: string): void {
@@ -190,10 +302,18 @@ export class SmartPauseDetector {
       now ?? (typeof performance !== "undefined" ? performance.now() : 0);
     if (transcript !== undefined) {
       const cleaned = transcript.trim();
-      if (!cleaned || cleaned === this.lastTranscript) {
-        return;
+      if (cleaned) {
+        if (cleaned === this.lastTranscript) {
+          return;
+        }
+        if (!transcriptAdvancesCaptionTimer(this.lastTranscript, cleaned)) {
+          if (cleaned.length >= 2) {
+            this.captionEverReceived = true;
+          }
+        } else {
+          this.noteCaptionChange(cleaned, ts);
+        }
       }
-      this.noteCaptionChange(cleaned, ts);
     }
     this.hasSpoken = true;
     this.totalSpeechMs = Math.max(this.totalSpeechMs, this.minSpeechMs);
@@ -240,7 +360,9 @@ export class SmartPauseDetector {
 
     if (!this.speakingActive && voiceEnergy >= onsetThreshold) {
       this.speakingActive = true;
-      this.speechStartedAt = clock;
+      if (this.speechStartedAt === 0) {
+        this.speechStartedAt = clock;
+      }
       this.lastSpeechAt = clock;
     } else if (this.speakingActive && voiceEnergy >= sustainThreshold) {
       this.lastSpeechAt = clock;
@@ -286,11 +408,7 @@ export class SmartPauseDetector {
       this.noteCaptionChange(incoming, clock);
     }
 
-    const forced = this.tryCommitByCaptionOrMaxUtterance(
-      voiceEnergy,
-      transcript,
-      clock,
-    );
+    const forced = this.tryForcedCommit(voiceEnergy, transcript, clock);
     if (forced) return forced;
 
     const silenceMs = clock - this.lastSpeechAt;
@@ -311,13 +429,7 @@ export class SmartPauseDetector {
         : this.baseSilenceMs;
 
     if (silenceMs >= targetSilenceMs) {
-      return {
-        phase: "commit",
-        voiceEnergy,
-        noiseFloor: this.noiseFloor,
-        speakingActive: false,
-        hasSpoken: true,
-      };
+      return this.commitSnapshot(voiceEnergy, "silence");
     }
 
     return {

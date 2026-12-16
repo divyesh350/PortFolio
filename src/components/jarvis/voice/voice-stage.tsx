@@ -12,6 +12,7 @@
 import { Loader2, Mic, MicOff, Square, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "@/hooks/use-jarvis-voice";
 import type { PausePhase } from "@/lib/audio-dsp";
+import type { LiveEndpointReason } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 
 interface VoiceStagePanelProps {
@@ -28,6 +29,7 @@ interface VoiceStagePanelProps {
   autoSendCapMs?: number;
   captionStatus?: string | null;
   usingServerTranscription?: boolean;
+  lastEndpointReason?: LiveEndpointReason | null;
   onToggleSpeak: () => void;
   onToggleLiveMode?: () => void;
   onToggleListening: () => void;
@@ -51,6 +53,7 @@ export function VoiceStagePanel({
   autoSendCapMs = 1600,
   captionStatus,
   usingServerTranscription = false,
+  lastEndpointReason = null,
   onToggleSpeak,
   onToggleLiveMode,
   onToggleListening,
@@ -59,6 +62,15 @@ export function VoiceStagePanel({
   onStopAll,
   compact = false,
 }: VoiceStagePanelProps) {
+  const endpointLabels: Record<LiveEndpointReason, string> = {
+    "caption-stable": "Last send: caption stable",
+    "utterance-ceiling": "Last send: utterance ceiling",
+    "no-caption-cap": "Last send: no-caption timeout",
+    "energy-plateau": "Last send: steady noise plateau",
+    "max-utterance": "Last send: max utterance",
+    silence: "Last send: silence",
+    "send-now": "Last send: Send now",
+  };
   const capSec = (autoSendCapMs / 1000).toFixed(1).replace(/\.0$/, "");
   const liveAutoLabel = `Hearing you · auto-sends after ~${capSec}s or tap Send now`;
   const listeningLabel = !liveMode
@@ -246,6 +258,12 @@ export function VoiceStagePanel({
       ) : usingServerTranscription ? (
         <p className="mt-2 font-mono text-3xs text-cd-muted">
           Using server transcription for this turn
+        </p>
+      ) : null}
+
+      {lastEndpointReason && voiceState !== "listening" ? (
+        <p className="mt-2 font-mono text-3xs text-cd-muted">
+          {endpointLabels[lastEndpointReason]}
         </p>
       ) : null}
 

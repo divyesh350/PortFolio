@@ -20,6 +20,7 @@ describe("speech-captions", () => {
         intentionalStop: true,
         listeningActive: true,
         lastError: null,
+        consecutiveNetworkErrors: 0,
       }),
       false,
     );
@@ -28,6 +29,7 @@ describe("speech-captions", () => {
         intentionalStop: false,
         listeningActive: true,
         lastError: "not-allowed",
+        consecutiveNetworkErrors: 0,
       }),
       false,
     );
@@ -36,8 +38,18 @@ describe("speech-captions", () => {
         intentionalStop: false,
         listeningActive: true,
         lastError: "network",
+        consecutiveNetworkErrors: 0,
       }),
       true,
+    );
+    assert.equal(
+      shouldScheduleRecognitionRestart({
+        intentionalStop: false,
+        listeningActive: true,
+        lastError: "network",
+        consecutiveNetworkErrors: 3,
+      }),
+      false,
     );
   });
 
@@ -54,5 +66,23 @@ describe("speech-captions", () => {
     state.markIntentionalStop();
     const stopped = state.onEnd(true);
     assert.equal(stopped.shouldRestart, false);
+  });
+
+  it("stops restarting after three network errors until a successful result", () => {
+    const state = new SpeechRecognitionRestartState();
+    state.prepareStart();
+    for (let i = 0; i < 3; i += 1) {
+      state.onError("network");
+    }
+    assert.equal(state.captionsDegraded, true);
+    const end = state.onEnd(true);
+    assert.equal(end.shouldRestart, false);
+    assert.equal(end.captionsDegraded, true);
+
+    state.onSuccessfulResult();
+    assert.equal(state.captionsDegraded, false);
+    assert.equal(state.consecutiveNetworkErrors, 0);
+    const retry = state.onEnd(true);
+    assert.equal(retry.shouldRestart, true);
   });
 });

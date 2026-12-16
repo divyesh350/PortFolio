@@ -1035,6 +1035,8 @@ export default function SettingsPage() {
                 ["autoSendExtendedMs", "Extended cap (ms)", 400, 3000],
                 ["autoSendAbsoluteMs", "Absolute max (ms)", 1000, 5000],
                 ["maxUtteranceMs", "Max utterance (ms)", 3000, 60000],
+                ["utteranceCeilingMs", "Utterance ceiling (ms)", 5000, 60000],
+                ["noCaptionCapMs", "No-caption cap (ms)", 2000, 20000],
                 ["bargeInSustainMs", "Barge-in hold (ms)", 120, 1500],
               ] as const
             ).map(([key, label, min, max]) => (
