@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 
-from app.db.models.jarvis import JarvisProposal, JarvisSettings, PersonaConfig
+from app.db.models.jarvis import JarvisMessage, JarvisProposal, JarvisSettings, PersonaConfig
 from app.db.models.life_os import FinanceEntry, HabitLog, JarvisTask, Reminder
 from app.services import orchestrator
 from app.services.life_os_crud import (
     invalidate_life_os_snapshot_cache,
     read_life_os_snapshot,
 )
-from app.services.llm_router import call_llm, select_candidate_models
+from app.services.llm_router import _format_model_ref, call_llm, select_candidate_models
 from app.services.orchestrator import (
     _TOOL_DECLARATIONS,
     _execute_tool_call,
@@ -530,3 +530,68 @@ async def test_life_os_and_research_redis_caches_and_invalidation(
     )
     assert research_calls == 1
     assert r1 == r2
+
+
+def test_format_model_ref_avoids_duplicate_vendor_prefix() -> None:
+    assert (
+        _format_model_ref("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b")
+        == "nvidia/nemotron-3.5-lightning-30b-a3b"
+    )
+    assert _format_model_ref("groq", "openai/gpt-oss-120b") == "groq/openai/gpt-oss-120b"
+    assert _format_model_ref("gemini", "gemini-2.5-flash") == "gemini-2.5-flash"
+
+
+@pytest.mark.asyncio
+async def test_neural_turn_strips_foreign_history_contamination(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_no_rag(monkeypatch)
+    _patch_enqueue(monkeypatch)
+    captured_calls: list[dict[str, Any]] = []
+
+    async def _fake_call_llm(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args
+        captured_calls.append(kwargs)
+        return {
+            "text": "Hello! How can I help you today?",
+            "model": "groq/openai/gpt-oss-120b",
+            "tool_calls": [],
+        }
+
+    monkeypatch.setattr(orchestrator, "call_llm", _fake_call_llm)
+
+    db = _InMemOrchSession(
+        {
+            JarvisSettings: [JarvisSettings(id="singleton")],
+            PersonaConfig: [
+                PersonaConfig(version=1, systemPrompt="You are JARVIS.", changeSummary="init")
+            ],
+            JarvisMessage: [
+                JarvisMessage(
+                    id="m-bad",
+                    sessionId=None,
+                    role="assistant",
+                    content="Hola de nuevo. ¿En qué más puedo ayudarte hoy?",
+                ),
+                JarvisMessage(
+                    id="m-good",
+                    sessionId=None,
+                    role="user",
+                    content="What are my open tasks?",
+                ),
+            ],
+        }
+    )
+    redis = FakeRedis()
+    res = await run_neural_turn(
+        db,  # type: ignore[arg-type]
+        redis,  # type: ignore[arg-type]
+        prompt="Hello, Jarvis",
+        save_messages=False,
+    )
+    assert res["reply"] == "Hello! How can I help you today?"
+    assert len(captured_calls) == 1
+    assert "Language rule:" in captured_calls[0]["system_prompt"]
+    history_contents = [m["content"] for m in captured_calls[0]["history"]]
+    assert "Hola de nuevo. ¿En qué más puedo ayudarte hoy?" not in history_contents
+    assert "What are my open tasks?" in history_contents

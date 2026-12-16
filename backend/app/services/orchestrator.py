@@ -346,8 +346,21 @@ _STATIC_SYSTEM_RULES = (
     "1. ALL Life OS & Finance mutations (create/update/delete of projects, tasks, subtasks, habits, goals, budgets, expenses, commitments, reminders, schedules) MUST use `propose_crud` so the user approves from the UI. NEVER claim a write is finalized until approved.\n"
     "2. For ANY research question — local businesses, news, deep research, academic papers, code, laws, competitor analysis, market research, website analysis — call `research` with a natural language query. It automatically routes to the best available source (Firecrawl, Google Places, Tavily). Save structured reports into Obsidian via `obsidian_save_note` (and `obsidian_link_project` if a project is mentioned).\n"
     "3. Whenever the user asks to open a browser, log into a site, or apply to a job, call `browser_open_or_apply`.\n"
-    "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`."
+    "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`.\n"
+    "5. Language rule: ALWAYS reply in English by default (or match Hindi/Hinglish ONLY if the user explicitly speaks or writes in Hindi/Hinglish). NEVER respond in Spanish, Portuguese, French, or other languages unless the user explicitly asks in or requests that language—even if earlier conversation history accidentally contains another language."
 )
+
+_FOREIGN_CONTAMINATION_RE = re.compile(
+    r"[¿¡]|\b(?:hola(?:\s+de\s+nuevo)?|buenos\s+d[ií]as|buenas\s+tardes|"
+    r"en\s+qu[eé]\s+(?:puedo|te)\s+(?:ayudar(?:te)?|ayudo)|"
+    r"soy\s+jarvis|subt[ií]tulos|obrigado|bonjour)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_foreign_contamination(text: str) -> bool:
+    """Detect accidental Spanish/Portuguese/French STT or LLM contamination in history."""
+    return bool(_FOREIGN_CONTAMINATION_RE.search(text or ""))
 
 
 def select_tools_for_agents(agents: list[str], *, max_tools: int = 6) -> list[dict[str, Any]]:
@@ -1613,15 +1626,20 @@ async def run_neural_turn(
         msg_stmt = select(JarvisMessage)
         if session_id:
             msg_stmt = msg_stmt.where(JarvisMessage.sessionId == session_id)
+        else:
+            msg_stmt = msg_stmt.where(JarvisMessage.sessionId.is_(None))
         recent_msgs = (
             (await db.execute(msg_stmt.order_by(desc(JarvisMessage.createdAt)).limit(8)))
             .scalars()
             .all()
         )
+        prompt_is_foreign = _is_foreign_contamination(clean_prompt)
         history = [
             {"role": m.role, "content": m.content[:600]}
             for m in reversed(recent_msgs)
-            if m.role in ("user", "assistant") and m.content != clean_prompt
+            if m.role in ("user", "assistant")
+            and m.content != clean_prompt
+            and (prompt_is_foreign or not _is_foreign_contamination(m.content))
         ]
 
         base_persona = (

@@ -23,7 +23,7 @@ export function browserRecognitionBcp47(locale: SpeechLocale | string): string {
 
 export function sttIso6391(locale: SpeechLocale | string): string | undefined {
   const norm = normalizeSpeechLocale(locale);
-  if (norm === "hinglish" || norm === "hi") return "hi";
+  if (norm === "hi") return "hi";
   if (norm === "en-IN") return "en";
   return undefined;
 }

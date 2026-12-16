@@ -10,10 +10,10 @@ from __future__ import annotations
 
 HINGLISH_STT_ORDER: list[str] = ["groq", "gemini", "fish-audio", "elevenlabs"]
 
+# Whisper `prompt` is continuation context, not a negative instruction; keep it as a clean Hinglish sample.
 WHISPER_HINGLISH_PROMPT = (
-    "The speaker is Indian. Transcribe in Hinglish: Hindi words in Devanagari script "
-    "and English words in Latin letters as spoken. Do not translate. "
-    "Never output Spanish, Portuguese, or French unless explicitly spoken."
+    "Hello JARVIS, aaj ka schedule, tasks, habits, budget aur Obsidian notes check karo. "
+    "Log 500 rupees lunch and remind me at 6 PM."
 )
 
 GEMINI_HINGLISH_PROMPT = (
@@ -22,9 +22,38 @@ GEMINI_HINGLISH_PROMPT = (
     "Return ONLY the transcript text. Do not translate to Spanish or other languages."
 )
 
-# ISO-639-1 prefixes that indicate a mis-detection for Hinglish/Hindi primary use.
-_MISDETECT_LANG_PREFIXES = frozenset(
-    {"es", "pt", "fr", "de", "it", "ja", "ko", "zh", "ar", "ru", "nl"}
+# ISO-639-1 prefixes and Whisper verbose_json language names that indicate a mis-detection for Hinglish/Hindi.
+_MISDETECT_LANG_TOKENS = frozenset(
+    {
+        "es",
+        "spanish",
+        "pt",
+        "portuguese",
+        "fr",
+        "french",
+        "de",
+        "german",
+        "it",
+        "italian",
+        "ja",
+        "japanese",
+        "ko",
+        "korean",
+        "zh",
+        "chinese",
+        "ar",
+        "arabic",
+        "ru",
+        "russian",
+        "nl",
+        "dutch",
+        "cy",
+        "welsh",
+        "gl",
+        "galician",
+        "ca",
+        "catalan",
+    }
 )
 
 
@@ -41,9 +70,13 @@ def normalize_speech_locale(raw: str | None) -> str:
 
 
 def stt_iso6391(locale: str) -> str | None:
-    """Map UI speech locale to ISO-639-1 for provider APIs."""
+    """Map UI speech locale to ISO-639-1 for provider APIs.
+
+    Leave Hinglish unpinned (`None`) so English utterances like "Hello, JARVIS" are not
+    forced through monolingual Hindi phonology while Whisper/Gemini still use Hinglish hints.
+    """
     norm = normalize_speech_locale(locale)
-    if norm in ("hinglish", "hi"):
+    if norm == "hi":
         return "hi"
     if norm == "en-IN":
         return "en"
@@ -81,9 +114,9 @@ def is_misdetected_for_locale(locale: str, language_code: str | None) -> bool:
     if norm not in ("hinglish", "hi"):
         return False
     primary = language_code.strip().lower().split("-")[0]
-    if primary in ("hi", "en", "ur"):
+    if primary in ("hi", "hindi", "en", "english", "ur", "urdu"):
         return False
-    return primary in _MISDETECT_LANG_PREFIXES
+    return primary in _MISDETECT_LANG_TOKENS
 
 
 def elevenlabs_agent_language(locale: str) -> str:

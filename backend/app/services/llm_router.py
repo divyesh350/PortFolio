@@ -702,6 +702,13 @@ async def _invoke_anthropic(
     return {"text": "\n".join(text_chunks).strip(), "tool_calls": parsed_calls}
 
 
+def _format_model_ref(provider: str, model_id: str) -> str:
+    """Format canonical `provider/model_id` without duplicating an existing vendor prefix."""
+    if provider == "gemini" or model_id.startswith(f"{provider}/"):
+        return model_id
+    return f"{provider}/{model_id}"
+
+
 async def call_llm(
     db: AsyncSession | None,
     redis_client: Redis | None,
@@ -767,7 +774,7 @@ async def call_llm(
         api_key = keys.get(spec.provider)
         if not api_key:
             continue
-        attempts.append(f"{spec.provider}/{spec.model_id}")
+        attempts.append(_format_model_ref(spec.provider, spec.model_id))
         try:
             if spec.provider == "gemini":
                 res = await _invoke_gemini(
@@ -815,9 +822,7 @@ async def call_llm(
                 return {
                     **res,
                     "provider": spec.provider,
-                    "model": f"{spec.provider}/{spec.model_id}"
-                    if spec.provider != "gemini"
-                    else spec.model_id,
+                    "model": _format_model_ref(spec.provider, spec.model_id),
                     "tier": spec.tier,
                     "attempts": attempts,
                 }

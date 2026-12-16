@@ -88,7 +88,7 @@ class STTService:
         trace_id, _ = make_traceparent()
         data: dict[str, str] = {
             "model": "whisper-large-v3-turbo",
-            "response_format": "json",
+            "response_format": "verbose_json",
         }
         if language:
             data["language"] = language
@@ -119,15 +119,32 @@ class STTService:
                 retryable=resp.status_code >= 500 or resp.status_code in (402, 429),
                 trace_id=trace_id,
             )
-        text = str(resp.json().get("text") or "").strip()
+        payload = resp.json()
+        text = str(payload.get("text") or "").strip()
         if not text:
             raise VoiceProviderError("Groq Whisper returned empty text.", provider="groq")
+        segments = payload.get("segments")
+        if (
+            isinstance(segments, list)
+            and segments
+            and all(
+                isinstance(seg, dict) and float(seg.get("no_speech_prob") or 0.0) >= 0.85
+                for seg in segments
+            )
+        ):
+            raise VoiceProviderError(
+                "Groq Whisper detected silence/background noise.",
+                provider="groq",
+                retryable=True,
+                trace_id=trace_id,
+            )
+        detected_lang = str(payload.get("language") or "").strip() or language
         return STTResponse(
             text=text,
             provider="groq",
             model="whisper-large-v3-turbo",
             latency_ms=max(1, int((time.monotonic() - t0) * 1000)),
-            language_code=language,
+            language_code=detected_lang,
         )
 
     async def _transcribe_gemini(

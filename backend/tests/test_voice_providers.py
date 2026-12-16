@@ -536,13 +536,18 @@ def test_auto_discover_and_provision_agent_ids_on_secret_save(monkeypatch: Any) 
 def test_speech_locale_maps_hinglish_to_hi() -> None:
     from app.services.voice.speech_locale import (
         browser_recognition_bcp47,
+        is_misdetected_for_locale,
         is_plausible_elevenlabs_voice_id,
         stt_iso6391,
         stt_order_for_locale,
     )
 
-    assert stt_iso6391("hinglish") == "hi"
+    assert stt_iso6391("hinglish") is None
     assert stt_iso6391("hi-IN") == "hi"
+    assert stt_iso6391("en-IN") == "en"
+    assert is_misdetected_for_locale("hinglish", "spanish") is True
+    assert is_misdetected_for_locale("hinglish", "es") is True
+    assert is_misdetected_for_locale("hinglish", "english") is False
     assert browser_recognition_bcp47("hinglish") == "hi-IN"
     assert stt_order_for_locale("hinglish", ["elevenlabs", "groq"])[0] == "groq"
     assert is_plausible_elevenlabs_voice_id("21m00Tcm4TlvDq8ikWAM") is True
@@ -563,7 +568,7 @@ async def test_groq_stt_receives_language_hint(monkeypatch: Any) -> None:
     db.rows[JarvisSettings][0].modelPreferences = prefs  # type: ignore[index]
     await upsert_secret(db, "groq", "gsk_test_lang_123")  # type: ignore[arg-type]
 
-    captured: dict[str, str] = {}
+    captured: dict[str, Any] = {}
 
     async def spy_groq(
         self: Any,
@@ -574,24 +579,67 @@ async def test_groq_stt_receives_language_hint(monkeypatch: Any) -> None:
         prompt: str | None = None,
     ) -> STTResponse:
         del self, api_key, request
-        if language:
-            captured["language"] = language
+        captured["language"] = language
         if prompt:
             captured["prompt"] = prompt
         return STTResponse(
-            text="namaste",
+            text="Hello JARVIS",
             provider="groq",
             model="whisper-large-v3-turbo",
             latency_ms=10,
-            language_code="hi",
+            language_code="english",
         )
 
     monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_groq", spy_groq)
     stt = STTService(db, FakeRedis())  # type: ignore[arg-type]
     res = await stt.transcribe(STTRequest(audio_bytes=b"audio-bytes"))
-    assert res.text == "namaste"
-    assert captured.get("language") == "hi"
+    assert res.text == "Hello JARVIS"
+    assert captured.get("language") is None
     assert captured.get("prompt") == WHISPER_HINGLISH_PROMPT
+
+    # Explicit Hindi locale still sends ISO-639-1 "hi"
+    db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
+        "voice": {"speechLocale": "hi", "sttOrder": ["groq"]}
+    }
+    res_hi = await stt.transcribe(STTRequest(audio_bytes=b"audio-bytes"))
+    assert res_hi.text == "Hello JARVIS"
+    assert captured.get("language") == "hi"
+
+
+@pytest.mark.asyncio
+async def test_groq_stt_retries_gemini_when_spanish_misdetected(monkeypatch: Any) -> None:
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
+        "voice": {"speechLocale": "hinglish", "sttOrder": ["groq", "gemini"]}
+    }
+    await upsert_secret(db, "groq", "gsk_test_lang_123")  # type: ignore[arg-type]
+    await upsert_secret(db, "gemini", "gem_test_key_123")  # type: ignore[arg-type]
+
+    async def spanish_groq(*args: Any, **kwargs: Any) -> STTResponse:
+        del args, kwargs
+        return STTResponse(
+            text="Hola de nuevo",
+            provider="groq",
+            model="whisper-large-v3-turbo",
+            latency_ms=12,
+            language_code="spanish",
+        )
+
+    async def ok_gemini(*args: Any, **kwargs: Any) -> STTResponse:
+        del args, kwargs
+        return STTResponse(
+            text="Hello JARVIS",
+            provider="gemini",
+            model="gemini-2.5-flash",
+            latency_ms=25,
+        )
+
+    monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_groq", spanish_groq)
+    monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_gemini", ok_gemini)
+    stt = STTService(db, FakeRedis())  # type: ignore[arg-type]
+    res = await stt.transcribe(STTRequest(audio_bytes=b"audio-bytes"))
+    assert res.provider == "gemini"
+    assert res.text == "Hello JARVIS"
 
 
 def test_elevenlabs_rejects_edge_voice_id() -> None:
