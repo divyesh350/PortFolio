@@ -1,5 +1,7 @@
 # Project JARVIS v11 — Master Product Requirements Document (PRD) & System Architecture
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 **Sovereign Self-Hosted AI OS: FastAPI Migration, Dockerized Ubuntu + Obsidian Stack, Cloudflare Zero Trust (`divyesh.mezudion.com`), Local Postgres (`<= 1 GB` Budget) + Neon DR, Complete Google MCP + Two-Way Tasks, Smart Multi-Provider Router, Candidate Apply Profile & Inline Live-View Browser Agent**
 
 > **Status:** Implemented Baseline (M1–M6). **Current production** adds v12–v15 ([jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md), [DOCUMENTATION-INDEX.md](./DOCUMENTATION-INDEX.md)). Prior: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md). Backend: [backend/README.md](../backend/README.md).

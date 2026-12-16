@@ -1,5 +1,5 @@
 ---
-description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS v15 two-host production stack
+description: Portfolio monorepo conventions for Next.js 16 + FastAPI JARVIS (current system design §22)
 alwaysApply: true
 ---
 
@@ -7,32 +7,33 @@ alwaysApply: true
 
 ## Product split
 
-- Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there. Public endpoints serving `/` (`GET /api/resume`, `POST /api/public/ask`) strictly enforce the `isPublic = true` + published CMS firewall with zero access to private JARVIS data.
-- **Two public hosts (+ path isolation):** `PUBLIC_HOST` (`divyesh`) = portfolio + **owner** `/admin` + `/hq` + `/obsidian` + `/api/owner/*` via `owner_api:8001` (`HQ_HOST` must equal `PUBLIC_HOST`). `APP_HOST` (`jarvis`) = tenant SaaS only; `/api/owner/*` and `/hq` **404** on tenant origin. Legacy dedicated `hq.*` subdomain is deprecated.
-- Admin / tenant UI: `src/app/admin` — no portfolio Three.js on `/admin/**` (Note: `/admin/brain` uses `d3-force`).
-- Personal identity copy is static in `src/config/personal-info.ts` + `PersonalInfoProvider`. Do not store name/tagline in the database.
-- Heavy binaries (resumes, Brain uploads, runner proofs, training exports, compressed `pg_dump` snapshots) are stored in private Backblaze B2 (`backend/app/services/b2_storage.py`, `backend/app/db/neon_sync.py`, `src/server/jarvis/storage/`). Zero binary blobs belong in v11 Local PG17 (`<= 1 GB` cap enforced by `backend/app/core/storage_guard.py`).
-- When `FASTAPI_INTERNAL_URL` is configured, Caddy routes tenant `/api/*` and `/ws/*` to `api:8000` and HQ `/api/owner/*` to `owner_api:8001`. Next.js uses `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`), `fetchOwnerApiJson()` (`src/lib/owner-api-bridge.ts`), and `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`).
-- `/api/inngest` stays strictly outside `src/proxy.ts` admin cookie matching for legacy/Vercel serverless fallback verification.
-- **Bundle & Runtime Isolation:** Never import `@browserbasehq/stagehand` or `playwright` into `src/app/` or `src/server/`; MacBook Stagehand runner lives in `scripts/job-runner/`, and self-hosted Indian-IP Playwright Chromium lives in `backend/` (`jarvis-worker` container).
+Current behavior is [docs/jarvis-system-design.md](docs/jarvis-system-design.md) §22. v5–v15 PRDs are historical.
+
+- Public portfolio lives in `src/app/(portfolio)` with WebGL, Lenis, GSAP, boot loader, and custom cursor only there. `GET /api/resume` and `/u/[username]` serve published CMS content only. Recruiter Q&A is the signed-in `/recruiter` route (`POST /api/recruiter/ask`).
+- **Two public hosts, one API:** `PUBLIC_HOST` (`divyesh`) = portfolio + `/admin` CMS. `JARVIS_HOST` (`jarvis`, fallback `APP_HOST`) = JARVIS OS (`/today`, `/chat`, `/brain`, `/life-os`, `/obsidian`, `/skills`, `/browser`, `/artifacts`, `/settings`, `/recruiter`). Caddy sends `/api/*` and `/ws/*` to `api:8000` on both hosts. `owner_api` is not in `docker-compose.yml`.
+- Portfolio CMS is `src/app/admin`. JARVIS UI is `src/app/(jarvis)`. Do not mount portfolio Three.js on either.
+- Personal identity copy is static in `src/config/personal-info.ts`. Do not store name/tagline in the database.
+- Heavy binaries and `pg_dump` snapshots go to Backblaze B2 (`backend/app/services/b2_storage.py`, `backend/app/db/neon_sync.py`). Postgres stays `<= 1 GB` (`backend/app/core/storage_guard.py`).
+- Next.js calls FastAPI through `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`).
+- **Runtime isolation:** Do not import `playwright` into `src/app` or `src/server`. Playwright Chromium runs in the `jarvis-worker` image.
 
 ## Design system
 
 - All colors, typography scales, z-index, and utilities must come from `src/app/globals.css` tokens (`--color-*`, `--text-*`, `--font-*`). No hardcoded hex in components unless mapping to a token is impossible.
 - UI should match the reference HTML in `docs/` for the public site.
-- All `/admin/**` routes follow strict monochrome styling (`globals.css` + white/neutral zinc tokens on `#070709`; zero yellow/gold/amber utility classes inside admin UI, enforced by `tests/jarvis-v10-ui-monochrome.test.ts`). `/admin/jarvis` redirects to `/admin/chat`.
+- `/admin/**` and `src/app/(jarvis)/**` follow monochrome command-deck styling (`globals.css` + white/neutral zinc tokens on `#070709`; zero yellow/gold/amber utility classes, enforced by `tests/jarvis-v10-ui-monochrome.test.ts`).
 
 ## Stack & Safety Rules
 
 - Frontend: Next.js 16 App Router (standalone output for Docker), React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`), Three.js, GSAP + ScrollTrigger + Lenis on `/` only.
-- Unified Backend (`backend/`): Python 3.12+, FastAPI, LangGraph, official `mcp` Python SDK (`obsidian_mcp` + Google `/mcp/v1self`), SQLAlchemy 2.0 async + Alembic (head **`0012_jarvis_v15_flagship_os`**), APScheduler + ARQ, Redis 7, Local PG17 (`pgvector/pgvector:0.8.7-pg17`) + Neon Singapore DR mirror/failover. v15: `tier1_fast_read`, `v15_flagship` API, wiki compiler, HQ terminal on `owner_api`; Obsidian plugin source in `packages/jarvis-obsidian-plugin/`.
-- Docker & Zero Trust (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `3001` on `0.0.0.0`, never grant `obsidian` container privileged mode or Docker socket access. Cloudflare Access on tenant `APP_HOST` and owner paths on `PUBLIC_HOST` (`/hq*`, `/api/owner*`, `/obsidian*`, optional `/admin*`). `/api/owner/*` must 404 on `APP_HOST` only (portfolio `/api/public/*` stays public on owner host).
-- Memory Split & Guardrails: Operational/transactional truth stays in Postgres (`JarvisTask`, Finance, Goals, Habits, `CandidateApplyProfile`, `StateSnapshot`); narrative notes live in shared `/vault` Markdown indexed via `ObsidianNoteIndex` (`sha256` dedupe). `gmail.send` and autonomous final submits are forbidden without explicit `JarvisProposal` / `ActionChip` confirmation. Live CDP/cloud browser URLs and 24h Session Vault cookies stay in Redis / encrypted DB vault and never leak into logs or Telegram.
-- AI Routing: `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`) gate all tool-calling turns; `quota_rotator` enforces 85% TPM/RPM/RPD/TPD rotation and balancing across Gemini, Groq, Mistral, OpenRouter, NVIDIA NIM, Cloudflare Workers AI, Kilo Code Gateway, and optional local CPU LLM. Embeddings stay locked to 768d `gemini-embedding-2`.
+- Unified backend (`backend/`): Python 3.12+, FastAPI, SQLAlchemy 2 async, Alembic head **`0015_jarvis_chat_sessions`**, APScheduler + ARQ (`app.browser.worker`), Redis 7, local PG17 (`pgvector/pgvector:0.8.7-pg17`). Neural Core turns live in `app/services/orchestrator.py`. Voice providers live in `app/services/voice/`.
+- Docker (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `8000` on `0.0.0.0`. Do not mount the Docker socket into app containers. Cloudflare Access gates `/admin` and the JARVIS prefixes. Leave `/` and public portfolio JSON public on `divyesh`.
+- Memory split: tasks, finance, goals, and habits stay in Postgres. Narrative notes stay in `/vault` Markdown (`ObsidianNoteIndex`, sha256). Gmail send and model-originated CRUD wait for `JarvisProposal` when `requireApprovalForCrud` is true. Live browser URLs and vault cookies stay out of logs and Telegram.
+- AI routing: `app/services/llm_router.py` (`llmRotationPolicy`, default `free_first_best`) across keys present in `ProviderSecret`. Tool hops prefer fast non-reasoning models. Embeddings stay 768-d.
 - Pre-commit & CI: `.husky/pre-commit`, `.lintstagedrc.json`, `scripts/verify-backend.sh`, and `.github/workflows/ci.yml` enforce Ruff (`E,F,I,UP,B,SIM,PIE,RUF,ASYNC`), `pytest`, ESLint (`--max-warnings=0`), Prettier, TypeScript checks, and `docker compose config`.
 
 ## Code quality
 
 - Reuse `backend/app/core/utils.py` (`get_redis`, `redis_get_str`, `redis_set_str`, `redis_delete`, `redis_incr`, `get_jarvis_settings`, `enqueue_arq_job`) and `backend/tests/fakes.py` (`FakeRedis`, `FakeResult`, `make_enc_secret`) rather than duplicating Redis/settings helpers or test doubles.
-- Reuse `src/lib/fastapi-bridge.ts` and `proxyLifeOsToFastApi()` in `src/server/jarvis/life-os/api-helpers.ts` for thin Next.js -> FastAPI proxy routes.
-- Validate admin mutations with Pydantic (backend) and Zod (`src/server/validators`); call `refreshPortfolioFromAction()` / `refreshPortfolioFromRoute()` after CMS writes.
+- Proxy new Next.js API routes through `src/lib/fastapi-bridge.ts` instead of reimplementing the agent in TypeScript.
+- Validate mutations with Pydantic on the FastAPI side.

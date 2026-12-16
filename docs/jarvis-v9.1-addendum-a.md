@@ -1,5 +1,7 @@
 # JARVIS v9.1 Addendum A — Browser Agent & Google Places
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 Shipped on top of [jarvis-v8-prd.md](./jarvis-v8-prd.md) and extended in **JARVIS v10** (`20261204000000_jarvis_v10_architecture`). This addendum covers the approved browser apply pipeline and Google Places Text Search. Job Scout discovery still refuses LinkedIn, Naukri, Instahyre, Hirist.tech, Apna, Indeed, Glassdoor, and Internshala.
 
 Apply the schema with `pnpm db:migrate` (Neon `DIRECT_DATABASE_URL`) before using the new tables in production. Migrations: `prisma/migrations/20261203000000_jarvis_v9_1_addendum_a_browser_places` and `prisma/migrations/20261204000000_jarvis_v10_architecture`.

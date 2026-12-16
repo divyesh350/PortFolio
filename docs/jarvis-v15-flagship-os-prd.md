@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v15
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Status:** **Shipped** on the v14 dual-plane ARMS baseline (Dec 2026). Apply migrations **`0012_jarvis_v15_flagship_os`** + Prisma `20261215000000_jarvis_v15_flagship_os` before production.
 >
 > **Operational addendum (Dec 2026):** v15 ships on the **two-host** layout — owner + portfolio on `divyesh.mezudion.com`, tenants on `jarvis.mezudion.com`. HQ-only APIs (`/api/owner/terminal/*`, Obsidian container) are served on the owner host. See [two-host-production-layout.md](./two-host-production-layout.md).

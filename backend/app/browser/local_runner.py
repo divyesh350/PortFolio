@@ -35,6 +35,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
 
+from cryptography.exceptions import InvalidTag
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
@@ -318,7 +319,7 @@ async def load_vault_cookies_for_site(
         )
         cookies = json.loads(raw_json)
         return [c for c in cookies if isinstance(c, dict)] if isinstance(cookies, list) else []
-    except (ValueError, json.JSONDecodeError):
+    except (InvalidTag, ValueError, json.JSONDecodeError):
         return []
 
 

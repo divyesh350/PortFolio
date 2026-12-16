@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M1 Implementation Plan: Glass-Box Trace & Smart Browser Fix
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Spec:** [2026-12-09-jarvis-v12-m1-glassbox-browser-design.md](../specs/2026-12-09-jarvis-v12-m1-glassbox-browser-design.md)  
 > **Approach:** Approach B — Full interactive Docker `BrowserAgent` + Redis command/ack bridge in FastAPI (`backend/`) and ARQ Playwright worker (`local_runner.py`), transparent SSE/session bridge in Next.js when `FASTAPI_INTERNAL_URL` is configured, and minimal TypeScript fallback (`Glass-Box SSE`, `error_diagnostic`, `openExternalUrl` Smart Disambiguation, and clean diagnostic prompt when Docker mode is requested without FastAPI).
 

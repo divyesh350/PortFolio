@@ -76,14 +76,21 @@ async def list_browser_provider_options(
     # Check if site already has saved vault cookies
     has_cookies = False
     if site:
-        clean_site = site.strip().lower().removeprefix("www.")
+        raw_site = site.strip().lower()
+        if "://" in raw_site:
+            clean_site = (urlparse(raw_site).hostname or raw_site).removeprefix("www.")
+        else:
+            clean_site = raw_site.split("/")[0].split(":")[0].removeprefix("www.")
         cookie_row = (
             await db.execute(
-                select(SessionVaultEntry).where(
+                select(SessionVaultEntry)
+                .where(
                     SessionVaultEntry.site == clean_site,
                     SessionVaultEntry.revokedAt.is_(None),
                     SessionVaultEntry.expiresAt > datetime.now(UTC),
                 )
+                .order_by(SessionVaultEntry.createdAt.desc())
+                .limit(1)
             )
         ).scalar_one_or_none()
         has_cookies = cookie_row is not None

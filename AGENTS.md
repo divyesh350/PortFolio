@@ -8,25 +8,25 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-# Agent context: Divyesh Portfolio & JARVIS v15
+# Agent context: Divyesh Portfolio & JARVIS
 
-Interactive 3D portfolio, Admin CMS, and **two-host** multi-tenant SaaS / sovereign self-hosted JARVIS operator (v12–v15) rebuilt from `docs/Divyesh Bakaraniya – Full-Stack & AI Engineer.html`. Canonical specs: [docs/two-host-production-layout.md](./docs/two-host-production-layout.md) (production URLs), [docs/jarvis-v15-flagship-os-prd.md](./docs/jarvis-v15-flagship-os-prd.md), [docs/jarvis-system-design.md](./docs/jarvis-system-design.md), full index [docs/DOCUMENTATION-INDEX.md](./docs/DOCUMENTATION-INDEX.md).
+Interactive 3D portfolio, portfolio CMS, and JARVIS OS (Neural Core, voice, Life OS, Obsidian, browser). Canonical current behavior: [docs/jarvis-system-design.md](./docs/jarvis-system-design.md) §22. Hosts: [docs/two-host-production-layout.md](./docs/two-host-production-layout.md). Index: [docs/DOCUMENTATION-INDEX.md](./docs/DOCUMENTATION-INDEX.md). v5–v15 PRDs are historical snapshots.
 
 ## What this repo is
 
-| Area                       | Path                                                  | Notes                                                                                                                                                                                                                                                                                                                                                |
-| -------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public portfolio & `/u/`   | `src/app/(portfolio)`, `src/app/u/[username]`         | Hero, work, skills, about, contact, active Resume PDF link (`/api/resume`), Recruiter AI widget (`/api/public/ask`, `isPublic: true` only), and shareable `/u/[username]` Recruiter AI profile with `"Powered by JARVIS OS"` badge; Iron Man Three.js scene; GSAP + Lenis                                                                            |
-| Thin Next.js UI & Bridge   | `src/app/admin`, `src/app/hq`, bridges                | **`jarvis`:** tenant `/admin` → `AgenticCommandCenter` (`plane=tenant`). **`divyesh`:** owner `/admin`, `/hq?mode=hq\|personal`, Obsidian `/obsidian/`. Use `fetchFastApiJson()` → `api:8000`; `fetchOwnerApiJson()` → `owner_api:8001`. See [docs/two-host-production-layout.md](./docs/two-host-production-layout.md).                             |
-| Unified FastAPI backend    | `backend/` ([backend/README.md](./backend/README.md)) | `api:8000` (tenant RLS) + `owner_main.py` `owner_api:8001` (Owner HQ). ARMS: `JarvisSkill`, `JarvisArtifact`, `arms_entitlements.py`, `app/skills/*`, `app/owner/*`. Alembic through **`0012_jarvis_v15_flagship_os`** (after `0011_jarvis_v14_agentic_os`). LangGraph, Approvals, Life OS, browser CDP, Telegram MT, Obsidian routers, B2, Neon DR. |
-| Docker & Ingress           | `docker-compose.yml`, `infra/caddy/Caddyfile`         | Two-host Caddy (`PUBLIC_HOST` = owner + portfolio, `APP_HOST` = tenants); `HQ_HOST` must equal `PUBLIC_HOST`. Owner `/api/owner/*` → `owner_api:8001` on `PUBLIC_HOST` only; **404** on `APP_HOST`. `src/proxy.ts` `owner` plane when hosts merged.                                                                                                  |
-| TypeScript fallback server | `src/server/jarvis/`                                  | v1–v10 TypeScript implementation + Prisma + QStash/Inngest fallback when `FASTAPI_INTERNAL_URL` is unset                                                                                                                                                                                                                                             |
-| Local job runner           | `scripts/job-runner/`                                 | Isolated from root `tsconfig.json` and bundles. `pnpm jarvis:apply` (MacBook Stagehand CLI) & `pnpm jarvis:worker` (`playwright-core` 1.49.1); authenticates via Bearer `job_runner_token`. Never import Playwright/Stagehand from `src/app` or `src/server`.                                                                                        |
-| Personal copy              | `src/config/personal-info.ts`                         | Name, tagline, contact, nav — **not** in DB                                                                                                                                                                                                                                                                                                          |
-| Database schema            | `prisma/schema.prisma`, `backend/alembic/`            | Shared PostgreSQL relational schema (`Project`, `SkillGroup`, `Experience`, `AdminUser`, `ResumeDocument`, `Jarvis*`, `Life*`, `CandidateApplyProfile`, `ObsidianNoteIndex`, `LlmUsageDailySummary`, `BrowserSession`, `BrowserSiteConfig`, etc.)                                                                                                    |
-| Design tokens              | `src/app/globals.css`                                 | Single source of truth; Tailwind v4 `@theme inline`                                                                                                                                                                                                                                                                                                  |
-| 3D asset                   | `public/models/iron-man-mark-85.glb`                  | Extract via `pnpm extract:model` from reference HTML                                                                                                                                                                                                                                                                                                 |
-| Route protection           | `src/proxy.ts`                                        | Host guard (`owner` \| `app` \| `hq` \| `public`); merged owner host allows portfolio + `/admin` + `/hq`; `/api/owner/*` blocked on `APP_HOST`. Tenant/owner session cookies (`__Host-jv_t`, `__Host-jv_o`).                                                                                                                                         |
+| Area                     | Path                                                  | Notes                                                                                                                                                    |
+| ------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public portfolio & `/u/` | `src/app/(portfolio)`, `src/app/u/[username]`         | Hero, work, skills, contact, `GET /api/resume`, public profile from published CMS. Iron Man scene, GSAP, Lenis on `/` only.                              |
+| Portfolio CMS            | `src/app/admin`                                       | Projects, experience, skills, resume. No portfolio Three.js.                                                                                             |
+| JARVIS OS                | `src/app/(jarvis)`                                    | `/today`, `/chat`, `/brain`, `/life-os`, `/obsidian`, `/skills`, `/browser`, `/artifacts`, `/settings`, `/recruiter`, `/login`.                          |
+| Next → FastAPI           | `src/app/api/**`, `src/lib/fastapi-bridge.ts`         | `fetchFastApiJson()` to `api:8000`.                                                                                                                      |
+| FastAPI                  | `backend/` ([backend/README.md](./backend/README.md)) | `app.main:app` on `:8000`. Neural Core in `app/services/orchestrator.py`. ARQ worker `app.browser.worker`. Alembic head **`0015_jarvis_chat_sessions`**. |
+| Docker & ingress         | `docker-compose.yml`, `infra/caddy/Caddyfile`         | `PUBLIC_HOST` portfolio, `JARVIS_HOST` JARVIS app. Both send `/api/*` to `api:8000`. No `owner_api` service.                                             |
+| Personal copy            | `src/config/personal-info.ts`                         | Name, tagline, contact, nav — not in the database.                                                                                                       |
+| Schema                   | `prisma/schema.prisma`, `backend/alembic/`            | Keep Prisma, SQLAlchemy models, and Alembic aligned.                                                                                                     |
+| Design tokens            | `src/app/globals.css`                                 | Tailwind v4 `@theme inline`.                                                                                                                             |
+| 3D asset                 | `public/models/iron-man-mark-85.glb`                  | `pnpm extract:model`.                                                                                                                                    |
+| Route protection         | `src/proxy.ts`                                        | On `jarvis`, `/` and `/admin` redirect into JARVIS. Protected prefixes require `portfolio_admin_session` or `__Host-jv_t`.                               |
 
 ## Commands
 
@@ -36,14 +36,13 @@ pnpm dev                                 # local dev
 pnpm build                               # production build (portably falls back to static seed if DB absent)
 pnpm lint                                # ESLint (--max-warnings=0)
 pnpm typecheck                           # root tsconfig check
-pnpm --dir scripts/job-runner exec tsc --noEmit
 pnpm format:check                        # Prettier check
-pnpm test                                # ~398 JARVIS + security unit tests (incl. v15)
-pnpm test:evals                          # Golden evals S1-S12 (incl. v15 flagship)
-pnpm test:e2e                            # JARVIS Playwright E2E suite
+pnpm test                                # Node test files listed in package.json
+pnpm test:evals                          # tests/evals
+pnpm test:e2e                            # tests/e2e
 
 # Python FastAPI Backend & Unified CI/Pre-commit Verifier
-bash scripts/verify-backend.sh --check   # Ruff format + Ruff lint + Pytest (~91 tests)
+bash scripts/verify-backend.sh --check   # Ruff format + Ruff lint + Pytest
 bash scripts/verify-backend.sh --fast    # Ruff format + Ruff lint only
 bash scripts/verify-backend.sh --fix     # Ruff auto-fix + format backend Python files
 (cd backend && uv lock --check)          # Check backend/uv.lock parity
@@ -58,15 +57,16 @@ pnpm extract:model                       # Regenerate Iron Man GLB from docs HTM
 
 ## Architecture & CI rules for agents
 
-- **Frontend / Backend Boundary:** Keep `src/app` and `src/components` decoupled from Python runtime concerns. Tenant routes use `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`) and `proxyLifeOsToFastApi()` (`src/server/jarvis/life-os/api-helpers.ts`). HQ routes use `fetchOwnerApiJson()` (`src/lib/owner-api-bridge.ts`); personal OS data on HQ only via `/api/owner/personal/*`.
-- **Backend Cleanliness & Shared Utils:** In `backend/`, reuse helpers in `app/core/utils.py` (`get_redis`, `redis_get_str`, `redis_set_str`, `redis_delete`, `redis_incr`, `get_jarvis_settings`, `enqueue_arq_job`) and test doubles in `tests/fakes.py` instead of duplicating Redis/settings/test scaffolding. Strict Ruff rules (`E, F, I, UP, B, SIM, PIE, RUF, ASYNC`) run in Husky pre-commit + GitHub Actions CI (`scripts/verify-backend.sh`).
-- **Admin UI Monochrome & No Portfolio Motion:** Do **not** mount portfolio motion/Three.js on `/admin/**`. Keep `/admin/**` strictly monochrome (no yellow/gold/amber utility classes; verified by `tests/jarvis-v10-ui-monochrome.test.ts`).
-- **Obsidian Container Security:** Never publish ports `3000` or `3001` on `0.0.0.0`, never mount the Docker socket or `--privileged` on `obsidian`, and gate `/obsidian*` (HQ host only) plus tenant `/admin*` and `/api/jarvis*` behind Cloudflare Access (`infra/cloudflare/setup.md`).
-- **Zero Binary Blobs in Postgres (`<= 1 GB` cap):** Binaries (`resumes/`, `brain-docs/`, `job-proofs/`, `db-backups/`) belong in Backblaze B2 (`fileBytes` / `proofScreenshotBase64` stay `null` in PG17).
-- **AI, Google & Browser Guardrails:** Restrict tool-calling turns to `WRITE_SAFE_MODELS` (`gemini-4-hydrogen`, `openai/gpt-oss-120b`, `mistral-small-2603`); separate `AI_USAGE_SURFACES` (`chat`, `embedding`, `transcription`) from infra calls; block `gmail.send` and autonomous final submits without `JarvisProposal` approval; keep live browser URLs/vault cookies out of logs, Postgres, and Telegram; keep Scout discovery blocked on job boards (`LinkedIn` stays assist-only); preserve 1:1 public UX from the reference HTML.
-- **v14 dual-plane:** Never import `src/components/admin/command-center/widgets/owner/*` into tenant-only bundles. Owner HQ layout persists to `OwnerDashboardConfig.ownerHqLayoutJson`; tenant/personal layouts use `JarvisSettings.commandCenterLayoutJson`. Artifact HTML previews must omit iframe `allow-same-origin`.
-- **v15 flagship:** Tier-1 fast reads and `ui_command` are allowlisted and read-only at the pre-router. `@xterm/xterm` and HQ terminal routes load only on `hq` plane. Obsidian plugin lives in `packages/jarvis-obsidian-plugin/` (excluded from Next bundles). Kokoro/`kokoro-js` only inside `src/workers/kokoro-tts.worker.ts`.
-- Read `.cursor/rules/portfolio-project.mdc` and `neon-vercel-deploy.mdc` before infra or schema changes. Schema changes require aligned `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and Prisma migration SQL.
+- **Frontend / backend boundary:** Keep `src/app` and `src/components` free of Python runtime imports. Call FastAPI through `fetchFastApiJson()` in `src/lib/fastapi-bridge.ts`.
+- **Backend helpers:** Reuse `app/core/utils.py` (`get_redis`, `redis_get_str`, `redis_set_str`, `redis_delete`, `redis_incr`, `get_jarvis_settings`, `enqueue_arq_job`) and `backend/tests/fakes.py`. Ruff (`E, F, I, UP, B, SIM, PIE, RUF, ASYNC`) runs in `scripts/verify-backend.sh`.
+- **UI split:** Portfolio motion and Three.js stay on `/`. `/admin` and `src/app/(jarvis)` stay on the monochrome command deck (no yellow/gold/amber utility classes; `tests/jarvis-v10-ui-monochrome.test.ts`).
+- **Network:** Do not publish ports `3000` or `8000` on `0.0.0.0`. Playwright stays in the `jarvis-worker` image (`INSTALL_PLAYWRIGHT=true`). Do not import Playwright into `src/app`.
+- **Postgres cap:** Binaries (resumes, brain uploads, proof images, `pg_dump` snapshots) belong in Backblaze B2. `storage_guard.py` enforces `<= 1 GB`.
+- **Writes and browser:** Model-originated CRUD, Gmail send, and browser submit go through `JarvisProposal` (`requireApprovalForCrud` defaults to true). Keep live browser URLs and vault cookies out of logs and Telegram. Job-board discovery stays assist-only.
+- **Models:** `app/services/llm_router.py` is the live router (`llmRotationPolicy`, default `free_first_best`). Tool hops use fast non-reasoning models. Do not add a second router beside it.
+- **Voice:** Provider chain and Hinglish STT live in `app/services/voice/`. Kokoro is excluded from the fallback config.
+- **Schema:** Changes touch `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and a Prisma migration together. Current head: `0015_jarvis_chat_sessions`.
+- Read `.cursor/rules/portfolio-project.mdc` and `neon-vercel-deploy.mdc` before infra or schema changes.
 
 ## Reference fidelity checklist
 

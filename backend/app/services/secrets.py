@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -364,8 +365,12 @@ async def resolve_secret(
                 ).strip()
                 if val:
                     return val
-            except ValueError as exc:
-                logger.warning("Failed to decrypt ProviderSecret '%s': %s", norm, exc)
+            except (InvalidTag, ValueError) as exc:
+                logger.warning(
+                    "Failed to decrypt ProviderSecret '%s': %s",
+                    norm,
+                    str(exc) or exc.__class__.__name__,
+                )
 
     spec = _SPEC_BY_KEY.get(norm)
     if spec:

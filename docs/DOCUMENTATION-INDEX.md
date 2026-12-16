@@ -1,35 +1,50 @@
 # JARVIS & Portfolio — documentation index
 
-Canonical reading order for agents and operators (newest first).
+How the product works **today (16 Dec 2026)** is [jarvis-system-design.md §22](./jarvis-system-design.md#22-current-product-how-every-feature-works). Alembic head: **`0015_jarvis_chat_sessions`**.
 
-| Document                                                                                                                                      | Purpose                                                                          |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| [two-host-production-layout.md](./two-host-production-layout.md)                                                                              | **Current** production URLs (`divyesh` owner + `jarvis` tenants)                 |
-| [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md)                                                                              | **Shipped** flagship OS: voice, Tier-1 reads, wiki, Obsidian plugin, HQ terminal |
-| [jarvis-v15.1-hud-and-browser-fix-prd.md](./jarvis-v15.1-hud-and-browser-fix-prd.md)                                                          | v15.1 HUD overhaul, 60fps performance, active-session browser agent              |
-| [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)                                                                                | **Shipped** dual-plane ARMS Command Center (tenant + HQ personal/SaaS HQ)        |
-| [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md)                                                                                | **Shipped** tenant `/admin` ARMS (skills, artifacts, routers)                    |
-| [JARVIS v13 — Three-Plane …](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md) | **Shipped** trust isolation, `owner_api`, Telegram MT (see two-host addendum)    |
-| [jarvis-system-design.md](./jarvis-system-design.md)                                                                                          | End-to-end architecture **v1–v15** (§19–§21 for v13–v15)                         |
-| [jarvis-v12-prd.md](./jarvis-v12-prd.md)                                                                                                      | Glass-Box, Live Browser, onboarding, SaaS billing (M1–M5)                        |
-| [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)                                                      | Google SSO + waitlist                                                            |
-| [jarvis-v11-prd.md](./jarvis-v11-prd.md)                                                                                                      | Self-hosted Docker stack (M1–M6)                                                 |
-| [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md)                                                                                      | Hybrid browser agent & Places                                                    |
-| [jarvis-v8-prd.md](./jarvis-v8-prd.md) … [jarvis-v5-prd.md](./jarvis-v5-prd.md)                                                               | Earlier Life OS / Brain / Job Scout eras                                         |
-| [jarvis-prd.md](./jarvis-prd.md)                                                                                                              | Baseline isolation & routing rules                                               |
+Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
+
+## Read this first
+
+| Document                                                         | Purpose                                                                               |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [jarvis-system-design.md](./jarvis-system-design.md)             | **Current** feature behavior in §22. Sections 1–21 are the v1–v15 lineage.            |
+| [two-host-production-layout.md](./two-host-production-layout.md) | **Current** hosts: `divyesh` portfolio + CMS, `jarvis` JARVIS OS. One API on `:8000`. |
+| [../README.md](../README.md)                                     | Product overview, quick start, commands                                               |
+| [../backend/README.md](../backend/README.md)                     | FastAPI layout, routes, scheduler, worker                                             |
+| [../AGENTS.md](../AGENTS.md)                                     | Agent map and invariants                                                              |
+
+## Historical PRDs (newest snapshot first)
+
+| Document                                                                                                                                      | Snapshot                                                          |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [jarvis-v15.1-hud-and-browser-fix-prd.md](./jarvis-v15.1-hud-and-browser-fix-prd.md)                                                          | HUD overhaul and browser-agent fix plan on the v15 baseline       |
+| [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md)                                                                              | Flagship OS: Gemini Live, Kokoro, Tier-1 reads, wiki, HQ terminal |
+| [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)                                                                                | Dual-plane ARMS Command Center                                    |
+| [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md)                                                                                | Tenant `/admin` ARMS                                              |
+| [JARVIS v13 — Three-Plane …](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md) | Three-plane trust model and multi-tenant Telegram                 |
+| [jarvis-v12-prd.md](./jarvis-v12-prd.md)                                                                                                      | Glass-Box, Live Browser, onboarding, billing                      |
+| [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)                                                      | Google SSO and waitlist                                           |
+| [jarvis-v11-prd.md](./jarvis-v11-prd.md)                                                                                                      | Self-hosted Docker stack (M1–M6)                                  |
+| [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md)                                                                                      | Hybrid browser agent and Places                                   |
+| [jarvis-v8-prd.md](./jarvis-v8-prd.md) … [jarvis-v5-prd.md](./jarvis-v5-prd.md)                                                               | Life OS, Brain, Job Scout, self-training                          |
+| [jarvis-prd.md](./jarvis-prd.md)                                                                                                              | Baseline routing and isolation rules                              |
+
+`docs/superpowers/` holds the December 2026 v12 milestone plans. Treat them as implementation notes for that release.
 
 ## Repo guides
 
-| Path                                                                                         | Purpose                                         |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| [../README.md](../README.md)                                                                 | Product overview, quick start, commands         |
-| [../AGENTS.md](../AGENTS.md)                                                                 | Agent map, CI, architectural invariants         |
-| [../backend/README.md](../backend/README.md)                                                 | FastAPI layout, `owner_api`, Alembic, schedules |
-| [../src/server/jarvis/README.md](../src/server/jarvis/README.md)                             | TypeScript fallback & test harness              |
-| [../infra/cloudflare/setup.md](../infra/cloudflare/setup.md)                                 | Tunnel + Zero Trust (two public hostnames)      |
-| [../scripts/job-runner/README.md](../scripts/job-runner/README.md)                           | MacBook Stagehand runner                        |
-| [../packages/jarvis-obsidian-plugin/README.md](../packages/jarvis-obsidian-plugin/README.md) | v15 Obsidian plugin bundle (excluded from Next) |
+| Path                                                         | Purpose                                 |
+| ------------------------------------------------------------ | --------------------------------------- |
+| [../infra/cloudflare/setup.md](../infra/cloudflare/setup.md) | Tunnel and Access for the two hostnames |
+| [neon-singapore-cutover.md](./neon-singapore-cutover.md)     | Neon region cutover runbook             |
 
-## Migrations (additive chain)
+## Migrations
 
-Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` must stay aligned. Current head: **`0012_jarvis_v15_flagship_os`** (after `0011_jarvis_v14_agentic_os`).
+Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` stay aligned.
+
+| Head                               | Adds                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `0013_neural_core_telemetry`       | `JarvisExecutionRun`, `JarvisToolCallEvent`                               |
+| `0014_jarvis_v16_multiagent_vault` | Provider-secret reshape, Gmail triage, rotation policy, candidate profile |
+| **`0015_jarvis_chat_sessions`**    | `JarvisChatSession`, `JarvisMessage.sessionId`                            |

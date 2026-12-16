@@ -27,6 +27,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from redis.asyncio import Redis
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -131,25 +132,39 @@ async def get_valid_google_access_token(
     secret = _auth_secret()
     now = datetime.now(UTC)
     if cred.expiresAt and cred.expiresAt > now + timedelta(seconds=90):
-        return (
-            decrypt_secret(
-                cred.encryptedAccessToken,
-                cred.accessIv,
-                cred.accessTag,
-                secret_override=secret,
-            ),
-            cred,
-        )
+        try:
+            return (
+                decrypt_secret(
+                    cred.encryptedAccessToken,
+                    cred.accessIv,
+                    cred.accessTag,
+                    secret_override=secret,
+                ),
+                cred,
+            )
+        except (InvalidTag, ValueError) as exc:
+            logger.warning(
+                "Failed to decrypt Google OAuth access token: %s",
+                str(exc) or exc.__class__.__name__,
+            )
+            return None, cred
 
     if not (cred.encryptedRefreshToken and cred.refreshIv and cred.refreshTag):
         return None, cred
 
-    refresh_token = decrypt_secret(
-        cred.encryptedRefreshToken,
-        cred.refreshIv,
-        cred.refreshTag,
-        secret_override=secret,
-    )
+    try:
+        refresh_token = decrypt_secret(
+            cred.encryptedRefreshToken,
+            cred.refreshIv,
+            cred.refreshTag,
+            secret_override=secret,
+        )
+    except (InvalidTag, ValueError) as exc:
+        logger.warning(
+            "Failed to decrypt Google OAuth refresh token: %s",
+            str(exc) or exc.__class__.__name__,
+        )
+        return None, cred
     client_id = await resolve_secret(db, "google_client_id")
     client_secret = await resolve_secret(db, "google_client_secret")
     if not client_id or not client_secret:

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import Request
+import pytest
+from fastapi import HTTPException, Request
 
 from app.api.browser import (
     BrowserChatCreateRequest,
@@ -27,8 +28,17 @@ from app.browser.copilot import (
     _extract_followup_instruction,
     run_browser_copilot_turn,
 )
-from app.core.security import AdminSessionPayload
-from app.db.models.jarvis import BrowserSession, JarvisChatSession, JarvisMessage
+from app.browser.local_runner import load_vault_cookies_for_site
+from app.browser.providers import list_browser_provider_options
+from app.core.security import AdminSessionPayload, encrypt_secret
+from app.db.models.jarvis import (
+    BrowserSession,
+    JarvisChatSession,
+    JarvisMessage,
+    ProviderSecret,
+    SessionVaultEntry,
+)
+from app.services.secrets import resolve_secret
 from tests.fakes import FakeRedis, FakeResult
 
 
@@ -104,6 +114,12 @@ class _FakeDb:
                         counts[m.sessionId] = counts.get(m.sessionId, 0) + 1
                 return FakeResult(rows=list(counts.items()))
             return FakeResult(scalar=msgs[-1] if msgs else None, scalars_list=msgs)
+        if 'FROM "ProviderSecret"' in stmt_str:
+            secrets = list(self.rows.get(ProviderSecret, []))
+            return FakeResult(scalar=secrets[0] if secrets else None, scalars_list=secrets)
+        if 'FROM "SessionVaultEntry"' in stmt_str:
+            entries = list(self.rows.get(SessionVaultEntry, []))
+            return FakeResult(scalar=entries[0] if entries else None, scalars_list=entries)
         return FakeResult(scalar=None, scalars_list=[])
 
 
@@ -291,3 +307,100 @@ async def test_multi_chat_create_persist_rename_and_delete(monkeypatch: Any) -> 
     assert remaining[0]["id"] == c2["id"]
     # Deleting c1 also stopped its exclusive active browser session
     assert db.rows[BrowserSession][0].status == "stopped"
+
+
+async def test_copilot_handles_stale_encrypted_provider_secret_without_500(
+    monkeypatch: Any,
+) -> None:
+    """Undecryptable ProviderSecret rows (InvalidTag) must fall back instead of 500ing copilot."""
+    old_secret = "old-auth-secret-material-at-least-32-chars"
+    new_secret = "new-auth-secret-material-at-least-32-chars"
+    enc = encrypt_secret("tok_stale_browserless", secret_override=old_secret)
+    stale_row = ProviderSecret(
+        keyName="browserless_token",
+        category="browser",
+        label="Browserless Token",
+        encryptedValue=enc.ciphertext,
+        iv=enc.iv,
+        authTag=enc.auth_tag,
+        lastFour=enc.last_four,
+        isActive=True,
+    )
+
+    monkeypatch.setenv("AUTH_SECRET", new_secret)
+    monkeypatch.delenv("BROWSERLESS_TOKEN", raising=False)
+    monkeypatch.setattr("app.services.secrets._get_auth_secret", lambda: new_secret)
+
+    async def _fake_enqueue(*args: Any, **kwargs: Any) -> bool:
+        del args, kwargs
+        return True
+
+    monkeypatch.setattr("app.browser.session_manager.enqueue_arq_job", _fake_enqueue)
+
+    db = _FakeDb({ProviderSecret: [stale_row]})
+    # Direct secret resolution returns None (env fallback) instead of raising InvalidTag
+    assert await resolve_secret(db, "browserless_token") is None  # type: ignore[arg-type]
+
+    chat = await create_browser_chat(BrowserChatCreateRequest(title="New Browser Chat"), _ADMIN, db)  # type: ignore[arg-type]
+    turn = await browser_copilot_turn(
+        CopilotTurnRequest(message="https://open.spotify.com/", chatId=chat["id"]),
+        _fake_request(None),
+        _ADMIN,
+        db,  # type: ignore[arg-type]
+    )
+    assert turn["launched"] is True
+    assert turn["url"] == "https://open.spotify.com/"
+    assert turn["actionExecuted"] == "launch"
+
+
+async def test_copilot_error_detail_includes_exception_type_when_message_empty(
+    monkeypatch: Any,
+) -> None:
+    """Exceptions with empty str(exc) (e.g. TimeoutError) must still yield non-empty detail."""
+
+    async def _boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args, kwargs
+        raise TimeoutError()
+
+    monkeypatch.setattr("app.api.browser.run_browser_copilot_turn", _boom)
+
+    db = _FakeDb()
+    with pytest.raises(HTTPException) as exc_info:
+        await browser_copilot_turn(
+            CopilotTurnRequest(message="https://open.spotify.com/"),
+            _fake_request(None),
+            _ADMIN,
+            db,  # type: ignore[arg-type]
+        )
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "Browser copilot failed: TimeoutError"
+
+
+async def test_vault_cookies_invalid_tag_returns_empty_and_provider_opts_matches_url(
+    monkeypatch: Any,
+) -> None:
+    old_secret = "old-auth-secret-material-at-least-32-chars"
+    new_secret = "new-auth-secret-material-at-least-32-chars"
+    enc = encrypt_secret('[{"name":"sid","value":"1"}]', secret_override=old_secret)
+    vault_row = SessionVaultEntry(
+        site="open.spotify.com",
+        domainFilter="open.spotify.com",
+        encryptedPayload=enc.ciphertext,
+        iv=enc.iv,
+        authTag=enc.auth_tag,
+        cookieCount=1,
+        payloadBytes=27,
+        expiresAt=datetime.now(UTC) + timedelta(days=1),
+        revokedAt=None,
+    )
+    monkeypatch.setattr(
+        "app.browser.local_runner.get_settings",
+        lambda: SimpleNamespace(auth_secret=new_secret),
+    )
+
+    db = _FakeDb({SessionVaultEntry: [vault_row]})
+    cookies = await load_vault_cookies_for_site(db, "open.spotify.com")  # type: ignore[arg-type]
+    assert cookies == []
+
+    opts = await list_browser_provider_options(db, site="https://open.spotify.com/")  # type: ignore[arg-type]
+    assert opts["hasSavedCookies"] is True

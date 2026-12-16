@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M1 Design Spec: Glass-Box Trace & Smart Browser Fix
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Status:** Approved Design Spec (Ready for M1 Implementation)  
 > **Parent PRD:** [jarvis-v12-prd.md](../../jarvis-v12-prd.md) (Milestone M1, PRD §§2, 5, 6, 8, 9, 10)  
 > **Architecture Choice:** **Approach B** — 100% of the interactive Docker `BrowserAgent` + Redis command/ack bridge lives in FastAPI (`backend/`) and the ARQ Playwright worker (`local_runner.py`), while Next.js (`src/app/api/jarvis/chat/route.ts` & browser session routes) transparently proxies to `FASTAPI_INTERNAL_URL` when configured and keeps the legacy TypeScript fallback minimal (`Glass-Box SSE`, `error_diagnostic`, `openExternalUrl` Smart Disambiguation, and an honest diagnostic card if Docker mode is selected without FastAPI).

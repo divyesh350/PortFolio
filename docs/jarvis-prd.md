@@ -1,5 +1,7 @@
 # JARVIS Status PRD (Baseline + v4 through v15)
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 Current implementation score, credential boundaries, LLM routing order, observability/safety guarantees, and explicit scope limits for the JARVIS subsystem inside this portfolio repository. **Production ingress:** [two-host-production-layout.md](./two-host-production-layout.md) (`divyesh` owner + `jarvis` tenants). Production is **v15** on top of shipped **v14** (dual-plane ARMS), **v13** (trust isolation + tenant ARMS), and **v12** (Glass-Box, billing, onboarding): see [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md), [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), and [JARVIS v13 Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md). Historical stack: **v11** ([jarvis-v11-prd.md](./jarvis-v11-prd.md)), **v11.1** ([jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md)), **v12** ([jarvis-v12-prd.md](./jarvis-v12-prd.md)). Full index: [DOCUMENTATION-INDEX.md](./DOCUMENTATION-INDEX.md), architecture [jarvis-system-design.md](./jarvis-system-design.md), backend [backend/README.md](../backend/README.md).
 
 ## Score against the brief

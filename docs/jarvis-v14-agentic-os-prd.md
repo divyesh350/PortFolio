@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v14
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Status:** **Shipped** on the v13 three-plane + tenant ARMS baseline (Dec 2026). Apply migrations `0011_jarvis_v14_agentic_os` + Prisma `20261214000000_jarvis_v14_agentic_os` before production. **Successor:** [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md).
 >
 > **Operational addendum (Dec 2026):** Production uses **two public hostnames** — owner on `divyesh.mezudion.com` (`PUBLIC_HOST` = `HQ_HOST`), tenants on `jarvis.mezudion.com`. See [two-host-production-layout.md](./two-host-production-layout.md). Tables below that reference `hq.mezudion.com` describe the original v14 hostname; substitute `divyesh.mezudion.com` for owner modes.

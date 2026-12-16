@@ -1,15 +1,13 @@
-# Cloudflare Tunnel & Zero Trust Access Setup (two-host production)
+# Cloudflare Tunnel and Access (two hostnames)
 
-This guide configures **two public hostnames** (`PUBLIC_HOST`, `APP_HOST`) with zero open inbound ports on the Ubuntu server. Set `HQ_HOST` to the **same value** as `PUBLIC_HOST`. Caddy (`infra/caddy/Caddyfile`) terminates routing on the internal bridge.
+Current layout (16 Dec 2026). Feature behavior: [docs/jarvis-system-design.md](../../docs/jarvis-system-design.md) §22. Host map: [docs/two-host-production-layout.md](../../docs/two-host-production-layout.md).
 
-| Host                  | Default                | Serves                                                                                                                                                          |
-| --------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Owner + portfolio** | `divyesh.mezudion.com` | `/` portfolio, `/api/resume`, `/api/public/*`; **owner** `/admin/*`, `/api/jarvis/*`, `/ws/*`; Owner HQ `/hq`, `/api/owner/*` → `owner_api:8001`, `/obsidian/*` |
-| **Tenant SaaS**       | `jarvis.mezudion.com`  | `/admin`, `/api/jarvis/*`, onboarding — **404** on `/api/owner/*`, `/hq`, `/obsidian`                                                                           |
+Two public hostnames, no inbound ports on the Ubuntu host. Caddy listens on the Docker bridge and sends `/api/*` and `/ws/*` to `api:8000` and the UI to `web:3000`. There is no `owner_api` service and no `hq.*` origin in the current Caddy file.
 
-**Retired third origin:** `hq.mezudion.com` — Caddy redirects to `https://divyesh.mezudion.com/hq{uri}` (or use a Cloudflare redirect rule).
-
-v14+ Command Center: **tenants** at `jarvis` **`/admin`**; **owner** personal deck at `divyesh` **`/admin`**, SaaS ops at **`/hq?mode=hq`**, personal HQ shell at **`/hq?mode=personal`**.
+| Host      | Default                                                    | Serves                                                                                     |
+| --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Portfolio | `divyesh.mezudion.com` (`PUBLIC_HOST`)                     | `/` portfolio, public resume and CMS JSON, `/admin` CMS, and the JARVIS routes after login |
+| JARVIS    | `jarvis.mezudion.com` (`JARVIS_HOST`, fallback `APP_HOST`) | `/` → `/today` or `/login`. JARVIS pages. `/admin` redirects into JARVIS                   |
 
 ## 1. Ubuntu Host Preparation
 
@@ -18,10 +16,10 @@ v14+ Command Center: **tenants** at `jarvis` **`/admin`**; **owner** personal de
 ./scripts/init-vault.sh
 
 # 2. Verify .env has CLOUDFLARE_TUNNEL_TOKEN, AUTH_SECRET (>=32 chars),
-#    POSTGRES_PASSWORD, NEON_BACKUP_URL, and B2_* credentials.
-#    HQ_HOST must equal PUBLIC_HOST (see .env.example).
+#    POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD,
+#    and optional NEON_BACKUP_URL / B2_* credentials.
 
-# 3. Boot core stack (Caddy, Cloudflared, Postgres, Redis, Obsidian, API, Worker)
+# 3. Boot the stack (Caddy, web, API, worker, Postgres, Redis)
 docker compose up -d --build
 ```
 
@@ -29,26 +27,24 @@ docker compose up -d --build
 
 In **Cloudflare Zero Trust → Networks → Tunnels**, add:
 
-- `divyesh` @ `mezudion.com` → `http://caddy:80` (owner + portfolio)
-- `jarvis` @ `mezudion.com` → `http://caddy:80` (tenant SaaS)
+- `divyesh` @ `mezudion.com` → `http://caddy:80` (portfolio + CMS)
+- `jarvis` @ `mezudion.com` → `http://caddy:80` (JARVIS OS)
 
-Do **not** publish `3000`/`8000`/`8001` on `0.0.0.0`.
-
-Optional: keep `hq.mezudion.com` as a **redirect** to `https://divyesh.mezudion.com/hq` only.
+Do not publish `3000` or `8000` on `0.0.0.0`.
 
 ## 3. Cloudflare Access (Zero Trust) application policies
 
-1. **Tenant app (`APP_HOST`)** — `/admin*`, `/api/admin*`, `/api/jarvis*`, `/ws/browser*`
-2. **Owner host (`PUBLIC_HOST`)** — narrow gates on `/hq*`, `/api/owner*`, `/obsidian*`, and optionally `/admin*` (email allowlist = `ADMIN_EMAIL`); leave `/` and `/api/public/*` **public**
-3. **Runner bypass (optional)** — Service Auth on `/api/jarvis/jobs/runner/*` and `/api/jarvis/browser/worker/*` for MacBook `pnpm jarvis:apply`
+1. **JARVIS host (`JARVIS_HOST`)** — `/today`, `/chat`, `/brain`, `/life-os`, `/obsidian`, `/skills`, `/browser`, `/artifacts`, `/settings`, `/recruiter`, and `/api/jarvis*`
+2. **Portfolio host (`PUBLIC_HOST`)** — gate `/admin*`. Leave `/` public.
 
-**Unauthenticated public routes (no Access gate on `divyesh`):**
+**Unauthenticated public routes on `divyesh`:**
 
-- `/` (portfolio)
-- `/api/resume`, `/api/projects`, `/api/experience`, `/api/skills`
-- `/api/public/ask` (protected by `isPublic = true` firewall)
-- `/api/telegram/webhook` (protected by `X-Telegram-Bot-Api-Secret-Token`)
+- `/` (portfolio) and `/u/[username]`
+- `/api/resume`, `/api/portfolio`, `/api/projects`, `/api/experience`, `/api/skills`
+- `/api/telegram/webhook` (header `X-Telegram-Bot-Api-Secret-Token`)
 - `/api/health`
+
+`POST /api/recruiter/ask` requires a session. It is not a public widget.
 
 ## 4. Initial Neon → Local Postgres Data Import
 

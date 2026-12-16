@@ -1041,8 +1041,9 @@ async def browser_copilot_turn(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception("Browser copilot turn failed unexpectedly: %s", exc)
+        err_msg = str(exc).strip() or exc.__class__.__name__
         raise HTTPException(
-            status_code=500, detail=f"Browser copilot failed: {str(exc)[:180]}"
+            status_code=500, detail=f"Browser copilot failed: {err_msg[:180]}"
         ) from exc
 
     if chat is not None and not result.get("cancelled"):

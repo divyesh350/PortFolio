@@ -1,5 +1,7 @@
 # JARVIS v13 — Three-Plane SaaS, Owner HQ & Multi-Tenant Telegram
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 _PRD + System Design • Baseline: JARVIS v12 (M1–M5) • **Status: Shipped** (planes 1–3, `owner_api`, Telegram MT, migrations `0006`–`0010`) • **Successors:** [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md) (dual-plane Command Center), [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md) (flagship voice/HUD/wiki)_
 
 > **Operational addendum (Dec 2026 — two public hostnames):** Production no longer uses a **third** DNS name (`hq.mezudion.com`) for Owner HQ. **`PUBLIC_HOST` and `HQ_HOST` both point to `divyesh.mezudion.com`** (portfolio + owner `/admin` + `/hq` + `/api/owner/*`); **`APP_HOST` is `jarvis.mezudion.com`** for tenants only. Trust boundaries (`api:8000` vs `owner_api:8001`) are unchanged. Canonical ops: [two-host-production-layout.md](./two-host-production-layout.md).

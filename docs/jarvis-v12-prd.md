@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v12 — Commercial SaaS & Autonomous Life/Career OS
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Status:** Implemented (Milestones M1–M5 Complete). Successor releases: **v13** host isolation + tenant ARMS ([jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md)), **v14** dual-plane Command Center ([jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md)), **v15** flagship OS ([jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md)). Production URLs: [two-host-production-layout.md](./two-host-production-layout.md). Builds on [jarvis-v11.1-google-sso-onboarding-prd.md](./jarvis-v11.1-google-sso-onboarding-prd.md) and [jarvis-v11-prd.md](./jarvis-v11-prd.md). See [jarvis-system-design.md](./jarvis-system-design.md) and [jarvis-prd.md](./jarvis-prd.md).
 
 | Field                 | Specification                                                                                                                                                                                                                                                                                                                                       |

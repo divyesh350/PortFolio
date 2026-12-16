@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M4 — Multi-Tenant SaaS Isolation & Billing Design
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 **Date:** 2026-12-09  
 **Milestone:** M4 (`SAAS_MODE`, `Tenant`, PostgreSQL RLS, Envelope Encryption, Namespace Isolation, Entitlements, Stripe + Razorpay Billing)
 

@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v5
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 **Resume Auto-Sync, Scheduled Jobs Hub, Interactive Force-Directed Brain, Continual Adaptation, Career-Page Job Automation & Public Recruiter AI**
 
 > [!NOTE]

@@ -1,6 +1,8 @@
 # J.A.R.V.I.S. — Complete End-to-End System Design & Technical Specification
 
-> **Scope:** Authoritative architectural specification for **Project JARVIS (v1–v15)** — Next.js 16 + dual FastAPI (`api:8000`, `owner_api:8001`) portfolio, tenant SaaS app, and Owner HQ. Covers v12 Glass-Box SSE + `LiveBrowserDock`, Approvals + `LiveCallStageV2`, onboarding, multi-tenant RLS + billing, **v13 host/trust isolation**, **v14 dual-plane ARMS Command Center**, and **v15 flagship** (Tier-1 fast reads, `ui_command`, Gemini Live + Kokoro voice, skill mining, living wiki, Obsidian plugin, HQ sandbox terminal). **Production URLs:** [two-host-production-layout.md](./two-host-production-layout.md). Newest PRD: [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md); prior: [jarvis-v14-agentic-os-prd.md](./jarvis-v14-agentic-os-prd.md), [jarvis-v13-agentic-os-prd.md](./jarvis-v13-agentic-os-prd.md), [Three-Plane PRD](./JARVIS%20v13%20—%20Three-Plane%20SaaS,%20Owner%20HQ%20&%20Multi-Tenant%20Telegram%20(PRD%20+%20System%20De.md).
+> **Current system (16 Dec 2026):** [§22](#22-current-product-how-every-feature-works) is how the running product works. Sections 1–21 are the design lineage through v15. When they disagree with §22, §22 wins.
+>
+> **Lineage covered below:** Next.js 16 portfolio plus the JARVIS generations through v15 (Glass-Box browser, approvals, SaaS RLS, two-host trust split, ARMS Command Center, Tier-1 reads, Gemini Live, Kokoro, wiki compiler, Obsidian plugin, HQ terminal). Those generations are historical snapshots. The live stack is one FastAPI process on `api:8000`, the Neural Core orchestrator, and the JARVIS routes under `src/app/(jarvis)`. Production host map: [two-host-production-layout.md](./two-host-production-layout.md).
 
 ---
 
@@ -39,6 +41,7 @@
 18. [JARVIS v13 Three-Plane Isolation, Owner HQ & Multi-Tenant Telegram](#19-jarvis-v13-three-plane-isolation-owner-hq--multi-tenant-telegram)
 19. [JARVIS v14 Dual-Plane ARMS Command Center](#20-jarvis-v14-dual-plane-arms-command-center)
 20. [JARVIS v15 Flagship Agentic OS](#21-jarvis-v15-flagship-agentic-os)
+21. [Current product: how every feature works](#22-current-product-how-every-feature-works)
 
 ---
 
@@ -991,3 +994,216 @@ Spec: [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md). Migratio
 | Voice v15           | `app/api/v15_flagship.py` (`live-token`, `live-tool`, `live-sync`), `LiveCallStageV3`, `use-gemini-live-voice.ts`, `kokoro-tts.worker.ts` | Classic default; opt-in Gemini Live ephemeral tokens; local Kokoro worker isolated from SSR bundles.       |
 | Skill mining & wiki | `app/skills/miner.py`, `app/obsidian/wiki_compiler.py`, `SkillDiscoveryModal.tsx`                                                         | Log miner + graduation fields on `JarvisSkill`; incremental `10-Raw/` → `20-Wiki/` + `AGENTS.md`.          |
 | Power-user doors    | `JarvisApiToken`, `packages/jarvis-obsidian-plugin/`, `app/owner/terminal.py`, `OwnerTerminalDrawer.tsx`, `jarvis-agent-sandbox`          | `jvp_…` PATs; HQ-only `@xterm/xterm` + `OwnerTerminalSession` (tenant role revoked).                       |
+
+---
+
+## 22. Current product: how every feature works
+
+This section describes the tree as it runs on 16 Dec 2026. Alembic head is **`0015_jarvis_chat_sessions`** (after `0014_jarvis_v16_multiagent_vault` and `0013_neural_core_telemetry`). Prisma matches those revisions (`20261215180000_jarvis_chat_sessions`, `20261215150000_jarvis_v16_multiagent_vault`, `20261215120000_jarvis_neural_core_telemetry`).
+
+### 22.1 Deployment
+
+`docker-compose.yml` runs one application API, not a separate Owner HQ process.
+
+| Service    | Role                                                                                                                                                                                     |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caddy`    | Internal reverse proxy. `PUBLIC_HOST` (`divyesh.mezudion.com`) and `JARVIS_HOST` (`jarvis.mezudion.com`) both send `/api/*` and `/ws/*` to `api:8000` and everything else to `web:3000`. |
+| `web`      | Next.js 16 standalone UI.                                                                                                                                                                |
+| `api`      | `app.main:app` on port 8000. Portfolio CMS, JARVIS, voice, browser, Life OS, Obsidian, Telegram, recruiter.                                                                              |
+| `worker`   | `arq app.browser.worker.WorkerSettings` with Playwright installed. Jobs: browser sessions, skill suggestions, turn-memory distillation.                                                  |
+| `migrate`  | One-shot Prisma migrate before `api` and `worker` start.                                                                                                                                 |
+| `postgres` | `pgvector/pgvector:0.8.7-pg17` (`jarvis-postgres`) on network `jarvis-network`. `storage_guard` enforces the 1 GB cap.                                                                   |
+| `redis`    | Sessions, cooldowns, voice usage, live event pub/sub, ARQ.                                                                                                                               |
+
+`./data/obsidian-vault` is mounted at `/vault` on `api` and `worker`. There is no Obsidian desktop container and no `owner_api` service in this compose file. `backend/app/owner_main.py` is a health-only stub (`GET /api/owner/health`) and is not started by Compose. `src/server/jarvis/`, `scripts/job-runner/`, and `packages/jarvis-obsidian-plugin/` are not in this tree. `pnpm jarvis:apply` and `pnpm jarvis:worker` exit immediately.
+
+Scheduled work inside the API process (`Asia/Kolkata`):
+
+| Job              | When             | What it does                                                                |
+| ---------------- | ---------------- | --------------------------------------------------------------------------- |
+| Storage guard    | 02:15            | Measures Postgres, prunes at the high-water marks, emits a Neural Core run. |
+| Memory compactor | 02:30            | Merges near-duplicate memory clusters (cosine ≥ 0.82).                      |
+| B2 backup        | 03:30            | Compressed `pg_dump` upload through `neon_sync.run_nightly_b2_backup`.      |
+| Gmail monitor    | Every 15 minutes | Runs only when `JarvisSettings.gmailMonitorEnabled` is true.                |
+
+Neon mirror (`python -m app.db.neon_sync sync-neon`) and the one-time import (`import-neon`) are operator CLIs. They are not registered on the API scheduler.
+
+### 22.2 Two hosts and what each page does
+
+`src/proxy.ts` is the host gate. Sessions are `portfolio_admin_session` or `__Host-jv_t`, both HS256 JWTs signed with `AUTH_SECRET`.
+
+| Host                   | What a visitor gets                                                                                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `divyesh.mezudion.com` | Public portfolio at `/`. Signed-in CMS at `/admin` (projects, experience, skills, resume). JARVIS routes (`/today`, `/chat`, …) also work here after login at `/login` or `/admin/login`. |
+| `jarvis.mezudion.com`  | `/` redirects to `/today` when signed in and `/login` otherwise. `/admin` redirects into that same JARVIS home. Portfolio CMS stays on the public host.                                   |
+
+Password login checks `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Google OAuth is `GET /api/auth/google/login` → callback, and `GET /api/auth/google/connect-workspace` links Gmail for the monitor.
+
+JARVIS navigation (`src/components/jarvis/jarvis-hud-nav.tsx`):
+
+| Route        | What it is                                                                                                                             |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `/today`     | Spatial Neural Core. Live tool orbits, running jobs, and jumps into Brain, Life OS, Obsidian, and Browser.                             |
+| `/chat`      | Multi-session chat, agent and model pickers, execution trace, voice stage, approval cards, save-to-Obsidian.                           |
+| `/brain`     | Memory graph over retrieved knowledge.                                                                                                 |
+| `/life-os`   | Goals, projects, habits, tasks, and the finance ledger.                                                                                |
+| `/obsidian`  | Vault browser: read, write, wikilinks, sync, project linking, wiki compile.                                                            |
+| `/skills`    | Create, pin, run, and stop `JarvisSkill` rows.                                                                                         |
+| `/artifacts` | Browse, preview, pin, and archive `JarvisArtifact` rows.                                                                               |
+| `/browser`   | Live browser dock, copilot threads, cookie vault, candidate apply profile.                                                             |
+| `/settings`  | Assistant name, LLM rotation, per-agent model overrides, Gmail monitor, browser default, voice providers, encrypted API keys.          |
+| `/recruiter` | Signed-in recruiter Q&A grounded on published portfolio rows, plus a voice panel. Not in the main pill; it is still a protected route. |
+
+Public portfolio pages stay in `src/app/(portfolio)` (Three.js, GSAP, Lenis). `GET /api/resume` streams the active resume. `/u/[username]` is a public profile built from published CMS content. Recruiter answers require a session (`POST /api/recruiter/ask`).
+
+Next.js does not run the agent. Catch-all routes under `src/app/api/**` proxy to FastAPI with `fetchFastApiJson()` (`src/lib/fastapi-bridge.ts`). CMS writes that stay in Next live under `src/app/api/admin/cms/**`.
+
+### 22.3 One chat turn (Neural Core)
+
+`POST /api/jarvis/turn` and the voice turn routes call `run_neural_turn()` in `backend/app/services/orchestrator.py`.
+
+```mermaid
+flowchart TD
+    user["Chat or voice utterance"] --> route["route_prompt_to_agents"]
+    route --> run["JarvisExecutionRun + pre_route event"]
+    run --> fast{"High-confidence intent?"}
+    fast -->|yes| tool["Execute one tool, deterministic reply"]
+    fast -->|no| rag{"Skip RAG?"}
+    rag -->|short greeting or single mutation| llm["LLM with sliced tools"]
+    rag -->|otherwise| recall["Session memory + global embeddings + vault search"]
+    recall --> llm
+    llm --> calls{"Tool calls?"}
+    calls -->|yes| batch["Execute tools, then synthesize"]
+    calls -->|no| reply["Stream reply tokens"]
+    tool --> reply
+    batch --> reply
+    reply --> save["Save JarvisMessage, enqueue memory distill"]
+    save --> skill{"Long or multi-step turn?"}
+    skill -->|yes| suggest["ARQ suggest_skill_from_turn_job"]
+    skill -->|no| done["SSE done"]
+    suggest --> done
+```
+
+1. **Routing.** `agent_id` `auto` keyword-matches up to four specialists. A named agent (`life_os`, `research`, `obsidian`, `browser`, `gmail`, `skills`, `strategy`) is used as-is. Default when nothing matches: `obsidian` and `life_os`.
+2. **Telemetry.** `start_run()` writes `JarvisExecutionRun`. Every step is a `JarvisToolCallEvent` and a Redis publish on `jarvis:live:events`. `/today` and the chat trace read `GET /api/jarvis/events/stream`. `POST /api/jarvis/runs/{id}/cancel` and `POST /api/jarvis/runs/cancel-active` stop the turn.
+3. **Fast path.** `_match_high_confidence_intent()` runs one tool with no planner LLM (read Life OS, open a URL, and similar unambiguous commands). Ambiguous browser launches return a clarification card instead of guessing a provider.
+4. **Recall.** Otherwise the turn loads the latest persona, the last eight messages in the same chat session, and — unless the prompt is a short greeting or a single-entity mutation — session chunks, global embeddings, and up to three Obsidian hits.
+5. **Tools.** `get_tool_names_for_agents()` keeps at most six tools. The tool-selection hop sets `prefer_fast_non_reasoning` so `llm_router` tries the fast tool-capable models first (`_FAST_TOOL_MODEL_IDS` in `llm_router.py`).
+6. **Writes wait.** `propose_crud`, `gmail_propose_send`, and `browser_open_or_apply` queue a `JarvisProposal`. `decide_approval()` (`POST /api/jarvis/proposals/{id}/decide`, also batch) takes a 60-second Redis lock and applies the side effect once. `JarvisSettings.requireApprovalForCrud` defaults to true.
+7. **After the reply.** The assistant message stores run id, agents, model, proposals, browser cards, and saved notes. `distill_turn_memory_job` writes session memory off the request path. If the prompt is at least 18 characters and the turn used two or more agents or a substantial tool result, `suggest_skill_from_turn_job` asks the Skill Architect and, when it finds a repeatable workflow, attaches `skillSuggestion` to that message and publishes a `skill_suggestion` frame.
+
+### 22.4 Agents and the tools they can call
+
+Defined in `backend/app/services/agent_registry.py`.
+
+| Agent      | Job                                       | Tools                                                                                                                                     |
+| ---------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`     | Picks specialists.                        | The union of the matched agents, capped at six. Fallback set: Life OS read, propose CRUD, research, save note, Gmail check, browser open. |
+| `life_os`  | Tasks, habits, goals, budgets, reminders. | `life_os_read`, `propose_crud`                                                                                                            |
+| `research` | Web research, lead discovery, papers.     | `research`, `obsidian_save_note`                                                                                                          |
+| `obsidian` | Notes, canvases, project links, wiki.     | `obsidian_save_note`, `obsidian_create_canvas`, `obsidian_link_project`                                                                   |
+| `browser`  | Live browser and job apply.               | `browser_open_or_apply`                                                                                                                   |
+| `gmail`    | Inbox attention and draft replies.        | `gmail_check_attention`, `gmail_propose_send`                                                                                             |
+| `skills`   | Build and run reusable workflows.         | Life OS, research, notes, browser                                                                                                         |
+| `strategy` | Resume, interviews, career decisions.     | `life_os_read`, `research`, `obsidian_save_note`                                                                                          |
+
+`research()` in `research_router.py` picks Firecrawl, Google Places, or Tavily from the question and whichever keys are stored. It can search the web, news, papers, developer docs, and government sources, and it can list businesses that have no website.
+
+`GET /api/jarvis/tools` is the HUD catalog (Obsidian, Brain, Life OS, finance, browser, Google, Telegram, skills, model providers, backup). That catalog describes orbits on `/today`. The callable tools above are what a turn is allowed to invoke.
+
+### 22.5 Model routing
+
+`backend/app/services/llm_router.py` only considers providers that have a key in the vault. `JarvisSettings.llmRotationPolicy` is `free_first_best` (default) or `best_quality`.
+
+- **free_first_best** rotates free-tier models with quality ≥ 85, then weaker free models, then paid models.
+- **best_quality** sorts by the catalog quality score.
+- A per-agent override in `agentModelOverrides`, or a picker choice on `/chat`, pins provider and model for that turn.
+- Models that recently returned 429 sit behind Redis cooldown keys `jarvis:llm:cooldown:*`. Healthy models are preferred; cooled models are the fallback.
+- Tool hops drop reasoning-only models. Write tools require `write_safe` on the `ModelSpec`.
+
+Catalog providers: Gemini, Groq, OpenRouter, Mistral, NVIDIA NIM, and, when those keys exist, OpenAI, Anthropic, and DeepSeek. Embeddings for Brain recall stay on the existing 768-d Gemini embedding path in `app/rag/`.
+
+### 22.6 Voice
+
+Two HTTP surfaces share one provider registry (`backend/app/services/voice/`).
+
+| Surface       | Routes                                                                                                                                                                   | Used by                                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| JARVIS voice  | `POST /api/jarvis/voice/transcribe`, `/speak`, `/live-token`, `/turn`, `/audio-turn`                                                                                     | Today orb and Chat voice stage. `/turn` and `/audio-turn` run a Neural Core turn and can speak the reply. |
+| Unified voice | `POST /api/voice/tts`, `/stream`, `WS /api/voice/realtime/ws`, `GET /voices`, `POST /clone`, `/agent`, `/agent/session`, `POST /transcribe`, `GET /health`, `GET /usage` | Settings voice picker, cloning, hosted voice agents.                                                      |
+
+TTS fallback order: Fish Audio → Murf → ElevenLabs → OpenAI → Azure → Google → Edge TTS. Voice-agent sessions only use Fish Audio and ElevenLabs. A provider that fails three times opens a two-minute circuit. Monthly usage and error counters live in Redis.
+
+STT default order: ElevenLabs → Fish Audio → Groq Whisper → Gemini. **Hinglish** (`speechLocale` `hinglish` or `hi`) uses Groq → Gemini → Fish Audio → ElevenLabs. Browser captions stay on `en-IN`. Whisper is prompted in English so Indian English is not pulled into Hindi. If a Hinglish transcript comes back in Devanagari for an English utterance, or in Arabic script, the service tries the next provider. `speechLocale` defaults to `en-IN` inside `JarvisSettings.modelPreferences.voice`.
+
+Hands-free turns use server VAD (`silenceDurationMs` 700, `prefixPaddingMs` 300). Kokoro and the browser speech synthesizer are in `excludedProviders`; spoken replies come from the provider chain above. Settings lists Fish Audio and ElevenLabs voices from `GET /api/voice/voices` and can clone a voice with `POST /api/voice/clone`.
+
+### 22.7 Chat sessions
+
+`JarvisChatSession` (`0015`) has title, `agentId`, pinned, archived, and `lastMessageAt`. `JarvisMessage.sessionId` scopes history. `/chat` lists, creates, renames, pins, and deletes sessions through `/api/jarvis/chat/sessions`. The first user message renames a "New Chat" session from the prompt (56 characters). Recall and the voice turn both filter messages to the active session.
+
+### 22.8 Today, Brain, and Obsidian
+
+`/today` renders `TodayHudClient` from `GET /api/jarvis/today` plus the live event stream. Each orbit in `tool_registry.py` reports status from real configuration (keys present, browser sessions running, Gmail linked, skills count).
+
+`/brain` reads `GET /api/brain/graph` and node detail. `POST /api/brain/retrieve` and `POST /api/brain/memories` are the manual memory API. Nightly compaction is the 02:30 job.
+
+`/obsidian` talks to `/api/obsidian/*`: list and read notes, create and update Markdown, search, backlinks, suggest a title, link a note to a `WorkspaceProject` (`obsidianPath` from migration `0014`), sync the vault index, and compile `10-Raw/` into `20-Wiki/`. The watcher in `vault_watcher.py` indexes `/vault` while the API is up. Narrative notes stay in Markdown. Tasks, money, habits, and goals stay in Postgres.
+
+### 22.9 Life OS
+
+`/life-os` and `/api/life-os/*` cover areas, goals, projects, tasks, subtasks, habits and habit logs, budgets, ledger entries, commitments, schedules (including run-now), reminders, and notifications. Chat mutations go through `propose_crud` when approval is required. Direct REST writes from the Life OS page are the explicit user action.
+
+### 22.10 Skills and artifacts
+
+`/skills` and `/api/jarvis/skills` create, edit, delete, and run skills. A run calls `execute_skill_run()` and streams telemetry on the same event bus. The Skill Architect (`skill_architect.py`) proposes a reusable skill after a substantial turn and, once approved, writes `JarvisSkill` plus `90-Skills/<slug>/SKILL.md` in the vault.
+
+`/artifacts` and `/api/jarvis/artifacts` list, open, pin, edit, and archive generated files. The page is a split pane with a Markdown preview.
+
+### 22.11 Browser
+
+`/browser` and `/api/browser/*` manage sessions, site policies, providers, connections, and the cookie vault.
+
+- Providers in `browser/providers.py`: Docker Chromium in the worker, Browserless, Anchor, and Kernel.
+- `JarvisSettings.defaultBrowserProvider` defaults to `ask`, so a chat command can return a choice card before a session starts.
+- Launch goes through `browser_open_or_apply` or `POST /api/browser/launch`, then ARQ `execute_browser_session_job`.
+- The dock plays CDP screencast frames (`GET /api/browser/sessions/{id}/stream` and `/frame`). Take Over, pause, and kill are session commands.
+- Cookies are encrypted (AES-256-GCM) in the session vault. Capture is `POST /sessions/{id}/capture-cookies`. Import and delete are `/api/browser/vault`.
+- Copilot threads are `/api/browser/chats` plus `POST /api/browser/copilot`.
+- `CandidateApplyProfile` (`GET`/`PUT /api/browser/candidate-profile`) holds the apply answers (notice, salary, links, custom Q&A). Job-board discovery stays assist-only; submit still needs a proposal.
+
+### 22.12 Gmail
+
+`gmail_monitor.py` stores OAuth tokens in `GoogleOAuthCredential` (encrypted access and refresh tokens). The poll reads message metadata, classifies urgency with the LLM router, and stores `GmailTriageItem` (sender, subject, snippet, urgency, suggested action). It does not store full message bodies as the system of record.
+
+Scopes are readonly Gmail, compose, calendar readonly, and tasks. Sending is `gmail_propose_send`: a `JarvisProposal` the user approves in chat. `GET /api/jarvis/gmail/attention`, `POST /api/jarvis/gmail/sync`, and dismiss live next to the chat inbox strip. The monitor stays off until Settings enables it.
+
+`approval_engine.py` still imports `app.google_workspace`, and that package is not in the tree. Inbox triage that is actually wired is the Gmail monitor above, not a Google MCP client.
+
+### 22.13 Settings and secrets
+
+`/settings` and `/api/settings` plus `/api/jarvis/settings` edit assistant name, rotation policy, agent model overrides, Gmail polling, CRUD approval, and the default browser provider.
+
+`ProviderSecret` (`0014`) is keyed by `keyName` with `category`, `label`, `encryptedValue`, `iv`, `authTag`, `lastFour`, and last test status. The older `provider` / `ciphertext` columns were migrated in place. Categories in the UI: AI / LLM, Research & Search, Browser Cloud, Voice, Google OAuth, Telegram, Backblaze B2. `PUT /api/settings/secrets/{key}` writes a value; `POST .../test` probes it (Fish Audio and ElevenLabs probes hit their account APIs). Values are not returned to the client after save.
+
+### 22.14 Portfolio CMS, resume, Telegram
+
+`/admin` is the portfolio command deck (counts and a link into JARVIS). Projects, experience, skill groups, marquee rows, and resumes are `/api/admin/*` on FastAPI and the Next CMS routes under `src/app/api/admin/cms`. Resume upload parses and can activate a version; the public download is `GET /api/resume`. Personal name and tagline stay in `src/config/personal-info.ts`, not in the database.
+
+`POST /api/telegram/webhook` verifies the Telegram secret token. `POST /api/telegram/send` and `GET /api/telegram/status` are the operator send and health checks. Bot token and chat id come from the environment or the secret vault.
+
+### 22.15 Safety rules that still hold
+
+- Portfolio pages cannot read Life OS, vault notes, proposals, or secrets. Resume download and `/u/[username]` use published CMS rows.
+- Money, goals, schedules, Gmail send, and browser submit go through `JarvisProposal` when they originate from a model.
+- Browser live URLs and vault cookies stay out of logs and out of Telegram text.
+- Postgres stays under the 1 GB guard. Resume bytes and proof images belong in B2 (`b2_storage.py`), not as large blobs in Postgres.
+- `/admin` and JARVIS surfaces stay on the monochrome command-deck tokens. Portfolio motion and the Iron Man scene stay on `/`.
+
+### 22.16 Schema added after v15
+
+| Revision                           | What it added                                                                                                                                                                                                                                                                            |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0013_neural_core_telemetry`       | `JarvisExecutionRun`, `JarvisToolCallEvent`.                                                                                                                                                                                                                                             |
+| `0014_jarvis_v16_multiagent_vault` | `llmRotationPolicy`, `agentModelOverrides`, Gmail monitor columns, `requireApprovalForCrud`, `defaultBrowserProvider` on `JarvisSettings`. `ProviderSecret` reshaped to `keyName`. `GoogleOAuthCredential`, `GmailTriageItem`, `CandidateApplyProfile`. `WorkspaceProject.obsidianPath`. |
+| `0015_jarvis_chat_sessions`        | `JarvisChatSession` and `JarvisMessage.sessionId`.                                                                                                                                                                                                                                       |

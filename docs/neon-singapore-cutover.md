@@ -1,5 +1,7 @@
 # Neon Singapore region cutover
 
+> **Runbook, not the live primary.** Production Postgres is the Docker `postgres` service. This note is the one-time US → Singapore Neon project move. Nightly dumps and the Neon CLI are in [jarvis-system-design.md §22.1](./jarvis-system-design.md#221-deployment).
+
 Single-writer cutover from the US Neon project to a new project in `aws-ap-southeast-1`. The app keeps one `DATABASE_URL`; there is no dual-write or sync worker.
 
 ## Prerequisites

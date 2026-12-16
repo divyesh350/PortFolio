@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M4 Implementation Plan
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 1. **Task 1 — Schema, Composite Unique Indexes & Reversible RLS Migration:**
    - Update `prisma/schema.prisma` (`Tenant` model, `tenantId` on operational models, composite `@@unique([tenantId, ...])`, `AdminUser.tenantId`).
    - Create `backend/app/db/models/tenant.py` (`Tenant`), add `tenantId` + composite `UniqueConstraint`s to `cms.py`, `jarvis.py`, `life_os.py`, `v11.py`.

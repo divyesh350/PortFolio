@@ -767,7 +767,12 @@ async def run_browser_copilot_turn(
                 "needsInput": False,
             }
 
-    assert active_session is not None
+    if active_session is None:
+        return {
+            "reply": "Which website or URL should I open?",
+            "needsInput": True,
+            "missingFields": ["targetUrl"],
+        }
 
     # 4. Active session control shortcuts
     if any(k in low for k in ("take over", "let me login", "i will login", "manual control")):

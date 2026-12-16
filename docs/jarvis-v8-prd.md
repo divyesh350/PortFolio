@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v8
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 **Anti-Hallucination & Tool Reliability, Fuzzy Entity Resolution, Dynamic Salutation Override, Full-Field Life OS Updates, Interactive Task & Habit Action Buttons (Web + Telegram), Smart AI Template Engine, Google Calendar & Gmail Workspace Integration, and Selective Factory Reset**
 
 > **Shipped.** This file (`docs/jarvis-v8-prd.md`) is the only v8 PRD. Milestones M1–M4 are implemented on the v7 codebase. Selective Factory Reset keeps the existing confirmation phrase `RESET` and `SystemResetModal`; v8 adds `GET /api/admin/system/reset/preview`, protects `jarvis:google:access-token:v1`, and clears `jarvis:pending-slot:{web,telegram,voice}` when chat history is reset. Status and architecture: [jarvis-prd.md](./jarvis-prd.md), [jarvis-system-design.md](./jarvis-system-design.md). v9.1 browser apply and Places key modes: [jarvis-v9.1-addendum-a.md](./jarvis-v9.1-addendum-a.md). Places OAuth is an extra scope on the Google connect URL and is not part of the default Calendar / Gmail consent described below.

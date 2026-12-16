@@ -1,5 +1,7 @@
 Product Requirements Document (PRD): Project JARVIS v7
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 Current browser apply and Places behavior is in docs/jarvis-v9.1-addendum-a.md. This file remains the v7 Life OS spec. Career studio routes are unchanged; v9.1 adds the browser usage card and session panel on /admin/career.
 Second Brain Life OS (Areas → Goals → Workspace Projects → Tasks, Habit Studio, Clean Finance & Career Split) + Universal AI Message Formatter & Zero-ID Sanitization Guard
 

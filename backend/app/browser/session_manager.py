@@ -475,11 +475,14 @@ async def create_browser_session(
     # Check if saved vault cookies exist for this site
     existing_cookie_entry = (
         await db.execute(
-            select(SessionVaultEntry).where(
+            select(SessionVaultEntry)
+            .where(
                 SessionVaultEntry.site == site,
                 SessionVaultEntry.revokedAt.is_(None),
                 SessionVaultEntry.expiresAt > datetime.now(UTC),
             )
+            .order_by(SessionVaultEntry.createdAt.desc())
+            .limit(1)
         )
     ).scalar_one_or_none()
 

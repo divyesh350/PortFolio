@@ -6,12 +6,12 @@ alwaysApply: false
 
 # PostgreSQL (Local PG17 + Neon DR) & Deployment
 
-## JARVIS v15 primary + DR architecture (v11 baseline unchanged)
+## Primary database and DR (16 Dec 2026)
 
-- **Primary Database (Docker Ubuntu):** Local `pgvector/pgvector:0.8.7-pg17` container (`jarvis-postgres`) running on `jarvis_internal` network, guarded strictly at `<= 1 GB` by `backend/app/core/storage_guard.py` (`70%` warning, `85%` aggressive rollup/prune + Telegram alert, `95%` shed telemetry + Neon DR failover).
-- **Warm Backup & Failover (Neon Singapore `aws-ap-southeast-1`):** `backend/app/db/neon_sync.py` mirrors core operational tables (`AdminUser`, CMS, `ProviderSecret`, `JarvisSettings`, `CandidateApplyProfile`, Life OS, Finance, `JobApplication`, `Persona*`) every 6 hours via `NEON_BACKUP_URL` and exports compressed nightly `pg_dump` archives (`14 daily + 4 weekly`) to Backblaze B2 (`03:30 IST`).
-- **Schema Parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned on every schema change. Current Alembic head: **`0012_jarvis_v15_flagship_os`** (after `0011_jarvis_v14_agentic_os`). Owner-only tables (`OwnerDashboardConfig`, `OwnerOpsSkill`, `OwnerOpsArtifact`, `OwnerTerminalSession`) are revoked from `jarvis_app` — see [jarvis-v15-flagship-os-prd.md](../docs/jarvis-v15-flagship-os-prd.md).
-- **Dev Only DB:** `docker compose -f docker-compose.dev.yml up -d` starts a standalone local PG17 instance on port `5432` for MacBook development.
+- **Primary:** `pgvector/pgvector:0.8.7-pg17` service `postgres` (`jarvis-postgres`) on network `jarvis-network`. `backend/app/core/storage_guard.py` enforces `<= 1 GB` (scheduled 02:15 IST).
+- **Backups:** `backend/app/db/neon_sync.py` writes the nightly compressed `pg_dump` to Backblaze B2 at 03:30 IST (`run_nightly_b2_backup`). `import-neon` and `sync-neon` are operator CLIs against `NEON_BACKUP_URL`. They are not registered on the API scheduler.
+- **Schema parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned. Alembic head: **`0015_jarvis_chat_sessions`** (after `0014_jarvis_v16_multiagent_vault` and `0013_neural_core_telemetry`). See [jarvis-system-design.md](../docs/jarvis-system-design.md) §22.
+- **Dev DB:** `docker compose -f docker-compose.dev.yml up -d` when that file is present; otherwise use the `postgres` service from `docker-compose.yml`.
 
 ## Vercel / Neon Serverless Mode (Fallback / Split)
 

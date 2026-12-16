@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M2 Design Spec: Universal Approval Engine & Live Voice Transcript
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Status:** Approved Design Spec (Ready for M2 Implementation)  
 > **Parent PRD:** [jarvis-v12-prd.md](../../jarvis-v12-prd.md) (Milestone M2, PRD §§7, 8, 10)  
 > **Prior Milestone:** [2026-12-09-jarvis-v12-m1-glassbox-browser-design.md](./2026-12-09-jarvis-v12-m1-glassbox-browser-design.md)

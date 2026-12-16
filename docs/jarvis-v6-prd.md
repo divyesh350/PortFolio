@@ -1,5 +1,7 @@
 # Product Requirements Document (PRD): Project JARVIS v6
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 **Backblaze B2 S3 Storage, QStash + Inngest Single-Deploy Pipelines & Living Self-Training Vault**
 
 > [!NOTE]

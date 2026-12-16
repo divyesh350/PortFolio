@@ -1,5 +1,7 @@
 # PRD: Project JARVIS v15.1
 
+> **Historical snapshot.** This file records that release. How the product works on 16 Dec 2026 is [system design §22](./jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 Unified Flagship HUD Visual Overhaul, 60fps Performance and Interactive Active-Session Browser Agent Fix.
 
 Builds strictly on shipped JARVIS v1-v15 (two-host topology: `PUBLIC_HOST` = divyesh.mezudion.com owner + portfolio + `/hq`; `APP_HOST` = jarvis.mezudion.com tenants; Alembic head `0012_jarvis_v15_flagship_os`). Zero schema migrations for core v15.1 fixes. All v1-v15 features and strict monochrome `cd-*` styling are preserved. Milestones M1 -> M4 run sequentially.

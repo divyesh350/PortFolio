@@ -1,5 +1,7 @@
 # JARVIS v12 Milestone M2 Implementation Plan: Universal Approval Engine & Live Voice Transcript
 
+> **Historical implementation note (v12, Dec 2026).** Current behavior is [system design §22](../../jarvis-system-design.md#22-current-product-how-every-feature-works).
+
 > **Spec:** [2026-12-09-jarvis-v12-m2-approvals-voice-design.md](../specs/2026-12-09-jarvis-v12-m2-approvals-voice-design.md)
 
 ---

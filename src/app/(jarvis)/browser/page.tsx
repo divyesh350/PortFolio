@@ -749,13 +749,15 @@ export default function BrowserPage() {
       } else {
         const err = (await res.json().catch(() => ({}))) as {
           detail?: string;
+          error?: string;
         };
+        const msgText = (err.detail || err.error || "").trim();
         setCopilotMessages((prev) => [
           ...prev,
           {
             id: `e-${Date.now()}`,
             role: "assistant",
-            content: err.detail || `Browser copilot error (${res.status}).`,
+            content: msgText || `Browser copilot error (${res.status}).`,
             needsInput: true,
           },
         ]);
