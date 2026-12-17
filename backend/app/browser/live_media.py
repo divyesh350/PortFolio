@@ -13,7 +13,7 @@ from pathlib import Path
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-FPS = 20
+FPS = 30
 LEASE_SECONDS = 8
 
 
@@ -32,31 +32,25 @@ async def receive_video(redis: Redis, session_id: str) -> AsyncIterator[bytes]:
             return
         loop = asyncio.get_running_loop()
         refresh = loop.time() + 2
-        received_any = False
-        startup_waits = 0
+        deadline = loop.time() + 12
         try:
-            while True:
-                msg = await sub.get_message(timeout=6.0)
-                if not msg:
-                    # Allow one extra 6s startup grace window while Chromium/FFmpeg initializes
-                    if not received_any and startup_waits < 1:
-                        startup_waits += 1
-                        continue
-                    break
-                if msg["type"] != "message":
-                    continue
-                if not msg["data"]:
-                    break
-                received_any = True
+            while loop.time() < deadline:
+                msg = await sub.get_message(timeout=2.0)
                 if loop.time() >= refresh:
                     if not await redis.eval(
-                        "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('expire',KEYS[1],8) end",
+                        "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('expire',KEYS[1],ARGV[2]) end",
                         1,
                         key,
                         token,
+                        LEASE_SECONDS,
                     ):
                         break
                     refresh = loop.time() + 2
+                if not msg or msg["type"] != "message":
+                    continue
+                if not msg["data"]:
+                    break
+                deadline = loop.time() + 6
                 yield base64.b64decode(msg["data"], validate=True)
         finally:
             with contextlib.suppress(RedisError):
@@ -159,7 +153,7 @@ class LiveMedia:
                     finally:
                         self.broadcasting = False
                         await redis.publish(f"{key}:{token}", "")
-            except (OSError, RedisError):
+            except (OSError, RedisError, TimeoutError):
                 pass
             await asyncio.sleep(0.25)
 
@@ -174,7 +168,7 @@ class LiveMedia:
             "-probesize",
             "32",
             "-thread_queue_size",
-            "1024",
+            "32",
             "-f",
             "mjpeg",
             "-framerate",
@@ -182,7 +176,7 @@ class LiveMedia:
             "-i",
             "pipe:0",
             "-thread_queue_size",
-            "1024",
+            "64",
             "-f",
             "pulse",
             "-channels",
@@ -212,11 +206,11 @@ class LiveMedia:
             "-g",
             str(FPS),
             "-crf",
-            "24",
+            "22",
             "-maxrate",
-            "2500k",
+            "3500k",
             "-bufsize",
-            "1250k",
+            "1750k",
             "-c:a",
             "aac",
             "-b:a",
@@ -226,7 +220,7 @@ class LiveMedia:
             "-movflags",
             "+empty_moov+default_base_moof+frag_keyframe",
             "-frag_duration",
-            "120000",
+            "100000",
             "-flush_packets",
             "1",
             "-f",

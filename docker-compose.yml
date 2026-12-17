@@ -126,6 +126,7 @@ services:
     restart: unless-stopped
     cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
     mem_reservation: 512m
+    shm_size: 512mb
     cpu_shares: 1024
     command: ["arq", "app.browser.worker.WorkerSettings"]
     env_file:

@@ -7,11 +7,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 
 from app.api.browser import (
     BrowserChatCreateRequest,
     BrowserChatUpdateRequest,
+    CandidateProfileUpdate,
     CopilotTurnRequest,
     browser_copilot_turn,
     create_browser_chat,
@@ -19,6 +21,7 @@ from app.api.browser import (
     get_browser_session_frame,
     list_browser_chat_messages,
     list_browser_chats,
+    router,
     update_browser_chat,
 )
 from app.browser import copilot as copilot_mod
@@ -28,8 +31,9 @@ from app.browser.copilot import (
     _extract_followup_instruction,
     run_browser_copilot_turn,
 )
-from app.browser.local_runner import load_vault_cookies_for_site
+from app.browser.local_runner import cookie_belongs_to_site, load_vault_cookies_for_site
 from app.browser.providers import list_browser_provider_options
+from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload, encrypt_secret
 from app.db.models.jarvis import (
     BrowserSession,
@@ -38,6 +42,7 @@ from app.db.models.jarvis import (
     ProviderSecret,
     SessionVaultEntry,
 )
+from app.db.session import get_db_session
 from app.services.secrets import resolve_secret
 from tests.fakes import FakeRedis, FakeResult
 
@@ -414,6 +419,42 @@ async def test_copilot_error_detail_includes_exception_type_when_message_empty(
         )
     assert exc_info.value.status_code == 500
     assert exc_info.value.detail == "Browser copilot failed: TimeoutError"
+
+
+def test_cookie_capture_scopes_domains_to_the_started_site() -> None:
+    assert cookie_belongs_to_site(".naukri.com", "naukri.com")
+    assert cookie_belongs_to_site("www.naukri.com", "naukri.com")
+    assert not cookie_belongs_to_site("accounts.google.com", "naukri.com")
+    assert not cookie_belongs_to_site("notnaukri.com", "naukri.com")
+    assert not cookie_belongs_to_site("naukri.com.example.org", "naukri.com")
+
+
+def test_job_profile_normalizes_form_values_and_preserves_omitted_fields() -> None:
+    payload = CandidateProfileUpdate.model_validate(
+        {"yearsExperience": " ", "targetSalaryMin": "12,50,000", "skills": "Python, , SQL"}
+    )
+    assert payload.model_dump(exclude_unset=True) == {
+        "yearsExperience": None,
+        "targetSalaryMin": 1250000,
+        "skills": ["Python", "SQL"],
+    }
+
+
+def test_job_profile_rejects_invalid_numbers_before_persisting() -> None:
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[require_admin] = lambda: None
+    app.dependency_overrides[get_db_session] = lambda: None
+    with TestClient(app) as client:
+        res = client.put(
+            "/api/browser/candidate-profile",
+            json={"yearsExperience": 2.5, "targetSalaryMin": 2_147_483_648},
+        )
+    assert res.status_code == 422
+    assert {issue["loc"][-1] for issue in res.json()["detail"]} == {
+        "yearsExperience",
+        "targetSalaryMin",
+    }
 
 
 async def test_vault_cookies_invalid_tag_returns_empty_and_provider_opts_matches_url(

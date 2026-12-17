@@ -32,6 +32,7 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -450,6 +451,11 @@ class ScreencastThrottle:
         return False
 
 
+def cookie_belongs_to_site(domain: str, site: str) -> bool:
+    domain = domain.lstrip(".").lower()
+    return domain == site or domain.endswith(f".{site}")
+
+
 async def load_vault_cookies_for_site(
     db: AsyncSession,
     site: str,
@@ -659,7 +665,7 @@ async def execute_local_browser_session(
 
     session_row.status = "running"
     session_row.stage = "launching_chromium"
-    append_step_log(session_row, f"Launching local Indian-IP Chromium for {target_url}")
+    append_step_log(session_row, "Launching local Docker browser")
     await db.commit()
 
     throttle = ScreencastThrottle()
@@ -698,13 +704,15 @@ async def execute_local_browser_session(
             if redis_client is not None:
                 await media.prepare()
             browser = await p.chromium.launch(
-                channel="chromium" if media.env else None,
+                channel="chrome" if shutil.which("google-chrome") else "chromium",
                 env={**os.environ, **media.env},
-                ignore_default_args=["--mute-audio"] if media.env else [],
+                ignore_default_args=[
+                    "--disable-dev-shm-usage",
+                    *(["--mute-audio"] if media.env else []),
+                ],
                 headless=True,
                 args=[
                     "--no-sandbox",
-                    "--disable-dev-shm-usage",
                     "--autoplay-policy=no-user-gesture-required",
                     "--disable-background-timer-throttling",
                     "--disable-renderer-backgrounding",
@@ -714,10 +722,6 @@ async def execute_local_browser_session(
             context = await browser.new_context(
                 accept_downloads=True,
                 viewport={"width": 1280, "height": 720},
-                user_agent=(
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                ),
             )
             await context.add_init_script(
                 "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
@@ -791,7 +795,7 @@ async def execute_local_browser_session(
                 "Page.startScreencast",
                 {
                     "format": "jpeg",
-                    "quality": 60,
+                    "quality": 72,
                     "maxWidth": 1280,
                     "maxHeight": 720,
                     "everyNthFrame": 1,
@@ -847,23 +851,49 @@ async def execute_local_browser_session(
                             break
                         elif act in ("pause", "takeover", "resume", "human_done"):
                             idle_tracker.touch()
+                        elif act == "reload":
+                            idle_tracker.touch()
+                            try:
+                                await active_page_ref["page"].reload(
+                                    wait_until="commit", timeout=8000
+                                )
+                                reload_ack = {"ok": True}
+                            except Exception:
+                                reload_ack = {"ok": False, "error": "Page reload failed."}
+                            if cmd_id:
+                                await redis_client.publish(
+                                    browser_ack_channel(cmd_id), json.dumps(reload_ack)
+                                )
                         elif act == "capture_cookies":
                             idle_tracker.touch()
-                            live_cookies = await context.cookies()
-                            domain = urlparse(str(page.url)).hostname or session_row.site
-                            ack_cap = await store_cookies_in_vault(
-                                db,
-                                site=session_row.site,
-                                domain_filter=domain,
-                                cookies=[dict(c) for c in live_cookies],
-                                provider_name="docker_chromium",
-                            )
-                            append_step_log(
-                                session_row,
-                                f"Captured {ack_cap['cookieCount']} cookies into portable Session Vault",
-                            )
-                            await db.commit()
-                            await _publish_status_snapshot()
+                            site = session_row.site
+                            cookies = [
+                                dict(cookie)
+                                for cookie in await context.cookies()
+                                if cookie_belongs_to_site(cookie["domain"], site)
+                            ]
+                            hostname = urlparse(str(active_page_ref["page"].url)).hostname
+                            if not hostname or not cookie_belongs_to_site(hostname, site):
+                                ack_cap = {
+                                    "ok": False,
+                                    "error": f"Return to {site} after signing in.",
+                                }
+                            elif not cookies:
+                                ack_cap = {"ok": False, "error": f"No cookies found for {site}."}
+                            else:
+                                try:
+                                    ack_cap = await store_cookies_in_vault(
+                                        db,
+                                        site=site,
+                                        domain_filter=site,
+                                        cookies=cookies,
+                                        provider_name="docker_chromium",
+                                    )
+                                except ValueError:
+                                    ack_cap = {
+                                        "ok": False,
+                                        "error": "Cookie vault encryption is unavailable.",
+                                    }
                             if cmd_id:
                                 with contextlib.suppress(RedisError, OSError):
                                     await redis_client.publish(
@@ -886,7 +916,11 @@ async def execute_local_browser_session(
                                 redis_client, browser_lock_key(session_id)
                             )
                             await db.refresh(session_row)
-                            if lock_val or session_row.status in ("takeover", "paused"):
+                            if (
+                                session_row.sessionKind == "cookie_capture"
+                                or lock_val
+                                or session_row.status in ("takeover", "paused")
+                            ):
                                 ack_res: dict[str, Any] = {
                                     "ok": False,
                                     "blockedByUserControl": True,
@@ -981,11 +1015,10 @@ async def execute_local_browser_session(
             idle_task = asyncio.create_task(_idle_watchdog())
             try:
                 await page.goto(target_url, wait_until="domcontentloaded", timeout=12000)
-                title = await page.title()
                 session_row.sourceUrl = str(page.url)
                 session_row.targetUrl = str(page.url)
-                append_step_log(session_row, f"Opened {page.url} ({title[:80]})")
-            except Exception as nav_exc:
+                append_step_log(session_row, "Opened site")
+            except Exception:
                 # Fallback to commit-level navigation so slow/bot-protected SPAs still render a live viewport
                 with contextlib.suppress(Exception):
                     await page.goto(target_url, wait_until="commit", timeout=8000)
@@ -993,7 +1026,7 @@ async def execute_local_browser_session(
                 session_row.targetUrl = str(page.url)
                 append_step_log(
                     session_row,
-                    f"Partial load for {target_url} ({str(nav_exc)[:100]}); live viewport ready",
+                    "Page load incomplete. Use Reload Page to retry.",
                 )
             await db.commit()
             await _publish_status_snapshot()
@@ -1010,7 +1043,13 @@ async def execute_local_browser_session(
             session_kind = getattr(session_row, "sessionKind", None) or "general"
             is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"
 
-            if not is_job_apply:
+            if session_kind == "cookie_capture":
+                session_row.status = "takeover"
+                session_row.stage = "user_takeover"
+                await db.commit()
+                await _publish_status_snapshot()
+                await stop_event.wait()
+            elif not is_job_apply:
                 await execute_pending_goal_on_page(db, redis_client, session_row, page)
                 session_row.stage = "ready"
                 await db.commit()
@@ -1078,7 +1117,7 @@ async def execute_local_browser_session(
         session_row.status = "failed"
         session_row.stage = "error"
         session_row.endedAt = datetime.now(UTC)
-        append_step_log(session_row, f"Browser session failed: {str(exc)[:180]}")
+        append_step_log(session_row, f"Browser session failed ({type(exc).__name__})")
         with contextlib.suppress(Exception):
             await db.commit()
         await _publish_status_snapshot()

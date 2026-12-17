@@ -240,6 +240,10 @@ export default function BrowserPage() {
   const [deciding, setDeciding] = useState(false);
   const [resolved, setResolved] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<string>("idle");
+  const livePageSessionId =
+    liveStatus !== "queued" && ACTIVE_SESSION_STATUSES.has(liveStatus)
+      ? activeSessionId
+      : null;
   const [liveSteps, setLiveSteps] = useState<
     Array<{ ts: string; message: string }>
   >([]);
@@ -255,11 +259,14 @@ export default function BrowserPage() {
   const copilotAbortRef = useRef<AbortController | null>(null);
 
   // Desktop Cookie Importer
+  const [signInUrl, setSignInUrl] = useState("");
+  const [cookieActionBusy, setCookieActionBusy] = useState(false);
   const [importSite, setImportSite] = useState("");
   const [importJson, setImportJson] = useState("");
   const [importAccount, setImportAccount] = useState("");
 
   // Candidate Profile
+  const [profileSaving, setProfileSaving] = useState(false);
   const [profile, setProfile] = useState<CandidateProfile>({
     fullName: "",
     email: "",
@@ -423,6 +430,7 @@ export default function BrowserPage() {
         if (!active) return;
         if (window.location.hash === "#profile") setActiveTab("profile");
         if (window.location.hash === "#jobs") setActiveTab("jobs");
+        if (window.location.hash === "#vault") setActiveTab("vault");
         void fetchJobs();
         let sessionList: Session[] = [];
         if (sRes.ok) {
@@ -986,31 +994,103 @@ export default function BrowserPage() {
     }
   };
 
+  const openCookieSignIn = async (url: string) => {
+    if (!url.trim() || cookieActionBusy) return;
+    setCookieActionBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/browser/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: url.trim(),
+          sessionKind: "cookie_capture",
+        }),
+      });
+      const data = (await res.json()) as {
+        sessionId?: string;
+        detail?: string;
+      };
+      if (!res.ok || !data.sessionId) {
+        throw new Error(data.detail || "Could not open the sign-in browser.");
+      }
+      setLiveFrameB64(null);
+      setLiveSteps([]);
+      setLiveStatus("queued");
+      setActiveSessionId(data.sessionId);
+      setActiveTab("live");
+      setNotice({
+        tone: "ok",
+        text: "Sign in inside the live browser, then select Save Cookies.",
+      });
+    } catch (error) {
+      setNotice({
+        tone: "bad",
+        text:
+          error instanceof Error ? error.message : "Could not open sign-in.",
+      });
+    } finally {
+      setCookieActionBusy(false);
+    }
+  };
+
   const handleCaptureCookies = async () => {
-    if (!activeSessionId) return;
-    const res = await fetch(
-      `/api/browser/sessions/${activeSessionId}/capture-cookies`,
-      { method: "POST" },
-    );
-    if (res.ok) {
+    if (!activeSessionId || cookieActionBusy) return;
+    setCookieActionBusy(true);
+    try {
+      const res = await fetch(
+        `/api/browser/sessions/${activeSessionId}/capture-cookies`,
+        { method: "POST" },
+      );
       const data = (await res.json()) as {
         ok: boolean;
         cookieCount?: number;
         site?: string;
         error?: string;
+        detail?: string;
       };
-      if (data.ok) {
+      if (res.ok && data.ok) {
         setNotice({
           tone: "ok",
-          text: `Saved ${data.cookieCount ?? 0} cookies for '${data.site}' to encrypted Vault — now portable across Docker Chromium, Browserless, Anchor & Kernel!`,
+          text: `Saved ${data.cookieCount ?? 0} cookies for ${data.site} to the encrypted vault.`,
         });
         await fetchData();
       } else {
         setNotice({
           tone: "bad",
-          text: data.error || "Cookie capture failed.",
+          text: data.error || data.detail || "Cookie capture failed.",
         });
       }
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not reach the browser to save cookies.",
+      });
+    } finally {
+      setCookieActionBusy(false);
+    }
+  };
+
+  const reloadLivePage = async () => {
+    if (!activeSessionId) return;
+    try {
+      const res = await fetch(
+        `/api/browser/sessions/${activeSessionId}/control`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reload", waitForAck: true }),
+        },
+      );
+      const result = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !result.ok) {
+        setNotice({ tone: "bad", text: result.error || "Page reload failed." });
+      }
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not reach the browser to reload.",
+      });
     }
   };
 
@@ -1064,30 +1144,38 @@ export default function BrowserPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (profileSaving) return;
+    setProfileSaving(true);
     try {
       const res = await fetch("/api/browser/candidate-profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...profile,
-          yearsExperience: profile.yearsExperience
-            ? Number(profile.yearsExperience)
-            : null,
-          targetSalaryMin: profile.targetSalaryMin
-            ? Number(profile.targetSalaryMin)
-            : null,
-        }),
+        body: JSON.stringify(profile),
       });
       if (res.ok) {
         setNotice({
           tone: "ok",
-          text: "Profile & career preferences saved cleanly.",
+          text: "Candidate profile saved.",
         });
         await fetchJobs();
       } else {
+        const body = (await res.json().catch(() => ({}))) as {
+          detail?: string | Array<{ loc?: string[] }>;
+        };
+        const fields = Array.isArray(body.detail)
+          ? body.detail.map((issue) => issue.loc?.[1])
+          : [];
+        const invalidNumbers = [
+          fields.includes("yearsExperience") && "Years of Experience",
+          fields.includes("targetSalaryMin") && "Minimum Target Salary",
+        ].filter(Boolean);
         setNotice({
           tone: "bad",
-          text: "Profile was not saved. Check your details and retry.",
+          text: invalidNumbers.length
+            ? `Enter a non-negative whole number for ${invalidNumbers.join(" and ")}.`
+            : res.status === 401 || res.status === 403
+              ? "Sign in again to save your candidate profile."
+              : "Profile save failed. Your edits are still here.",
         });
       }
     } catch {
@@ -1095,6 +1183,8 @@ export default function BrowserPage() {
         tone: "bad",
         text: "Could not reach the server. Your edits are still here.",
       });
+    } finally {
+      setProfileSaving(false);
     }
   };
 
@@ -1597,9 +1687,18 @@ export default function BrowserPage() {
                       <span>Resume</span>
                     </Button>
                     <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!livePageSessionId}
+                      onClick={() => void reloadLivePage()}
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      <span>Reload Page</span>
+                    </Button>
+                    <Button
                       variant="primary"
                       size="sm"
-                      disabled={!activeSessionId}
+                      disabled={!livePageSessionId || cookieActionBusy}
                       onClick={() => void handleCaptureCookies()}
                     >
                       <Cookie className="size-3" aria-hidden="true" />
@@ -1668,13 +1767,7 @@ export default function BrowserPage() {
                   )}
                 <LiveBrowser
                   key={activeSessionId ?? "idle"}
-                  session={
-                    ["running", "takeover", "review", "paused"].includes(
-                      liveStatus,
-                    )
-                      ? activeSessionId
-                      : null
-                  }
+                  session={livePageSessionId}
                   onLive={setVideoSession}
                   onPoint={(x, y) =>
                     void sendControl("input", {
@@ -2344,6 +2437,51 @@ export default function BrowserPage() {
         </TabsContent>
 
         <TabsContent value="vault">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void openCookieSignIn(signInUrl);
+            }}
+            className="mb-6 space-y-3 rounded-xl border border-cd-line bg-cd-surface/85 p-5"
+          >
+            <label
+              htmlFor="cookie-sign-in-url"
+              className="block text-sm font-medium"
+            >
+              Connect a site
+            </label>
+            <p className="text-xs text-cd-muted">
+              Sign in inside JARVIS, then select Save Cookies in the live
+              browser.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                id="cookie-sign-in-url"
+                type="text"
+                inputMode="url"
+                placeholder="Site or sign-in URL"
+                value={signInUrl}
+                onChange={(event) => setSignInUrl(event.target.value)}
+                className="min-w-48 flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-sm"
+              />
+              <Button
+                type="submit"
+                disabled={cookieActionBusy || !signInUrl.trim()}
+              >
+                Open sign-in
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={cookieActionBusy}
+                onClick={() =>
+                  void openCookieSignIn("https://www.naukri.com/nlogin/login")
+                }
+              >
+                Sign in to Naukri
+              </Button>
+            </div>
+          </form>
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <form
               onSubmit={handleImportDesktopCookies}
@@ -2505,9 +2643,11 @@ export default function BrowserPage() {
               ))}
             </div>
             <div className="mt-4 flex justify-end">
-              <Button type="submit" variant="primary">
+              <Button type="submit" variant="primary" disabled={profileSaving}>
                 <Save className="size-3.5" aria-hidden="true" />
-                <span>Save Candidate Profile</span>
+                <span>
+                  {profileSaving ? "Saving…" : "Save Candidate Profile"}
+                </span>
               </Button>
             </div>
           </form>

@@ -504,6 +504,8 @@ async def send_session_command(
         return {"ok": False, "error": "Use the individual application review."}
     message = {**(payload or {}), "action": act, "cmdId": cmd_id}
     if redis_client is None:
+        if wait_for_ack:
+            return {"ok": False, "error": "Browser control is unavailable."}
         return {"ok": True, "dispatched": False, "reason": "Redis not available"}
 
     if not wait_for_ack:

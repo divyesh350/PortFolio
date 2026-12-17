@@ -27,13 +27,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1195,42 +1196,63 @@ async def get_candidate_profile(
     return serialize_candidate_profile(prof)
 
 
+class CandidateProfileUpdate(BaseModel):
+    fullName: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    linkedinUrl: str | None = None
+    githubUrl: str | None = None
+    portfolioUrl: str | None = None
+    yearsExperience: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    currentTitle: str | None = None
+    noticePeriod: str | None = None
+    expectedSalary: str | None = None
+    workAuthorization: str | None = None
+    targetRoles: list[str] = Field(default_factory=list)
+    preferredLocations: list[str] = Field(default_factory=list)
+    workModes: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    targetSalaryMin: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    targetSalaryCurrency: str = "INR"
+    customAnswersJson: dict[str, Any] | None = None
+
+    @field_validator("targetRoles", "preferredLocations", "workModes", "skills", mode="before")
+    @classmethod
+    def split_preferences(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("yearsExperience", "targetSalaryMin", mode="before")
+    @classmethod
+    def normalize_number(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("Enter a whole number")
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @field_validator("targetSalaryMin", mode="before")
+    @classmethod
+    def allow_grouped_salary(cls, value: Any) -> Any:
+        if isinstance(value, str) and re.fullmatch(
+            r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})",
+            value.strip(),
+        ):
+            return value.replace(",", "")
+        return value
+
+
 @router.put("/candidate-profile")
 async def update_candidate_profile(
-    payload: dict[str, Any],
+    payload: CandidateProfileUpdate,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     prof = await get_or_create_candidate_profile(db)
-    allowed = {
-        "fullName",
-        "email",
-        "phone",
-        "location",
-        "linkedinUrl",
-        "githubUrl",
-        "portfolioUrl",
-        "yearsExperience",
-        "currentTitle",
-        "noticePeriod",
-        "expectedSalary",
-        "workAuthorization",
-        "targetRoles",
-        "preferredLocations",
-        "workModes",
-        "skills",
-        "targetSalaryMin",
-        "targetSalaryCurrency",
-        "customAnswersJson",
-    }
-    for k, v in payload.items():
-        if k in allowed:
-            if k in ("targetRoles", "preferredLocations", "workModes", "skills") and isinstance(
-                v, str
-            ):
-                setattr(prof, k, [s.strip() for s in v.split(",") if s.strip()])
-            else:
-                setattr(prof, k, v)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(prof, field, value)
     await db.commit()
     await db.refresh(prof)
     return serialize_candidate_profile(prof)

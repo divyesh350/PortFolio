@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.browser.live_media import FPS, LiveMedia, lease_key, receive_video
+from app.browser.live_media import FPS, LEASE_SECONDS, LiveMedia, lease_key, receive_video
 
 
 async def test_exclusive_viewer():
@@ -33,6 +33,30 @@ async def test_video_bytes():
     ]
     assert [part async for part in receive_video(redis, "abc")] == [b"abc"]
     redis.eval.assert_awaited_once()
+
+
+async def test_lease_keeps_waiting_for_slow_encoder_start(monkeypatch):
+    redis = AsyncMock()
+    sub = AsyncMock()
+    redis.pubsub = lambda: sub
+    sub.__aenter__.return_value = sub
+    messages = iter([None] * 4 + [{"type": "message", "data": "YWJj"}])
+    now = 0.0
+
+    async def get_message(**_kwargs):
+        nonlocal now
+        now += 2
+        return next(messages)
+
+    sub.get_message.side_effect = get_message
+    loop = asyncio.get_running_loop()
+    with monkeypatch.context() as patch:
+        patch.setattr(loop, "time", lambda: now)
+        stream = receive_video(redis, "slow")
+        assert await anext(stream) == b"abc"
+        assert redis.eval.await_count == 5
+        assert redis.eval.await_args.args[-1] == LEASE_SECONDS
+        await stream.aclose()
 
 
 @pytest.mark.skipif(

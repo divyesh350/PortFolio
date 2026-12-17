@@ -142,6 +142,7 @@ export function LiveBrowser({
       }
       if (url) URL.revokeObjectURL(url);
       video!.pause();
+      video!.playbackRate = 1;
       video!.removeAttribute("src");
       video!.load();
       onLive(null);
@@ -232,6 +233,11 @@ export function LiveBrowser({
             setBufferMs(lagMs);
             if (end - video!.currentTime > 1.8 && end - 0.35 >= start) {
               video!.currentTime = end - 0.35;
+              video!.playbackRate = 1;
+            } else if (lagMs > 900 && !video!.paused) {
+              video!.playbackRate = 1.06;
+            } else if (lagMs < 550) {
+              video!.playbackRate = 1;
             }
           }
         }

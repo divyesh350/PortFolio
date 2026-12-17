@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -21,24 +22,23 @@ from app.db.models.jarvis import CandidateApplyProfile
 
 async def get_or_create_candidate_profile(db: AsyncSession) -> CandidateApplyProfile:
     """Return singleton `CandidateApplyProfile`, initializing defaults if absent."""
-    row = (
-        await db.execute(
-            select(CandidateApplyProfile).where(CandidateApplyProfile.id == "singleton")
-        )
-    ).scalar_one_or_none()
+    profile_query = select(CandidateApplyProfile).where(CandidateApplyProfile.id == "singleton")
+    row = (await db.execute(profile_query)).scalar_one_or_none()
     if row is not None:
         return row
     settings = get_settings()
-    row = CandidateApplyProfile(
-        id="singleton",
-        fullName="Divyesh Bakaraniya",
-        email=settings.admin_email or "",
-        portfolioUrl=f"https://{settings.public_host}" if settings.public_host else None,
+    await db.execute(
+        insert(CandidateApplyProfile)
+        .values(
+            id="singleton",
+            fullName="Divyesh Bakaraniya",
+            email=settings.admin_email or "",
+            portfolioUrl=f"https://{settings.public_host}" if settings.public_host else None,
+        )
+        .on_conflict_do_nothing(index_elements=[CandidateApplyProfile.id])
     )
-    db.add(row)
     await db.commit()
-    await db.refresh(row)
-    return row
+    return (await db.execute(profile_query)).scalar_one()
 
 
 def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: str) -> str | None:
