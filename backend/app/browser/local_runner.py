@@ -42,7 +42,12 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.browser.application import prepare_application, submit_application, wait_for_decision
+from app.browser.application import (
+    form_digest,
+    prepare_application,
+    submit_application,
+    wait_for_decision,
+)
 from app.browser.live_media import LiveMedia
 from app.browser.session_manager import (
     append_step_log,
@@ -51,6 +56,7 @@ from app.browser.session_manager import (
     browser_frames_channel,
     browser_latest_frame_key,
     browser_lock_key,
+    claim_submission,
     emit_screenshot_frame,
     ensure_submit_proposal,
     is_blocked_host_or_ip,
@@ -620,7 +626,12 @@ async def execute_local_browser_session(
                                             {"ok": True, "action": "ping", "url": str(page.url)}
                                         ),
                                     )
-                        elif act == "approve_submit" and session_row.status == "review":
+                        elif (
+                            act == "approve_submit"
+                            and session_row.status == "review"
+                            and cmd.get("proposalId")
+                            and cmd["proposalId"] == session_row.submitProposalId
+                        ):
                             idle_tracker.touch()
                             submit_approved_event.set()
                         elif act in ("kill", "stop"):
@@ -778,6 +789,7 @@ async def execute_local_browser_session(
             else:
                 profile = await get_or_create_candidate_profile(db)
                 review_url = page.url
+                reviewed = await form_digest(page)
                 summary = await prepare_application(page, profile)
                 session_row.fieldSummaryJson = {**(session_row.fieldSummaryJson or {}), **summary}
                 session_row.targetUrl = review_url
@@ -808,7 +820,17 @@ async def execute_local_browser_session(
                 approved = await wait_for_decision(
                     submit_approved_event, stop_event, max_duration_sec
                 )
-                outcome = await submit_application(page, review_url) if approved else "stopped"
+                if approved and not await claim_submission(
+                    db, session_id, session_row.submitProposalId
+                ):
+                    return {"ok": False, "status": "review_unavailable", "sessionId": session_id}
+                outcome = (
+                    await submit_application(
+                        page, review_url, reviewed=reviewed, stopped=stop_event
+                    )
+                    if approved
+                    else "stopped"
+                )
                 session_row.stage = outcome
                 session_row.status = "submitted" if outcome == "confirmed" else "stopped"
                 session_row.endedAt = datetime.now(UTC)
