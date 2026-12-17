@@ -6,6 +6,7 @@
  */
 
 "use client";
+import { RequestActions } from "@/components/jarvis/request-actions";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
@@ -194,6 +195,16 @@ export default function BrowserPage() {
   // Live Dock state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [liveFrameB64, setLiveFrameB64] = useState<string | null>(null);
+  const [review, setReview] = useState<{
+    sessionId: string;
+    id?: string;
+    stage: string;
+    site: string;
+    answers: Record<string, string>;
+    missing: string[];
+  } | null>(null);
+  const [deciding, setDeciding] = useState(false);
+  const [resolved, setResolved] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState<string>("idle");
   const [liveSteps, setLiveSteps] = useState<
     Array<{ ts: string; message: string }>
@@ -334,6 +345,7 @@ export default function BrowserPage() {
     ])
       .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes]) => {
         if (!active) return;
+        if (window.location.hash === "#profile") setActiveTab("profile");
         let sessionList: Session[] = [];
         if (sRes.ok) {
           sessionList = (await sRes.json()) as Session[];
@@ -448,9 +460,30 @@ export default function BrowserPage() {
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
           imageBase64?: string | null;
+          stage?: string;
+          targetUrl?: string;
+          submitProposalId?: string;
+          applicationReview?: {
+            answers?: Record<string, string>;
+            unknownQuestions?: string[];
+          };
           status?: string;
           stepLogJson?: { steps?: Array<{ ts: string; message: string }> };
         };
+        if (cancelled) return;
+        setReview(
+          data.applicationReview
+            ? {
+                sessionId: activeSessionId,
+                id:
+                  data.status === "review" ? data.submitProposalId : undefined,
+                stage: data.stage ?? "",
+                site: data.targetUrl ?? "",
+                answers: data.applicationReview.answers ?? {},
+                missing: data.applicationReview.unknownQuestions ?? [],
+              }
+            : null,
+        );
         if (data.imageBase64) setLiveFrameB64(data.imageBase64);
         if (data.status) {
           setLiveStatus(data.status);
@@ -657,9 +690,7 @@ export default function BrowserPage() {
       cid = await handleCreateChat();
     }
 
-    const lastPending = [...copilotMessages]
-      .reverse()
-      .find((m) => m.role === "assistant" && m.pendingUrl);
+    const lastPending = opts?.provider ? copilotMessages.at(-1) : undefined;
 
     const userMsg: CopilotMessage = {
       id: `u-${Date.now()}`,
@@ -807,6 +838,38 @@ export default function BrowserPage() {
     await fetchData();
   };
 
+  async function decideApplication(action: "approve" | "reject") {
+    if (!review?.id || review.sessionId !== activeSessionId || deciding) return;
+    setDeciding(true);
+    try {
+      const res = await fetch(
+        "/api/jarvis/proposals/" + encodeURIComponent(review.id) + "/decide",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        },
+      );
+      if (!res.ok) throw new Error();
+      setResolved(review.id);
+      if (action === "reject") await sendControl("stop", {}, review.sessionId);
+      setNotice({
+        tone: "ok",
+        text:
+          action === "reject"
+            ? "Application rejected."
+            : "Approved. Wait for submission confirmation in the activity log.",
+      });
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not confirm the decision. Check session status before retrying.",
+      });
+    } finally {
+      setDeciding(false);
+    }
+  }
+
   const handleDeleteSession = async (sessionId: string) => {
     const res = await fetch(`/api/browser/sessions/${sessionId}`, {
       method: "DELETE",
@@ -900,20 +963,32 @@ export default function BrowserPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch("/api/browser/candidate-profile", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...profile,
-        yearsExperience: profile.yearsExperience
-          ? Number(profile.yearsExperience)
-          : null,
-      }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch("/api/browser/candidate-profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...profile,
+          yearsExperience: profile.yearsExperience
+            ? Number(profile.yearsExperience)
+            : null,
+        }),
+      });
+      if (res.ok) {
+        setNotice({
+          tone: "ok",
+          text: "Profile saved. Return to Live and repeat your job request.",
+        });
+      } else {
+        setNotice({
+          tone: "bad",
+          text: "Profile was not saved. Check your details and retry.",
+        });
+      }
+    } catch {
       setNotice({
-        tone: "ok",
-        text: "Job Applier candidate profile saved.",
+        tone: "bad",
+        text: "Could not reach the server. Your edits are still here.",
       });
     }
   };
@@ -1298,6 +1373,55 @@ export default function BrowserPage() {
                   </div>
                 </div>
 
+                {review &&
+                  review.sessionId === activeSessionId &&
+                  review.id !== resolved && (
+                    <section className="space-y-2 rounded-xl border border-cd-line p-4 text-sm">
+                      <strong>
+                        {review.id
+                          ? "Review application"
+                          : "Manual review needed"}
+                      </strong>
+                      <p className="text-xs break-all text-cd-muted">
+                        {review.site}
+                      </p>
+                      {Object.entries(review.answers).map(([key, value]) => (
+                        <div key={key} className="break-words">
+                          <span className="text-cd-muted">{key} · </span>
+                          {value}
+                        </div>
+                      ))}
+                      {review.missing.length > 0 && (
+                        <p>
+                          Complete these fields manually ·{" "}
+                          {review.missing.join(", ")}
+                        </p>
+                      )}
+                      {review.id ? (
+                        <div className="flex gap-2">
+                          <Button
+                            variant="primary"
+                            disabled={deciding}
+                            onClick={() => void decideApplication("approve")}
+                          >
+                            Approve submission
+                          </Button>
+                          <Button
+                            variant="outline"
+                            disabled={deciding}
+                            onClick={() => void decideApplication("reject")}
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      ) : (
+                        <p>
+                          Use Take Over to continue. JARVIS will leave
+                          submission to you.
+                        </p>
+                      )}
+                    </section>
+                  )}
                 <div className="relative aspect-video overflow-hidden rounded-lg border border-cd-line bg-cd-bg">
                   {liveFrameB64 ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -1391,7 +1515,18 @@ export default function BrowserPage() {
                             Executed · {m.actionExecuted}
                           </div>
                         ) : null}
-                        <p className="whitespace-pre-wrap">{m.content}</p>
+                        <p className="break-words whitespace-pre-wrap">
+                          {m.content}
+                        </p>
+                        {m.role === "assistant" && (
+                          <RequestActions
+                            text={m.content}
+                            busy={copilotBusy}
+                            latest={m === copilotMessages.at(-1)}
+                            send={(prompt) => void handleCopilotSend(prompt)}
+                            openProfile={() => setActiveTab("profile")}
+                          />
+                        )}
                         {m.browserOptions && m.browserOptions.length > 0 ? (
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
                             {m.browserOptions.map((opt) => (
@@ -1712,7 +1847,7 @@ export default function BrowserPage() {
                   ["email", "Email"],
                   ["phone", "Phone"],
                   ["location", "City / Location"],
-                  ["currentTitle", "Current Title"],
+                  ["currentTitle", "Current title / default search role"],
                   ["yearsExperience", "Years Experience"],
                   ["linkedinUrl", "LinkedIn URL"],
                   ["githubUrl", "GitHub URL"],
@@ -1727,6 +1862,7 @@ export default function BrowserPage() {
                   </label>
                   <input
                     type="text"
+                    aria-label={label}
                     value={profile[key]}
                     onChange={(e) =>
                       setProfile((prev) => ({

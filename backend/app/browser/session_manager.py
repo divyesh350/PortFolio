@@ -444,6 +444,15 @@ async def create_browser_session(
     pending_goal: str = "",
 ) -> dict[str, Any]:
     """Create a `BrowserSession` row and enqueue execution on the ARQ browser worker."""
+    if mode == "job_apply" or session_kind == "job_apply":
+        from app.services.candidate_profile import (
+            get_or_create_candidate_profile,
+            missing_profile_fields,
+        )
+
+        missing = missing_profile_fields(await get_or_create_candidate_profile(db))
+        if missing:
+            raise ValueError("Update Job Applier Profile before applying: " + ", ".join(missing))
     del goal_prompt
     safe_url = validate_safe_target_url(url)
     host = (urlparse(safe_url).hostname or "").lower()
@@ -487,10 +496,12 @@ async def create_browser_session(
     ).scalar_one_or_none()
 
     job_id = await enqueue_arq_job("execute_browser_session_job", row.id)
-    if not job_id and redis_client is not None:
-        # Fallback background task inside API only if worker isn't picking up ARQ
-        row.stage = "dispatched"
+    if not job_id:
+        row.status = "failed"
+        row.stage = "queue_unavailable"
+        row.endedAt = datetime.now(UTC)
         await db.commit()
+        raise ValueError("Browser queue unavailable. No session was started.")
 
     return {
         "ok": True,

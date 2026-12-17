@@ -187,6 +187,28 @@ export function useJarvisVoice({
   const transcriptAccRef = useRef("");
   const finalTranscriptRef = useRef("");
   const finalConfidenceRef = useRef(0);
+  const serverStt = useRef<boolean | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/jarvis/voice/live-token", {
+      method: "POST",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const info = await response.json();
+        serverStt.current = Boolean(
+          info.groqWhisperConfigured ||
+          info.geminiConfigured ||
+          info.elevenlabsConfigured ||
+          info.fishConfigured,
+        );
+      })
+      .catch(() => {
+        /* Preserve audio when provider readiness is unknown. */
+      });
+    return () => controller.abort();
+  }, []);
   const objectUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
@@ -1106,7 +1128,10 @@ export function useJarvisVoice({
             const detail = String(msg.detail ?? "Live voice error");
             if (!receivedResult) {
               setError(detail);
-              finishAll(false);
+              // A server error after dispatch may follow a successful tool call.
+              // Do not replay the entire command via HTTP.
+              setVState("idle");
+              finishAll(true);
             } else {
               // Turn succeeded but TTS failed; fall back to HTTP TTS / client TTS
               const fallbackReply =
@@ -1263,6 +1288,11 @@ export function useJarvisVoice({
       setVState("thinking");
       setError(null);
       try {
+        const filename = blob.type.includes("mp4")
+          ? "voice.mp4"
+          : blob.type.includes("ogg")
+            ? "voice.ogg"
+            : "voice.webm";
         const lang = sttIso6391(speechLocaleRef.current);
         if (liveModeRef.current && speakEnabled) {
           const audioBase64 = await blobToBase64(blob);
@@ -1270,7 +1300,7 @@ export function useJarvisVoice({
             {
               type: "audio_turn",
               audioBase64,
-              filename: "voice.webm",
+              filename,
               contentType: blob.type || "audio/webm",
               agentId,
               sessionId: sessionId ?? undefined,
@@ -1287,7 +1317,7 @@ export function useJarvisVoice({
           }
         }
         const form = new FormData();
-        form.append("file", blob, "voice.webm");
+        form.append("file", blob, filename);
         form.append("agentId", agentId);
         if (sessionId) form.append("sessionId", sessionId);
         if (providerOverride) form.append("providerOverride", providerOverride);
@@ -1539,6 +1569,7 @@ export function useJarvisVoice({
           sr.interimResults = true;
           sr.lang = browserRecognitionBcp47(speechLocaleRef.current);
           sr.onresult = (ev: SpeechRecEventLike) => {
+            if (speechRecRef.current !== sr) return;
             speechRestartRef.current.onSuccessfulResult();
             let full = "";
             let finalText = "";
@@ -1590,9 +1621,8 @@ export function useJarvisVoice({
             }
           };
           sr.onend = () => {
-            if (speechRecRef.current === sr) {
-              speechRecRef.current = null;
-            }
+            if (speechRecRef.current !== sr) return;
+            speechRecRef.current = null;
             const decision = speechRestartRef.current.onEnd(
               voiceStateRef.current === "listening" && !cancelledRef.current,
             );
@@ -1613,7 +1643,6 @@ export function useJarvisVoice({
             }, decision.delayMs);
           };
           sr.start();
-          speechRestartRef.current.resetAttempts();
           speechRecRef.current = sr;
         } catch {
           setUsingServerTranscription(true);
@@ -1649,15 +1678,18 @@ export function useJarvisVoice({
         }
         const canUseBrowserFinal =
           speechLocaleRef.current === "en-IN" &&
+          browserFinal === transcriptAccRef.current.trim() &&
           browserFinal.length >= 2 &&
           browserConf >= 0.78 &&
           !hasDevanagariOrArabicScript(browserFinal);
-        if (canUseBrowserFinal) {
+        if (
+          canUseBrowserFinal &&
+          (serverStt.current === false || blob.size <= 256)
+        ) {
           void executeTextTurn(browserFinal);
         } else if (blob.size > 256) {
+          setUsingServerTranscription(true);
           void executeAudioBlob(blob);
-        } else if (transcriptAccRef.current.trim().length >= 2) {
-          void executeTextTurn(transcriptAccRef.current.trim());
         } else if (inLiveCallRef.current && liveModeRef.current) {
           void startListeningRef.current?.();
         } else {

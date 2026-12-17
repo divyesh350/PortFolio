@@ -25,6 +25,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.browser.application import prepare_application, submit_application, wait_for_decision
 from app.browser.local_runner import (
     IDLE_REAPER_TIMEOUT_SEC,
     IdleReaperTracker,
@@ -53,7 +54,6 @@ from app.core.utils import redis_delete, redis_get_str
 from app.db.models.jarvis import BrowserProviderConfig, BrowserSession, SessionVaultEntry
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
-    resolve_deterministic_field_answer,
 )
 from app.services.secrets import resolve_many_secrets
 
@@ -358,7 +358,7 @@ async def execute_browser_session(
 
                         if act == "ping":
                             ack_res = {"ok": True, "action": "ping", "url": str(page.url)}
-                        elif act in ("submit", "approve_submit"):
+                        elif act == "approve_submit" and session_row.status == "review":
                             idle_tracker.touch()
                             submit_approved_event.set()
                         elif act in ("kill", "stop"):
@@ -460,45 +460,51 @@ async def execute_browser_session(
                 await stop_event.wait()
             else:
                 profile = await get_or_create_candidate_profile(db)
-                inputs = await page.query_selector_all("input, textarea")
-                filled: dict[str, str] = {}
-                for elem in inputs[:25]:
-                    label = (
-                        (await elem.get_attribute("aria-label"))
-                        or (await elem.get_attribute("placeholder"))
-                        or (await elem.get_attribute("name"))
-                        or ""
-                    ).strip()
-                    if not label:
-                        continue
-                    ans = resolve_deterministic_field_answer(profile, label)
-                    if ans:
-                        await elem.fill(ans)
-                        filled[label] = ans
-                session_row.fieldSummaryJson = {"answers": filled}
-                shot = await page.screenshot(type="jpeg", quality=60)
+                review_url = page.url
+                summary = await prepare_application(page, profile)
+                session_row.fieldSummaryJson = {**(session_row.fieldSummaryJson or {}), **summary}
+                session_row.targetUrl = review_url
+                await emit_screenshot_frame(
+                    page, redis_client, session_id, status="review", stage="prepared"
+                )
+                if (
+                    not summary["answers"]
+                    or summary["unknownQuestions"]
+                    or session_row.site == "linkedin"
+                    or session_row.site.endswith("linkedin.com")
+                ):
+                    session_row.status = "takeover"
+                    session_row.stage = "manual_review"
+                    append_step_log(
+                        session_row, "Review the form manually. No automatic submission."
+                    )
+                    await db.commit()
+                    await stop_event.wait()
+                    return {"ok": False, "status": "stopped", "sessionId": session_id}
+                submit_approved_event.clear()
                 await ensure_submit_proposal(
                     db,
                     redis_client,
                     session_row,
-                    action_description=f"Submit prepared job application on {session_row.site}",
+                    action_description=f"Submit reviewed application on {session_row.site}",
                 )
-                await asyncio.wait_for(submit_approved_event.wait(), timeout=max_duration_sec)
-                if not stop_event.is_set() and session_row.site != "linkedin":
-                    btn = await page.query_selector("button[type='submit'], input[type='submit']")
-                    if btn:
-                        await btn.click()
-                    shot = await page.screenshot(type="jpeg", quality=60)
-                await save_session_proof_and_obsidian(
-                    db,
-                    redis_client,
-                    session_row,
-                    topic=f"Submission Proof - {session_row.site}",
-                    screenshot_bytes=shot,
+                approved = await wait_for_decision(
+                    submit_approved_event, stop_event, max_duration_sec
                 )
-                session_row.status = "submitted"
+                outcome = await submit_application(page, review_url) if approved else "stopped"
+                session_row.stage = outcome
+                session_row.status = "submitted" if outcome == "confirmed" else "stopped"
                 session_row.endedAt = datetime.now(UTC)
+                append_step_log(session_row, f"Application result: {outcome}")
                 await db.commit()
+                if outcome == "confirmed":
+                    await save_session_proof_and_obsidian(
+                        db,
+                        redis_client,
+                        session_row,
+                        topic=f"Submission Proof - {session_row.site}",
+                        screenshot_bytes=await page.screenshot(type="jpeg", quality=60),
+                    )
     except Exception as exc:
         session_row.status = "failed"
         session_row.stage = "error"

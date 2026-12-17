@@ -151,6 +151,12 @@ async def test_db_vault_secrets_without_env_vars(monkeypatch: Any) -> None:
     assert await resolve_secret(db, "azure_speech") == "az_db_key_4444"  # type: ignore[arg-type]
     assert await resolve_secret(db, "azure_speech_region") == "westeurope"  # type: ignore[arg-type]
 
+    import httpx
+
+    async def fake_send(self, req, **kwargs):
+        return httpx.Response(200, json={}, request=req)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
     svc = VoiceService(db, FakeRedis())  # type: ignore[arg-type]
     health = await svc.health_check_all()
     assert health["providers"]["fish-audio"]["configured"] is True

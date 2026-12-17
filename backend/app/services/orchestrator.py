@@ -59,6 +59,7 @@ from app.services.agent_registry import (
     get_tool_names_for_agents,
     route_prompt_to_agents,
 )
+from app.services.assistant_requests import browser_request, detail_request, task_reply
 from app.services.gmail_monitor import (
     execute_gmail_send_proposal,
     queue_gmail_send_proposal,
@@ -339,7 +340,7 @@ _READ_ONLY_TOOLS = frozenset(
         "find_businesses_without_website",
     }
 )
-_NO_SYNTHESIS_TOOLS = frozenset({"propose_crud", "life_os_read", "gmail_check_attention"})
+_NO_SYNTHESIS_TOOLS = frozenset({"propose_crud", "gmail_check_attention"})
 _RESEARCH_CACHE_TTL_SEC = 600
 _STATIC_SYSTEM_RULES = (
     "Rules:\n"
@@ -396,7 +397,10 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
                 if isinstance(p, dict)
             ],
             "tasks": [
-                {"id": t.get("id"), "status": t.get("status"), "title": t.get("title")}
+                {
+                    k: t.get(k)
+                    for k in ("id", "status", "title", "description", "dueDate", "priority")
+                }
                 for t in (result.get("tasks") or [])[:15]
                 if isinstance(t, dict)
             ],
@@ -1255,12 +1259,27 @@ async def _execute_tool_call(
             }
         url = raw_url
         kind = str(
-            args.get("sessionKind")
-            or ("job_apply" if "apply" in prompt.lower() or "job" in prompt.lower() else "general")
+            args.get("sessionKind") or ("job_apply" if "apply" in prompt.lower() else "general")
         )
         site = (
             urlparse(url if url.startswith("http") else f"https://{url}").hostname or ""
         ).removeprefix("www.")
+        if kind == "job_apply":
+            from app.services.candidate_profile import (
+                get_or_create_candidate_profile,
+                missing_profile_fields,
+            )
+
+            missing = missing_profile_fields(await get_or_create_candidate_profile(db))
+            if missing:
+                return {
+                    "clarification": {
+                        "question": "Open Job Applier Profile, update "
+                        + ", ".join(missing)
+                        + ", then save and repeat your request.",
+                        "options": [],
+                    }
+                }
         chosen = browser_provider_choice or args.get("provider") or None
         if not chosen:
             settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
@@ -1686,7 +1705,54 @@ async def run_neural_turn(
             requested_agent=agent_id,
             active_agents=active_agents,
         )
-        if pre_hit is not None:
+        direct = (
+            await browser_request(
+                db,
+                clean_prompt,
+                [
+                    {"role": m.role, "content": m.content}
+                    for m in reversed(recent_msgs)
+                    if m.role == "assistant"
+                ],
+            )
+            if agent_id in ("auto", "browser")
+            else None
+        )
+        detail = detail_request(clean_prompt, history) if agent_id in ("auto", "life_os") else None
+        if direct and direct.get("applicationUrl"):
+            clean_prompt = "Apply for this job " + direct["applicationUrl"]
+            direct = None
+        if direct:
+            reply_text = direct["reply"]
+            if direct.get("needsInput"):
+                tool_outputs["clarification"] = {"question": reply_text}
+        elif detail or (
+            pre_hit and pre_hit.get("tool") == "life_os_read" and "task" in clean_prompt.lower()
+        ):
+            snap = await read_life_os_snapshot(db)
+            reply_text = task_reply(snap, clean_prompt, detailed=bool(detail))
+        elif re.match(r"^(?:please )?apply\b", clean_prompt, re.I) and _extract_url_from_prompt(
+            clean_prompt
+        ):
+            browser = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name="browser_open_or_apply",
+                args={"sessionKind": "job_apply"},
+                prompt=clean_prompt,
+                browser_provider_choice=browser_provider,
+            )
+            if browser.get("clarification"):
+                tool_outputs["clarification"] = browser["clarification"]
+            else:
+                tool_outputs["browser"] = browser
+                browser_choice_card = browser.get("browserLaunchChoice")
+                browser_launched_card = browser.get("browserLaunch")
+            reply_text = _build_deterministic_reply(
+                assistant_name, clean_prompt, regions, tool_outputs
+            )
+        elif pre_hit is not None:
             tool_outputs["rag"] = {
                 "sessionMemories": 0,
                 "memories": 0,
@@ -1845,7 +1911,7 @@ async def run_neural_turn(
                             if tres.get("noteSaved"):
                                 notes_saved.append(tres)
 
-                    # Skip synthesis LLM hop when only propose_crud / life_os_read / gmail_check_attention ran
+                    # Skip synthesis LLM hop when only propose_crud / gmail_check_attention ran
                     if all_called_tools and all_called_tools.issubset(_NO_SYNTHESIS_TOOLS):
                         reply_text = _build_deterministic_reply(
                             assistant_name, clean_prompt, regions, tool_outputs
@@ -2109,6 +2175,9 @@ def _build_deterministic_reply(
         if (k == "life_os" or k.startswith("life_os_read_")) and isinstance(v, dict)
     ]
     for snap in life_os_results:
+        if "task" in prompt.lower():
+            lines.append(task_reply(snap, prompt, detailed=True))
+            continue
         open_tasks = [t for t in (snap.get("tasks") or []) if t.get("status") != "completed"]
         active_habits = [h for h in (snap.get("habits") or []) if h.get("isActive", True)]
         reminders = snap.get("reminders") or []

@@ -6,6 +6,7 @@
  */
 
 "use client";
+import { RequestActions } from "@/components/jarvis/request-actions";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
@@ -858,7 +859,15 @@ export default function JarvisChatPage() {
                         {msg.role === "user" ? (
                           <p className="whitespace-pre-wrap">{msg.content}</p>
                         ) : (
-                          <JarvisMarkdown content={msg.content} />
+                          <>
+                            <JarvisMarkdown content={msg.content} />
+                            <RequestActions
+                              text={msg.content}
+                              busy={isLoading}
+                              latest={idx === visibleMessages.length - 1}
+                              send={(prompt) => void sendPrompt(prompt)}
+                            />
+                          </>
                         )}
                         {msg.role === "assistant" &&
                         msg.metadata?.clarificationOptions &&
@@ -1036,6 +1045,17 @@ export default function JarvisChatPage() {
                   <Mic className="size-4" aria-hidden="true" />
                 )}
               </button>
+              {voice.lastTranscript &&
+                !input &&
+                voice.voiceState === "idle" && (
+                  <button
+                    type="button"
+                    className="rounded-lg border border-cd-line p-2 text-xs text-cd-muted"
+                    onClick={() => setInput(voice.lastTranscript)}
+                  >
+                    Edit last transcript
+                  </button>
+                )}
               <textarea
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
