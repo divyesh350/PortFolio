@@ -96,15 +96,15 @@ async def test_llm_router_free_first_rotation_and_cooldown(monkeypatch: Any) -> 
 
     candidates, keys = await select_candidate_models(db, redis, agent_id="auto")  # type: ignore[arg-type]
     assert set(keys.keys()) == {"gemini", "groq", "openai"}
-    # Free tier models must precede paid OpenAI models in free_first_best mode
-    first_paid_idx = next(i for i, m in enumerate(candidates) if m.tier != "free")
-    assert first_paid_idx >= 3
+    # Legacy free-first setting is now strict: paid keys remain configured, never routed.
+    assert candidates and all(m.tier == "free" for m in candidates)
+    assert not any(m.provider == "openai" for m in candidates)
 
-    # Cooldown skips a rate-limited model to the back
+    # Cooldown excludes a rate-limited model
     top_model = candidates[0]
     await redis.set(f"jarvis:llm:cooldown:{top_model.provider}:{top_model.model_id}", "1", ex=60)
     rotated, _ = await select_candidate_models(db, redis, agent_id="auto")  # type: ignore[arg-type]
-    assert rotated[0].model_id != top_model.model_id
+    assert all(m.model_id != top_model.model_id for m in rotated)
 
 
 async def test_approval_gated_life_os_crud_proposal_and_execution() -> None:
@@ -201,6 +201,6 @@ async def test_browser_providers_and_portable_cookie_vault(monkeypatch: Any) -> 
     ids = {o["id"]: o for o in opts["options"]}
     assert set(ids.keys()) == {"docker_chromium", "browserless", "anchor", "kernel"}
     assert ids["anchor"]["configured"] is True
-    assert opts["recommended"] == "anchor"
+    assert opts["recommended"] == "docker_chromium"
     assert opts["hasSavedCookies"] is True
     get_settings.cache_clear()

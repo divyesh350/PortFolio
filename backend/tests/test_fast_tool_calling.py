@@ -446,8 +446,8 @@ async def test_llm_router_filters_reasoning_and_write_unsafe_and_pins_tool_choic
         prefer_fast_non_reasoning=True,
     )
     ids = {c.model_id for c in candidates}
-    assert "gemini-2.5-flash" in ids
-    assert "gemini-2.5-pro" not in ids  # reasoning model excluded on tool hop
+    assert "gemini-3.8-flash" in ids
+    assert "gemini-4-hydrogen" not in ids  # reasoning model excluded on tool hop
     assert "o4-mini" not in ids  # reasoning model excluded on tool hop
     assert "nvidia/nemotron-3.5-bolt-e4b" not in ids  # write_safe=False excluded
     assert "google/gemma-3-12b-it" not in ids  # supports_tools=False excluded
@@ -494,7 +494,7 @@ async def test_llm_router_filters_reasoning_and_write_unsafe_and_pins_tool_choic
         tools=select_tools_for_agents(["life_os"]),
         tool_choice="propose_crud",
         provider_override="gemini",
-        model_override="gemini-2.5-flash",
+        model_override="gemini-3.8-flash",
     )
     assert out["tool_calls"][0]["name"] == "propose_crud"
     sent = seen_payloads[0]["json"]

@@ -243,8 +243,11 @@ class VoiceProviderRegistry:
 
         # Prefer closed-circuit providers first, keep open-circuit providers as final safety net
         closed = [c for c in candidates if not await self._is_circuit_open(c.name)]
-        opened = [c for c in candidates if c not in closed]
-        ordered = (closed + opened)[:max_attempts]
+        ordered = closed[:max_attempts]
+        if not ordered:
+            raise VoiceProviderError(
+                "All configured voice providers are cooling down.", provider="none", retryable=True
+            )
 
         last_error: VoiceProviderError | None = None
         for idx, provider in enumerate(ordered):
@@ -294,8 +297,11 @@ class VoiceProviderRegistry:
 
         max_attempts = 1 if not fb.enabled else min(len(candidates), 1 + max(0, fb.max_fallbacks))
         closed = [c for c in candidates if not await self._is_circuit_open(c.name)]
-        opened = [c for c in candidates if c not in closed]
-        ordered = (closed + opened)[:max_attempts]
+        ordered = closed[:max_attempts]
+        if not ordered:
+            raise VoiceProviderError(
+                "All configured voice providers are cooling down.", provider="none", retryable=True
+            )
 
         last_error: VoiceProviderError | None = None
         for idx, provider in enumerate(ordered):
@@ -306,6 +312,10 @@ class VoiceProviderRegistry:
                     if chunk:
                         emitted_any = True
                         yield chunk, provider.name, idx
+                if not emitted_any:
+                    raise VoiceProviderError(
+                        "Empty audio stream", provider=provider.name, retryable=True
+                    )
                 await self._record_success(provider.name)
                 return
             except Exception as exc:

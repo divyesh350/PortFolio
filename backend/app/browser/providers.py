@@ -118,12 +118,15 @@ async def list_browser_provider_options(
     docker_ready = _enabled("docker_chromium", True)
 
     recommended = "docker_chromium"
-    if is_job and anchor_ready:
-        recommended = "anchor"
-    elif not is_job and browserless_ready:
-        recommended = "browserless"
-    elif kernel_ready and not docker_ready:
-        recommended = "kernel"
+    if not docker_ready:
+        if is_job and anchor_ready:
+            recommended = "anchor"
+        elif browserless_ready:
+            recommended = "browserless"
+        elif anchor_ready:
+            recommended = "anchor"
+        elif kernel_ready:
+            recommended = "kernel"
 
     options = [
         {

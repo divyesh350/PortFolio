@@ -30,6 +30,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import os
 import re
 from collections.abc import AsyncIterator
 from dataclasses import asdict, replace
@@ -49,6 +50,7 @@ from app.core.utils import (
 )
 from app.db.models.cms import Experience, Project, SkillGroup
 from app.db.models.jarvis import JarvisProposal
+from app.services.llm_router import PAID_POLICIES
 from app.services.secrets import (
     get_secret_status_map,
     resolve_many_secrets,
@@ -58,6 +60,7 @@ from app.services.secrets import (
 from app.services.voice.base import BaseVoiceProvider
 from app.services.voice.providers import (
     AzureSpeechProvider,
+    CartesiaVoiceProvider,
     EdgeTTSProvider,
     ElevenLabsProvider,
     FishAudioProvider,
@@ -86,6 +89,7 @@ from app.services.voice.types import (
 )
 
 VOICE_SECRET_KEYS = [
+    "cartesia",
     "fish_audio_tts",
     "fish_audio_agents",
     "fish_audio_agent_id",
@@ -192,6 +196,7 @@ class VoiceService:
         murf_used = await self._get_monthly_chars("murf")
 
         registry = VoiceProviderRegistry(redis_client=self.redis)
+        registry.register_factory("cartesia", CartesiaVoiceProvider)
         registry.register_factory("fish-audio", FishAudioProvider)
         registry.register_factory("murf", MurfVoiceProvider)
         registry.register_factory("elevenlabs", ElevenLabsProvider)
@@ -209,6 +214,18 @@ class VoiceService:
             return pv
 
         configs = [
+            VoiceProviderConfig(
+                name="cartesia",
+                priority=0,
+                enabled=bool(secrets.get("cartesia")),
+                api_key=secrets.get("cartesia"),
+                models=["sonic-3.6", "sonic-3.5"],
+                default_model="sonic-3.6",
+                default_voice_id=_voice_for("cartesia", DEFAULT_PROVIDER_VOICES["cartesia"]),
+                supports_streaming=True,
+                supports_realtime=True,
+                timeout_ms=timeout_ms,
+            ),
             VoiceProviderConfig(
                 name="fish-audio",
                 priority=1,
@@ -233,7 +250,7 @@ class VoiceService:
                 enabled=bool(secrets.get("murf")),
                 api_key=secrets.get("murf"),
                 base_url="https://api.murf.ai",
-                models=["GEN2", "FALCON"],
+                models=["GEN2", "FALCON", "falcon-2.1"],
                 default_model=provider_models.get("murf") or DEFAULT_PROVIDER_MODELS["murf"],
                 default_voice_id=_voice_for("murf", "en-US-ken"),
                 supports_streaming=True,
@@ -310,6 +327,7 @@ class VoiceService:
 
         # Register all providers (even unconfigured ones directly so health check lists all)
         factory_map = {
+            "cartesia": CartesiaVoiceProvider,
             "fish-audio": FishAudioProvider,
             "murf": MurfVoiceProvider,
             "elevenlabs": ElevenLabsProvider,
@@ -333,6 +351,7 @@ class VoiceService:
                     "format": request.format,
                     "speed": request.speed,
                     "provider": normalize_provider_name(request.provider) or active_provider or "",
+                    "version": 2,
                 },
                 sort_keys=True,
             ).encode("utf-8")
@@ -344,6 +363,8 @@ class VoiceService:
         if not voice_id or not voice_id.strip():
             return False
         vid = voice_id.strip()
+        if provider_name == "cartesia":
+            return bool(re.fullmatch(r"[0-9a-fA-F-]{36}", vid))
         if provider_name == "openai":
             return vid in _OPENAI_BUILTIN_VOICES
         if provider_name == "elevenlabs":
@@ -389,9 +410,31 @@ class VoiceService:
             elif self._voice_id_matches_provider(pname, provider.config.default_voice_id):
                 chosen = (provider.config.default_voice_id or "").strip()
 
-        if chosen:
-            return replace(request, voice_id=chosen, provider=pname)
-        return replace(request, voice_id=None, provider=pname)
+        model = (
+            request.model
+            if request.model in provider.config.models
+            else provider.config.default_model
+        )
+        if (
+            getattr(settings_row, "llmRotationPolicy", None) not in PAID_POLICIES
+            and pname == "fish-audio"
+        ):
+            model = "s3-pro-free"
+        return replace(request, voice_id=chosen, provider=pname, model=model)
+
+    @staticmethod
+    def _cost_safe_fallback(fallback: FallbackConfig, settings_row: Any) -> FallbackConfig:
+        if getattr(settings_row, "llmRotationPolicy", None) in PAID_POLICIES:
+            return fallback
+        confirmed = {name.strip() for name in os.getenv("JARVIS_CONFIRMED_FREE_TTS", "").split(",")}
+        allowed = {"fish-audio", "edge-tts"} | (confirmed & {"cartesia", "murf", "elevenlabs"})
+        return replace(
+            fallback,
+            excluded_providers=list(
+                set(fallback.excluded_providers)
+                | ({"cartesia", "murf", "elevenlabs", "openai", "azure", "google"} - allowed)
+            ),
+        )
 
     def _override_for_use_case(self, settings_row: Any, use_case: str) -> str | None:
         raw_prefs = (
@@ -408,6 +451,7 @@ class VoiceService:
     async def synthesize(self, request: TTSRequest) -> TTSResponse:
         """Synthesize audio with Redis caching and automatic provider fallback."""
         registry, fallback_cfg, active_provider, _, settings_row = await self.build_context()
+        fallback_cfg = self._cost_safe_fallback(fallback_cfg, settings_row)
         primary = (
             normalize_provider_name(request.provider)
             or self._override_for_use_case(settings_row, request.use_case)
@@ -480,6 +524,7 @@ class VoiceService:
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[tuple[bytes, str, int]]:
         """Stream audio chunks with automatic fallback before first chunk."""
         registry, fallback_cfg, active_provider, _, settings_row = await self.build_context()
+        fallback_cfg = self._cost_safe_fallback(fallback_cfg, settings_row)
         primary = (
             normalize_provider_name(request.provider)
             or self._override_for_use_case(settings_row, "streaming")
@@ -973,6 +1018,7 @@ class VoiceService:
         health_map = await registry.health_check_all()
 
         secret_key_for = {
+            "cartesia": "cartesia",
             "fish-audio": "fish_audio_tts",
             "murf": "murf",
             "elevenlabs": "elevenlabs",

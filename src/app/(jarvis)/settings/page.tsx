@@ -716,8 +716,10 @@ export default function SettingsPage() {
                 className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
               >
                 <option value="free_first_best">
-                  Free-First Best Rotating (Recommended)
+                  Strict Free — no paid LLM fallback
                 </option>
+                <option value="performance">Fast Free — speed priority</option>
+                <option value="hybrid">Free First, Paid Fallback (Opt-in)</option>
                 <option value="best_quality">
                   Highest Quality First (Includes Paid)
                 </option>

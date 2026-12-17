@@ -29,6 +29,8 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
+import time
 from typing import Annotated, Any
 
 from fastapi import (
@@ -72,6 +74,8 @@ from app.services.voice import (
 )
 from app.services.voice.base import clean_speech_text
 from app.services.voice.speech_locale import stt_iso6391
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/voice", tags=["unified-voice"])
 
@@ -264,6 +268,8 @@ async def realtime_tts_ws(
         voice_id: str | None = None,
         model: str | None = None,
         provider: str | None = None,
+        voice_service: VoiceService | None = None,
+        emit_flush: bool = True,
     ) -> None:
         tts_req = TTSRequest(
             text=text,
@@ -275,10 +281,18 @@ async def realtime_tts_ws(
             cache_ttl_sec=0,
         )
         sent_meta = False
-        async for chunk, provider_name, fb_count in svc.stream_synthesize(tts_req):
+        started = time.monotonic()
+        async for chunk, provider_name, fb_count in (voice_service or svc).stream_synthesize(
+            tts_req
+        ):
             if cancel_event.is_set():
                 return
             if not sent_meta:
+                logger.info(
+                    "Voice first audio provider=%s elapsed_ms=%d",
+                    provider_name,
+                    int((time.monotonic() - started) * 1000),
+                )
                 await websocket.send_json(
                     {"type": "meta", "provider": provider_name, "fallbackCount": fb_count}
                 )
@@ -291,11 +305,13 @@ async def realtime_tts_ws(
                     "chunkBase64": base64.b64encode(chunk).decode("ascii"),
                 }
             )
-        if not cancel_event.is_set():
+        if emit_flush and not cancel_event.is_set():
             await websocket.send_json({"type": "flush"})
 
     async def _run_live_turn(msg: dict[str, Any], msg_type: str) -> None:
         last_reply = ""
+        speech_task: asyncio.Task[None] | None = None
+        turn_started = time.monotonic()
         turn_id = str(msg.get("turnId") or "").strip() or None
         session_id = str(msg.get("sessionId") or "").strip() or None
         try:
@@ -397,6 +413,34 @@ async def realtime_tts_ws(
             async def _is_cancelled() -> bool:
                 return cancel_event.is_set()
 
+            async def _start_speech(reply: str) -> None:
+                nonlocal speech_task
+                if speech_task is not None or not bool(msg.get("speakReply", True)):
+                    return
+                speak_text = clean_speech_text(reply, max_chars=700)
+                if not speak_text or cancel_event.is_set():
+                    return
+
+                async def _speak() -> None:
+                    # A separate DB session avoids concurrent operations on the
+                    # orchestrator's AsyncSession while persistence finishes.
+                    async with contextlib.aclosing(get_db_session()) as sessions:
+                        async for voice_db in sessions:
+                            await _stream_tts_over_ws(
+                                speak_text,
+                                voice_id=msg.get("voiceId"),
+                                model=msg.get("model"),
+                                provider=msg.get("provider"),
+                                voice_service=VoiceService(voice_db, redis_client),
+                                emit_flush=False,
+                            )
+
+                speech_task = asyncio.create_task(_speak())
+
+            logger.info(
+                "Voice transcription ready elapsed_ms=%d",
+                int((time.monotonic() - turn_started) * 1000),
+            )
             turn_res = await run_neural_turn(
                 db,
                 redis_client,
@@ -407,6 +451,8 @@ async def realtime_tts_ws(
                 model_override=msg.get("modelOverride"),
                 session_id=session_id,
                 disconnect_check=_is_cancelled,
+                on_reply_ready=_start_speech,
+                voice_mode=True,
             )
             if cancel_event.is_set() or turn_res.get("cancelled"):
                 return
@@ -425,15 +471,12 @@ async def realtime_tts_ws(
                     ex=600,
                 )
             await websocket.send_json({"type": "turn_result", **turn_payload})
-            if bool(msg.get("speakReply", True)) and last_reply:
-                speak_text = clean_speech_text(last_reply, max_chars=700)
-                if speak_text:
-                    await _stream_tts_over_ws(
-                        speak_text,
-                        voice_id=msg.get("voiceId"),
-                        model=msg.get("model"),
-                        provider=msg.get("provider"),
-                    )
+            if speech_task is None and last_reply:
+                await _start_speech(last_reply)
+            if speech_task is not None:
+                await speech_task
+            if not cancel_event.is_set():
+                await websocket.send_json({"type": "flush"})
         except asyncio.CancelledError:
             raise
         except VoiceProviderError as exc:
@@ -458,6 +501,13 @@ async def realtime_tts_ws(
                             "turnId": turn_id,
                         }
                     )
+
+        finally:
+            if speech_task is not None:
+                if not speech_task.done():
+                    speech_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await speech_task
 
     async def _run_raw_tts(msg: dict[str, Any]) -> None:
         try:

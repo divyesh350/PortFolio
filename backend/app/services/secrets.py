@@ -84,6 +84,7 @@ SECRET_CATALOG: tuple[SecretSpec, ...] = (
         True,
     ),
     # Voice & Audio
+    SecretSpec("cartesia", "CARTESIA_API_KEY", "voice", "Cartesia", "Sonic streaming TTS", True),
     SecretSpec(
         "fish_audio_tts",
         "FISH_API_KEY_TTS",
