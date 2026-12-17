@@ -1,0 +1,19 @@
+login /login [] JARVIS · PERSONAL AI OS Admin password Sign in to JARVIS  Sign in with
+admin/login /admin/login [] DIVYESH · COMMAND DECK Admin password Portfolio & JARVIS Access  Sign
+today /today [] TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETTINGS JA
+chat /chat [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+browser /browser [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+life-os /life-os [ 360 ] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+brain /brain [] TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETTINGS BR
+skills /skills [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+artifacts /artifacts [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+settings /settings [ 360, 390 ] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+recruiter /recruiter [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+obsidian /obsidian [ 360, 390 ] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+admin /admin [ 360 ] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project
+admin/projects /admin/projects [] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project
+admin/experience /admin/experience [] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project
+admin/resume /admin/resume [] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project
+admin/skills /admin/skills [] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project
+u/sample /u/sample [] 404 This page could not be found.
+ / [] DB Work Experience Stack About Contact DIVYESH BAKARANIYA  Full-stack
