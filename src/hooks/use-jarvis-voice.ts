@@ -1161,7 +1161,14 @@ export function useJarvisVoice({
               setVState("idle");
               finishAll(true);
             } else {
-              // Turn succeeded but TTS failed; fall back to HTTP TTS / client TTS
+              // Never replay a reply after receiving partial audio.
+              if (collectedChunks.length > 0) {
+                setError("Voice playback was interrupted. The text reply is available in chat.");
+                finishPlayback();
+                finishAll(true);
+                return;
+              }
+              // Turn succeeded but TTS failed before audio; fall back to HTTP TTS.
               const fallbackReply =
                 typeof msg.reply === "string" && msg.reply
                   ? msg.reply

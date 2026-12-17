@@ -16,11 +16,15 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
+import math
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -40,21 +44,28 @@ RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
 WRITE_TOOL_NAMES = frozenset({"propose_crud", "gmail_propose_send", "browser_open_or_apply"})
 _FAST_TOOL_MODEL_IDS = frozenset(
     {
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
         "gemini-2.5-flash-lite",
-        "llama-3.3-70b-versatile",
-        "openai/gpt-oss-120b",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.8-27b",
         "nvidia/nemotron-3.5-bolt-e4b",
-        "z-ai/glm-5.3-flash",
-        "mistral-small-latest",
-        "mistralai/mistral-small-3.1-24b-instruct:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
         "gpt-4o-mini",
-        "claude-3-5-haiku-latest",
-        "google/gemini-2.5-flash",
+        "mistral-small-latest",
     }
 )
+PAID_POLICIES = frozenset({"best_quality", "hybrid"})
+AGENT_PREFERENCES = {
+    "auto": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
+    "voice": ("openai/gpt-oss-20b", "gemini-3.5-flash-lite", "nvidia/nemotron-3.5-bolt-e4b"),
+    "life_os": ("gemini-3.5-flash-lite", "openai/gpt-oss-20b"),
+    "gmail": ("gemini-3.5-flash-lite", "openai/gpt-oss-20b"),
+    "research": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
+    "obsidian": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
+    "browser": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
+    "skills": ("gemini-3.8-flash", "qwen/qwen4-35b-a3b"),
+    "strategy": ("gemini-4-hydrogen", "openai/gpt-oss-120b"),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,55 +83,33 @@ class ModelSpec:
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
-    # Free-first / Free-tier top models
-    ModelSpec(
-        "gemini", "gemini-2.5-pro", "Gemini 2.5 Pro (Free Tier)", "free", 94, True, True, True
-    ),
-    ModelSpec("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash (Free Tier)", "free", 90, True, True),
-    ModelSpec("groq", "llama-3.3-70b-versatile", "Groq Llama 3.3 70B", "free", 88, True, True),
-    ModelSpec("groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 91, True, True),
-    ModelSpec("groq", "qwen/qwen3-32b", "Groq Qwen 3 32B", "free", 85, True, True, True),
-    ModelSpec(
-        "openrouter",
-        "qwen/qwen3-235b-a22b:free",
-        "OpenRouter Qwen3 235B (Free)",
-        "free",
-        92,
-        True,
-        True,
-        True,
-    ),
+    ModelSpec("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "free", 96, True, True, True),
+    ModelSpec("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash", "free", 94),
+    ModelSpec("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "free", 87),
+    ModelSpec("gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "free", 78),
+    ModelSpec("groq", "openai/gpt-oss-20b", "Groq GPT-OSS 20B", "free", 86),
+    ModelSpec("groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 92),
+    ModelSpec("groq", "qwen/qwen3.8-27b", "Groq Qwen 3.8 27B", "free", 89),
+    ModelSpec("openrouter", "z-ai/glm-5.3:free", "GLM 5.3 Free", "free", 93, False, False, True),
     ModelSpec(
         "openrouter",
-        "deepseek/deepseek-r1-0528:free",
-        "OpenRouter DeepSeek R1 (Free)",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "Nemotron Ultra Free",
         "free",
-        93,
+        94,
         False,
         False,
         True,
     ),
     ModelSpec(
-        "openrouter",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "OpenRouter Llama 3.3 70B (Free)",
-        "free",
-        87,
-        True,
-        True,
+        "openrouter", "google/gemma-4-31b-it:free", "Gemma 4 31B Free", "free", 88, False, False
     ),
     ModelSpec(
-        "openrouter",
-        "mistralai/mistral-small-3.1-24b-instruct:free",
-        "OpenRouter Mistral Small 3.1 (Free)",
-        "free",
-        83,
-        True,
-        True,
+        "openrouter", "recursive/flint-v1.1:free", "Flint 1.1 Free", "free", 88, False, False
     ),
-    ModelSpec("mistral", "mistral-large-latest", "Mistral Large", "free", 86, True, True),
-    ModelSpec("mistral", "mistral-small-latest", "Mistral Small", "free", 82, True, True),
-    ModelSpec("gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "free", 78, True, True),
+    ModelSpec("openrouter", "openrouter/free", "OpenRouter Free Router", "free", 75, False, False),
+    ModelSpec("mistral", "mistral-large-latest", "Mistral Large", "flagship", 86),
+    ModelSpec("mistral", "mistral-small-latest", "Mistral Small", "low_cost", 82),
     # Paid / Flagship models (unlocked when user provides keys & requests or free exhausted)
     ModelSpec(
         "anthropic", "claude-sonnet-4-20250514", "Claude Sonnet 4", "flagship", 97, True, True
@@ -151,90 +140,18 @@ MODEL_CATALOG: tuple[ModelSpec, ...] = (
         True,
         True,
     ),
-    # NVIDIA NIM — Free-tier models only (https://build.nvidia.com/models)
+    # Free development endpoints, subject to the account's trial entitlement.
     ModelSpec(
         "nvidia",
         "nvidia/nemotron-3.5-super-vl-120b-a12b",
-        "NVIDIA Nemotron 3.5 Super 120B (Free · Agentic/Coding)",
+        "Nemotron Super VL",
         "free",
         93,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "nvidia/nemotron-3-ultra-550b-a55b",
-        "NVIDIA Nemotron 3 Ultra 550B (Free · Deep Reasoning)",
-        "free",
-        94,
-        True,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-        "NVIDIA Nemotron 3.5 Lightning 30B (Free · Fast Tools)",
-        "free",
-        87,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "nvidia/nemotron-3.5-bolt-e4b",
-        "NVIDIA Nemotron 3.5 Bolt (Free · Ultra-Fast)",
-        "free",
-        82,
-        True,
-        False,
-    ),
-    ModelSpec(
-        "nvidia",
-        "qwen/qwen4-35b-a3b",
-        "NVIDIA Qwen4 35B-A3B (Free · Coding/Math)",
-        "free",
-        90,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "moonshotai/kimi-k3.1-pro",
-        "NVIDIA Kimi K3.1 Pro (Free · Synthesis)",
-        "free",
-        91,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "z-ai/glm-5.3-flash",
-        "NVIDIA GLM 5.3 Flash (Free · Fast Chat)",
-        "free",
-        88,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "minimaxai/minimax-m3.1-flash",
-        "NVIDIA MiniMax M3.1 Flash (Free · Reasoning)",
-        "free",
-        87,
-        True,
-        True,
-        True,
-    ),
-    ModelSpec(
-        "nvidia",
-        "google/gemma-3-12b-it",
-        "NVIDIA Gemma 3 12B IT (Free · General)",
-        "free",
-        84,
         False,
         False,
     ),
+    ModelSpec("nvidia", "qwen/qwen4-35b-a3b", "Qwen4 35B", "free", 90, False, False),
+    ModelSpec("nvidia", "nvidia/nemotron-3.5-bolt-e4b", "Nemotron Bolt", "free", 82, False, False),
 )
 
 PROVIDER_LABELS: dict[str, str] = {
@@ -318,6 +235,22 @@ async def _next_rr_offset(redis_client: Redis | None) -> int:
         return 0
 
 
+def _retry_delay(response: httpx.Response, *, default: int) -> int:
+    """Honor seconds or HTTP-date Retry-After, capped at one day."""
+    raw = response.headers.get("retry-after")
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            try:
+                value = parsedate_to_datetime(raw).timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError):
+                return default
+        if math.isfinite(value):
+            return max(1, min(86400, math.ceil(value)))
+    return default
+
+
 async def select_candidate_models(
     db: AsyncSession | None,
     redis_client: Redis | None,
@@ -354,80 +287,71 @@ async def select_candidate_models(
             eff_provider = (str(ov.get("provider") or "").strip().lower()) or None
             eff_model = (str(ov.get("model") or "").strip()) or None
 
+    paid_allowed = policy in PAID_POLICIES
     pool = [
         m
         for m in MODEL_CATALOG
         if m.provider in keys
+        and (paid_allowed or m.tier == "free")
         and (not require_tools or (m.supports_tools and not m.is_reasoning))
         and (not require_write_safe or m.write_safe)
     ]
+    healthy = [
+        m
+        for m in pool
+        if not await _is_in_cooldown(redis_client, m.provider, m.model_id)
+        and not await _is_in_cooldown(redis_client, m.provider, "*")
+    ]
+    prefs = AGENT_PREFERENCES.get(agent_id, AGENT_PREFERENCES["auto"])
 
-    # Filter out cooled-down models when healthy ones remain
-    healthy: list[ModelSpec] = []
-    cooled: list[ModelSpec] = []
-    for m in pool:
-        if await _is_in_cooldown(redis_client, m.provider, m.model_id):
-            cooled.append(m)
-        else:
-            healthy.append(m)
+    def rank(m: ModelSpec) -> tuple[int, int, int, int]:
+        tier_rank = 0 if policy == "best_quality" or m.tier == "free" else 1
+        fast_rank = (
+            int(m.model_id not in _FAST_TOOL_MODEL_IDS)
+            if prefer_fast_non_reasoning or policy == "performance"
+            else 0
+        )
+        preferred = prefs.index(m.model_id) if m.model_id in prefs else len(prefs)
+        if policy == "best_quality":
+            preferred = 0
+        return tier_rank, fast_rank, preferred, -m.quality_score
 
-    if prefer_fast_non_reasoning:
-        # Tool-selection hops prioritize fast non-reasoning models while still keeping free first
-        def _fast_rank(m: ModelSpec) -> tuple[int, int, int]:
-            tier_rank = 0 if m.tier == "free" else 1
-            fast_rank = 0 if m.model_id in _FAST_TOOL_MODEL_IDS else 1
-            return (tier_rank, fast_rank, -m.quality_score)
-
-        healthy.sort(key=_fast_rank)
-    elif policy == "best_quality":
-        healthy.sort(key=lambda m: m.quality_score, reverse=True)
-    else:
-        # Free-first best: free models with quality >= 85 rotate fairly, then lower free, then paid
-        free_top = [m for m in healthy if m.tier == "free" and m.quality_score >= 85]
-        free_rest = [m for m in healthy if m.tier == "free" and m.quality_score < 85]
-        paid = [m for m in healthy if m.tier != "free"]
-        free_top.sort(key=lambda m: m.quality_score, reverse=True)
-        if len(free_top) > 1:
-            offset = await _next_rr_offset(redis_client) % min(len(free_top), 4)
-            free_top = free_top[offset:] + free_top[:offset]
-        free_rest.sort(key=lambda m: m.quality_score, reverse=True)
-        paid.sort(key=lambda m: m.quality_score, reverse=True)
-        healthy = free_top + free_rest + paid
-
-    ordered = healthy + cooled
-
-    # Pin explicit override at index 0 only if it satisfies tool & write-safety constraints
-    if eff_provider and eff_provider in keys:
-        if eff_model:
-            catalog_match = next(
-                (
-                    m
-                    for m in MODEL_CATALOG
-                    if m.provider == eff_provider and m.model_id == eff_model
-                ),
-                None,
+    if (
+        paid_allowed
+        and eff_provider in keys
+        and eff_model
+        and not require_tools
+        and not require_write_safe
+        and not any(m.provider == eff_provider and m.model_id == eff_model for m in MODEL_CATALOG)
+        and not await _is_in_cooldown(redis_client, eff_provider, eff_model)
+        and not await _is_in_cooldown(redis_client, eff_provider, "*")
+    ):
+        healthy.append(ModelSpec(eff_provider, eff_model, eff_model, "custom", 75, False, False))
+    healthy.sort(key=rank)
+    # First try one candidate per provider (independent quota), then alternatives.
+    # Explicit override only reorders eligible, healthy candidates.
+    if eff_provider or eff_model:
+        healthy.sort(
+            key=lambda m: (
+                not (
+                    (not eff_provider or m.provider == eff_provider)
+                    and (not eff_model or m.model_id == eff_model)
+                )
             )
-            pinned = catalog_match or ModelSpec(
-                eff_provider, eff_model, f"{eff_provider}/{eff_model}", "custom", 100
-            )
-            allowed = (
-                not require_tools or (pinned.supports_tools and not pinned.is_reasoning)
-            ) and (not require_write_safe or pinned.write_safe)
-            if allowed:
-                ordered = [pinned] + [
-                    m
-                    for m in ordered
-                    if not (m.provider == eff_provider and m.model_id == eff_model)
-                ]
-        else:
-            same_prov = [m for m in ordered if m.provider == eff_provider]
-            other_prov = [m for m in ordered if m.provider != eff_provider]
-            ordered = same_prov + other_prov
-    elif eff_model:
-        matching = [m for m in ordered if m.model_id == eff_model]
-        rest = [m for m in ordered if m.model_id != eff_model]
-        ordered = matching + rest
-
+        )
+    ordered = []
+    groups = (
+        [healthy]
+        if policy == "best_quality"
+        else [[m for m in healthy if m.tier == "free"], [m for m in healthy if m.tier != "free"]]
+    )
+    for group in groups:
+        seen = set()
+        for m in group:
+            if m.provider not in seen:
+                ordered.append(m)
+                seen.add(m.provider)
+        ordered.extend(m for m in group if m not in ordered)
     return ordered, keys
 
 
@@ -451,6 +375,8 @@ async def _invoke_openai_compatible(
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
+    if model_id.startswith("openai/gpt-oss-"):
+        payload["reasoning_effort"] = "low"
     if tools:
         payload["tools"] = tools
         if isinstance(tool_choice, str) and tool_choice not in ("auto", "none", "required"):
@@ -460,6 +386,10 @@ async def _invoke_openai_compatible(
         else:
             payload["tool_choice"] = "auto"
 
+    if "openrouter.ai" in base_url and (
+        model_id.endswith(":free") or model_id == "openrouter/free"
+    ):
+        payload["provider"] = {"max_price": {"prompt": 0, "completion": 0}}
     client = get_http_client()
     if on_token is not None and not tools:
         stream_payload = {**payload, "stream": True}
@@ -469,11 +399,8 @@ async def _invoke_openai_compatible(
             f"{base_url}/chat/completions",
             headers=headers,
             json=stream_payload,
-            timeout=35.0,
+            timeout=8.0,
         ) as resp:
-            if resp.status_code in (402, 429, 503):
-                body_text = (await resp.aread()).decode("utf-8", errors="ignore")
-                raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{body_text[:160]}")
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
                 line = raw_line.strip()
@@ -486,6 +413,8 @@ async def _invoke_openai_compatible(
                     ev = json.loads(data_str)
                 except json.JSONDecodeError:
                     continue
+                if ev.get("error"):
+                    raise RuntimeError("Provider stream returned an error")
                 delta = ((ev.get("choices") or [{}])[0].get("delta") or {}).get("content")
                 if isinstance(delta, str) and delta:
                     chunks.append(delta)
@@ -493,10 +422,8 @@ async def _invoke_openai_compatible(
         return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
 
     resp = await client.post(
-        f"{base_url}/chat/completions", headers=headers, json=payload, timeout=35.0
+        f"{base_url}/chat/completions", headers=headers, json=payload, timeout=8.0
     )
-    if resp.status_code in (402, 429, 503):
-        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
     resp.raise_for_status()
     data = resp.json()
 
@@ -575,13 +502,12 @@ async def _invoke_gemini(
     if on_token is not None and not tools:
         stream_url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}"
-            f":streamGenerateContent?alt=sse&key={api_key}"
+            ":streamGenerateContent?alt=sse"
         )
         chunks: list[str] = []
-        async with client.stream("POST", stream_url, json=body, timeout=35.0) as resp:
-            if resp.status_code in (402, 429, 503):
-                body_text = (await resp.aread()).decode("utf-8", errors="ignore")
-                raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{body_text[:160]}")
+        async with client.stream(
+            "POST", stream_url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0
+        ) as resp:
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
                 line = raw_line.strip()
@@ -598,16 +524,14 @@ async def _invoke_gemini(
                     else []
                 )
                 for part in parts:
-                    if isinstance(part, dict) and part.get("text"):
+                    if isinstance(part, dict) and part.get("text") and not part.get("thought"):
                         delta = str(part["text"])
                         chunks.append(delta)
                         await on_token(delta)
         return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-    resp = await client.post(url, json=body, timeout=35.0)
-    if resp.status_code in (402, 429, 503):
-        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=8.0)
     resp.raise_for_status()
     data = resp.json()
 
@@ -623,7 +547,7 @@ async def _invoke_gemini(
     for idx, part in enumerate(parts):
         if not isinstance(part, dict):
             continue
-        if part.get("text"):
+        if part.get("text") and not part.get("thought"):
             text_chunks.append(str(part["text"]))
         if "functionCall" in part and isinstance(part["functionCall"], dict):
             fc = part["functionCall"]
@@ -681,10 +605,8 @@ async def _invoke_anthropic(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
         json=body,
-        timeout=35.0,
+        timeout=8.0,
     )
-    if resp.status_code in (402, 429, 529):
-        raise RuntimeError(f"RATE_LIMIT:{resp.status_code}:{resp.text[:160]}")
     resp.raise_for_status()
     data = resp.json()
 
@@ -772,71 +694,114 @@ async def call_llm(
     chat_turns = [*(history or []), {"role": "user", "content": user_prompt}]
     attempts: list[str] = []
 
-    for spec in candidates[:6]:
+    deadline = time.monotonic() + 24
+    emitted: list[str] = []
+
+    async def track_token(delta: str) -> None:
+        emitted.append(delta)
+        if on_token is not None:
+            await on_token(delta)
+
+    for spec in candidates[:4]:
+        if time.monotonic() >= deadline:
+            break
+        if await _is_in_cooldown(redis_client, spec.provider, "*"):
+            continue
         api_key = keys.get(spec.provider)
         if not api_key:
             continue
         attempts.append(_format_model_ref(spec.provider, spec.model_id))
         try:
-            if spec.provider == "gemini":
-                res = await _invoke_gemini(
-                    api_key=api_key,
-                    model_id=spec.model_id,
-                    system_prompt=system_prompt,
-                    messages=chat_turns,
-                    tools=tools,
-                    tool_choice=tool_choice,
-                    max_tokens=eff_max_tokens,
-                    temperature=eff_temp,
-                    on_token=on_token,
-                )
-            elif spec.provider == "anthropic":
-                res = await _invoke_anthropic(
-                    api_key=api_key,
-                    model_id=spec.model_id,
-                    system_prompt=system_prompt,
-                    messages=chat_turns,
-                    tools=tools,
-                    tool_choice=tool_choice,
-                    max_tokens=eff_max_tokens,
-                    temperature=eff_temp,
-                )
-            else:
-                extra = (
-                    {"HTTP-Referer": "https://divyesh.mezudion.com", "X-Title": "JARVIS OS"}
-                    if spec.provider == "openrouter"
-                    else None
-                )
-                res = await _invoke_openai_compatible(
-                    base_url=base_urls[spec.provider],
-                    api_key=api_key,
-                    model_id=spec.model_id,
-                    messages=messages_oa,
-                    tools=tools,
-                    tool_choice=tool_choice,
-                    extra_headers=extra,
-                    max_tokens=eff_max_tokens,
-                    temperature=eff_temp,
-                    on_token=on_token,
-                )
+            async with asyncio.timeout(min(10, max(0.1, deadline - time.monotonic()))):
+                if spec.provider == "gemini":
+                    res = await _invoke_gemini(
+                        api_key=api_key,
+                        model_id=spec.model_id,
+                        system_prompt=system_prompt,
+                        messages=chat_turns,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                        max_tokens=eff_max_tokens,
+                        temperature=eff_temp,
+                        on_token=track_token if on_token else None,
+                    )
+                elif spec.provider == "anthropic":
+                    res = await _invoke_anthropic(
+                        api_key=api_key,
+                        model_id=spec.model_id,
+                        system_prompt=system_prompt,
+                        messages=chat_turns,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                        max_tokens=eff_max_tokens,
+                        temperature=eff_temp,
+                    )
+                else:
+                    extra = (
+                        {"HTTP-Referer": "https://divyesh.mezudion.com", "X-Title": "JARVIS OS"}
+                        if spec.provider == "openrouter"
+                        else None
+                    )
+                    res = await _invoke_openai_compatible(
+                        base_url=base_urls[spec.provider],
+                        api_key=api_key,
+                        model_id=spec.model_id,
+                        messages=messages_oa,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                        extra_headers=extra,
+                        max_tokens=eff_max_tokens,
+                        temperature=eff_temp,
+                        on_token=track_token if on_token else None,
+                    )
 
-            if res.get("text") or res.get("tool_calls"):
-                return {
-                    **res,
-                    "provider": spec.provider,
-                    "model": _format_model_ref(spec.provider, spec.model_id),
-                    "tier": spec.tier,
-                    "attempts": attempts,
-                }
-        except RuntimeError as exc:
-            if str(exc).startswith("RATE_LIMIT:"):
-                logger.warning("LLM rate limit on %s/%s: %s", spec.provider, spec.model_id, exc)
-                await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=120)
-            else:
-                logger.warning("LLM error on %s/%s: %s", spec.provider, spec.model_id, exc)
-        except (httpx.HTTPError, KeyError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning("LLM invocation failed for %s/%s: %s", spec.provider, spec.model_id, exc)
+                if res.get("text") or res.get("tool_calls"):
+                    return {
+                        **res,
+                        "provider": spec.provider,
+                        "model": _format_model_ref(spec.provider, spec.model_id),
+                        "tier": spec.tier,
+                        "attempts": attempts,
+                    }
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            scope = (
+                "*"
+                if status in (401, 402, 403) or (status == 429 and spec.provider == "openrouter")
+                else spec.model_id
+            )
+            seconds = _retry_delay(
+                exc.response,
+                default=3600 if status in (401, 402, 403, 404) else 120 if status == 429 else 45,
+            )
+            await _mark_cooldown(redis_client, spec.provider, scope, seconds)
+            logger.warning("LLM HTTP %s on %s/%s", status, spec.provider, spec.model_id)
+        except (
+            RuntimeError,
+            TimeoutError,
+            httpx.HTTPError,
+            KeyError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            logger.warning(
+                "LLM invocation failed for %s/%s: %s",
+                spec.provider,
+                spec.model_id,
+                type(exc).__name__,
+            )
             await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
+        if emitted:
+            return {
+                "text": "".join(emitted).strip(),
+                "tool_calls": [],
+                "provider": spec.provider,
+                "model": _format_model_ref(spec.provider, spec.model_id),
+                "attempts": attempts,
+                "streamed": True,
+                "incomplete": True,
+            }
 
     return {
         "text": None,

@@ -14,6 +14,7 @@
  */
 
 export type ServerVoiceProviderName =
+  | "cartesia"
   | "fish-audio"
   | "murf"
   | "elevenlabs"
@@ -263,6 +264,7 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     authenticationError: false,
   },
   preferredOrder: [
+    "cartesia",
     "fish-audio",
     "murf",
     "elevenlabs",
@@ -298,9 +300,10 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     "edge-tts": "en-US-ChristopherNeural",
   },
   providerModels: {
-    "fish-audio": "s3-pro",
+    cartesia: "sonic-3.6",
+    "fish-audio": "s3-pro-free",
     murf: "GEN2",
-    elevenlabs: "eleven_turbo_v2_5",
+    elevenlabs: "eleven_flash_v2_5",
     openai: "tts-1",
     azure: "neural",
     google: "standard",

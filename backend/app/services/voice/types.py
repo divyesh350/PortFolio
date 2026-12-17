@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 VoiceProviderName = Literal[
+    "cartesia",
     "fish-audio",
     "murf",
     "elevenlabs",
@@ -36,6 +37,7 @@ VoiceProviderName = Literal[
 ]
 
 ServerVoiceProviderName = Literal[
+    "cartesia",
     "fish-audio",
     "murf",
     "elevenlabs",
@@ -48,6 +50,7 @@ ServerVoiceProviderName = Literal[
 VoiceUseCase = Literal["tts", "streaming", "realtime", "voice-agent"]
 
 DEFAULT_FALLBACK_ORDER: list[str] = [
+    "cartesia",
     "fish-audio",
     "murf",
     "elevenlabs",
@@ -68,6 +71,7 @@ PROVIDER_ALIASES: dict[str, str] = {
     "edge": "edge-tts",
     "edge_tts": "edge-tts",
     "edge-tts": "edge-tts",
+    "cartesia": "cartesia",
     "fish": "fish-audio",
     "fish_audio": "fish-audio",
     "fish-audio": "fish-audio",
@@ -88,6 +92,7 @@ PROVIDER_ALIASES: dict[str, str] = {
 }
 
 DEFAULT_PROVIDER_VOICES: dict[str, str] = {
+    "cartesia": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
     "fish-audio": "",
     "murf": "en-US-ken",
     "elevenlabs": "21m00Tcm4TlvDq8ikWAM",
@@ -98,9 +103,10 @@ DEFAULT_PROVIDER_VOICES: dict[str, str] = {
 }
 
 DEFAULT_PROVIDER_MODELS: dict[str, str] = {
-    "fish-audio": "s3-pro",
-    "murf": "GEN2",
-    "elevenlabs": "eleven_turbo_v2_5",
+    "cartesia": "sonic-3.6",
+    "fish-audio": "s3-pro-free",
+    "murf": "falcon-2.1",
+    "elevenlabs": "eleven_flash_v2_5",
     "openai": "tts-1",
     "azure": "neural",
     "google": "standard",
@@ -179,7 +185,7 @@ def merge_live_call_config(raw: dict[str, Any] | None) -> dict[str, Any]:
 DEFAULT_VOICE_FALLBACK_CONFIG: dict[str, Any] = {
     "enabled": True,
     "maxFallbacks": 4,
-    "timeoutMs": 30000,
+    "timeoutMs": 10000,
     "fallbackOn": {
         "rateLimit": True,
         "serverError": True,

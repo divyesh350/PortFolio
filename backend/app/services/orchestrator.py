@@ -1705,6 +1705,8 @@ async def run_neural_turn(
     browser_provider: str | None = None,
     session_id: str | None = None,
     disconnect_check: Callable[[], Awaitable[bool]] | None = None,
+    on_reply_ready: Callable[[str], Awaitable[None]] | None = None,
+    voice_mode: bool = False,
 ) -> dict[str, Any]:
     """Execute one full multi-agent Neural Core turn with tool calling, UI approvals & SSE."""
     clean_prompt = prompt.strip()
@@ -2171,7 +2173,9 @@ async def run_neural_turn(
                 history=history,
                 tools=sliced_tools,
                 tool_choice=pinned_tool,
-                agent_id=active_agents[0] if agent_id != "auto" else "auto",
+                agent_id=(
+                    "voice" if voice_mode and active_agents[0] == "auto" else active_agents[0]
+                ),
                 provider_override=provider_override,
                 model_override=model_override,
             )
@@ -2270,7 +2274,11 @@ async def run_neural_turn(
                         ),
                         history=history,
                         tools=next_tools,
-                        agent_id=active_agents[0] if agent_id != "auto" else "auto",
+                        agent_id=(
+                            "voice"
+                            if voice_mode and active_agents[0] == "auto"
+                            else active_agents[0]
+                        ),
                         provider_override=provider_override,
                         model_override=model_override,
                         on_token=_on_synth_token if next_tools is None else None,
@@ -2308,6 +2316,8 @@ async def run_neural_turn(
             )
 
         await _assert_not_cancelled(redis_client, handle, disconnect_check)
+        if on_reply_ready is not None:
+            await on_reply_ready(reply_text)
         synth_region = "synth" if len(regions) > 1 else primary_region
         if not tokens_already_streamed:
             await _stream_reply_tokens(

@@ -85,14 +85,14 @@ class FishAudioProvider(BaseVoiceProvider):
     async def synthesize(self, request: TTSRequest) -> TTSResponse:
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "s3-pro"
+        model = request.model or self.config.default_model or "s3-pro-free"
         voice_id = request.voice_id or self.config.default_voice_id
         clean = clean_speech_text(request.text, max_chars=4000)
 
         payload: dict[str, Any] = {
             "text": clean,
             "format": request.format or "mp3",
-            "latency": request.latency or "normal",
+            "latency": "normal" if model == "s3-pro-free" else (request.latency or "normal"),
         }
         if voice_id:
             payload["reference_id"] = voice_id
@@ -122,14 +122,14 @@ class FishAudioProvider(BaseVoiceProvider):
 
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "s3-pro"
+        model = request.model or self.config.default_model or "s3-pro-free"
         voice_id = request.voice_id or self.config.default_voice_id
         clean = clean_speech_text(request.text, max_chars=4000)
 
         payload: dict[str, Any] = {
             "text": clean,
             "format": request.format or "mp3",
-            "latency": "balanced",
+            "latency": "normal" if model == "s3-pro-free" else (request.latency or "normal"),
         }
         if voice_id:
             payload["reference_id"] = voice_id
@@ -146,7 +146,7 @@ class FishAudioProvider(BaseVoiceProvider):
             if not resp.is_success:
                 await resp.aread()
                 raise self._classify_response_error(resp, trace_id=trace_id)
-            async for chunk in resp.aiter_bytes(chunk_size=8192):
+            async for chunk in resp.aiter_bytes():
                 if chunk:
                     yield chunk
 

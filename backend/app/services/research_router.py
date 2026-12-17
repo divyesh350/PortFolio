@@ -411,23 +411,7 @@ class TavilyTool(ResearchTool):
         self.base_url = "https://api.tavily.com"
 
     def can_handle(self, query: str) -> bool:
-        # Detect news intent
-        news_keywords = [
-            "news",
-            "headline",
-            "headlines",
-            "breaking",
-            "trending",
-            "latest",
-            "what happened",
-            "happening",
-            "current events",
-            "updates",
-            "today",
-            "this week",
-        ]
-        ql = query.lower()
-        return any(kw in ql for kw in news_keywords)
+        return bool(query.strip()) and not bool(_URL_IN_QUERY_RE.search(query))
 
     async def execute(
         self,
@@ -436,12 +420,17 @@ class TavilyTool(ResearchTool):
         context: ResearchContext,
     ) -> ResearchResult:
         try:
-            res = await search_news(db, query, limit=8)
+            is_news = "news_breaking" in IntentClassifier().matched_categories(query)
+            res = await (
+                search_news(db, query, limit=8) if is_news else web_search(db, query, limit=8)
+            )
+            if not res.get("results"):
+                raise ToolError("No search results")
             return ResearchResult(
-                provider="tavily",
+                provider=str(res.get("provider") or "tavily"),
                 query=query,
                 data=res,
-                metadata={"tool": "search_news"},
+                metadata={"tool": "search_news" if is_news else "web_search"},
             )
         except Exception as exc:
             raise ToolError(f"Tavily search failed: {exc}") from exc
@@ -466,7 +455,7 @@ class IntentClassifier:
         "academic_papers": ["firecrawl"],
         "github_code": ["firecrawl"],
         "laws_regulations": ["firecrawl"],
-        "general_web": ["firecrawl", "tavily"],
+        "general_web": ["tavily", "firecrawl"],
     }
 
     # Keywords for each category

@@ -114,6 +114,8 @@ class MurfVoiceProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "GEN2"
+        if model == "falcon-2.1":
+            model = "FALCON"
         default_voice = self.config.default_voice_id or "en-US-ken"
         voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)
@@ -180,10 +182,10 @@ class MurfVoiceProvider(BaseVoiceProvider):
         clean = clean_speech_text(request.text, max_chars=3000)
 
         base_url = self.config.base_url or "https://api.murf.ai"
-        stream_model = "FALCON"
+        stream_model = "falcon-2.1"
         req_model = (request.model or self.config.default_model or "").upper()
-        if req_model in ("FALCON", "GEN2"):
-            stream_model = req_model if req_model == "FALCON" else "FALCON"
+        if req_model in ("FALCON", "FALCON-2.1"):
+            stream_model = "falcon-2.1"
         payload: dict[str, Any] = {
             "voiceId": voice_id,
             "text": clean,
@@ -193,7 +195,9 @@ class MurfVoiceProvider(BaseVoiceProvider):
         client = get_http_client()
         async with client.stream(
             "POST",
-            f"{base_url}/v1/speech/stream",
+            "https://in.api.murf.ai/v1/speech/stream"
+            if base_url == "https://api.murf.ai"
+            else f"{base_url}/v1/speech/stream",
             headers={
                 "api-key": self.config.api_key or "",
                 "Content-Type": "application/json",
@@ -210,7 +214,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
                         yield full.audio
                     return
                 raise self._classify_response_error(resp, trace_id=trace_id)
-            async for chunk in resp.aiter_bytes(chunk_size=8192):
+            async for chunk in resp.aiter_bytes():
                 if chunk:
                     yield chunk
 

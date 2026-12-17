@@ -214,7 +214,7 @@ async def test_research_router_uses_firecrawl_v2_and_avoids_places_hijack(
     classifier = IntentClassifier()
 
     # General query with " in " must NOT be hijacked by GooglePlacesTool
-    assert classifier.classify("AI market trends in 2026")[0] == "firecrawl"
+    assert classifier.classify("AI market trends in 2026")[0] == "tavily"
     assert not GooglePlacesTool("gp-key").can_handle("AI market trends in 2026")
 
     # Local business query with "without website" strips filler in _parse_query
@@ -295,6 +295,6 @@ async def test_firecrawl_failure_does_not_mislabel_tavily_as_firecrawl(
     router = ResearchRouter(
         registry=ToolRegistry(ToolConfig(firecrawl_key="fc-test-key", tavily_key="tvly-test-key"))
     )
-    res = await router.research(db, "latest SaaS pricing models")  # type: ignore[arg-type]
+    res = await router.research(db, "SaaS pricing model documentation")  # type: ignore[arg-type]
     assert res.provider == "tavily"
     assert res.data["results"][0]["title"] == "Tavily Result"

@@ -179,19 +179,18 @@ async def web_search(
 ) -> dict[str, Any]:
     """Search the web via Firecrawl v2/v1, Tavily, or DuckDuckGo HTML fallback."""
     clean_q = query.strip()[:240]
-    firecrawl_key = await resolve_secret(db, "firecrawl")
-    if firecrawl_key:
-        fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
-        if fc_res is not None:
-            return fc_res
-
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
         try:
             client = get_http_client()
             resp = await client.post(
                 "https://api.tavily.com/search",
-                json={"api_key": tavily_key, "query": clean_q, "max_results": limit},
+                json={
+                    "api_key": tavily_key,
+                    "query": clean_q,
+                    "max_results": limit,
+                    "search_depth": "basic",
+                },
                 timeout=20.0,
             )
             if resp.is_success:
@@ -203,9 +202,16 @@ async def web_search(
                     }
                     for it in resp.json().get("results", [])[:limit]
                 ]
-                return {"provider": "tavily", "query": clean_q, "results": items}
+                if items:
+                    return {"provider": "tavily", "query": clean_q, "results": items}
         except httpx.HTTPError as exc:
             logger.warning("Tavily search error: %s", exc)
+
+    firecrawl_key = await resolve_secret(db, "firecrawl")
+    if firecrawl_key:
+        fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
+        if fc_res is not None:
+            return fc_res
 
     # Lightweight DuckDuckGo HTML fallback (zero API key needed)
     results: list[dict[str, str]] = []
@@ -267,6 +273,7 @@ async def search_news(
                     "api_key": tavily_key,
                     "query": clean_q,
                     "topic": "news",
+                    "search_depth": "basic",
                     "max_results": limit,
                 },
                 timeout=20.0,
