@@ -35,9 +35,17 @@ from app.services.voice.types import (
 COMMON_EDGE_VOICES = (
     ("en-US-ChristopherNeural", "Christopher (US Male)", "en-US", "Male"),
     ("en-US-GuyNeural", "Guy (US Male)", "en-US", "Male"),
+    ("en-US-JennyNeural", "Jenny (US Female)", "en-US", "Female"),
     ("en-US-AriaNeural", "Aria (US Female)", "en-US", "Female"),
+    ("en-US-DavisNeural", "Davis (US Male)", "en-US", "Male"),
+    ("en-US-JaneNeural", "Jane (US Female)", "en-US", "Female"),
     ("en-GB-RyanNeural", "Ryan (UK Male)", "en-GB", "Male"),
+    ("en-GB-SoniaNeural", "Sonia (UK Female)", "en-GB", "Female"),
     ("en-IN-PrabhatNeural", "Prabhat (IN Male)", "en-IN", "Male"),
+    ("en-IN-NeerjaNeural", "Neerja (IN Female)", "en-IN", "Female"),
+    ("en-IN-NeerjaExpressiveNeural", "Neerja Expressive (IN Female)", "en-IN", "Female"),
+    ("hi-IN-MadhurNeural", "Madhur (Hindi Male)", "hi-IN", "Male"),
+    ("hi-IN-SwaraNeural", "Swara (Hindi Female)", "hi-IN", "Female"),
 )
 
 

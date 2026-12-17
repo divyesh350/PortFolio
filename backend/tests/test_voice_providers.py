@@ -233,6 +233,13 @@ async def test_registry_does_not_fallback_on_auth_error() -> None:
     assert p2.calls == 0
 
 
+def test_murf_voice_id_guard_rejects_edge_neural_ids() -> None:
+    from app.services.voice.providers.murf import _resolve_murf_voice_id
+
+    assert _resolve_murf_voice_id("en-US-ChristopherNeural", "en-US-ken") == "en-US-ken"
+    assert _resolve_murf_voice_id("en-US-ken", "en-US-ken") == "en-US-ken"
+
+
 async def test_murf_monthly_cap_and_live_call_reservation() -> None:
     murf = MurfVoiceProvider(
         VoiceProviderConfig(

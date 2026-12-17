@@ -1759,7 +1759,9 @@ async def run_neural_turn(
             await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)).limit(1))
         ).scalar_one_or_none()
         settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
-        assistant_name = settings_row.assistantName if settings_row else "JARVIS"
+        assistant_name = (
+            (settings_row.assistantName or "JARVIS").strip() if settings_row else "JARVIS"
+        ) or "JARVIS"
         active_browser = await get_active_browser_session(db)
 
         msg_stmt = select(JarvisMessage)
@@ -1781,11 +1783,26 @@ async def run_neural_turn(
             and (prompt_is_foreign or not _is_foreign_contamination(m.content))
         ]
 
-        base_persona = (
-            persona.systemPrompt
-            if persona and persona.systemPrompt.strip()
-            else f"You are {assistant_name}, Divyesh's multi-agent personal AI OS."
+        identity_line = (
+            f"Your name is {assistant_name}. Always refer to yourself as {assistant_name} "
+            f'and answer "{assistant_name}" when asked your name.'
         )
+        if persona and persona.systemPrompt.strip():
+            raw_persona = persona.systemPrompt.strip()
+            for key in (
+                "{assistant_name}",
+                "{assistantName}",
+                "{{assistant_name}}",
+                "{{assistantName}}",
+                "{{ASSISTANT_NAME}}",
+            ):
+                raw_persona = raw_persona.replace(key, assistant_name)
+            base_persona = f"{identity_line}\n\n{raw_persona}"
+        else:
+            base_persona = (
+                f"{identity_line}\n\n"
+                f"You are {assistant_name}, Divyesh's multi-agent personal AI OS."
+            )
         # Keep system_prompt prefix stable across turns for provider prompt caching
         system_prompt = f"{base_persona}\n\n{_STATIC_SYSTEM_RULES}"
         browser_context_line = (

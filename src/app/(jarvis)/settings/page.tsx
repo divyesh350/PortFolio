@@ -32,16 +32,17 @@ import type {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { VoiceProviderSelector } from "@/components/jarvis/voice/voice-provider-selector";
 import { voiceClient } from "@/lib/voice-client";
 import {
   DEFAULT_FALLBACK_CONFIG,
   type FallbackConfig,
   type VoiceHealthResponse,
   type VoiceInfo,
-  type VoiceProviderName,
-  type VoiceUsageResponse,
 } from "@/lib/voice-provider";
+import {
+  ADMIN_ASSISTANT_NAME_UPDATED_EVENT,
+  resolveAssistantName,
+} from "@/lib/assistant-name";
 import { SPEECH_LOCALE_OPTIONS } from "@/lib/speech-locale";
 
 interface SecretItem {
@@ -149,6 +150,26 @@ const SECRET_CATEGORIES = [
   { id: "storage", label: "Backblaze B2" },
 ] as const;
 
+const VOICE_PROVIDER_LABELS: Record<string, string> = {
+  "fish-audio": "Fish Audio",
+  murf: "Murf AI",
+  elevenlabs: "ElevenLabs",
+  openai: "OpenAI",
+  azure: "Azure Speech",
+  google: "Google TTS",
+  "edge-tts": "Edge TTS (free)",
+};
+
+function apiVoiceProvider(stored: string): string {
+  if (!stored || stored === "auto") return "edge-tts";
+  if (stored === "edge") return "edge-tts";
+  return stored;
+}
+
+function voiceOptionKey(provider: string, voiceId: string): string {
+  return `${apiVoiceProvider(provider)}::${voiceId}`;
+}
+
 export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState<SettingsData>(DEFAULT_SETTINGS);
@@ -162,13 +183,10 @@ export default function SettingsPage() {
   const [voiceHealth, setVoiceHealth] = useState<VoiceHealthResponse | null>(
     null,
   );
-  const [voiceUsage, setVoiceUsage] = useState<VoiceUsageResponse | null>(null);
-  const [fishVoices, setFishVoices] = useState<VoiceInfo[]>([]);
-  const [elevenVoices, setElevenVoices] = useState<VoiceInfo[]>([]);
-  const [voiceListErrors, setVoiceListErrors] = useState<{
-    fish?: string;
-    eleven?: string;
-  }>({});
+  const [voiceCatalog, setVoiceCatalog] = useState<VoiceInfo[]>([]);
+  const [voiceCatalogError, setVoiceCatalogError] = useState<string | null>(
+    null,
+  );
   const [voiceTesting, setVoiceTesting] = useState(false);
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailEmail, setGmailEmail] = useState<string | null>(null);
@@ -199,41 +217,33 @@ export default function SettingsPage() {
     };
   });
 
-  const loadProviderVoiceLists = useCallback(async () => {
-    const errors: { fish?: string; eleven?: string } = {};
+  const loadVoiceCatalog = useCallback(async () => {
     try {
-      setFishVoices(await voiceClient.listVoices("fish-audio"));
+      const voices = await voiceClient.listVoices();
+      setVoiceCatalog(voices);
+      setVoiceCatalogError(null);
     } catch (err) {
-      errors.fish =
+      setVoiceCatalog([]);
+      setVoiceCatalogError(
         err instanceof Error
           ? err.message
-          : "Could not load Fish Audio voices (check API key).";
-      setFishVoices([]);
+          : "Could not load voices. Edge TTS still works without API keys.",
+      );
     }
-    try {
-      setElevenVoices(await voiceClient.listVoices("elevenlabs"));
-    } catch (err) {
-      errors.eleven =
-        err instanceof Error
-          ? err.message
-          : "Could not load ElevenLabs voices (check API key).";
-      setElevenVoices([]);
-    }
-    setVoiceListErrors(errors);
   }, []);
 
   const loadAll = useCallback(async () => {
     try {
-      const [setRes, toolsRes, secRes, amRes, gmRes, vhRes, vuRes] =
-        await Promise.all([
+      const [setRes, toolsRes, secRes, amRes, gmRes, vhRes] = await Promise.all(
+        [
           fetch("/api/jarvis/settings", { cache: "no-store" }),
           fetch("/api/jarvis/tools", { cache: "no-store" }),
           fetch("/api/settings/secrets", { cache: "no-store" }),
           fetch("/api/jarvis/agents-and-models", { cache: "no-store" }),
           fetch("/api/jarvis/gmail/attention", { cache: "no-store" }),
           fetch("/api/voice/health", { cache: "no-store" }),
-          fetch("/api/voice/usage", { cache: "no-store" }),
-        ]);
+        ],
+      );
       if (setRes.ok) {
         const data = (await setRes.json()) as Partial<SettingsData>;
         setFormData((prev) => ({
@@ -254,9 +264,6 @@ export default function SettingsPage() {
       }
       if (vhRes.ok) {
         setVoiceHealth((await vhRes.json()) as VoiceHealthResponse);
-      }
-      if (vuRes.ok) {
-        setVoiceUsage((await vuRes.json()) as VoiceUsageResponse);
       }
       if (toolsRes.ok) {
         const t = (await toolsRes.json()) as {
@@ -294,11 +301,11 @@ export default function SettingsPage() {
         setGoogleServices(gm.services ?? null);
         setGmailLastSyncAt(gm.lastSyncAt ?? null);
       }
-      await loadProviderVoiceLists();
+      await loadVoiceCatalog();
     } catch {
       setNotice({ tone: "bad", text: "Failed to load settings." });
     }
-  }, [loadProviderVoiceLists]);
+  }, [loadVoiceCatalog]);
 
   useEffect(() => {
     let active = true;
@@ -309,9 +316,8 @@ export default function SettingsPage() {
       fetch("/api/jarvis/agents-and-models", { cache: "no-store" }),
       fetch("/api/jarvis/gmail/attention", { cache: "no-store" }),
       fetch("/api/voice/health", { cache: "no-store" }),
-      fetch("/api/voice/usage", { cache: "no-store" }),
     ])
-      .then(async ([setRes, toolsRes, secRes, amRes, gmRes, vhRes, vuRes]) => {
+      .then(async ([setRes, toolsRes, secRes, amRes, gmRes, vhRes]) => {
         if (!active) return;
         if (setRes.ok) {
           const data = (await setRes.json()) as Partial<SettingsData>;
@@ -333,9 +339,6 @@ export default function SettingsPage() {
         }
         if (vhRes.ok) {
           setVoiceHealth((await vhRes.json()) as VoiceHealthResponse);
-        }
-        if (vuRes.ok) {
-          setVoiceUsage((await vuRes.json()) as VoiceUsageResponse);
         }
         if (toolsRes.ok) {
           const t = (await toolsRes.json()) as {
@@ -373,7 +376,7 @@ export default function SettingsPage() {
           setGoogleServices(gm.services ?? null);
           setGmailLastSyncAt(gm.lastSyncAt ?? null);
         }
-        await loadProviderVoiceLists();
+        await loadVoiceCatalog();
       })
       .catch(() => {
         if (active)
@@ -382,7 +385,7 @@ export default function SettingsPage() {
     return () => {
       active = false;
     };
-  }, [loadProviderVoiceLists]);
+  }, [loadVoiceCatalog]);
 
   const handleSaveSecret = async (keyName: string) => {
     const val = (secretDrafts[keyName] || "").trim();
@@ -527,6 +530,14 @@ export default function SettingsPage() {
 
       if (res.ok) {
         setNotice({ tone: "ok", text: "Settings saved." });
+        const cleanName = resolveAssistantName(formData.assistantName);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent(ADMIN_ASSISTANT_NAME_UPDATED_EVENT, {
+              detail: { assistantName: cleanName },
+            }),
+          );
+        }
         await loadAll();
       } else {
         setNotice({ tone: "bad", text: "Failed to save settings." });
@@ -943,47 +954,170 @@ export default function SettingsPage() {
 
         {/* Assistant & Voice */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md">
-          <h2 className="mb-4 font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Assistant &amp; Voice
-          </h2>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+                Assistant &amp; Voice
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                Pick how {formData.assistantName || "JARVIS"} sounds. Provider
+                fallback and engine routing are automatic from your Vault API
+                keys.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void loadAll()}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                <span>Refresh</span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={voiceTesting}
+                onClick={async () => {
+                  setVoiceTesting(true);
+                  try {
+                    const prov = apiVoiceProvider(formData.activeVoiceProvider);
+                    const res = await voiceClient.synthesize({
+                      text: `Hi, I am ${resolveAssistantName(formData.assistantName)}. Voice is online.`,
+                      voiceId: formData.activeVoiceId || undefined,
+                      provider:
+                        formData.activeVoiceProvider === "auto"
+                          ? undefined
+                          : (prov as VoiceInfo["provider"]),
+                    });
+                    const blob = new Blob([new Uint8Array(res.audio)], {
+                      type: res.contentType,
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const audio = new Audio(url);
+                    audio.onended = () => URL.revokeObjectURL(url);
+                    await audio.play();
+                    setNotice({
+                      tone: "ok",
+                      text: `Played via ${res.provider} (${res.latencyMs}ms).`,
+                    });
+                  } catch (err) {
+                    setNotice({
+                      tone: "bad",
+                      text:
+                        err instanceof Error
+                          ? err.message
+                          : "Voice test failed.",
+                    });
+                  } finally {
+                    setVoiceTesting(false);
+                  }
+                }}
+              >
+                <Volume2 className="size-3.5" aria-hidden="true" />
+                <span>{voiceTesting ? "Testing…" : "Test Voice"}</span>
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
               <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Assistant Name
+                Assistant name
               </label>
               <input
                 type="text"
+                maxLength={24}
                 value={formData.assistantName}
                 onChange={(e) =>
                   setFormData({ ...formData, assistantName: e.target.value })
                 }
                 className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-xs text-cd-text outline-none focus:border-cd-text"
+                placeholder="JARVIS"
               />
             </div>
             <div>
               <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Voice Provider
+                Voice
               </label>
               <select
-                value={formData.activeVoiceProvider}
-                onChange={(e) =>
+                value={
+                  formData.activeVoiceId
+                    ? voiceOptionKey(
+                        formData.activeVoiceProvider,
+                        formData.activeVoiceId,
+                      )
+                    : ""
+                }
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  if (!raw) {
+                    setFormData({
+                      ...formData,
+                      activeVoiceProvider: "auto",
+                      activeVoiceId: "",
+                    });
+                    return;
+                  }
+                  const sep = raw.indexOf("::");
+                  const prov = raw.slice(0, sep);
+                  const voiceId = raw.slice(sep + 2);
+                  const storedProv = prov === "edge-tts" ? "edge" : prov;
+                  const providerVoices = {
+                    ...(formData.voiceFallbackConfig.providerVoices ?? {}),
+                    [prov]: voiceId,
+                  };
                   setFormData({
                     ...formData,
-                    activeVoiceProvider: e.target.value,
-                  })
-                }
+                    activeVoiceProvider: storedProv,
+                    activeVoiceId: voiceId,
+                    pairedEdgeVoiceId:
+                      prov === "edge-tts"
+                        ? voiceId
+                        : formData.pairedEdgeVoiceId,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      providerVoices,
+                    },
+                  });
+                }}
                 className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
               >
-                <option value="auto">Auto (Fallback Chain)</option>
-                <option value="fish-audio">Fish Audio (s3-pro)</option>
-                <option value="murf">Murf AI Studio</option>
-                <option value="elevenlabs">ElevenLabs</option>
-                <option value="openai">OpenAI TTS</option>
-                <option value="azure">Azure Neural Speech</option>
-                <option value="google">Google Cloud TTS</option>
-                <option value="edge">Edge TTS (Free)</option>
-                <option value="kokoro">Kokoro (Local WebWorker)</option>
+                <option value="">Auto — best configured provider</option>
+                {Object.entries(
+                  voiceCatalog.reduce<Record<string, VoiceInfo[]>>((acc, v) => {
+                    const key = v.provider || "edge-tts";
+                    acc[key] = acc[key] ?? [];
+                    acc[key].push(v);
+                    return acc;
+                  }, {}),
+                )
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([prov, voices]) => (
+                    <optgroup
+                      key={prov}
+                      label={VOICE_PROVIDER_LABELS[prov] ?? prov}
+                    >
+                      {voices.map((v) => (
+                        <option
+                          key={`${prov}-${v.id}`}
+                          value={voiceOptionKey(prov, v.id)}
+                        >
+                          {v.name}
+                          {v.language ? ` · ${v.language}` : ""}
+                          {v.gender ? ` · ${v.gender}` : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
               </select>
+              {voiceCatalogError ? (
+                <p className="mt-1 font-mono text-3xs text-cd-muted">
+                  {voiceCatalogError}
+                </p>
+              ) : null}
             </div>
             <div>
               <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
@@ -1009,639 +1143,51 @@ export default function SettingsPage() {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Voice Engine Mode
-              </label>
-              <select
-                value={formData.voiceEngineMode}
-                onChange={(e) =>
-                  setFormData({ ...formData, voiceEngineMode: e.target.value })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              >
-                <option value="classic">Hybrid (Whisper + Edge TTS)</option>
-                <option value="gemini_live">Gemini Live</option>
-                <option value="local_kokoro">Local Kokoro</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-cd-line pt-4">
-            <div className="flex flex-wrap items-center gap-6">
-              <div className="flex items-center gap-3">
-                <Switch
-                  checked={formData.voiceCallAutoSend}
-                  onCheckedChange={(checked) =>
-                    setFormData({ ...formData, voiceCallAutoSend: checked })
-                  }
-                  aria-label="Auto-send voice calls"
-                />
-                <span className="text-xs text-cd-text">
-                  Auto-send voice turns on silence
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 grid gap-3 border-t border-cd-line pt-4 sm:grid-cols-2 lg:grid-cols-3">
-            <p className="font-mono text-3xs tracking-label text-cd-muted uppercase sm:col-span-2 lg:col-span-3">
-              Live call endpointing (noisy mic / MacBook)
-            </p>
-            {(
-              [
-                ["autoSendCapMs", "Auto-send cap (ms)", 400, 3000],
-                ["autoSendExtendedMs", "Extended cap (ms)", 400, 3000],
-                ["autoSendAbsoluteMs", "Absolute max (ms)", 1000, 5000],
-                ["maxUtteranceMs", "Max utterance (ms)", 3000, 60000],
-                ["utteranceCeilingMs", "Utterance ceiling (ms)", 5000, 60000],
-                ["noCaptionCapMs", "No-caption cap (ms)", 2000, 20000],
-                ["bargeInSustainMs", "Barge-in hold (ms)", 120, 1500],
-              ] as const
-            ).map(([key, label, min, max]) => (
-              <div key={key}>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  {label}
-                </label>
-                <input
-                  type="number"
-                  min={min}
-                  max={max}
-                  value={
-                    formData.voiceFallbackConfig.liveCall?.[key] ??
-                    DEFAULT_FALLBACK_CONFIG.liveCall![key]
-                  }
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (!Number.isFinite(n)) return;
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        liveCall: {
-                          ...(formData.voiceFallbackConfig.liveCall ??
-                            DEFAULT_FALLBACK_CONFIG.liveCall!),
-                          [key]: n,
-                        },
-                      },
-                    });
-                  }}
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                />
-              </div>
-            ))}
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Barge-in min energy
-              </label>
-              <input
-                type="number"
-                min={0.15}
-                max={0.8}
-                step={0.01}
-                value={
-                  formData.voiceFallbackConfig.liveCall?.bargeInMinEnergy ??
-                  0.32
-                }
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (!Number.isFinite(n)) return;
-                  setFormData({
-                    ...formData,
-                    voiceFallbackConfig: {
-                      ...formData.voiceFallbackConfig,
-                      liveCall: {
-                        ...(formData.voiceFallbackConfig.liveCall ??
-                          DEFAULT_FALLBACK_CONFIG.liveCall!),
-                        bargeInMinEnergy: n,
-                      },
-                    },
-                  });
-                }}
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-            <div className="flex items-center gap-3 sm:col-span-2">
+            <div className="flex items-center gap-3 md:pt-6">
               <Switch
-                checked={
-                  formData.voiceFallbackConfig.liveCall?.micAutoGainControl ??
-                  false
-                }
+                checked={formData.voiceCallAutoSend}
                 onCheckedChange={(checked) =>
-                  setFormData({
-                    ...formData,
-                    voiceFallbackConfig: {
-                      ...formData.voiceFallbackConfig,
-                      liveCall: {
-                        ...(formData.voiceFallbackConfig.liveCall ??
-                          DEFAULT_FALLBACK_CONFIG.liveCall!),
-                        micAutoGainControl: checked,
-                      },
-                    },
-                  })
+                  setFormData({ ...formData, voiceCallAutoSend: checked })
                 }
-                aria-label="Microphone auto gain control"
+                aria-label="Auto-send voice calls"
               />
               <span className="text-xs text-cd-text">
-                Mic auto-gain (off recommended for built-in mics)
+                Auto-send voice turns on silence
               </span>
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-cd-line pt-4">
-            <div className="flex flex-wrap items-center gap-6">
-              <div className="flex items-center gap-3">
-                <Switch
-                  checked={formData.voiceFallbackConfig.enabled}
-                  onCheckedChange={(checked) =>
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        enabled: checked,
-                      },
-                    })
-                  }
-                  aria-label="Enable voice provider fallback"
-                />
-                <span className="text-xs text-cd-text">
-                  Automatic provider fallback
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <Switch
-                  checked={formData.reserveMurfForLiveCall}
-                  onCheckedChange={(checked) =>
-                    setFormData({
-                      ...formData,
-                      reserveMurfForLiveCall: checked,
-                    })
-                  }
-                  aria-label="Reserve Murf for live calls"
-                />
-                <span className="text-xs text-cd-text">
-                  Reserve Murf for live calls
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="font-mono text-3xs text-cd-muted uppercase">
-                Standby (sec)
-              </label>
-              <input
-                type="number"
-                min="5"
-                max="120"
-                value={formData.liveVoiceStandbySec}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    liveVoiceStandbySec: Number(e.target.value),
-                  })
-                }
-                className="w-20 rounded-lg border border-cd-line bg-cd-bg px-2.5 py-1.5 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 border-t border-cd-line pt-4 md:grid-cols-3">
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Fallback Chain Order
-              </label>
-              <input
-                type="text"
-                value={formData.voiceFallbackConfig.preferredOrder.join(", ")}
-                onChange={(e) => {
-                  const list = e.target.value
-                    .split(",")
-                    .map((s) => s.trim())
-                    .filter(Boolean) as VoiceProviderName[];
-                  setFormData({
-                    ...formData,
-                    voiceFallbackConfig: {
-                      ...formData.voiceFallbackConfig,
-                      preferredOrder:
-                        list.length > 0
-                          ? list
-                          : DEFAULT_FALLBACK_CONFIG.preferredOrder,
-                    },
-                  });
-                }}
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                placeholder="fish-audio, murf, elevenlabs, openai, azure, google, edge-tts"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Paired Edge Fallback Voice
-              </label>
-              <input
-                type="text"
-                value={formData.pairedEdgeVoiceId}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    pairedEdgeVoiceId: e.target.value,
-                  })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                placeholder="en-US-ChristopherNeural"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Murf Monthly Char Cap
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="5000"
-                value={formData.murfMonthlyCharCap}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    murfMonthlyCharCap: Number(e.target.value),
-                  })
-                }
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Fish Audio voice
-              </label>
-              {fishVoices.length > 0 ? (
-                <select
-                  value={
-                    formData.voiceFallbackConfig.providerVoices?.[
-                      "fish-audio"
-                    ] ?? ""
-                  }
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        providerVoices: {
-                          ...(formData.voiceFallbackConfig.providerVoices ??
-                            {}),
-                          "fish-audio": e.target.value,
-                        },
-                      },
-                    })
-                  }
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+          {voiceHealth ? (
+            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-cd-line pt-4 sm:grid-cols-3 lg:grid-cols-4">
+              {Object.values(voiceHealth.providers).map((p) => (
+                <div
+                  key={p.provider}
+                  className="rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2"
                 >
-                  <option value="">Account default</option>
-                  {fishVoices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                      {v.language ? ` · ${v.language}` : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={
-                    formData.voiceFallbackConfig.providerVoices?.[
-                      "fish-audio"
-                    ] ?? ""
-                  }
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        providerVoices: {
-                          ...(formData.voiceFallbackConfig.providerVoices ??
-                            {}),
-                          "fish-audio": e.target.value,
-                        },
-                      },
-                    })
-                  }
-                  placeholder="Fish reference_id (load voices via API key)"
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                />
-              )}
-              {voiceListErrors.fish ? (
-                <p className="mt-1 font-mono text-3xs text-cd-muted">
-                  {voiceListErrors.fish}
-                </p>
-              ) : null}
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                Murf default voice ID
-              </label>
-              <input
-                type="text"
-                value={formData.voiceFallbackConfig.providerVoices?.murf ?? ""}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    voiceFallbackConfig: {
-                      ...formData.voiceFallbackConfig,
-                      providerVoices: {
-                        ...(formData.voiceFallbackConfig.providerVoices ?? {}),
-                        murf: e.target.value,
-                      },
-                    },
-                  })
-                }
-                placeholder="en-US-ken"
-                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                ElevenLabs voice
-              </label>
-              {elevenVoices.length > 0 ? (
-                <select
-                  value={
-                    formData.voiceFallbackConfig.providerVoices?.elevenlabs ??
-                    ""
-                  }
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        providerVoices: {
-                          ...(formData.voiceFallbackConfig.providerVoices ??
-                            {}),
-                          elevenlabs: e.target.value,
-                        },
-                      },
-                    })
-                  }
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                >
-                  <option value="">Account default</option>
-                  {elevenVoices.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name}
-                      {v.language ? ` · ${v.language}` : ""}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  type="text"
-                  value={
-                    formData.voiceFallbackConfig.providerVoices?.elevenlabs ??
-                    ""
-                  }
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      voiceFallbackConfig: {
-                        ...formData.voiceFallbackConfig,
-                        providerVoices: {
-                          ...(formData.voiceFallbackConfig.providerVoices ??
-                            {}),
-                          elevenlabs: e.target.value,
-                        },
-                      },
-                    })
-                  }
-                  placeholder="21m00Tcm4TlvDq8ikWAM"
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                />
-              )}
-              {voiceListErrors.eleven ? (
-                <p className="mt-1 font-mono text-3xs text-cd-muted">
-                  {voiceListErrors.eleven}
-                </p>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 border-t border-cd-line pt-4 md:grid-cols-3">
-            <VoiceProviderSelector
-              useCase="realtime"
-              label="Browser Live Call (Realtime)"
-              value={
-                formData.voiceFallbackConfig.providerOverrides?.realtime ??
-                "auto"
-              }
-              health={voiceHealth}
-              onChange={(prov) =>
-                setFormData({
-                  ...formData,
-                  voiceFallbackConfig: {
-                    ...formData.voiceFallbackConfig,
-                    providerOverrides: {
-                      ...(formData.voiceFallbackConfig.providerOverrides ?? {
-                        tts: "auto",
-                        streaming: "auto",
-                        realtime: "auto",
-                        "voice-agent": "auto",
-                        stt: "auto",
-                      }),
-                      realtime: prov,
-                    },
-                  },
-                })
-              }
-            />
-            <VoiceProviderSelector
-              useCase="voice-agent"
-              label="Recruiter Voice Agent"
-              value={
-                formData.voiceFallbackConfig.providerOverrides?.[
-                  "voice-agent"
-                ] ?? "auto"
-              }
-              health={voiceHealth}
-              onChange={(prov) =>
-                setFormData({
-                  ...formData,
-                  voiceFallbackConfig: {
-                    ...formData.voiceFallbackConfig,
-                    providerOverrides: {
-                      ...(formData.voiceFallbackConfig.providerOverrides ?? {
-                        tts: "auto",
-                        streaming: "auto",
-                        realtime: "auto",
-                        "voice-agent": "auto",
-                        stt: "auto",
-                      }),
-                      "voice-agent": prov,
-                    },
-                  },
-                })
-              }
-            />
-            <VoiceProviderSelector
-              useCase="stt"
-              label="Speech-to-Text (STT)"
-              value={
-                formData.voiceFallbackConfig.providerOverrides?.stt ?? "auto"
-              }
-              health={voiceHealth}
-              onChange={(prov) =>
-                setFormData({
-                  ...formData,
-                  voiceFallbackConfig: {
-                    ...formData.voiceFallbackConfig,
-                    providerOverrides: {
-                      ...(formData.voiceFallbackConfig.providerOverrides ?? {
-                        tts: "auto",
-                        streaming: "auto",
-                        realtime: "auto",
-                        "voice-agent": "auto",
-                        stt: "auto",
-                      }),
-                      stt: prov,
-                    },
-                  },
-                })
-              }
-            />
-          </div>
-
-          <div className="mt-4 border-t border-cd-line pt-4">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="font-mono text-3xs text-cd-muted uppercase">
-                Voice Providers Status (Keys from Encrypted DB Vault · .env
-                optional)
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void loadAll()}
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  <span>Refresh Health</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={async () => {
-                    const out = await voiceClient.autoDiscoverAgents();
-                    const summary = Object.values(out.results)
-                      .map((r) =>
-                        r.ok && r.agentId
-                          ? `${r.provider}: ${r.agentId} (${r.action})`
-                          : `${r.provider}: ${r.detail || r.action}`,
-                      )
-                      .join(" · ");
-                    setNotice({
-                      tone: "ok",
-                      text: summary || "Synced agent IDs.",
-                    });
-                    await loadAll();
-                  }}
-                >
-                  <Zap className="size-3.5" aria-hidden="true" />
-                  <span>Sync Agent IDs</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={voiceTesting}
-                  onClick={async () => {
-                    setVoiceTesting(true);
-                    try {
-                      const res = await voiceClient.synthesize({
-                        text: "Voice provider abstraction layer is online.",
-                      });
-                      const blob = new Blob([new Uint8Array(res.audio)], {
-                        type: res.contentType,
-                      });
-                      const url = URL.createObjectURL(blob);
-                      const audio = new Audio(url);
-                      audio.onended = () => URL.revokeObjectURL(url);
-                      await audio.play();
-                      setNotice({
-                        tone: "ok",
-                        text: `Synthesized via ${res.provider} (${res.latencyMs}ms, fallbacks: ${res.fallbackCount}).`,
-                      });
-                    } catch (err) {
-                      setNotice({
-                        tone: "bad",
-                        text:
-                          err instanceof Error
-                            ? err.message
-                            : "Voice synthesis test failed.",
-                      });
-                    } finally {
-                      setVoiceTesting(false);
-                    }
-                  }}
-                >
-                  <Volume2 className="size-3.5" aria-hidden="true" />
-                  <span>{voiceTesting ? "Testing…" : "Test Active Voice"}</span>
-                </Button>
-              </div>
-            </div>
-
-            {voiceHealth ? (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {Object.values(voiceHealth.providers).map((p) => {
-                  const usage = voiceUsage?.providers?.[p.provider];
-                  return (
-                    <div
-                      key={p.provider}
-                      className="rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2"
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-2xs font-medium text-cd-text">
+                      {VOICE_PROVIDER_LABELS[p.provider] ?? p.provider}
+                    </span>
+                    <Badge
+                      dot
+                      tone={
+                        p.healthy ? "ok" : p.configured ? "signal" : "default"
+                      }
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-medium text-cd-text">
-                          {p.provider}
-                        </span>
-                        <Badge
-                          dot
-                          tone={
-                            p.healthy
-                              ? "ok"
-                              : p.configured
-                                ? "signal"
-                                : "default"
-                          }
-                        >
-                          {p.healthy
-                            ? "ready"
-                            : p.configured
-                              ? "degraded"
-                              : "unconfigured"}
-                        </Badge>
-                      </div>
-                      <div className="mt-1 truncate font-mono text-3xs text-cd-muted">
-                        {p.secret_source && p.secret_source !== "none"
-                          ? `Key: ${p.secret_source.toUpperCase()}`
-                          : p.provider === "edge-tts"
-                            ? "No key needed"
-                            : "Add key in Vault above"}
-                        {typeof p.latency_ms === "number"
-                          ? ` · ${p.latency_ms}ms`
-                          : ""}
-                      </div>
-                      {usage ? (
-                        <div className="mt-0.5 truncate font-mono text-3xs text-cd-muted">
-                          {usage.requestsMonth} reqs · {usage.charactersMonth}
-                          {usage.monthlyCharCap
-                            ? ` / ${usage.monthlyCharCap}`
-                            : ""}{" "}
-                          chars
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-          </div>
+                      {p.healthy ? "ready" : p.configured ? "degraded" : "off"}
+                    </Badge>
+                  </div>
+                  <p className="mt-1 truncate font-mono text-3xs text-cd-muted">
+                    {p.provider === "edge-tts"
+                      ? "No API key"
+                      : p.secret_source && p.secret_source !== "none"
+                        ? `Key: ${p.secret_source.toUpperCase()}`
+                        : "Add key in Vault"}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {/* Proactive Assistant, Timezone & Quiet Hours */}

@@ -67,6 +67,7 @@ from app.db.models.life_os import (
     ScheduleWindow,
 )
 from app.db.models.obsidian import ObsidianNoteIndex
+from app.db.models.settings import AppSettings
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.db.session import get_db_session
 from app.services.agent_registry import serialize_agents
@@ -1654,9 +1655,12 @@ async def update_settings(
         "proactiveJobFollowupEnabled",
         "proactiveTelegramEnabled",
     }
+    assistant_name_updated: str | None = None
     for field, val in payload.items():
         if field in allowed_fields:
             setattr(settings, field, val)
+            if field == "assistantName" and isinstance(val, str) and val.strip():
+                assistant_name_updated = val.strip()
         elif field == "voiceFallbackConfig" and isinstance(val, dict):
             existing_prefs = (
                 dict(settings.modelPreferences)
@@ -1665,6 +1669,13 @@ async def update_settings(
             )
             existing_prefs["voice"] = merge_voice_fallback_config(val)
             settings.modelPreferences = existing_prefs
+
+    if assistant_name_updated is not None:
+        app_settings = (await db.execute(select(AppSettings))).scalar_one_or_none()
+        if not app_settings:
+            app_settings = AppSettings()
+            db.add(app_settings)
+        app_settings.assistantName = assistant_name_updated
 
     await db.commit()
     await db.refresh(settings)

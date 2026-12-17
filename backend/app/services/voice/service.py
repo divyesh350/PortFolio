@@ -30,8 +30,9 @@ import base64
 import contextlib
 import hashlib
 import json
+import re
 from collections.abc import AsyncIterator
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,6 +55,7 @@ from app.services.secrets import (
     resolve_secret,
     upsert_secret,
 )
+from app.services.voice.base import BaseVoiceProvider
 from app.services.voice.providers import (
     AzureSpeechProvider,
     EdgeTTSProvider,
@@ -101,6 +103,12 @@ RECRUITER_SYSTEM_PROMPT = (
     "You are JARVIS Recruiter AI representing Divyesh Bakaraniya, Full-Stack & AI Engineer. "
     "Answer questions concisely using only published portfolio projects, experience, skills, "
     "and active resume highlights."
+)
+
+_OPENAI_BUILTIN_VOICES = frozenset({"alloy", "echo", "fable", "onyx", "nova", "shimmer"})
+_MURF_VOICE_PATTERN = re.compile(r"^[a-z]{2}-[A-Z]{2}-[a-z0-9-]+$", re.IGNORECASE)
+_NEURAL_VOICE_PATTERN = re.compile(
+    r"^[a-z]{2}-[A-Z]{2}-.+(?:Neural|Standard|Wavenet)", re.IGNORECASE
 )
 
 
@@ -331,6 +339,60 @@ class VoiceService:
         ).hexdigest()
         return tenant_redis_key(None, f"jarvis:voice:cache:{digest}")
 
+    @staticmethod
+    def _voice_id_matches_provider(provider_name: str, voice_id: str | None) -> bool:
+        if not voice_id or not voice_id.strip():
+            return False
+        vid = voice_id.strip()
+        if provider_name == "openai":
+            return vid in _OPENAI_BUILTIN_VOICES
+        if provider_name == "elevenlabs":
+            return is_plausible_elevenlabs_voice_id(vid)
+        if provider_name == "murf":
+            return bool(_MURF_VOICE_PATTERN.fullmatch(vid))
+        if provider_name in ("azure", "google", "edge-tts"):
+            return bool(_NEURAL_VOICE_PATTERN.fullmatch(vid)) or "Neural" in vid
+        if provider_name == "fish-audio":
+            return (
+                "Neural" not in vid
+                and not vid.startswith("en-US-ken")
+                and len(vid) >= 6
+                and not _MURF_VOICE_PATTERN.fullmatch(vid)
+            )
+        return True
+
+    def _scoped_tts_request(
+        self,
+        provider: BaseVoiceProvider,
+        request: TTSRequest,
+        settings_row: Any,
+        *,
+        provider_voices: dict[str, str] | None = None,
+    ) -> TTSRequest:
+        """Pick a voice id valid for this provider (avoid leaking Edge/Murf ids across fallback)."""
+        pname = provider.name
+        active_pv = (
+            normalize_provider_name(settings_row.activeVoiceProvider) if settings_row else None
+        )
+        active_vid = (settings_row.activeVoiceId or "").strip() if settings_row else ""
+        pv_map = provider_voices or {}
+
+        chosen: str | None = None
+        if self._voice_id_matches_provider(pname, request.voice_id):
+            chosen = (request.voice_id or "").strip()
+        elif active_pv == pname and self._voice_id_matches_provider(pname, active_vid):
+            chosen = active_vid
+        else:
+            pref = (pv_map.get(pname) or "").strip()
+            if self._voice_id_matches_provider(pname, pref):
+                chosen = pref
+            elif self._voice_id_matches_provider(pname, provider.config.default_voice_id):
+                chosen = (provider.config.default_voice_id or "").strip()
+
+        if chosen:
+            return replace(request, voice_id=chosen, provider=pname)
+        return replace(request, voice_id=None, provider=pname)
+
     def _override_for_use_case(self, settings_row: Any, use_case: str) -> str | None:
         raw_prefs = (
             settings_row.modelPreferences.get("voice")
@@ -376,8 +438,22 @@ class VoiceService:
                 except (ValueError, KeyError, TypeError):
                     pass
 
+        raw_prefs = (
+            settings_row.modelPreferences.get("voice")
+            if settings_row and isinstance(settings_row.modelPreferences, dict)
+            else None
+        )
+        merged_voice = merge_voice_fallback_config(raw_prefs)
+        provider_voices = merged_voice.get("providerVoices") or {}
+
+        async def _synthesize_scoped(p: BaseVoiceProvider) -> TTSResponse:
+            scoped = self._scoped_tts_request(
+                p, request, settings_row, provider_voices=provider_voices
+            )
+            return await p.synthesize(scoped)
+
         resp, fallback_count = await registry.execute_with_fallback(
-            lambda p: p.synthesize(request),
+            _synthesize_scoped,
             primary_provider=primary,
             fallback_config=fallback_cfg,
             use_case=request.use_case,
@@ -409,11 +485,23 @@ class VoiceService:
             or self._override_for_use_case(settings_row, "streaming")
             or active_provider
         )
+        raw_prefs = (
+            settings_row.modelPreferences.get("voice")
+            if settings_row and isinstance(settings_row.modelPreferences, dict)
+            else None
+        )
+        merged_voice = merge_voice_fallback_config(raw_prefs)
+        provider_voices = merged_voice.get("providerVoices") or {}
+
+        def _scope_stream(p: BaseVoiceProvider, req: TTSRequest) -> TTSRequest:
+            return self._scoped_tts_request(p, req, settings_row, provider_voices=provider_voices)
+
         used_provider: str | None = None
         async for chunk, provider_name, fallback_count in registry.stream_with_fallback(
             request,
             primary_provider=primary,
             fallback_config=fallback_cfg,
+            scope_request=_scope_stream,
         ):
             used_provider = provider_name
             yield chunk, provider_name, fallback_count

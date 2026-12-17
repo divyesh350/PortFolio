@@ -395,6 +395,19 @@ async def execute_page_action(
         active_page = remaining[-1] if remaining else active_page
         with contextlib.suppress(Exception):
             await active_page.bring_to_front()
+    elif act == "close_other_tabs":
+        ctx = getattr(active_page, "context", None)
+        pages = list(getattr(ctx, "pages", None) or [])
+        closed = 0
+        for page in pages:
+            if page is active_page or page.is_closed():
+                continue
+            with contextlib.suppress(Exception):
+                await page.close()
+                closed += 1
+        with contextlib.suppress(Exception):
+            await active_page.bring_to_front()
+        active_page = active_page
     else:
         return {"ok": False, "error": f'Unsupported browser action "{action}".'}
 

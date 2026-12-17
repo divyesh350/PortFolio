@@ -14,6 +14,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from dataclasses import dataclass
@@ -662,12 +663,25 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 ok = r.is_success and bool(r.json().get("ok"))
                 detail = "Telegram bot verified" if ok else f"HTTP {r.status_code}"
             elif norm == "murf":
+                murf_key = value.strip()
                 r = await client.get(
                     "https://api.murf.ai/v1/speech/voices",
-                    headers={"api-key": value},
+                    headers={"api-key": murf_key},
                 )
                 ok = r.is_success
-                detail = "Murf AI voices verified" if ok else f"HTTP {r.status_code}"
+                if ok:
+                    detail = "Murf AI voices verified"
+                else:
+                    err_snip = ""
+                    with contextlib.suppress(ValueError, TypeError, KeyError):
+                        body = r.json()
+                        if isinstance(body, dict):
+                            err_snip = str(
+                                body.get("message") or body.get("error") or body.get("detail") or ""
+                            ).strip()
+                    detail = f"Murf API error (HTTP {r.status_code})" + (
+                        f": {err_snip[:180]}" if err_snip else ""
+                    )
             elif norm == "fish_audio_agents":
                 r = await client.get(
                     "https://api.fish.audio/v1/agent/agents",

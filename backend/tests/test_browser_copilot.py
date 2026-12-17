@@ -190,6 +190,46 @@ async def test_get_browser_session_frame_without_redis_image_does_not_500() -> N
     assert res["imageBase64"] is None
 
 
+async def test_copilot_play_in_live_session_avoids_music_match_chat_card(
+    monkeypatch: Any,
+) -> None:
+    """Play / next-song intents must run in Playwright, not return Music match chat UI."""
+    sess = BrowserSession(
+        id="sess-yt",
+        provider="docker_chromium",
+        providerUsed="docker_chromium",
+        site="youtube.com",
+        sourceUrl="https://www.youtube.com/",
+        targetUrl="https://www.youtube.com/",
+        status="running",
+        stage="ready",
+    )
+    db = _FakeDb({BrowserSession: [sess]})
+
+    async def _fake_yt(_db: Any, _song: str) -> str:
+        return "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    async def _fake_send(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        del args, kwargs
+        return {
+            "ok": True,
+            "currentUrl": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        }
+
+    monkeypatch.setattr(copilot_mod, "_resolve_youtube_watch_url", _fake_yt)
+    monkeypatch.setattr(copilot_mod, "send_session_command", _fake_send)
+
+    res = await run_browser_copilot_turn(
+        db,  # type: ignore[arg-type]
+        None,
+        message="play the kalyani song in current session",
+        session_id="sess-yt",
+    )
+    assert "Music match for" not in res["reply"]
+    assert res["actionExecuted"] == "navigate"
+    assert res["sessionId"] == "sess-yt"
+
+
 async def test_copilot_bare_start_asks_target_without_static_urls() -> None:
     db = _FakeDb()
     res = await run_browser_copilot_turn(

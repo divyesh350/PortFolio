@@ -19,6 +19,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -39,6 +40,39 @@ from app.services.voice.types import (
     VoiceProviderError,
     VoiceProviderHealth,
 )
+
+_MURF_VOICE_RE = re.compile(r"^[a-z]{2}-[A-Z]{2}-[a-z0-9-]+$", re.IGNORECASE)
+_NON_MURF_VOICE_RE = re.compile(
+    r"(?:Neural|Standard|Wavenet)$",
+    re.IGNORECASE,
+)
+_STREAM_FALLBACK_STATUSES = frozenset({400, 404, 405, 422})
+
+
+def _resolve_murf_voice_id(raw: str | None, default: str) -> str:
+    candidate = (raw or default or "en-US-ken").strip()
+    if _NON_MURF_VOICE_RE.search(candidate):
+        candidate = (default or "en-US-ken").strip()
+    if _MURF_VOICE_RE.fullmatch(candidate) and not _NON_MURF_VOICE_RE.search(candidate):
+        return candidate
+    fallback = (default or "en-US-ken").strip()
+    if _MURF_VOICE_RE.fullmatch(fallback):
+        return fallback
+    return "en-US-ken"
+
+
+def _murf_error_snippet(response: httpx.Response, *, max_len: int = 200) -> str:
+    try:
+        data = response.json()
+        if isinstance(data, dict):
+            for key in ("message", "error", "detail", "errorMessage"):
+                val = data.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()[:max_len]
+    except ValueError:
+        pass
+    text = (response.text or "").strip()
+    return text[:max_len] if text else f"HTTP {response.status_code}"
 
 
 class MurfVoiceProvider(BaseVoiceProvider):
@@ -80,7 +114,8 @@ class MurfVoiceProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "GEN2"
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-ken"
+        default_voice = self.config.default_voice_id or "en-US-ken"
+        voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)
 
         base_url = self.config.base_url or "https://api.murf.ai"
@@ -140,16 +175,20 @@ class MurfVoiceProvider(BaseVoiceProvider):
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         self._check_policy_guardrails(request)
         trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "GEN2"
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-ken"
+        default_voice = self.config.default_voice_id or "en-US-ken"
+        voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)
 
         base_url = self.config.base_url or "https://api.murf.ai"
+        stream_model = "FALCON"
+        req_model = (request.model or self.config.default_model or "").upper()
+        if req_model in ("FALCON", "GEN2"):
+            stream_model = req_model if req_model == "FALCON" else "FALCON"
         payload: dict[str, Any] = {
             "voiceId": voice_id,
             "text": clean,
             "format": "MP3",
-            "model": model,
+            "model": stream_model,
         }
         client = get_http_client()
         async with client.stream(
@@ -165,10 +204,10 @@ class MurfVoiceProvider(BaseVoiceProvider):
         ) as resp:
             if not resp.is_success:
                 await resp.aread()
-                # Fall back to standard generate endpoint if stream endpoint unavailable
-                if resp.status_code in (404, 405):
+                if resp.status_code in _STREAM_FALLBACK_STATUSES:
                     full = await self.synthesize(request)
-                    yield full.audio
+                    if full.audio:
+                        yield full.audio
                     return
                 raise self._classify_response_error(resp, trace_id=trace_id)
             async for chunk in resp.aiter_bytes(chunk_size=8192):
@@ -222,6 +261,11 @@ class MurfVoiceProvider(BaseVoiceProvider):
                 headers={"api-key": self.config.api_key or ""},
                 timeout=5.0,
             )
+            detail = (
+                "Murf AI voices verified"
+                if r.is_success
+                else f"Murf API error ({r.status_code}): {_murf_error_snippet(r)}"
+            )
             return VoiceProviderHealth(
                 provider=self.name,
                 healthy=r.is_success,
@@ -231,7 +275,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
                 supports_realtime=False,
                 supports_voice_cloning=False,
                 supports_voice_agents=False,
-                detail="Murf AI voices verified" if r.is_success else f"HTTP {r.status_code}",
+                detail=detail,
             )
         except httpx.HTTPError as exc:
             return VoiceProviderHealth(

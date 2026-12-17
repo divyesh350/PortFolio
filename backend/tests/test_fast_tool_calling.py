@@ -321,6 +321,47 @@ async def test_ambiguous_prompt_calls_llm_and_enqueues_background_jobs(
 
 
 @pytest.mark.asyncio
+async def test_assistant_name_overrides_persona_config_in_system_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_no_rag(monkeypatch)
+    _patch_enqueue(monkeypatch)
+    captured_calls: list[dict[str, Any]] = []
+
+    async def _fake_call_llm(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        captured_calls.append(kwargs)
+        return {"text": "I am ready.", "model": "gemini-2.5-flash", "tool_calls": []}
+
+    monkeypatch.setattr(orchestrator, "call_llm", _fake_call_llm)
+
+    db = _InMemOrchSession(
+        {
+            JarvisSettings: [
+                JarvisSettings(id="singleton", assistantName="FRIDAY"),
+            ],
+            PersonaConfig: [
+                PersonaConfig(
+                    version=1,
+                    systemPrompt="You are {{ASSISTANT_NAME}}, Divyesh's AI.",
+                    changeSummary="init",
+                )
+            ],
+        }
+    )
+    redis = FakeRedis()
+    await run_neural_turn(
+        db,  # type: ignore[arg-type]
+        redis,  # type: ignore[arg-type]
+        prompt="What is your name?",
+        save_messages=False,
+    )
+    system_prompt = captured_calls[0]["system_prompt"]
+    assert "Your name is FRIDAY" in system_prompt
+    assert "You are FRIDAY, Divyesh's AI." in system_prompt
+    assert "{{ASSISTANT_NAME}}" not in system_prompt
+
+
+@pytest.mark.asyncio
 async def test_parallel_read_tools_and_payload_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
