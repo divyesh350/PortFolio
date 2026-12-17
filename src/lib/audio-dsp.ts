@@ -123,6 +123,8 @@ export class SmartPauseDetector {
   private speakingActive = false;
   private hasSpoken = false;
   private speechStartedAt = 0;
+  /** Real utterance start for ceiling / no-caption caps (not noise bursts). */
+  private utteranceStartedAt = 0;
   private totalSpeechMs = 0;
   private lastSpeechAt = 0;
   private lastFrameAt = 0;
@@ -151,6 +153,18 @@ export class SmartPauseDetector {
     this.energyMean = 0;
     this.energySamples = 0;
     this.plateauBandSince = null;
+  }
+
+  private ensureUtteranceStartedAt(clock: number): void {
+    if (this.utteranceStartedAt > 0) return;
+    if (this.speechStartedAt > 0) {
+      this.utteranceStartedAt = Math.min(
+        this.speechStartedAt,
+        clock - this.totalSpeechMs,
+      );
+    } else {
+      this.utteranceStartedAt = clock - this.totalSpeechMs;
+    }
   }
 
   private commitSnapshot(
@@ -207,13 +221,13 @@ export class SmartPauseDetector {
 
   private energyPlateauSatisfied(clock: number): boolean {
     if (
-      this.speechStartedAt <= 0 ||
+      this.utteranceStartedAt <= 0 ||
       this.captionEverReceived ||
       this.plateauBandSince === null
     ) {
       return false;
     }
-    if (clock - this.speechStartedAt < ENERGY_PLATEAU_MS) {
+    if (clock - this.utteranceStartedAt < ENERGY_PLATEAU_MS) {
       return false;
     }
     return clock - this.plateauBandSince >= ENERGY_PLATEAU_MS;
@@ -225,8 +239,8 @@ export class SmartPauseDetector {
     clock: number,
   ): SmartPauseSnapshot | null {
     if (
-      this.speechStartedAt > 0 &&
-      clock - this.speechStartedAt >= this.utteranceCeilingMs
+      this.utteranceStartedAt > 0 &&
+      clock - this.utteranceStartedAt >= this.utteranceCeilingMs
     ) {
       return this.commitSnapshot(voiceEnergy, "utterance-ceiling");
     }
@@ -240,8 +254,8 @@ export class SmartPauseDetector {
       }
     }
 
-    if (!this.captionEverReceived && this.speechStartedAt > 0) {
-      const utteranceAge = clock - this.speechStartedAt;
+    if (!this.captionEverReceived && this.utteranceStartedAt > 0) {
+      const utteranceAge = clock - this.utteranceStartedAt;
       if (utteranceAge >= this.noCaptionCapMs) {
         return this.commitSnapshot(voiceEnergy, "no-caption-cap");
       }
@@ -254,8 +268,8 @@ export class SmartPauseDetector {
       }
     } else if (
       !this.captionEverReceived &&
-      this.speechStartedAt > 0 &&
-      clock - this.speechStartedAt >= this.maxUtteranceMs
+      this.utteranceStartedAt > 0 &&
+      clock - this.utteranceStartedAt >= this.maxUtteranceMs
     ) {
       return this.commitSnapshot(voiceEnergy, "max-utterance");
     }
@@ -271,6 +285,7 @@ export class SmartPauseDetector {
     this.speakingActive = false;
     this.hasSpoken = false;
     this.speechStartedAt = 0;
+    this.utteranceStartedAt = 0;
     this.totalSpeechMs = 0;
     this.lastSpeechAt = ts;
     this.lastFrameAt = ts;
@@ -288,6 +303,7 @@ export class SmartPauseDetector {
     this.speakingActive = false;
     this.hasSpoken = false;
     this.speechStartedAt = 0;
+    this.utteranceStartedAt = 0;
     this.totalSpeechMs = 0;
     this.lastSpeechAt = ts;
     this.lastFrameAt = ts;
@@ -314,6 +330,9 @@ export class SmartPauseDetector {
           this.noteCaptionChange(cleaned, ts);
         }
       }
+    }
+    if (!this.hasSpoken) {
+      this.ensureUtteranceStartedAt(ts);
     }
     this.hasSpoken = true;
     this.totalSpeechMs = Math.max(this.totalSpeechMs, this.minSpeechMs);
@@ -371,15 +390,31 @@ export class SmartPauseDetector {
         this.totalSpeechMs >= this.minSpeechMs ||
         transcript.trim().length >= 2
       ) {
+        if (!this.hasSpoken) {
+          this.ensureUtteranceStartedAt(clock);
+        }
         this.hasSpoken = true;
       }
     } else if (this.speakingActive && voiceEnergy < sustainThreshold) {
       // Allow 180ms hangover before dropping speakingActive so consonant gaps stay smooth
       if (clock - this.lastSpeechAt > 180) {
         this.speakingActive = false;
-        if (this.totalSpeechMs < this.minSpeechMs && !transcript.trim()) {
+        const trimmedTranscript = transcript.trim();
+        if (this.totalSpeechMs < this.minSpeechMs && !trimmedTranscript) {
           // Transient cough/click ignored
           this.totalSpeechMs = 0;
+          this.speechStartedAt = 0;
+          this.utteranceStartedAt = 0;
+          this.resetEnergyPlateau();
+        } else if (!this.hasSpoken) {
+          if (
+            trimmedTranscript.length >= 2 &&
+            this.speechStartedAt > 0 &&
+            this.utteranceStartedAt === 0
+          ) {
+            this.utteranceStartedAt = this.speechStartedAt;
+          }
+          this.speechStartedAt = 0;
         }
       }
     } else if (!this.speakingActive) {

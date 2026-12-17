@@ -241,6 +241,120 @@ describe("SmartPauseDetector", () => {
     assert.equal(snap.commitReason, "silence");
   });
 
+  it("does not utterance-ceiling early after cough, 8s quiet, and captioned speech", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 200,
+      utteranceCeilingMs: 12000,
+      autoSendCapMs: 1600,
+      autoSendAbsoluteMs: 3000,
+    });
+    detector.reset(0);
+    for (let t = 0; t < 120; t += 40) {
+      detector.update(0.45, "", t);
+    }
+    const speechStart = 8260;
+    for (let t = 120; t < speechStart; t += 40) {
+      detector.update(0.02, "", t);
+    }
+    let text = "aa";
+    for (let t = speechStart; t < speechStart + 12000; t += 40) {
+      if ((t - speechStart) % 400 === 0) {
+        text += "yy";
+      }
+      const snap = detector.update(0.35, text, t);
+      assert.notEqual(
+        snap.phase,
+        "commit",
+        `unexpected commit at ${t} (${snap.commitReason ?? ""})`,
+      );
+    }
+    const snap = detector.update(0.35, text, speechStart + 12000);
+    assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "utterance-ceiling");
+  });
+
+  it("does not no-caption-cap early after cough, 8s quiet, and captionless speech", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 200,
+      noCaptionCapMs: 6000,
+      utteranceCeilingMs: 60000,
+    });
+    detector.reset(0);
+    for (let t = 0; t < 120; t += 40) {
+      detector.update(0.45, "", t);
+    }
+    const speechStart = 8260;
+    for (let t = 120; t < speechStart; t += 40) {
+      detector.update(0.02, "", t);
+    }
+    const energies = [0.22, 0.38, 0.18, 0.42, 0.25, 0.36, 0.2, 0.4];
+    let i = 0;
+    for (let t = speechStart; t < speechStart + 6000; t += 40) {
+      const snap = detector.update(energies[i % energies.length]!, "", t);
+      i += 1;
+      assert.notEqual(
+        snap.phase,
+        "commit",
+        `unexpected commit at ${t} (${snap.commitReason ?? ""})`,
+      );
+    }
+    const snap = detector.update(0.38, "", speechStart + 6040);
+    assert.equal(snap.phase, "commit");
+    assert.equal(snap.commitReason, "no-caption-cap");
+  });
+
+  it("does not commit early after a discarded background speaker burst before real speech", () => {
+    const detector = new SmartPauseDetector({
+      baseSilenceMs: 700,
+      calibrationMs: 0,
+      minSpeechMs: 200,
+      utteranceCeilingMs: 12000,
+      autoSendCapMs: 1600,
+      autoSendAbsoluteMs: 3000,
+    });
+    detector.reset(0);
+    for (let t = 0; t < 2000; t += 40) {
+      detector.update(0.02, "", t);
+    }
+    // ~300ms onset at t=2s but under minSpeechMs counted sustain (discarded transient)
+    detector.update(0.45, "", 2000);
+    detector.update(0.45, "", 2040);
+    detector.update(0.02, "", 2080);
+    for (let t = 2120; t < 10000; t += 40) {
+      const snap = detector.update(0.02, "", t);
+      assert.notEqual(
+        snap.phase,
+        "commit",
+        `unexpected commit during quiet at ${t}`,
+      );
+    }
+    const speechStart = 10000;
+    let text = "aa";
+    let ceilingAt: number | null = null;
+    for (let t = speechStart; t <= speechStart + 12040; t += 40) {
+      if ((t - speechStart) % 400 === 0) {
+        text += "xx";
+      }
+      const snap = detector.update(0.35, text, t);
+      if (snap.commitReason === "utterance-ceiling") {
+        ceilingAt = t;
+        break;
+      }
+      if (snap.phase === "commit" && t < speechStart + 12000) {
+        assert.notEqual(
+          snap.commitReason,
+          "utterance-ceiling",
+          `utterance ceiling at ${t}`,
+        );
+      }
+    }
+    assert.equal(ceilingAt, speechStart + 12000);
+  });
+
   it("transcriptAdvancesCaptionTimer ignores case and single-char flicker", () => {
     assert.equal(transcriptAdvancesCaptionTimer("hello", "Hello"), false);
     assert.equal(transcriptAdvancesCaptionTimer("hello", "hello,"), false);
