@@ -860,7 +860,6 @@ export default function BrowserPage() {
       );
       if (!res.ok) throw new Error();
       setResolved(review.id);
-      if (action === "reject") await sendControl("stop", {}, review.sessionId);
       setNotice({
         tone: "ok",
         text:
@@ -1394,7 +1393,7 @@ export default function BrowserPage() {
                         {review.site}
                       </p>
                       {Object.entries(review.answers).map(([key, value]) => (
-                        <div key={key} className="break-words">
+                        <div key={key} className="wrap-break-word">
                           <span className="text-cd-muted">{key} · </span>
                           {value}
                         </div>
@@ -1538,7 +1537,7 @@ export default function BrowserPage() {
                             Executed · {m.actionExecuted}
                           </div>
                         ) : null}
-                        <p className="break-words whitespace-pre-wrap">
+                        <p className="wrap-break-word whitespace-pre-wrap">
                           {m.content}
                         </p>
                         {m.role === "assistant" && (
