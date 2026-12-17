@@ -25,7 +25,9 @@ COPY pyproject.toml ./
 ARG INSTALL_PLAYWRIGHT=false
 RUN pip install --upgrade pip && pip install . \
     && if [ "$INSTALL_PLAYWRIGHT" = "true" ]; then \
-         pip install ".[browser]" && playwright install --with-deps chromium; \
+         pip install ".[browser]" && playwright install --with-deps chromium && \
+         apt-get update && apt-get install -y --no-install-recommends ffmpeg pulseaudio && \
+         rm -rf /var/lib/apt/lists/*; \
        fi
 
 COPY alembic.ini ./
