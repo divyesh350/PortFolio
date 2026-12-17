@@ -56,6 +56,7 @@ import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 import { formatIstTime } from "@/lib/ist-format";
+import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 
 type InspectorState =
   | { kind: "region"; region: BrainRegionSpec }
@@ -133,6 +134,7 @@ export function TodayHudClient() {
     speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
+    liveCall: { ...DEFAULT_LIVE_CALL_CONFIG },
   });
   const [clocks, setClocks] = useState({
     ist: "--:--:--",
@@ -238,6 +240,7 @@ export function TodayHudClient() {
             voiceFallbackConfig?: {
               speechLocale?: string;
               turnDetection?: { silenceDurationMs?: number };
+              liveCall?: typeof DEFAULT_LIVE_CALL_CONFIG;
             };
           } | null,
         ) => {
@@ -247,6 +250,10 @@ export function TodayHudClient() {
             speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
+            liveCall: {
+              ...DEFAULT_LIVE_CALL_CONFIG,
+              ...vc.liveCall,
+            },
           });
         },
       )
@@ -393,6 +400,7 @@ export function TodayHudClient() {
     defaultLiveMode: voicePrefs.voiceCallAutoSend,
     silenceDurationMs: voicePrefs.silenceDurationMs,
     speechLocale: voicePrefs.speechLocale,
+    liveCall: voicePrefs.liveCall,
     onEnergy: (rms) => {
       coreRef.current?.setAudioEnergy(rms);
     },
@@ -1245,9 +1253,14 @@ export function TodayHudClient() {
                     })()
                   : null
               }
+              autoSendCapMs={voice.autoSendCapMs}
+              captionStatus={voice.captionStatus}
+              usingServerTranscription={voice.usingServerTranscription}
+              lastEndpointReason={voice.lastEndpointReason}
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
               onToggleListening={voice.toggleListening}
+              onSendNow={voice.stopListeningAndSend}
               onStopPlayback={voice.stopPlayback}
               onStopAll={voice.stopAll}
             />

@@ -12,6 +12,7 @@
 import { Loader2, Mic, MicOff, Square, Volume2, VolumeX } from "lucide-react";
 import type { VoiceState } from "@/hooks/use-jarvis-voice";
 import type { PausePhase } from "@/lib/audio-dsp";
+import type { LiveEndpointReason } from "@/hooks/use-jarvis-voice";
 import { cn } from "@/lib/cn";
 
 interface VoiceStagePanelProps {
@@ -25,9 +26,14 @@ interface VoiceStagePanelProps {
   pausePhase?: PausePhase;
   voiceEngineLabel?: string | null;
   liveActionLabel?: string | null;
+  autoSendCapMs?: number;
+  captionStatus?: string | null;
+  usingServerTranscription?: boolean;
+  lastEndpointReason?: LiveEndpointReason | null;
   onToggleSpeak: () => void;
   onToggleLiveMode?: () => void;
   onToggleListening: () => void;
+  onSendNow?: () => void;
   onStopPlayback: () => void;
   onStopAll?: () => void;
   compact?: boolean;
@@ -44,22 +50,38 @@ export function VoiceStagePanel({
   pausePhase,
   voiceEngineLabel,
   liveActionLabel,
+  autoSendCapMs = 1600,
+  captionStatus,
+  usingServerTranscription = false,
+  lastEndpointReason = null,
   onToggleSpeak,
   onToggleLiveMode,
   onToggleListening,
+  onSendNow,
   onStopPlayback,
   onStopAll,
   compact = false,
 }: VoiceStagePanelProps) {
+  const endpointLabels: Record<LiveEndpointReason, string> = {
+    "caption-stable": "Last send: caption stable",
+    "utterance-ceiling": "Last send: utterance ceiling",
+    "no-caption-cap": "Last send: no-caption timeout",
+    "energy-plateau": "Last send: steady noise plateau",
+    "max-utterance": "Last send: max utterance",
+    silence: "Last send: silence",
+    "send-now": "Last send: Send now",
+  };
+  const capSec = (autoSendCapMs / 1000).toFixed(1).replace(/\.0$/, "");
+  const liveAutoLabel = `Hearing you · auto-sends after ~${capSec}s or tap Send now`;
   const listeningLabel = !liveMode
     ? "Listening (noise-cleaned) · tap to send"
     : pausePhase === "calibrating"
       ? "Calibrating room noise…"
       : pausePhase === "speaking"
-        ? "Hearing you · auto-sends when you pause"
+        ? liveAutoLabel
         : pausePhase === "thinking_pause"
-          ? "Paused — sending shortly…"
-          : "Live Call · speak naturally (auto-sends on pause)";
+          ? "Finishing your turn…"
+          : `Live Call · ${liveAutoLabel}`;
 
   const statusLabel =
     voiceState === "listening"
@@ -160,6 +182,16 @@ export function VoiceStagePanel({
             ))}
           </div>
 
+          {voiceState === "listening" && liveMode && onSendNow ? (
+            <button
+              type="button"
+              onClick={onSendNow}
+              className="rounded-lg border border-cd-text bg-cd-btn-bg px-2 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+            >
+              Send now
+            </button>
+          ) : null}
+
           {onToggleLiveMode ? (
             <button
               type="button"
@@ -215,6 +247,25 @@ export function VoiceStagePanel({
           </button>
         </div>
       </div>
+
+      {captionStatus ? (
+        <p className="mt-2 font-mono text-3xs text-cd-muted">
+          Captions unavailable: {captionStatus}
+          {usingServerTranscription
+            ? " · Turn will use server transcription"
+            : null}
+        </p>
+      ) : usingServerTranscription ? (
+        <p className="mt-2 font-mono text-3xs text-cd-muted">
+          Using server transcription for this turn
+        </p>
+      ) : null}
+
+      {lastEndpointReason && voiceState !== "listening" ? (
+        <p className="mt-2 font-mono text-3xs text-cd-muted">
+          {endpointLabels[lastEndpointReason]}
+        </p>
+      ) : null}
 
       {error ? (
         <p className="mt-2 font-mono text-3xs text-cd-bad">{error}</p>

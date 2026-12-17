@@ -222,8 +222,15 @@ export default function SettingsPage() {
           ...data,
           activeVoiceId: data.activeVoiceId ?? "",
           agentModelOverrides: data.agentModelOverrides ?? {},
-          voiceFallbackConfig:
-            data.voiceFallbackConfig ?? prev.voiceFallbackConfig,
+          voiceFallbackConfig: {
+            ...DEFAULT_FALLBACK_CONFIG,
+            ...(data.voiceFallbackConfig ?? prev.voiceFallbackConfig),
+            liveCall: {
+              ...DEFAULT_FALLBACK_CONFIG.liveCall!,
+              ...prev.voiceFallbackConfig.liveCall,
+              ...data.voiceFallbackConfig?.liveCall,
+            },
+          },
         }));
       }
       if (vhRes.ok) {
@@ -294,8 +301,15 @@ export default function SettingsPage() {
             ...data,
             activeVoiceId: data.activeVoiceId ?? "",
             agentModelOverrides: data.agentModelOverrides ?? {},
-            voiceFallbackConfig:
-              data.voiceFallbackConfig ?? prev.voiceFallbackConfig,
+            voiceFallbackConfig: {
+              ...DEFAULT_FALLBACK_CONFIG,
+              ...(data.voiceFallbackConfig ?? prev.voiceFallbackConfig),
+              liveCall: {
+                ...DEFAULT_FALLBACK_CONFIG.liveCall!,
+                ...prev.voiceFallbackConfig.liveCall,
+                ...data.voiceFallbackConfig?.liveCall,
+              },
+            },
           }));
         }
         if (vhRes.ok) {
@@ -1008,6 +1022,115 @@ export default function SettingsPage() {
                   Auto-send voice turns on silence
                 </span>
               </div>
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-3 border-t border-cd-line pt-4 sm:grid-cols-2 lg:grid-cols-3">
+            <p className="font-mono text-3xs tracking-label text-cd-muted uppercase sm:col-span-2 lg:col-span-3">
+              Live call endpointing (noisy mic / MacBook)
+            </p>
+            {(
+              [
+                ["autoSendCapMs", "Auto-send cap (ms)", 400, 3000],
+                ["autoSendExtendedMs", "Extended cap (ms)", 400, 3000],
+                ["autoSendAbsoluteMs", "Absolute max (ms)", 1000, 5000],
+                ["maxUtteranceMs", "Max utterance (ms)", 3000, 60000],
+                ["utteranceCeilingMs", "Utterance ceiling (ms)", 5000, 60000],
+                ["noCaptionCapMs", "No-caption cap (ms)", 2000, 20000],
+                ["bargeInSustainMs", "Barge-in hold (ms)", 120, 1500],
+              ] as const
+            ).map(([key, label, min, max]) => (
+              <div key={key}>
+                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                  {label}
+                </label>
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  value={
+                    formData.voiceFallbackConfig.liveCall?.[key] ??
+                    DEFAULT_FALLBACK_CONFIG.liveCall![key]
+                  }
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (!Number.isFinite(n)) return;
+                    setFormData({
+                      ...formData,
+                      voiceFallbackConfig: {
+                        ...formData.voiceFallbackConfig,
+                        liveCall: {
+                          ...(formData.voiceFallbackConfig.liveCall ??
+                            DEFAULT_FALLBACK_CONFIG.liveCall!),
+                          [key]: n,
+                        },
+                      },
+                    });
+                  }}
+                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                />
+              </div>
+            ))}
+            <div>
+              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                Barge-in min energy
+              </label>
+              <input
+                type="number"
+                min={0.15}
+                max={0.8}
+                step={0.01}
+                value={
+                  formData.voiceFallbackConfig.liveCall?.bargeInMinEnergy ??
+                  0.32
+                }
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (!Number.isFinite(n)) return;
+                  setFormData({
+                    ...formData,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      liveCall: {
+                        ...(formData.voiceFallbackConfig.liveCall ??
+                          DEFAULT_FALLBACK_CONFIG.liveCall!),
+                        bargeInMinEnergy: n,
+                      },
+                    },
+                  });
+                }}
+                className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-3 sm:col-span-2">
+              <Switch
+                checked={
+                  formData.voiceFallbackConfig.liveCall?.micAutoGainControl ??
+                  false
+                }
+                onCheckedChange={(checked) =>
+                  setFormData({
+                    ...formData,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      liveCall: {
+                        ...(formData.voiceFallbackConfig.liveCall ??
+                          DEFAULT_FALLBACK_CONFIG.liveCall!),
+                        micAutoGainControl: checked,
+                      },
+                    },
+                  })
+                }
+                aria-label="Microphone auto gain control"
+              />
+              <span className="text-xs text-cd-text">
+                Mic auto-gain (off recommended for built-in mics)
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-cd-line pt-4">
+            <div className="flex flex-wrap items-center gap-6">
               <div className="flex items-center gap-3">
                 <Switch
                   checked={formData.voiceFallbackConfig.enabled}

@@ -129,6 +129,53 @@ DEFAULT_TURN_DETECTION: dict[str, Any] = {
     "silenceDurationMs": 700,
 }
 
+DEFAULT_LIVE_CALL: dict[str, Any] = {
+    "autoSendCapMs": 1600,
+    "autoSendExtendedMs": 2400,
+    "autoSendAbsoluteMs": 3000,
+    "maxUtteranceMs": 20000,
+    "utteranceCeilingMs": 12000,
+    "noCaptionCapMs": 6000,
+    "micAutoGainControl": False,
+    "bargeInMinEnergy": 0.32,
+    "bargeInSustainMs": 450,
+}
+
+
+def merge_live_call_config(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Merge persisted live-call endpointing settings with safe defaults."""
+    base = dict(DEFAULT_LIVE_CALL)
+    if not isinstance(raw, dict):
+        return base
+    cap = raw.get("autoSendCapMs")
+    if isinstance(cap, int) and 400 <= cap <= 3000:
+        base["autoSendCapMs"] = cap
+    ext = raw.get("autoSendExtendedMs")
+    if isinstance(ext, int) and 400 <= ext <= 3000:
+        base["autoSendExtendedMs"] = ext
+    absolute = raw.get("autoSendAbsoluteMs")
+    if isinstance(absolute, int) and 1000 <= absolute <= 5000:
+        base["autoSendAbsoluteMs"] = absolute
+    max_u = raw.get("maxUtteranceMs")
+    if isinstance(max_u, int) and 3000 <= max_u <= 60000:
+        base["maxUtteranceMs"] = max_u
+    ceil = raw.get("utteranceCeilingMs")
+    if isinstance(ceil, int) and 5000 <= ceil <= 60000:
+        base["utteranceCeilingMs"] = ceil
+    no_cap = raw.get("noCaptionCapMs")
+    if isinstance(no_cap, int) and 2000 <= no_cap <= 20000:
+        base["noCaptionCapMs"] = no_cap
+    if isinstance(raw.get("micAutoGainControl"), bool):
+        base["micAutoGainControl"] = raw["micAutoGainControl"]
+    barge_e = raw.get("bargeInMinEnergy")
+    if isinstance(barge_e, int | float) and 0.15 <= float(barge_e) <= 0.8:
+        base["bargeInMinEnergy"] = float(barge_e)
+    barge_ms = raw.get("bargeInSustainMs")
+    if isinstance(barge_ms, int) and 120 <= barge_ms <= 1500:
+        base["bargeInSustainMs"] = barge_ms
+    return base
+
+
 DEFAULT_VOICE_FALLBACK_CONFIG: dict[str, Any] = {
     "enabled": True,
     "maxFallbacks": 4,
@@ -175,6 +222,7 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         "providerVoices": dict(DEFAULT_PROVIDER_VOICES),
         "providerModels": dict(DEFAULT_PROVIDER_MODELS),
         "speechLocale": DEFAULT_VOICE_FALLBACK_CONFIG["speechLocale"],
+        "liveCall": dict(DEFAULT_LIVE_CALL),
     }
     if not isinstance(raw, dict):
         return base
@@ -244,6 +292,9 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
             norm = normalize_provider_name(str(k))
             if norm and isinstance(v, str) and v.strip():
                 base["providerModels"][norm] = v.strip()
+    base["liveCall"] = merge_live_call_config(
+        raw.get("liveCall") if isinstance(raw.get("liveCall"), dict) else None
+    )
     return base
 
 

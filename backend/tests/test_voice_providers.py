@@ -21,6 +21,7 @@ from app.services.voice.registry import VoiceProviderRegistry
 from app.services.voice.service import VoiceService
 from app.services.voice.stt import STTService
 from app.services.voice.types import (
+    DEFAULT_LIVE_CALL,
     FallbackConfig,
     RealtimeTokenResponse,
     STTRequest,
@@ -29,6 +30,7 @@ from app.services.voice.types import (
     TTSResponse,
     VoiceProviderConfig,
     VoiceProviderError,
+    merge_live_call_config,
 )
 from tests.fakes import TEST_SECRET, FakeRedis, FakeResult
 
@@ -809,3 +811,23 @@ async def test_probe_elevenlabs_key_accepts_scoped_key_and_surfaces_invalid_deta
         ok_bad, detail_bad = await probe_elevenlabs_key(client, "sk_bad_123")
         assert ok_bad is False
         assert detail_bad == "HTTP 401: Invalid API key"
+
+
+def test_merge_live_call_config_defaults_and_clamps() -> None:
+    assert merge_live_call_config(None) == dict(DEFAULT_LIVE_CALL)
+    merged = merge_live_call_config(
+        {
+            "autoSendCapMs": 99999,
+            "bargeInMinEnergy": 0.05,
+            "micAutoGainControl": True,
+        }
+    )
+    assert merged["autoSendCapMs"] == DEFAULT_LIVE_CALL["autoSendCapMs"]
+    assert merged["bargeInMinEnergy"] == DEFAULT_LIVE_CALL["bargeInMinEnergy"]
+    assert merged["micAutoGainControl"] is True
+    assert merge_live_call_config({"autoSendCapMs": 1200})["autoSendCapMs"] == 1200
+    assert (
+        merge_live_call_config({"utteranceCeilingMs": 99999})["utteranceCeilingMs"]
+        == DEFAULT_LIVE_CALL["utteranceCeilingMs"]
+    )
+    assert merge_live_call_config({"noCaptionCapMs": 7500})["noCaptionCapMs"] == 7500

@@ -17,6 +17,7 @@ import {
   createNoiseCleanedAudioPipeline,
   requestCleanMicStream,
   type CleanedAudioPipeline,
+  type EndpointReason,
   type PausePhase,
 } from "@/lib/audio-dsp";
 import { voiceClient } from "@/lib/voice-client";
@@ -34,6 +35,13 @@ import type {
   SkillSuggestionDto,
   TurnProposalDto,
 } from "@/components/jarvis/types";
+import { SpeechRecognitionRestartState } from "@/lib/speech-captions";
+
+export type LiveEndpointReason = EndpointReason | "send-now";
+import {
+  DEFAULT_LIVE_CALL_CONFIG,
+  type LiveCallConfig,
+} from "@/lib/voice-provider";
 
 export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
 
@@ -112,6 +120,7 @@ interface UseJarvisVoiceOptions {
   defaultLiveMode?: boolean;
   silenceDurationMs?: number;
   speechLocale?: string;
+  liveCall?: Partial<LiveCallConfig>;
   onEnergy?: (rms: number) => void;
   onTurnResult?: (res: VoiceTurnResult) => void;
 }
@@ -125,6 +134,7 @@ export function useJarvisVoice({
   defaultLiveMode = true,
   silenceDurationMs = 700,
   speechLocale = DEFAULT_SPEECH_LOCALE,
+  liveCall,
   onEnergy,
   onTurnResult,
 }: UseJarvisVoiceOptions) {
@@ -135,6 +145,14 @@ export function useJarvisVoice({
   const [interimTranscript, setInterimTranscript] = useState("");
   const [lastTranscript, setLastTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [captionStatus, setCaptionStatus] = useState<string | null>(null);
+  const [usingServerTranscription, setUsingServerTranscription] =
+    useState(false);
+  const [autoSendCapMs, setAutoSendCapMs] = useState(
+    liveCall?.autoSendCapMs ?? DEFAULT_LIVE_CALL_CONFIG.autoSendCapMs,
+  );
+  const [lastEndpointReason, setLastEndpointReason] =
+    useState<LiveEndpointReason | null>(null);
   const [speakEnabled, setSpeakEnabled] = useState(autoSpeak);
   const [liveMode, setLiveMode] = useState(defaultLiveMode);
   const [prevDefaultLiveMode, setPrevDefaultLiveMode] =
@@ -175,6 +193,33 @@ export function useJarvisVoice({
   const noiseFloorRef = useRef(0.04);
   const onEnergyRef = useRef(onEnergy);
   const onTurnResultRef = useRef(onTurnResult);
+  const liveCallRef = useRef<LiveCallConfig>({
+    ...DEFAULT_LIVE_CALL_CONFIG,
+    ...liveCall,
+  });
+  const speechRestartRef = useRef(new SpeechRecognitionRestartState());
+  const speechRestartTimerRef = useRef<number | null>(null);
+
+  const buildPauseDetectorOptions = useCallback(() => {
+    const lc = liveCallRef.current;
+    return {
+      baseSilenceMs: silenceMsRef.current,
+      autoSendCapMs: lc.autoSendCapMs,
+      autoSendExtendedMs: lc.autoSendExtendedMs,
+      autoSendAbsoluteMs: lc.autoSendAbsoluteMs,
+      maxUtteranceMs: lc.maxUtteranceMs,
+      utteranceCeilingMs: lc.utteranceCeilingMs,
+      noCaptionCapMs: lc.noCaptionCapMs,
+    };
+  }, []);
+
+  useEffect(() => {
+    liveCallRef.current = { ...DEFAULT_LIVE_CALL_CONFIG, ...liveCall };
+    setAutoSendCapMs(
+      liveCallRef.current.autoSendCapMs ??
+        DEFAULT_LIVE_CALL_CONFIG.autoSendCapMs,
+    );
+  }, [liveCall]);
 
   useEffect(() => {
     liveModeRef.current = liveMode;
@@ -255,12 +300,21 @@ export function useJarvisVoice({
     }
   }, [setVState, stopBargeInMonitor, stopEnergyLoop]);
 
+  const clearSpeechRestartTimer = useCallback(() => {
+    if (speechRestartTimerRef.current !== null) {
+      window.clearTimeout(speechRestartTimerRef.current);
+      speechRestartTimerRef.current = null;
+    }
+  }, []);
+
   const stopUtteranceCapture = useCallback(() => {
+    clearSpeechRestartTimer();
     if (vadTimerRef.current !== null) {
       window.clearInterval(vadTimerRef.current);
       vadTimerRef.current = null;
     }
     if (speechRecRef.current) {
+      speechRestartRef.current.markIntentionalStop();
       try {
         speechRecRef.current.stop();
       } catch {
@@ -270,7 +324,7 @@ export function useJarvisVoice({
     }
     mediaRecorderRef.current = null;
     stopEnergyLoop();
-  }, [stopEnergyLoop]);
+  }, [clearSpeechRestartTimer, stopEnergyLoop]);
 
   const releaseMic = useCallback(() => {
     inLiveCallRef.current = false;
@@ -305,7 +359,9 @@ export function useJarvisVoice({
     try {
       let pipe = dspPipelineRef.current;
       if (!pipe) {
-        const stream = await requestCleanMicStream();
+        const stream = await requestCleanMicStream({
+          autoGainControl: liveCallRef.current.micAutoGainControl,
+        });
         if (voiceStateRef.current !== "speaking") {
           for (const t of stream.getTracks()) t.stop();
           return;
@@ -318,7 +374,12 @@ export function useJarvisVoice({
         void pipe.context.resume().catch(() => {});
       }
       let speechAboveSince = 0;
-      const threshold = Math.max(0.22, noiseFloorRef.current * 2.8 + 0.04);
+      const lc = liveCallRef.current;
+      const threshold = Math.max(
+        lc.bargeInMinEnergy,
+        noiseFloorRef.current * 2.8 + 0.04,
+      );
+      const sustainMs = lc.bargeInSustainMs;
 
       bargeTimerRef.current = window.setInterval(() => {
         if (voiceStateRef.current !== "speaking" || !liveModeRef.current) {
@@ -329,7 +390,7 @@ export function useJarvisVoice({
         const now = Date.now();
         if (voiceEnergy >= threshold) {
           if (speechAboveSince === 0) speechAboveSince = now;
-          if (now - speechAboveSince >= 220) {
+          if (now - speechAboveSince >= sustainMs) {
             stopPlayback();
             void startListeningRef.current?.();
           }
@@ -1319,21 +1380,36 @@ export function useJarvisVoice({
     ],
   );
 
+  const finishListeningCapture = useCallback(
+    (endpointReason?: LiveEndpointReason) => {
+      if (voiceStateRef.current !== "listening") return;
+      if (endpointReason) {
+        setLastEndpointReason(endpointReason);
+      }
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        rec.stop();
+      } else {
+        releaseMic();
+        setError("No audio recording in progress.");
+        setVState("idle");
+      }
+    },
+    [releaseMic, setVState],
+  );
+
   const stopListeningAndSend = useCallback(() => {
-    if (voiceStateRef.current !== "listening") return;
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      rec.stop();
-    } else {
-      releaseMic();
-      setError("No audio recording in progress.");
-      setVState("idle");
-    }
-  }, [releaseMic, setVState]);
+    finishListeningCapture("send-now");
+  }, [finishListeningCapture]);
 
   const startListening = useCallback(async () => {
     stopPlayback();
     setError(null);
+    setCaptionStatus(null);
+    setUsingServerTranscription(false);
+    setLastEndpointReason(null);
+    speechRestartRef.current.prepareStart();
+    speechRestartRef.current.resetAttempts();
     setInterimTranscript("");
     transcriptAccRef.current = "";
     finalTranscriptRef.current = "";
@@ -1363,26 +1439,26 @@ export function useJarvisVoice({
         if (pipeline.context.state === "suspended") {
           void pipeline.context.resume().catch(() => {});
         }
-        if (!pauseDetectorRef.current) {
-          pauseDetectorRef.current = new SmartPauseDetector({
-            baseSilenceMs: silenceMsRef.current,
-          });
-        }
+        pauseDetectorRef.current = new SmartPauseDetector(
+          buildPauseDetectorOptions(),
+        );
         pauseDetectorRef.current.resetTurn(
           typeof performance !== "undefined" ? performance.now() : 0,
         );
         setPausePhase("listening");
       } else {
-        const rawStream = await requestCleanMicStream();
+        const rawStream = await requestCleanMicStream({
+          autoGainControl: liveCallRef.current.micAutoGainControl,
+        });
         mediaStreamRef.current = rawStream;
         pipeline = createNoiseCleanedAudioPipeline(rawStream);
         if (pipeline.context.state === "suspended") {
           await pipeline.context.resume().catch(() => {});
         }
         dspPipelineRef.current = pipeline;
-        pauseDetectorRef.current = new SmartPauseDetector({
-          baseSilenceMs: silenceMsRef.current,
-        });
+        pauseDetectorRef.current = new SmartPauseDetector(
+          buildPauseDetectorOptions(),
+        );
         pauseDetectorRef.current.reset(
           typeof performance !== "undefined" ? performance.now() : 0,
         );
@@ -1433,7 +1509,7 @@ export function useJarvisVoice({
           !autoSendingRef.current
         ) {
           autoSendingRef.current = true;
-          stopListeningAndSend();
+          finishListeningCapture(snap.commitReason ?? undefined);
         }
       }, 40);
 
@@ -1451,13 +1527,19 @@ export function useJarvisVoice({
           }
         ).webkitSpeechRecognition;
 
-      if (SR) {
+      const attachSpeechRecognition = () => {
+        if (!SR) {
+          setUsingServerTranscription(true);
+          setCaptionStatus("unavailable");
+          return;
+        }
         try {
           const sr = new SR();
           sr.continuous = true;
           sr.interimResults = true;
           sr.lang = browserRecognitionBcp47(speechLocaleRef.current);
           sr.onresult = (ev: SpeechRecEventLike) => {
+            speechRestartRef.current.onSuccessfulResult();
             let full = "";
             let finalText = "";
             let confSum = 0;
@@ -1494,14 +1576,52 @@ export function useJarvisVoice({
               finalConfidenceRef.current = 0;
             }
             setInterimTranscript(trimmed);
+            if (!speechRestartRef.current.captionsDegraded) {
+              setUsingServerTranscription(false);
+            }
           };
-          sr.onerror = () => {};
+          sr.onerror = (ev: { error?: string }) => {
+            const msg = speechRestartRef.current.onError(ev.error);
+            if (msg) {
+              setCaptionStatus(msg);
+            }
+            if (speechRestartRef.current.captionsDegraded) {
+              setUsingServerTranscription(true);
+            }
+          };
+          sr.onend = () => {
+            if (speechRecRef.current === sr) {
+              speechRecRef.current = null;
+            }
+            const decision = speechRestartRef.current.onEnd(
+              voiceStateRef.current === "listening" && !cancelledRef.current,
+            );
+            if (decision.captionsDegraded) {
+              setUsingServerTranscription(true);
+            }
+            if (!decision.shouldRestart) return;
+            clearSpeechRestartTimer();
+            speechRestartTimerRef.current = window.setTimeout(() => {
+              speechRestartTimerRef.current = null;
+              if (
+                voiceStateRef.current !== "listening" ||
+                cancelledRef.current
+              ) {
+                return;
+              }
+              attachSpeechRecognition();
+            }, decision.delayMs);
+          };
           sr.start();
+          speechRestartRef.current.resetAttempts();
           speechRecRef.current = sr;
         } catch {
-          // ignore browser speech rec errors
+          setUsingServerTranscription(true);
+          setCaptionStatus("unavailable");
         }
-      }
+      };
+
+      attachSpeechRecognition();
 
       chunksRef.current = [];
       const recorder = new MediaRecorder(pipeline.cleanedStream);
@@ -1561,7 +1681,9 @@ export function useJarvisVoice({
     executeTextTurn,
     releaseMic,
     setVState,
-    stopListeningAndSend,
+    buildPauseDetectorOptions,
+    clearSpeechRestartTimer,
+    finishListeningCapture,
     stopPlayback,
     stopUtteranceCapture,
   ]);
@@ -1643,5 +1765,9 @@ export function useJarvisVoice({
     stopPlayback,
     stopAll,
     speakText,
+    captionStatus,
+    usingServerTranscription,
+    autoSendCapMs,
+    lastEndpointReason,
   };
 }
