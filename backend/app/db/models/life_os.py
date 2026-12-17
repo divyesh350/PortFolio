@@ -216,7 +216,7 @@ class JarvisTask(Base):
     )
     syncStatus: Mapped[str] = mapped_column("sync_status", String, default="synced", nullable=False)
     subtasks: Mapped[list[TaskSubtask]] = relationship(
-        back_populates="task", cascade="all, delete-orphan"
+        back_populates="task", cascade="all, delete-orphan", lazy="selectin"
     )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False

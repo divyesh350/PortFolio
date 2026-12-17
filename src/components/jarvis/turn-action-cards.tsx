@@ -15,16 +15,20 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
+  Briefcase,
   Check,
   ExternalLink,
   FileText,
   Globe,
+  Music,
   Sparkles,
   X,
 } from "lucide-react";
 import type {
   BrowserChoiceDto,
   BrowserLaunchedDto,
+  JobApplicationDto,
+  MediaActionDto,
   SavedNoteDto,
   SkillSuggestionDto,
   TurnProposalDto,
@@ -37,6 +41,9 @@ interface TurnActionCardsProps {
   browserLaunched?: BrowserLaunchedDto | null;
   notesSaved?: SavedNoteDto[];
   skillSuggestion?: SkillSuggestionDto | null;
+  jobListings?: JobApplicationDto[];
+  mediaAction?: MediaActionDto | null;
+  onPrompt?: (prompt: string) => void;
   onStateUpdated?: () => void;
 }
 
@@ -52,6 +59,9 @@ export function TurnActionCards({
   browserLaunched,
   notesSaved = [],
   skillSuggestion,
+  jobListings = [],
+  mediaAction,
+  onPrompt,
   onStateUpdated,
 }: TurnActionCardsProps) {
   const [resolvedIds, setResolvedIds] = useState<Record<string, string>>({});
@@ -331,6 +341,112 @@ export function TurnActionCards({
             <span>Open Live Dock</span>
             <ExternalLink className="size-3" aria-hidden="true" />
           </Link>
+        </div>
+      ) : null}
+
+      {/* Explainable Job Search & Application Cards */}
+      {jobListings.length > 0 ? (
+        <div className="space-y-2 rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <Briefcase className="size-3.5" aria-hidden="true" />
+              <span>Matched Opportunities ({jobListings.length})</span>
+            </div>
+            <Link
+              href="/browser#jobs"
+              className="font-mono text-3xs text-cd-text underline-offset-2 hover:underline"
+            >
+              Open Job Tracker
+            </Link>
+          </div>
+          <div className="space-y-2">
+            {jobListings.map((job) => {
+              const targetUrl =
+                job.jobUrl || job.canonicalUrl || job.applicationUrl || "#";
+              const gaps = job.missingSkills ?? [];
+              return (
+                <div
+                  key={job.id || targetUrl}
+                  className="rounded-lg border border-cd-line bg-cd-bg/70 p-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-cd-text">
+                        {job.role} · {job.company}
+                      </div>
+                      <div className="font-mono text-3xs text-cd-muted">
+                        {job.location || "Remote / Flexible"} · {job.source}
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-cd-text bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink">
+                      {job.matchScore}% match
+                    </span>
+                  </div>
+                  {job.matchReasons?.length > 0 ? (
+                    <p className="mt-1.5 text-2xs text-cd-muted">
+                      Why it matches: {job.matchReasons.slice(0, 3).join(" · ")}
+                    </p>
+                  ) : null}
+                  {gaps.length > 0 ? (
+                    <p className="mt-0.5 font-mono text-3xs text-cd-faint">
+                      Profile gaps: {gaps.slice(0, 3).join(", ")}
+                    </p>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <a
+                      href={targetUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text no-underline hover:border-cd-text"
+                    >
+                      <span>View Posting</span>
+                      <ExternalLink className="size-2.5" aria-hidden="true" />
+                    </a>
+                    {onPrompt ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPrompt(`Apply for this job ${targetUrl}`)
+                        }
+                        className="inline-flex items-center gap-1 rounded-md bg-cd-btn-bg px-2.5 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                      >
+                        Prepare Draft
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Shared Media Player Action Summary */}
+      {mediaAction?.track?.title ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cd-line bg-cd-surface/85 px-3 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2">
+            <Music
+              className="size-3.5 shrink-0 text-cd-ok"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <div className="truncate font-medium text-cd-text">
+                {mediaAction.track.title}
+              </div>
+              <div className="font-mono text-3xs text-cd-muted uppercase">
+                Media · {mediaAction.action}
+              </div>
+            </div>
+          </div>
+          <a
+            href={mediaAction.track.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text no-underline hover:border-cd-text"
+          >
+            <span>YouTube</span>
+            <ExternalLink className="size-2.5" aria-hidden="true" />
+          </a>
         </div>
       ) : null}
 

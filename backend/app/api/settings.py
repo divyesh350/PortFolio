@@ -73,6 +73,15 @@ class SettingsUpdate(BaseModel):
     gmailPollMinutes: int | None = None
     requireApprovalForCrud: bool | None = None
     defaultBrowserProvider: str | None = None
+    primaryTimezone: str | None = None
+    quietHoursEnabled: bool | None = None
+    quietHoursStart: str | None = None
+    quietHoursEnd: str | None = None
+    proactiveBriefingEnabled: bool | None = None
+    proactiveBriefingTime: str | None = None
+    proactiveOverdueNudgeEnabled: bool | None = None
+    proactiveJobFollowupEnabled: bool | None = None
+    proactiveTelegramEnabled: bool | None = None
     voiceFallbackConfig: dict[str, Any] | None = None
 
 
@@ -135,6 +144,19 @@ async def get_settings(
         "gmailPollMinutes": jarvis_settings.gmailPollMinutes,
         "requireApprovalForCrud": jarvis_settings.requireApprovalForCrud,
         "defaultBrowserProvider": jarvis_settings.defaultBrowserProvider,
+        "primaryTimezone": getattr(jarvis_settings, "primaryTimezone", "Asia/Kolkata"),
+        "quietHoursEnabled": getattr(jarvis_settings, "quietHoursEnabled", False),
+        "quietHoursStart": getattr(jarvis_settings, "quietHoursStart", "22:00"),
+        "quietHoursEnd": getattr(jarvis_settings, "quietHoursEnd", "08:00"),
+        "proactiveBriefingEnabled": getattr(jarvis_settings, "proactiveBriefingEnabled", True),
+        "proactiveBriefingTime": getattr(jarvis_settings, "proactiveBriefingTime", "08:30"),
+        "proactiveOverdueNudgeEnabled": getattr(
+            jarvis_settings, "proactiveOverdueNudgeEnabled", True
+        ),
+        "proactiveJobFollowupEnabled": getattr(
+            jarvis_settings, "proactiveJobFollowupEnabled", True
+        ),
+        "proactiveTelegramEnabled": getattr(jarvis_settings, "proactiveTelegramEnabled", False),
         "voiceFallbackConfig": merge_voice_fallback_config(
             (jarvis_settings.modelPreferences or {}).get("voice")
         ),
@@ -188,6 +210,15 @@ async def update_settings(
         "gmailPollMinutes",
         "requireApprovalForCrud",
         "defaultBrowserProvider",
+        "primaryTimezone",
+        "quietHoursEnabled",
+        "quietHoursStart",
+        "quietHoursEnd",
+        "proactiveBriefingEnabled",
+        "proactiveBriefingTime",
+        "proactiveOverdueNudgeEnabled",
+        "proactiveJobFollowupEnabled",
+        "proactiveTelegramEnabled",
     }
     for field, val in payload.model_dump(exclude_unset=True).items():
         if field in jarvis_fields:

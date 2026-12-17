@@ -19,14 +19,13 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from redis.asyncio import Redis
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import redis_delete, redis_get_str, redis_set_str, tenant_redis_key
-from app.db.models.jarvis import JarvisProposal
+from app.db.models.jarvis import JarvisProposal, JarvisSettings
 from app.db.models.life_os import (
     FinanceBudget,
     FinanceEntry,
@@ -40,6 +39,14 @@ from app.db.models.life_os import (
     ScheduleWindow,
     TaskSubtask,
     WorkspaceProject,
+)
+from app.services.datetime_parser import (
+    DEFAULT_TIMEZONE,
+    format_local_datetime,
+    local_day_bounds_utc,
+    parse_natural_datetime,
+    resolve_settings_timezone,
+    resolve_timezone,
 )
 
 LIFE_OS_SNAPSHOT_CACHE_KEY = "jarvis:cache:life_os:snapshot"
@@ -55,92 +62,243 @@ async def invalidate_life_os_snapshot_cache(redis_client: Redis | None) -> None:
     await redis_delete(redis_client, _life_os_cache_key())
 
 
-def _parse_dt(raw: Any) -> datetime | None:
-    if not raw or not isinstance(raw, str):
+def _parse_dt(raw: Any, *, tz_name: str = DEFAULT_TIMEZONE) -> datetime | None:
+    if not raw:
+        return None
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo is not None else raw.replace(tzinfo=UTC)
+    if not isinstance(raw, str):
         return None
     with contextlib.suppress(ValueError):
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    return None
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return (
+            parsed
+            if parsed.tzinfo is not None
+            else parsed.replace(tzinfo=resolve_timezone(tz_name))
+        )
+    natural = parse_natural_datetime(raw, tz_name=tz_name)
+    return natural.dt_utc if natural is not None else None
 
 
 async def read_life_os_snapshot(
     db: AsyncSession,
     redis_client: Redis | None = None,
+    *,
+    entity: str | None = None,
+    search: str | None = None,
+    status: str | None = None,
+    due: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Return compact structured state across Projects, Tasks, Habits, Goals, Finance & Reminders."""
+    """Return structured state across Life OS & Finance with optional filters, pagination, and exact totals."""
+    has_filters = (
+        any(v is not None for v in (entity, search, status, due)) or offset > 0 or limit != 50
+    )
     cache_key = _life_os_cache_key()
-    if redis_client is not None:
+    if redis_client is not None and not has_filters:
         cached = await redis_get_str(redis_client, cache_key)
         if cached:
             with contextlib.suppress(json.JSONDecodeError, TypeError):
                 parsed = json.loads(cached)
-                if isinstance(parsed, dict):
+                if isinstance(parsed, dict) and "counts" in parsed:
                     return parsed
 
+    settings_row = None
+    with contextlib.suppress(Exception):
+        settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    tz_name = resolve_settings_timezone(settings_row)
+    now_utc = datetime.now(UTC)
+    _, day_start_utc, day_end_utc = local_day_bounds_utc(now_utc, tz_name=tz_name)
+
+    page_limit = max(1, min(200, int(limit)))
+    page_offset = max(0, int(offset))
+    search_clean = (search or "").strip().lower()
+    status_clean = (status or "").strip().lower()
+    due_clean = (due or "").strip().lower()
+    want = (entity or "all").strip().lower()
+
+    projects_stmt = select(WorkspaceProject).order_by(desc(WorkspaceProject.updatedAt))
+    if search_clean:
+        projects_stmt = projects_stmt.where(WorkspaceProject.title.ilike(f"%{search_clean}%"))
+    if status_clean:
+        projects_stmt = projects_stmt.where(WorkspaceProject.status == status_clean)
     projects = (
-        (
-            await db.execute(
-                select(WorkspaceProject).order_by(desc(WorkspaceProject.updatedAt)).limit(20)
-            )
+        (await db.execute(projects_stmt.offset(page_offset).limit(page_limit))).scalars().all()
+    )
+
+    tasks_stmt = select(JarvisTask).order_by(
+        JarvisTask.dueDate.asc().nullslast(), desc(JarvisTask.createdAt)
+    )
+    if search_clean:
+        tasks_stmt = tasks_stmt.where(JarvisTask.title.ilike(f"%{search_clean}%"))
+    if status_clean == "open":
+        tasks_stmt = tasks_stmt.where(JarvisTask.status.not_in(("completed", "done", "cancelled")))
+    elif status_clean:
+        tasks_stmt = tasks_stmt.where(JarvisTask.status == status_clean)
+    if due_clean == "overdue":
+        tasks_stmt = tasks_stmt.where(
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate < now_utc,
+            JarvisTask.status.not_in(("completed", "done", "cancelled")),
         )
-        .scalars()
-        .all()
-    )
-    tasks = (
-        (await db.execute(select(JarvisTask).order_by(desc(JarvisTask.createdAt)).limit(30)))
-        .scalars()
-        .all()
-    )
-    habits = (
-        (
-            await db.execute(
-                select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc()).limit(20)
-            )
+    elif due_clean == "today":
+        tasks_stmt = tasks_stmt.where(
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate >= day_start_utc,
+            JarvisTask.dueDate < day_end_utc,
         )
-        .scalars()
-        .all()
-    )
-    goals = (
-        (await db.execute(select(LifeGoal).order_by(desc(LifeGoal.updatedAt)).limit(20)))
-        .scalars()
-        .all()
-    )
-    budgets = (await db.execute(select(FinanceBudget).limit(20))).scalars().all()
+    elif due_clean == "tomorrow":
+        tasks_stmt = tasks_stmt.where(
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate >= day_end_utc,
+            JarvisTask.dueDate < day_end_utc + timedelta(days=1),
+        )
+    elif due_clean == "upcoming":
+        tasks_stmt = tasks_stmt.where(
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate >= now_utc,
+            JarvisTask.status.not_in(("completed", "done", "cancelled")),
+        )
+    tasks = (await db.execute(tasks_stmt.offset(page_offset).limit(page_limit))).scalars().all()
+
+    subtasks_by_task: dict[str, list[dict[str, Any]]] = {}
+    task_ids = [t.id for t in tasks if getattr(t, "id", None)]
+    if task_ids:
+        with contextlib.suppress(Exception):
+            subs = (
+                (
+                    await db.execute(
+                        select(TaskSubtask)
+                        .where(TaskSubtask.taskId.in_(task_ids))
+                        .order_by(TaskSubtask.sortOrder.asc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for sub in subs:
+                subtasks_by_task.setdefault(sub.taskId, []).append(
+                    {"id": sub.id, "title": sub.title, "isCompleted": sub.isCompleted}
+                )
+
+    habits_stmt = select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc())
+    if search_clean:
+        habits_stmt = habits_stmt.where(HabitDefinition.name.ilike(f"%{search_clean}%"))
+    habits = (await db.execute(habits_stmt.offset(page_offset).limit(page_limit))).scalars().all()
+
+    goals_stmt = select(LifeGoal).order_by(desc(LifeGoal.updatedAt))
+    if search_clean:
+        goals_stmt = goals_stmt.where(LifeGoal.title.ilike(f"%{search_clean}%"))
+    if status_clean:
+        goals_stmt = goals_stmt.where(LifeGoal.status == status_clean)
+    goals = (await db.execute(goals_stmt.offset(page_offset).limit(page_limit))).scalars().all()
+
+    budgets = (await db.execute(select(FinanceBudget).limit(50))).scalars().all()
     entries = (
         (
             await db.execute(
                 select(FinanceEntry)
                 .where(FinanceEntry.voidedAt.is_(None))
                 .order_by(desc(FinanceEntry.date))
-                .limit(15)
+                .limit(page_limit)
             )
         )
         .scalars()
         .all()
     )
-    commitments = (await db.execute(select(RecurringCommitment).limit(20))).scalars().all()
-    reminders = (
+    commitments = (await db.execute(select(RecurringCommitment).limit(50))).scalars().all()
+
+    rem_stmt = select(Reminder).order_by(Reminder.dueAt.asc())
+    if status_clean != "all":
+        rem_stmt = rem_stmt.where(Reminder.isCompleted.is_(False))
+    if search_clean:
+        rem_stmt = rem_stmt.where(Reminder.title.ilike(f"%{search_clean}%"))
+    if due_clean == "overdue":
+        rem_stmt = rem_stmt.where(Reminder.dueAt < now_utc)
+    elif due_clean == "today":
+        rem_stmt = rem_stmt.where(Reminder.dueAt >= day_start_utc, Reminder.dueAt < day_end_utc)
+    reminders = (await db.execute(rem_stmt.offset(page_offset).limit(page_limit))).scalars().all()
+
+    schedules = (
         (
             await db.execute(
-                select(Reminder)
-                .where(Reminder.isCompleted.is_(False))
-                .order_by(Reminder.dueAt.asc())
-                .limit(15)
+                select(ScheduleWindow).order_by(ScheduleWindow.startTime.asc()).limit(50)
             )
         )
         .scalars()
         .all()
     )
-    areas = (await db.execute(select(LifeArea).limit(15))).scalars().all()
+    areas = (await db.execute(select(LifeArea).limit(30))).scalars().all()
 
-    snap = {
+    # Exact totals so LLMs never mistake a paginated slice for the complete count
+    async def _count(stmt: Any) -> int:
+        try:
+            return int((await db.execute(stmt)).scalar() or 0)
+        except Exception:
+            return 0
+
+    total_projects = await _count(select(func.count(WorkspaceProject.id)))
+    total_tasks = await _count(select(func.count(JarvisTask.id)))
+    open_tasks_count = await _count(
+        select(func.count(JarvisTask.id)).where(
+            JarvisTask.status.not_in(("completed", "done", "cancelled"))
+        )
+    )
+    overdue_tasks_count = await _count(
+        select(func.count(JarvisTask.id)).where(
+            JarvisTask.status.not_in(("completed", "done", "cancelled")),
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate < now_utc,
+        )
+    )
+    today_tasks_count = await _count(
+        select(func.count(JarvisTask.id)).where(
+            JarvisTask.status.not_in(("completed", "done", "cancelled")),
+            JarvisTask.dueDate.is_not(None),
+            JarvisTask.dueDate >= day_start_utc,
+            JarvisTask.dueDate < day_end_utc,
+        )
+    )
+    total_habits = await _count(select(func.count(HabitDefinition.id)))
+    total_goals = await _count(select(func.count(LifeGoal.id)))
+    total_reminders = await _count(
+        select(func.count(Reminder.id)).where(Reminder.isCompleted.is_(False))
+    )
+
+    snap: dict[str, Any] = {
+        "timezone": tz_name,
+        "filters": {
+            "entity": want,
+            "search": search,
+            "status": status,
+            "due": due,
+            "limit": page_limit,
+            "offset": page_offset,
+        },
+        "counts": {
+            "projectsTotal": total_projects or len(projects),
+            "tasksTotal": total_tasks or len(tasks),
+            "tasksOpen": open_tasks_count
+            or sum(1 for t in tasks if t.status not in ("completed", "done", "cancelled")),
+            "tasksOverdue": overdue_tasks_count,
+            "tasksDueToday": today_tasks_count,
+            "habitsTotal": total_habits or len(habits),
+            "goalsTotal": total_goals or len(goals),
+            "remindersOpen": total_reminders or len(reminders),
+            "schedulesTotal": len(schedules),
+        },
         "areas": [{"id": a.id, "slug": a.slug, "name": a.name} for a in areas],
         "projects": [
             {
                 "id": p.id,
                 "title": p.title,
+                "summary": (p.summary or "")[:240],
                 "status": p.status,
                 "priority": p.priority,
+                "targetDate": format_local_datetime(p.targetDate, tz_name)
+                if p.targetDate
+                else None,
                 "obsidianPath": p.obsidianPath,
             }
             for p in projects
@@ -152,17 +310,22 @@ async def read_life_os_snapshot(
                 "status": t.status,
                 "priority": t.priority,
                 "workspaceProjectId": t.workspaceProjectId,
+                "goalId": t.goalId,
                 "description": (t.description or "")[:400],
-                "dueDate": t.dueDate.astimezone(ZoneInfo("Asia/Kolkata")).strftime(
-                    "%d %b %Y, %I:%M %p IST"
-                )
-                if t.dueDate
-                else None,
+                "dueDate": format_local_datetime(t.dueDate, tz_name) if t.dueDate else None,
+                "dueAtIso": t.dueDate.isoformat() if t.dueDate else None,
+                "subtasks": subtasks_by_task.get(t.id, []),
             }
             for t in tasks
         ],
         "habits": [
-            {"id": h.id, "name": h.name, "cadence": h.cadence, "isActive": h.isActive}
+            {
+                "id": h.id,
+                "name": h.name,
+                "cadence": h.cadence,
+                "targetPerWeek": h.targetPerWeek,
+                "isActive": h.isActive,
+            }
             for h in habits
         ],
         "goals": [
@@ -170,10 +333,14 @@ async def read_life_os_snapshot(
                 "id": g.id,
                 "title": g.title,
                 "kind": g.kind,
+                "horizon": g.horizon,
                 "current": g.current,
                 "target": g.target,
                 "unit": g.unit,
                 "status": g.status,
+                "targetDate": format_local_datetime(g.targetDate, tz_name)
+                if g.targetDate
+                else None,
             }
             for g in goals
         ],
@@ -203,11 +370,67 @@ async def read_life_os_snapshot(
             for c in commitments
         ],
         "reminders": [
-            {"id": r.id, "title": r.title, "dueAt": r.dueAt.isoformat(), "category": r.category}
+            {
+                "id": r.id,
+                "title": r.title,
+                "message": r.message,
+                "dueAt": r.dueAt.isoformat() if r.dueAt else None,
+                "dueDisplay": format_local_datetime(r.dueAt, tz_name) if r.dueAt else None,
+                "recurrence": r.recurrence,
+                "category": r.category,
+                "isPaused": r.isPaused,
+            }
             for r in reminders
         ],
+        "schedules": [
+            {
+                "id": s.id,
+                "name": s.name,
+                "kind": s.kind,
+                "weekdays": s.weekdays,
+                "startTime": s.startTime,
+                "endTime": s.endTime,
+                "isActive": s.isActive,
+                "isPaused": s.isPaused,
+            }
+            for s in schedules
+        ],
     }
-    if redis_client is not None:
+
+    if want and want != "all":
+        entity_map = {
+            "tasks": "tasks",
+            "task": "tasks",
+            "projects": "projects",
+            "project": "projects",
+            "habits": "habits",
+            "habit": "habits",
+            "goals": "goals",
+            "goal": "goals",
+            "reminders": "reminders",
+            "reminder": "reminders",
+            "schedules": "schedules",
+            "schedule": "schedules",
+            "finance": "recentFinanceEntries",
+            "budgets": "budgets",
+        }
+        keep_key = entity_map.get(want)
+        if keep_key:
+            for k in (
+                "projects",
+                "tasks",
+                "habits",
+                "goals",
+                "budgets",
+                "recentFinanceEntries",
+                "commitments",
+                "reminders",
+                "schedules",
+            ):
+                if k != keep_key:
+                    snap[k] = []
+
+    if redis_client is not None and not has_filters:
         await redis_set_str(
             redis_client,
             cache_key,
@@ -456,6 +679,11 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
     target_id = p.get("targetId")
     data = dict(p.get("after") or {})
 
+    settings_row = None
+    with contextlib.suppress(Exception):
+        settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    tz_name = resolve_settings_timezone(settings_row)
+
     if entity == "project":
         if op == "create":
             row = WorkspaceProject(
@@ -463,7 +691,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 summary=data.get("summary"),
                 status=str(data.get("status") or "active"),
                 priority=str(data.get("priority") or "medium"),
-                targetDate=_parse_dt(data.get("targetDate")),
+                targetDate=_parse_dt(data.get("targetDate"), tz_name=tz_name),
                 obsidianPath=data.get("obsidianPath"),
                 areaId=data.get("areaId"),
                 goalId=data.get("goalId"),
@@ -483,7 +711,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
         if "targetDate" in data:
-            row.targetDate = _parse_dt(data.get("targetDate"))
+            row.targetDate = _parse_dt(data.get("targetDate"), tz_name=tz_name)
         return {"entity": "project", "operation": "update", "id": row.id}
 
     if entity == "task":
@@ -494,7 +722,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 status=str(data.get("status") or "pending"),
                 priority=str(data.get("priority") or "medium"),
                 projectTag=str(data.get("projectTag") or "personal"),
-                dueDate=_parse_dt(data.get("dueDate")),
+                dueDate=_parse_dt(data.get("dueDate"), tz_name=tz_name),
                 estimatedMinutes=int(data["estimatedMinutes"])
                 if data.get("estimatedMinutes")
                 else None,
@@ -523,8 +751,10 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         ):
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
+        if data.get("estimatedMinutes") is not None:
+            row.estimatedMinutes = int(data["estimatedMinutes"])
         if "dueDate" in data:
-            row.dueDate = _parse_dt(data.get("dueDate"))
+            row.dueDate = _parse_dt(data.get("dueDate"), tz_name=tz_name)
         return {"entity": "task", "operation": "update", "id": row.id}
 
     if entity == "subtask":
@@ -572,16 +802,20 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             await db.delete(row)
             return {"entity": "habit", "operation": "delete", "id": target_id}
-        for key in ("name", "description", "cadence", "isActive"):
+        for key in ("name", "description", "cadence", "isActive", "areaId", "goalId"):
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
+        if data.get("targetDays") is not None:
+            row.targetDays = int(data["targetDays"])
+        if data.get("targetPerWeek") is not None:
+            row.targetPerWeek = int(data["targetPerWeek"])
         return {"entity": "habit", "operation": "update", "id": row.id}
 
     if entity == "habit_log":
         habit_name = str(data.get("habitName") or data.get("name") or "").strip()
         if not habit_name:
             return {"ok": False, "error": "Missing habitName"}
-        today_date = datetime.now(UTC).date()
+        today_date = datetime.now(UTC).astimezone(resolve_timezone(tz_name)).date()
         existing = (
             await db.execute(
                 select(HabitLog).where(
@@ -633,13 +867,25 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             await db.delete(row)
             return {"entity": "goal", "operation": "delete", "id": target_id}
-        for key in ("title", "kind", "unit", "note", "horizon", "status"):
+        for key in (
+            "title",
+            "kind",
+            "unit",
+            "note",
+            "horizon",
+            "goalType",
+            "status",
+            "areaId",
+            "parentGoalId",
+        ):
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
         if data.get("target") is not None:
             row.target = float(data["target"])
         if data.get("current") is not None:
             row.current = float(data["current"])
+        if "targetDate" in data:
+            row.targetDate = _parse_dt(data.get("targetDate"), tz_name=tz_name)
         return {"entity": "goal", "operation": "update", "id": row.id}
 
     if entity == "area":
@@ -747,7 +993,9 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     if entity == "reminder":
         if op == "create":
-            due = _parse_dt(data.get("dueAt")) or (datetime.now(UTC) + timedelta(hours=2))
+            due = _parse_dt(data.get("dueAt"), tz_name=tz_name) or (
+                datetime.now(UTC) + timedelta(hours=2)
+            )
             row = Reminder(
                 title=str(data.get("title") or proposal.summary)[:160],
                 message=data.get("message"),
@@ -755,6 +1003,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 recurrence=str(data.get("recurrence") or "once"),
                 source="ai",
                 category=str(data.get("category") or "personal"),
+                relatedTaskId=data.get("relatedTaskId"),
+                relatedHabitName=data.get("relatedHabitName"),
             )
             db.add(row)
             await db.flush()
@@ -767,9 +1017,22 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             await db.delete(row)
             return {"entity": "reminder", "operation": "delete", "id": target_id}
-        for key in ("title", "message", "isCompleted", "isPaused", "recurrence"):
+        for key in (
+            "title",
+            "message",
+            "isCompleted",
+            "isPaused",
+            "recurrence",
+            "category",
+            "relatedTaskId",
+            "relatedHabitName",
+        ):
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
+        if data.get("dueAt") is not None:
+            parsed_due = _parse_dt(data.get("dueAt"), tz_name=tz_name)
+            if parsed_due is not None:
+                row.dueAt = parsed_due
         return {"entity": "reminder", "operation": "update", "id": row.id}
 
     if entity == "schedule":
@@ -781,6 +1044,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 startTime=str(data.get("startTime") or "09:00"),
                 endTime=data.get("endTime"),
                 isActive=True,
+                voiceBriefing=bool(data.get("voiceBriefing", False)),
+                rationale=data.get("rationale"),
                 skillSlug=data.get("skillSlug"),
             )
             db.add(row)
@@ -794,9 +1059,21 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             await db.delete(row)
             return {"entity": "schedule", "operation": "delete", "id": target_id}
-        for key in ("name", "kind", "startTime", "endTime", "isActive", "isPaused", "skillSlug"):
+        for key in (
+            "name",
+            "kind",
+            "startTime",
+            "endTime",
+            "isActive",
+            "isPaused",
+            "skillSlug",
+            "voiceBriefing",
+            "rationale",
+        ):
             if key in data and data[key] is not None:
                 setattr(row, key, data[key])
+        if isinstance(data.get("weekdays"), list):
+            row.weekdays = [str(w) for w in data["weekdays"]]
         return {"entity": "schedule", "operation": "update", "id": row.id}
 
     return {"ok": False, "error": f"Unsupported entity '{entity}'"}

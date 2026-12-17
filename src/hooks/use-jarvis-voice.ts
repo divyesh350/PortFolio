@@ -58,6 +58,19 @@ export interface VoiceTurnResult {
   notesSaved?: SavedNoteDto[];
   skillSuggestion?: SkillSuggestionDto | null;
   voiceEngine?: string | null;
+  mediaAction?: Record<string, unknown> | null;
+  jobListings?: Array<Record<string, unknown>> | null;
+  turnId?: string | null;
+}
+
+function createTurnId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 interface SpeechRecLike {
@@ -83,6 +96,7 @@ export function stripMarkdownForSpeech(text: string): string {
     .replace(/```[\s\S]*?```/g, " code block ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
     .replace(/^\s*\|[-:\s|]+\|\s*$/gm, "")
     .replace(/\|/g, ", ")
     .replace(/^\s{0,3}#{1,6}\s+/gm, "")
@@ -153,6 +167,7 @@ export function useJarvisVoice({
   );
   const [lastEndpointReason, setLastEndpointReason] =
     useState<LiveEndpointReason | null>(null);
+  const [canRetryAudio, setCanRetryAudio] = useState(false);
   const [speakEnabled, setSpeakEnabled] = useState(autoSpeak);
   const [liveMode, setLiveMode] = useState(defaultLiveMode);
   const [prevDefaultLiveMode, setPrevDefaultLiveMode] =
@@ -221,6 +236,8 @@ export function useJarvisVoice({
   });
   const speechRestartRef = useRef(new SpeechRecognitionRestartState());
   const speechRestartTimerRef = useRef<number | null>(null);
+  const lastAudioBlobRef = useRef<Blob | null>(null);
+  const lastAudioTurnIdRef = useRef<string | null>(null);
 
   const buildPauseDetectorOptions = useCallback(() => {
     const lc = liveCallRef.current;
@@ -266,6 +283,11 @@ export function useJarvisVoice({
   const setVState = useCallback((next: VoiceState) => {
     voiceStateRef.current = next;
     setVoiceState(next);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("jarvis:voice-state", { detail: { state: next } }),
+      );
+    }
   }, []);
 
   const stopEnergyLoop = useCallback(() => {
@@ -1178,17 +1200,19 @@ export function useJarvisVoice({
   );
 
   const executeTextTurn = useCallback(
-    async (transcript: string) => {
+    async (transcript: string, explicitTurnId?: string) => {
       cancelledRef.current = false;
       turnAbortRef.current?.abort();
       const ctrl = new AbortController();
       turnAbortRef.current = ctrl;
+      const turnId = explicitTurnId || createTurnId();
       setVState("thinking");
       setError(null);
       try {
         const handledByWs = await runLiveWsTurn(
           {
             type: "text_turn",
+            turnId,
             transcript,
             saveMessages: true,
             agentId,
@@ -1204,8 +1228,12 @@ export function useJarvisVoice({
         }
         const res = await fetch("/api/jarvis/turn", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": turnId,
+          },
           body: JSON.stringify({
+            turnId,
             prompt: transcript,
             saveMessages: true,
             agentId,
@@ -1262,6 +1290,9 @@ export function useJarvisVoice({
           return;
         }
         setError(err instanceof Error ? err.message : "Voice turn error");
+        if (lastAudioBlobRef.current) {
+          setCanRetryAudio(true);
+        }
         if (inLiveCallRef.current && liveModeRef.current) {
           window.setTimeout(() => {
             if (inLiveCallRef.current && !cancelledRef.current) {
@@ -1286,11 +1317,15 @@ export function useJarvisVoice({
   );
 
   const executeAudioBlob = useCallback(
-    async (blob: Blob) => {
+    async (blob: Blob, explicitTurnId?: string) => {
       cancelledRef.current = false;
       turnAbortRef.current?.abort();
       const ctrl = new AbortController();
       turnAbortRef.current = ctrl;
+      const turnId = explicitTurnId || createTurnId();
+      lastAudioBlobRef.current = blob;
+      lastAudioTurnIdRef.current = turnId;
+      setCanRetryAudio(false);
       setVState("thinking");
       setError(null);
       try {
@@ -1305,6 +1340,7 @@ export function useJarvisVoice({
           const handledByWs = await runLiveWsTurn(
             {
               type: "audio_turn",
+              turnId,
               audioBase64,
               filename,
               contentType: blob.type || "audio/webm",
@@ -1319,12 +1355,15 @@ export function useJarvisVoice({
             ctrl.signal,
           );
           if (handledByWs) {
+            lastAudioBlobRef.current = null;
+            lastAudioTurnIdRef.current = null;
             return;
           }
         }
         const form = new FormData();
         form.append("file", blob, filename);
         form.append("agentId", agentId);
+        form.append("turnId", turnId);
         if (sessionId) form.append("sessionId", sessionId);
         if (providerOverride) form.append("providerOverride", providerOverride);
         if (modelOverride) form.append("modelOverride", modelOverride);
@@ -1334,6 +1373,7 @@ export function useJarvisVoice({
 
         const res = await fetch("/api/jarvis/voice/audio-turn", {
           method: "POST",
+          headers: { "X-Idempotency-Key": turnId },
           body: form,
           signal: ctrl.signal,
         });
@@ -1358,6 +1398,9 @@ export function useJarvisVoice({
           return;
         }
         setLastTranscript(data.transcript);
+        lastAudioBlobRef.current = null;
+        lastAudioTurnIdRef.current = null;
+        setCanRetryAudio(false);
         if (data.ttsError) {
           setError(data.ttsError);
         }
@@ -1392,6 +1435,9 @@ export function useJarvisVoice({
           return;
         }
         setError(err instanceof Error ? err.message : "Voice turn error");
+        if (lastAudioBlobRef.current) {
+          setCanRetryAudio(true);
+        }
         if (inLiveCallRef.current && liveModeRef.current) {
           window.setTimeout(() => {
             if (inLiveCallRef.current && !cancelledRef.current) {
@@ -1439,7 +1485,7 @@ export function useJarvisVoice({
   }, [finishListeningCapture]);
 
   const startListening = useCallback(async () => {
-    window.dispatchEvent(new Event("jarvis:stop-music"));
+    window.dispatchEvent(new Event("jarvis:pause-music"));
     stopPlayback();
     setError(null);
     setCaptionStatus(null);
@@ -1487,6 +1533,15 @@ export function useJarvisVoice({
         const rawStream = await requestCleanMicStream({
           autoGainControl: liveCallRef.current.micAutoGainControl,
         });
+        for (const track of rawStream.getAudioTracks()) {
+          track.onended = () => {
+            if (mediaStreamRef.current === rawStream && !cancelledRef.current) {
+              releaseMic();
+              setVState("idle");
+              setError("Microphone disconnected — tap mic to reconnect.");
+            }
+          };
+        }
         mediaStreamRef.current = rawStream;
         pipeline = createNoiseCleanedAudioPipeline(rawStream);
         if (pipeline.context.state === "suspended") {
@@ -1733,8 +1788,23 @@ export function useJarvisVoice({
     startListeningRef.current = startListening;
   }, [startListening]);
 
+  const retryLastAudio = useCallback(() => {
+    const blob = lastAudioBlobRef.current;
+    if (!blob) return;
+    void executeAudioBlob(blob, lastAudioTurnIdRef.current ?? undefined);
+  }, [executeAudioBlob]);
+
+  const editAndResendTranscript = useCallback(
+    (edited: string) => {
+      const trimmed = edited.trim();
+      if (!trimmed) return;
+      setLastTranscript(trimmed);
+      void executeTextTurn(trimmed);
+    },
+    [executeTextTurn],
+  );
+
   const stopAll = useCallback(() => {
-    window.dispatchEvent(new Event("jarvis:stop-music"));
     const wasThinking = voiceStateRef.current === "thinking";
     cancelledRef.current = true;
     shouldResumeListenRef.current = false;
@@ -1811,5 +1881,8 @@ export function useJarvisVoice({
     usingServerTranscription,
     autoSendCapMs,
     lastEndpointReason,
+    canRetryAudio,
+    retryLastAudio,
+    editAndResendTranscript,
   };
 }

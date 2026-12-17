@@ -89,6 +89,7 @@ class JarvisChatSession(Base):
     agentId: Mapped[str] = mapped_column("agentId", String, default="auto", nullable=False)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    contextJson: Mapped[dict[str, Any] | None] = mapped_column("contextJson", JSONB, nullable=True)
     lastMessageAt: Mapped[datetime] = mapped_column(
         "lastMessageAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -332,6 +333,33 @@ class JarvisSettings(Base):
     )
     defaultBrowserProvider: Mapped[str] = mapped_column(
         "defaultBrowserProvider", String, default="ask", nullable=False
+    )
+    primaryTimezone: Mapped[str] = mapped_column(
+        "primaryTimezone", String, default="Asia/Kolkata", nullable=False
+    )
+    quietHoursEnabled: Mapped[bool] = mapped_column(
+        "quietHoursEnabled", Boolean, default=False, nullable=False
+    )
+    quietHoursStart: Mapped[str] = mapped_column(
+        "quietHoursStart", String, default="22:00", nullable=False
+    )
+    quietHoursEnd: Mapped[str] = mapped_column(
+        "quietHoursEnd", String, default="08:00", nullable=False
+    )
+    proactiveBriefingEnabled: Mapped[bool] = mapped_column(
+        "proactiveBriefingEnabled", Boolean, default=True, nullable=False
+    )
+    proactiveBriefingTime: Mapped[str] = mapped_column(
+        "proactiveBriefingTime", String, default="08:30", nullable=False
+    )
+    proactiveOverdueNudgeEnabled: Mapped[bool] = mapped_column(
+        "proactiveOverdueNudgeEnabled", Boolean, default=True, nullable=False
+    )
+    proactiveJobFollowupEnabled: Mapped[bool] = mapped_column(
+        "proactiveJobFollowupEnabled", Boolean, default=True, nullable=False
+    )
+    proactiveTelegramEnabled: Mapped[bool] = mapped_column(
+        "proactiveTelegramEnabled", Boolean, default=False, nullable=False
     )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
@@ -617,7 +645,72 @@ class CandidateApplyProfile(Base):
     workAuthorization: Mapped[str | None] = mapped_column(
         "workAuthorization", String, nullable=True
     )
+    targetRoles: Mapped[list[str]] = mapped_column(
+        "targetRoles", ARRAY(String), default=list, nullable=False
+    )
+    preferredLocations: Mapped[list[str]] = mapped_column(
+        "preferredLocations", ARRAY(String), default=list, nullable=False
+    )
+    workModes: Mapped[list[str]] = mapped_column(
+        "workModes",
+        ARRAY(String),
+        default=lambda: ["remote", "hybrid", "onsite"],
+        nullable=False,
+    )
+    skills: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, nullable=False)
+    targetSalaryMin: Mapped[int | None] = mapped_column("targetSalaryMin", Integer, nullable=True)
+    targetSalaryCurrency: Mapped[str] = mapped_column(
+        "targetSalaryCurrency", String, default="INR", nullable=False
+    )
     customAnswersJson: Mapped[Any | None] = mapped_column("customAnswersJson", JSONB, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class JobApplication(Base):
+    """Tracked job discovery, draft answers, approval, and follow-up pipeline."""
+
+    __tablename__ = "JobApplication"
+    __table_args__ = (UniqueConstraint("dedupeHash", name="JobApplication_dedupeHash_key"),)
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    company: Mapped[str] = mapped_column(String, nullable=False)
+    role: Mapped[str] = mapped_column(String, nullable=False)
+    source: Mapped[str] = mapped_column(String, default="discovery", nullable=False)
+    jobUrl: Mapped[str | None] = mapped_column("jobUrl", String, nullable=True)
+    canonicalUrl: Mapped[str | None] = mapped_column("canonicalUrl", String, nullable=True)
+    dedupeHash: Mapped[str] = mapped_column("dedupeHash", String, nullable=False)
+    location: Mapped[str | None] = mapped_column(String, nullable=True)
+    workMode: Mapped[str | None] = mapped_column("workMode", String, nullable=True)
+    salaryRange: Mapped[str | None] = mapped_column("salaryRange", String, nullable=True)
+    matchScore: Mapped[int] = mapped_column("matchScore", Integer, default=0, nullable=False)
+    matchReasonsJson: Mapped[Any] = mapped_column(
+        "matchReasonsJson", JSONB, default=list, nullable=False
+    )
+    descriptionSnippet: Mapped[str | None] = mapped_column(
+        "descriptionSnippet", Text, nullable=True
+    )
+    draftAnswersJson: Mapped[Any | None] = mapped_column("draftAnswersJson", JSONB, nullable=True)
+    coverNote: Mapped[str | None] = mapped_column("coverNote", Text, nullable=True)
+    resumeVersion: Mapped[int | None] = mapped_column("resumeVersion", Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="discovered", nullable=False)
+    browserSessionId: Mapped[str | None] = mapped_column("browserSessionId", String, nullable=True)
+    proposalId: Mapped[str | None] = mapped_column("proposalId", String, nullable=True)
+    appliedAt: Mapped[datetime | None] = mapped_column(
+        "appliedAt", DateTime(timezone=True), nullable=True
+    )
+    followUpAt: Mapped[datetime | None] = mapped_column(
+        "followUpAt", DateTime(timezone=True), nullable=True
+    )
+    lastFollowUpNotifiedAt: Mapped[datetime | None] = mapped_column(
+        "lastFollowUpNotifiedAt", DateTime(timezone=True), nullable=True
+    )
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    historyJson: Mapped[Any] = mapped_column("historyJson", JSONB, default=list, nullable=False)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

@@ -9,7 +9,19 @@
 
 "use client";
 
-import { Loader2, Mic, MicOff, Square, Volume2, VolumeX } from "lucide-react";
+import { useState } from "react";
+import {
+  Check,
+  Edit3,
+  Loader2,
+  Mic,
+  MicOff,
+  RotateCcw,
+  Square,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import type { VoiceState } from "@/hooks/use-jarvis-voice";
 import type { PausePhase } from "@/lib/audio-dsp";
 import type { LiveEndpointReason } from "@/hooks/use-jarvis-voice";
@@ -36,6 +48,9 @@ interface VoiceStagePanelProps {
   onSendNow?: () => void;
   onStopPlayback: () => void;
   onStopAll?: () => void;
+  canRetryAudio?: boolean;
+  onRetryAudio?: () => void;
+  onEditTranscript?: (text: string) => void;
   compact?: boolean;
 }
 
@@ -60,8 +75,13 @@ export function VoiceStagePanel({
   onSendNow,
   onStopPlayback,
   onStopAll,
+  canRetryAudio = false,
+  onRetryAudio,
+  onEditTranscript,
   compact = false,
 }: VoiceStagePanelProps) {
+  const [editing, setEditing] = useState(false);
+  const [draftTranscript, setDraftTranscript] = useState("");
   const endpointLabels: Record<LiveEndpointReason, string> = {
     "caption-stable": "Last send: caption stable",
     "utterance-ceiling": "Last send: utterance ceiling",
@@ -150,11 +170,66 @@ export function VoiceStagePanel({
               />
               <span>{statusLabel}</span>
             </div>
-            <p className="mt-0.5 truncate text-xs text-cd-text">
-              {interimTranscript ||
-                lastTranscript ||
-                "Speak naturally — tasks, research, Obsidian, Gmail, or browser."}
-            </p>
+            {editing && onEditTranscript ? (
+              <form
+                className="mt-1 flex items-center gap-1.5"
+                onSubmit={(ev) => {
+                  ev.preventDefault();
+                  const cleaned = draftTranscript.trim();
+                  if (!cleaned) return;
+                  setEditing(false);
+                  onEditTranscript(cleaned);
+                }}
+              >
+                <input
+                  type="text"
+                  value={draftTranscript}
+                  onChange={(ev) => setDraftTranscript(ev.target.value)}
+                  aria-label="Edit voice transcript"
+                  className="min-w-0 flex-1 rounded-md border border-cd-line bg-cd-bg px-2 py-0.5 text-xs text-cd-text focus:border-cd-text focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  aria-label="Resend corrected transcript"
+                  className="rounded-md border border-cd-text bg-cd-btn-bg p-1 text-cd-btn-ink"
+                >
+                  <Check className="size-3" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel editing transcript"
+                  onClick={() => setEditing(false)}
+                  className="rounded-md border border-cd-line p-1 text-cd-muted hover:text-cd-text"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </form>
+            ) : (
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <p className="min-w-0 flex-1 truncate text-xs text-cd-text">
+                  {interimTranscript ||
+                    lastTranscript ||
+                    "Speak naturally — tasks, research, Obsidian, Gmail, or browser."}
+                </p>
+                {voiceState === "idle" &&
+                lastTranscript &&
+                !interimTranscript &&
+                onEditTranscript ? (
+                  <button
+                    type="button"
+                    aria-label="Edit and resend transcript"
+                    title="Correct transcript & resend"
+                    onClick={() => {
+                      setDraftTranscript(lastTranscript);
+                      setEditing(true);
+                    }}
+                    className="shrink-0 rounded-sm p-0.5 text-cd-muted transition-colors hover:text-cd-text"
+                  >
+                    <Edit3 className="size-3" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            )}
           </div>
         </div>
 
@@ -268,7 +343,19 @@ export function VoiceStagePanel({
       ) : null}
 
       {error ? (
-        <p className="mt-2 font-mono text-3xs text-cd-bad">{error}</p>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="font-mono text-3xs text-cd-bad">{error}</p>
+          {canRetryAudio && onRetryAudio ? (
+            <button
+              type="button"
+              onClick={onRetryAudio}
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-cd-bg px-2 py-0.5 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+            >
+              <RotateCcw className="size-2.5" aria-hidden="true" />
+              <span>Retry audio</span>
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

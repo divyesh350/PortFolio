@@ -26,7 +26,7 @@ ARG INSTALL_PLAYWRIGHT=false
 RUN pip install --upgrade pip && pip install . \
     && if [ "$INSTALL_PLAYWRIGHT" = "true" ]; then \
          pip install ".[browser]" && playwright install --with-deps chromium && \
-         apt-get update && apt-get install -y --no-install-recommends ffmpeg pulseaudio && \
+         apt-get update && apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils libasound2-plugins && \
          rm -rf /var/lib/apt/lists/*; \
        fi
 

@@ -20,6 +20,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import re
 import secrets
 import time
 from abc import ABC, abstractmethod
@@ -39,6 +40,11 @@ from app.services.voice.types import (
     VoiceProviderHealth,
 )
 
+_MD_CODEBLOCK_RE = re.compile(r"```[\s\S]*?```")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|/)[^)]+\)")
+_RAW_URL_RE = re.compile(r"https?://\S+")
+_TABLE_DIV_RE = re.compile(r"^\s*\|[-:\s|]+\|\s*$", re.MULTILINE)
+
 
 def make_traceparent() -> tuple[str, str]:
     """Return a W3C (trace_id, traceparent) pair for outbound provider requests."""
@@ -48,15 +54,22 @@ def make_traceparent() -> tuple[str, str]:
 
 
 def clean_speech_text(text: str, *, max_chars: int = 2400) -> str:
-    """Strip markdown syntax so TTS providers speak cleanly without punctuation noise."""
+    """Strip markdown syntax and raw URLs so TTS providers speak naturally."""
+    cleaned = _MD_CODEBLOCK_RE.sub(" code block ", text or "")
+    cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _RAW_URL_RE.sub("", cleaned)
+    cleaned = _TABLE_DIV_RE.sub("", cleaned)
     cleaned = (
-        text.replace("```", " ")
+        cleaned.replace("|", ", ")
         .replace("**", "")
         .replace("__", "")
         .replace("`", "")
         .replace("#", " ")
+        .replace("—", ", ")
         .strip()
     )
+    cleaned = re.sub(r"(?m)^\s*[-*•]\s+", "", cleaned)
+    cleaned = re.sub(r"\s+([,.!?;:])", r"\1", cleaned)
     return " ".join(cleaned.split())[:max_chars]
 
 

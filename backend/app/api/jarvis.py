@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import redis_get_str, redis_set_str
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     GmailTriageItem,
@@ -69,12 +70,23 @@ from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.db.session import get_db_session
 from app.services.agent_registry import serialize_agents
+from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
 from app.services.gmail_monitor import serialize_triage_item, sync_and_triage_gmail
 from app.services.llm_router import list_available_models
+from app.services.media_controller import (
+    get_media_state,
+    handle_media_intent,
+    persist_media_state,
+)
 from app.services.orchestrator import (
     decide_proposal_with_side_effect,
     execute_skill_run,
     run_neural_turn,
+)
+from app.services.proactive_assistant import (
+    build_daily_briefing_payload,
+    list_recent_notifications,
+    run_proactive_tick,
 )
 from app.services.telemetry_bus import (
     LIVE_EVENTS_CHANNEL,
@@ -178,6 +190,24 @@ class TurnRequest(BaseModel):
     providerOverride: str | None = None
     modelOverride: str | None = None
     browserProvider: str | None = None
+    sessionId: str | None = None
+    turnId: str | None = None
+
+
+class MediaStatePatchRequest(BaseModel):
+    status: str | None = None
+    volume: int | None = None
+    muted: bool | None = None
+    progressSec: float | None = None
+    durationSec: float | None = None
+    autoplayBlocked: bool | None = None
+    lastEvent: str | None = None
+    currentIndex: int | None = None
+    sessionId: str | None = None
+
+
+class MediaCommandRequest(BaseModel):
+    command: str = Field(..., min_length=1, max_length=300)
     sessionId: str | None = None
 
 
@@ -321,10 +351,26 @@ async def execute_neural_turn(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    """Run one Neural Core turn through routing, tools, and live telemetry."""
-    return await run_neural_turn(
+    """Run one Neural Core turn through routing, tools, and live telemetry with optional idempotency."""
+    redis_client = _get_redis(request)
+    hdrs = getattr(request, "headers", None)
+    idemp_key = (
+        payload.turnId
+        or (hdrs.get("x-idempotency-key") if hdrs else None)
+        or (hdrs.get("idempotency-key") if hdrs else None)
+    )
+    if idemp_key:
+        cache_key = f"jarvis:turn:idemp:{idemp_key}"
+        cached = await redis_get_str(redis_client, cache_key)
+        if cached:
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
+                parsed = json.loads(cached)
+                if isinstance(parsed, dict):
+                    return {**parsed, "deduplicated": True}
+
+    result = await run_neural_turn(
         db,
-        _get_redis(request),
+        redis_client,
         prompt=payload.prompt,
         save_messages=payload.saveMessages,
         agent_id=payload.agentId,
@@ -334,6 +380,14 @@ async def execute_neural_turn(
         session_id=payload.sessionId,
         disconnect_check=request.is_disconnected,
     )
+    if idemp_key and isinstance(result, dict) and not result.get("cancelled"):
+        await redis_set_str(
+            redis_client,
+            f"jarvis:turn:idemp:{idemp_key}",
+            json.dumps(result, default=str),
+            ex=600,
+        )
+    return result
 
 
 @router.get("/agents-and-models")
@@ -429,13 +483,13 @@ async def get_today_overview(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Return unified Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
-    now_ist = datetime.now(IST)
-    today_date = now_ist.date()
-    month_start = now_ist.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
-
     settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
-    start = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
-    end = start + timedelta(days=1)
+    tz_name = resolve_settings_timezone(settings_row)
+    now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
+    today_date = now_local.date()
+    month_start = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(
+        UTC
+    )
     due = JarvisTask.dueDate
     pending = JarvisTask.status.not_in(("done", "completed", "cancelled", "canceled"))
     reminder_count = (
@@ -819,6 +873,7 @@ async def get_today_overview(
         ),
         "briefing": {
             "day": today_date.isoformat(),
+            "timezone": tz_name,
             "overdue": overdue,
             "dueToday": due_today,
             "upcoming": upcoming,
@@ -1533,6 +1588,15 @@ async def get_settings(
         "gmailPollMinutes": settings.gmailPollMinutes,
         "requireApprovalForCrud": settings.requireApprovalForCrud,
         "defaultBrowserProvider": settings.defaultBrowserProvider,
+        "primaryTimezone": getattr(settings, "primaryTimezone", "Asia/Kolkata"),
+        "quietHoursEnabled": getattr(settings, "quietHoursEnabled", False),
+        "quietHoursStart": getattr(settings, "quietHoursStart", "22:00"),
+        "quietHoursEnd": getattr(settings, "quietHoursEnd", "08:00"),
+        "proactiveBriefingEnabled": getattr(settings, "proactiveBriefingEnabled", True),
+        "proactiveBriefingTime": getattr(settings, "proactiveBriefingTime", "08:30"),
+        "proactiveOverdueNudgeEnabled": getattr(settings, "proactiveOverdueNudgeEnabled", True),
+        "proactiveJobFollowupEnabled": getattr(settings, "proactiveJobFollowupEnabled", True),
+        "proactiveTelegramEnabled": getattr(settings, "proactiveTelegramEnabled", False),
         "googleConnectedEmail": settings.googleConnectedEmail,
         "voiceFallbackConfig": merge_voice_fallback_config(
             (settings.modelPreferences or {}).get("voice")
@@ -1580,6 +1644,15 @@ async def update_settings(
         "gmailPollMinutes",
         "requireApprovalForCrud",
         "defaultBrowserProvider",
+        "primaryTimezone",
+        "quietHoursEnabled",
+        "quietHoursStart",
+        "quietHoursEnd",
+        "proactiveBriefingEnabled",
+        "proactiveBriefingTime",
+        "proactiveOverdueNudgeEnabled",
+        "proactiveJobFollowupEnabled",
+        "proactiveTelegramEnabled",
     }
     for field, val in payload.items():
         if field in allowed_fields:
@@ -1643,3 +1716,91 @@ async def create_persona(
     await db.commit()
     await db.refresh(persona)
     return {"id": persona.id, "version": persona.version}
+
+
+# ---------------------------------------------------------------------------
+# Proactive Assistant & Shared Media State
+# ---------------------------------------------------------------------------
+
+
+@router.get("/briefing")
+async def get_daily_briefing(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return timezone-aware Daily Briefing with overdue tasks, reminders, routines & job follow-ups."""
+    return await build_daily_briefing_payload(db)
+
+
+@router.post("/proactive/run")
+async def trigger_proactive_tick(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    force: bool = False,
+) -> dict[str, Any]:
+    """Run proactive assistant notifications pass cleanly (respecting quiet hours unless `force=true`)."""
+    return await run_proactive_tick(db, _get_redis(request), force=force)
+
+
+@router.get("/proactive/notifications")
+async def get_proactive_notifications(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    """Return active non-dismissed notifications alongside current daily briefing."""
+    items = await list_recent_notifications(db, limit=limit)
+    briefing = await build_daily_briefing_payload(db)
+    return {"notifications": items, "briefing": briefing}
+
+
+@router.get("/media")
+async def get_shared_media_state(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    sessionId: str | None = None,
+) -> dict[str, Any]:
+    """Return shared media player state across chat, voice, and UI bar."""
+    return await get_media_state(db, _get_redis(request), session_id=sessionId)
+
+
+@router.post("/media/state")
+async def update_shared_media_state(
+    payload: MediaStatePatchRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Sync real frontend player events (play/pause/progress/volume/autoplay) back into Redis."""
+    redis_client = _get_redis(request)
+    cur = await get_media_state(db, redis_client, session_id=payload.sessionId)
+    patch = payload.model_dump(exclude_none=True, exclude={"sessionId"})
+    if "currentIndex" in patch and isinstance(cur.get("queue"), list):
+        q = cur["queue"]
+        idx = int(patch["currentIndex"])
+        if 0 <= idx < len(q):
+            patch["currentTrack"] = q[idx]
+    return await persist_media_state(
+        db, redis_client, {**cur, **patch}, session_id=payload.sessionId
+    )
+
+
+@router.post("/media/command")
+async def run_media_command(
+    payload: MediaCommandRequest,
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Execute a natural-language or control media command and return updated state."""
+    res = await handle_media_intent(
+        db,
+        _get_redis(request),
+        prompt=payload.command,
+        session_id=payload.sessionId,
+    )
+    if res is None:
+        return {"ok": False, "reply": "Command not recognized as a media action."}
+    return {"ok": True, **res}

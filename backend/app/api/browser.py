@@ -64,6 +64,14 @@ from app.services.candidate_profile import (
     get_or_create_candidate_profile,
     serialize_candidate_profile,
 )
+from app.services.job_workflow import (
+    assess_candidate_readiness,
+    discover_and_rank_jobs,
+    list_tracked_jobs,
+    prepare_job_application_draft,
+    serialize_job_application,
+    update_job_status,
+)
 
 router = APIRouter(prefix="/api/browser", tags=["browser"])
 logger = logging.getLogger(__name__)
@@ -767,9 +775,11 @@ async def get_browser_session_frame(
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
+    query_params = getattr(request, "query_params", None)
+    metadata_only = query_params.get("metadata") == "1" if query_params is not None else False
     latest_b64 = (
         None
-        if request.query_params.get("metadata") == "1"
+        if metadata_only
         else await redis_get_str(redis_client, browser_latest_frame_key(session_id))
     )
 
@@ -1205,11 +1215,118 @@ async def update_candidate_profile(
         "noticePeriod",
         "expectedSalary",
         "workAuthorization",
+        "targetRoles",
+        "preferredLocations",
+        "workModes",
+        "skills",
+        "targetSalaryMin",
+        "targetSalaryCurrency",
         "customAnswersJson",
     }
     for k, v in payload.items():
         if k in allowed:
-            setattr(prof, k, v)
+            if k in ("targetRoles", "preferredLocations", "workModes", "skills") and isinstance(
+                v, str
+            ):
+                setattr(prof, k, [s.strip() for s in v.split(",") if s.strip()])
+            else:
+                setattr(prof, k, v)
     await db.commit()
     await db.refresh(prof)
     return serialize_candidate_profile(prof)
+
+
+class JobDiscoverRequest(BaseModel):
+    role: str | None = None
+    location: str | None = None
+    limit: int = 8
+
+
+class JobDraftRequest(BaseModel):
+    jobUrl: str | None = None
+
+
+class JobStatusUpdateRequest(BaseModel):
+    status: str | None = None
+    notes: str | None = None
+    followUpDays: int | None = None
+    coverNote: str | None = None
+
+
+@router.get("/jobs")
+async def list_jobs_endpoint(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    status: str | None = None,
+    limit: int = 40,
+) -> dict[str, Any]:
+    """List tracked job applications along with candidate profile/resume readiness."""
+    readiness = await assess_candidate_readiness(db)
+    jobs = await list_tracked_jobs(db, status=status, limit=limit)
+    return {
+        "jobs": jobs,
+        "readiness": {
+            "readyForDiscovery": readiness["readyForDiscovery"],
+            "readyForDrafting": readiness["readyForDrafting"],
+            "missingCoreFields": readiness["missingCoreFields"],
+            "missingPreferenceFields": readiness["missingPreferenceFields"],
+            "resumeVersion": readiness["resume"]["version"],
+            "skills": readiness["skills"],
+        },
+    }
+
+
+@router.post("/jobs/discover")
+async def discover_jobs_endpoint(
+    payload: JobDiscoverRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Discover and explainably rank matching jobs using verified profile and resume."""
+    return await discover_and_rank_jobs(
+        db,
+        role_query=payload.role,
+        location_query=payload.location,
+        limit=payload.limit,
+    )
+
+
+@router.post("/jobs/{job_id}/draft")
+async def draft_job_endpoint(
+    job_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Prepare a verified application draft without external submission."""
+    return await prepare_job_application_draft(db, job_id=job_id)
+
+
+@router.post("/jobs/draft-url")
+async def draft_job_by_url_endpoint(
+    payload: JobDraftRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Prepare an application draft directly from a job URL."""
+    return await prepare_job_application_draft(db, job_url=payload.jobUrl)
+
+
+@router.patch("/jobs/{job_id}")
+async def update_job_endpoint(
+    job_id: str,
+    payload: JobStatusUpdateRequest,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Update job status, notes, cover note, or follow-up reminder."""
+    row = await update_job_status(
+        db,
+        job_id=job_id,
+        status=payload.status,
+        notes=payload.notes,
+        follow_up_days=payload.followUpDays,
+        cover_note=payload.coverNote,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Job application not found")
+    return serialize_job_application(row)

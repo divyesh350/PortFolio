@@ -77,14 +77,16 @@ export function JarvisHudNav({
 export function JarvisPageHeader({ title = "JARVIS" }: { title?: string }) {
   return (
     <header className="sticky top-0 z-20 border-b border-cd-line bg-cd-surface/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <Link
           href="/today"
           className="shrink-0 font-mono text-sm font-semibold tracking-[0.16em] text-cd-text uppercase no-underline"
         >
           {title}
         </Link>
-        <JarvisHudNav />
+        <div className="flex min-w-0 flex-1 justify-end">
+          <JarvisHudNav />
+        </div>
       </div>
     </header>
   );

@@ -58,7 +58,7 @@ export function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        "mb-5 flex w-full gap-1 rounded-lg border border-cd-line bg-cd-bg p-1 sm:inline-flex sm:w-auto",
+        "mb-5 flex max-w-full gap-1 overflow-x-auto rounded-lg border border-cd-line bg-cd-bg p-1 sm:inline-flex sm:w-auto",
         className,
       )}
     >
@@ -80,7 +80,7 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        "min-h-8 flex-1 cursor-pointer rounded-md px-3 py-1 text-compact font-medium text-cd-muted transition-colors hover:text-cd-text data-[state=active]:bg-cd-surface data-[state=active]:text-cd-text sm:flex-none",
+        "min-h-8 shrink-0 cursor-pointer rounded-md px-3 py-1 text-compact font-medium whitespace-nowrap text-cd-muted transition-colors hover:text-cd-text data-[state=active]:bg-cd-surface data-[state=active]:text-cd-text sm:flex-none",
         className,
       )}
     >

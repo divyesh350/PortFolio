@@ -496,6 +496,7 @@ class STTRequest:
     language: str | None = None
     diarize: bool = False
     provider: str | None = None
+    context_hint: str | None = None
 
 
 @dataclass(slots=True)

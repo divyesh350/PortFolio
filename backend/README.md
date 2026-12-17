@@ -10,7 +10,7 @@ Single Python API for the portfolio CMS and the JARVIS OS. How each feature beha
 | `app.browser.worker.WorkerSettings` | Compose service `worker` (`arq …`) | `execute_browser_session_job`, `suggest_skill_from_turn_job`, `distill_turn_memory_job` |
 | `app.owner_main:app`                | Not in `docker-compose.yml`        | Stub `GET /api/owner/health` only                                                       |
 
-Alembic head: **`0015_jarvis_chat_sessions`**.
+Alembic head: **`0016_jarvis_complete_platform`**.
 
 ## What the API does
 
@@ -22,21 +22,20 @@ Alembic head: **`0015_jarvis_chat_sessions`**.
 - **Life OS** (`app/api/life_os.py`): goals, projects, tasks, habits, finance, schedules, reminders, notifications.
 - **Brain** (`app/api/brain.py`, `app/rag/`): graph, retrieve, memories, nightly compaction.
 - **Obsidian** (`app/api/obsidian.py`, `app/obsidian/`): vault CRUD, search, backlinks, project link, wiki compile, watchdog indexer.
-- **Browser** (`app/api/browser.py`, `app/browser/`): sessions, providers (local Chromium, Browserless, Anchor, Kernel), cookie vault, copilot chats, candidate profile.
+- **Browser & Jobs** (`app/api/browser.py`, `app/browser/`, `app/services/job_workflow.py`): sessions, providers (local Chromium, Browserless, Anchor, Kernel), Live WebM+VP8+Opus video/audio streaming via virtual Xvfb + PulseAudio + FFmpeg MSE (`app/browser/live_media.py`), cookie vault, copilot chats, candidate career profile, explainable job discovery, draft preparation, and application tracking.
 - **Gmail** (`app/services/gmail_monitor.py`): metadata triage into `GmailTriageItem`. Send stays behind `JarvisProposal`.
+- **Media & Proactive** (`app/services/media_controller.py`, `app/services/proactive_assistant.py`, `app/services/datetime_parser.py`, `app/services/session_context.py`): YouTube-backed shared music queue/player state, isolated conversational entity memory, timezone/natural-datetime resolution, and deduplicated proactive briefings/reminders with configurable quiet hours.
 - **Skills** (`app/services/skill_architect.py`): off-path suggestion after a substantial turn; approved skills land in `JarvisSkill` and `90-Skills/`.
 - **Secrets** (`app/api/settings.py`, `app/services/secrets.py`): AES-256-GCM `ProviderSecret` vault keyed by `keyName`.
 - **Telegram** (`app/api/telegram.py`): webhook, send, status.
 - **Recruiter** (`app/api/recruiter.py`): signed-in Q&A over published CMS rows.
 - **Storage** (`app/core/storage_guard.py`, `app/db/neon_sync.py`, `app/services/b2_storage.py`): 1 GB cap, nightly B2 `pg_dump`, Neon import/sync CLIs.
 
-`app/services/approval_engine.py` still imports `app.google_workspace`, which is not in this tree. Live Gmail behavior is `gmail_monitor.py`.
-
 ## Directory
 
 ```text
 backend/
-├── alembic/versions/          # 0001 … 0015_jarvis_chat_sessions
+├── alembic/versions/          # 0001 … 0016_jarvis_complete_platform
 ├── app/
 │   ├── main.py                # FastAPI app, IST scheduler, router mount
 │   ├── owner_main.py          # Health stub, not started by Compose
@@ -56,12 +55,13 @@ backend/
 
 ## Scheduler (`Asia/Kolkata`, inside `api`)
 
-| Id                         | When         | Function                                           |
-| -------------------------- | ------------ | -------------------------------------------------- |
-| `storage_guard_daily`      | 02:15        | `check_and_enforce_storage_budget`                 |
-| `memory_compactor_nightly` | 02:30        | `run_memory_compactor`                             |
-| `nightly_b2_backup`        | 03:30        | `run_nightly_b2_backup`                            |
-| `gmail_monitor_poll`       | Every 15 min | `sync_and_triage_gmail` when `gmailMonitorEnabled` |
+| Id                         | When         | Function                                                |
+| -------------------------- | ------------ | ------------------------------------------------------- |
+| `storage_guard_daily`      | 02:15        | `check_and_enforce_storage_budget`                      |
+| `memory_compactor_nightly` | 02:30        | `run_memory_compactor`                                  |
+| `nightly_b2_backup`        | 03:30        | `run_nightly_b2_backup`                                 |
+| `gmail_monitor_poll`       | Every 15 min | `sync_and_triage_gmail` when `gmailMonitorEnabled`      |
+| `proactive_assistant_tick` | Every 15 min | `run_proactive_tick` (briefings, reminders, follow-ups) |
 
 Neon mirror and the one-time import are CLIs, not cron jobs:
 
@@ -112,4 +112,4 @@ Prefixes mounted in `create_app()`:
 | `/api/telegram`                                                     | `telegram.py`                                             |
 | `/api/recruiter`                                                    | `recruiter.py`                                            |
 
-`app/api/skills.py` and `app/api/artifacts.py` define extra `/api/jarvis/skills` and `/api/jarvis/artifacts` routes. `create_app()` does not mount them. The UI uses the handlers on `jarvis.py`.
+`/api/recruiter` works over published CMS rows via `recruiter.py`. Live skills and artifacts endpoints are mounted directly in `jarvis.py`.

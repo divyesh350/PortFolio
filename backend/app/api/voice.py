@@ -17,6 +17,8 @@ Created: 2026-12-15
 from __future__ import annotations
 
 import base64
+import contextlib
+import json
 import logging
 import time
 from typing import Annotated, Any
@@ -30,10 +32,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.audio_input import read_audio
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
-from app.core.utils import get_jarvis_settings, get_redis
+from app.core.utils import get_jarvis_settings, get_redis, redis_get_str, redis_set_str
 from app.db.session import get_db_session
 from app.services.orchestrator import run_neural_turn
 from app.services.secrets import resolve_many_secrets
+from app.services.session_context import build_stt_context_hint, load_session_context
 from app.services.voice import STTRequest, STTService, TTSRequest, VoiceProviderError, VoiceService
 from app.services.voice.base import clean_speech_text
 from app.services.voice.speech_locale import stt_iso6391
@@ -58,6 +61,45 @@ class VoiceTurnRequest(BaseModel):
     speakReply: bool = True
     saveMessages: bool = True
     sessionId: str | None = None
+    turnId: str | None = None
+
+
+def _voice_idemp_key(request: Request, turn_id: str | None) -> str | None:
+    hdrs = getattr(request, "headers", None)
+    key = (
+        (turn_id or "").strip()
+        or (hdrs.get("x-idempotency-key") if hdrs else None)
+        or (hdrs.get("idempotency-key") if hdrs else None)
+    )
+    return key.strip() if key and key.strip() else None
+
+
+async def _load_cached_voice_turn(
+    redis_client: Redis | None, idemp_key: str | None
+) -> dict[str, Any] | None:
+    if not idemp_key:
+        return None
+    cached = await redis_get_str(redis_client, f"jarvis:voice:turn:idemp:{idemp_key}")
+    if not cached:
+        return None
+    with contextlib.suppress(json.JSONDecodeError, TypeError):
+        parsed = json.loads(cached)
+        if isinstance(parsed, dict):
+            return {**parsed, "deduplicated": True}
+    return None
+
+
+async def _save_cached_voice_turn(
+    redis_client: Redis | None, idemp_key: str | None, result: dict[str, Any]
+) -> None:
+    if not idemp_key or result.get("cancelled"):
+        return
+    compact = dict(result)
+    dumped = json.dumps(compact, default=str)
+    if len(dumped) > 250_000 and "audioBase64" in compact:
+        compact["audioBase64"] = None
+        dumped = json.dumps(compact, default=str)
+    await redis_set_str(redis_client, f"jarvis:voice:turn:idemp:{idemp_key}", dumped, ex=600)
 
 
 async def _stt_language_hint(db: AsyncSession) -> str | None:
@@ -219,6 +261,10 @@ async def voice_turn(
 ) -> dict[str, Any]:
     """Execute a voice command turn through the multi-agent orchestrator and return TTS audio."""
     redis_client = getattr(request.app.state, "redis", None)
+    idemp_key = _voice_idemp_key(request, payload.turnId)
+    if cached := await _load_cached_voice_turn(redis_client, idemp_key):
+        return cached
+
     turn_res = await run_neural_turn(
         db,
         redis_client,
@@ -240,7 +286,7 @@ async def voice_turn(
         and turn_res.get("reply")
     ):
         try:
-            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=600)
+            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=700)
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(
                 db, speak_text, redis_client=redis_client
             )
@@ -252,12 +298,15 @@ async def voice_turn(
         except Exception as exc:
             logger.warning("TTS synthesis failed (falling back to browser speech): %s", exc)
 
-    return {
+    response_payload = {
         **turn_res,
+        "turnId": idemp_key,
         "transcript": payload.transcript,
         "audioBase64": audio_b64,
         "voiceEngine": voice_engine,
     }
+    await _save_cached_voice_turn(redis_client, idemp_key, response_payload)
+    return response_payload
 
 
 @router.post("/audio-turn")
@@ -272,11 +321,19 @@ async def voice_audio_turn(
     speakReply: Annotated[bool, Form()] = True,
     sessionId: Annotated[str | None, Form()] = None,
     language: Annotated[str | None, Form()] = None,
+    turnId: Annotated[str | None, Form()] = None,
+    contextHint: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Single-request audio upload -> STT -> Multi-Agent Orchestrator -> TTS MP3 response."""
-    raw = await read_audio(file)
     redis_client = getattr(request.app.state, "redis", None)
+    idemp_key = _voice_idemp_key(request, turnId)
+    if cached := await _load_cached_voice_turn(redis_client, idemp_key):
+        return cached
+
+    raw = await read_audio(file)
     lang_hint = language or await _stt_language_hint(db)
+    session_ctx = await load_session_context(db, redis_client, sessionId)
+    stt_hint = build_stt_context_hint(session_ctx, explicit_hint=contextHint)
     try:
         res_stt = await STTService(db, redis_client).transcribe(
             STTRequest(
@@ -284,6 +341,7 @@ async def voice_audio_turn(
                 filename=file.filename or "voice.webm",
                 content_type=file.content_type or "audio/webm",
                 language=lang_hint,
+                context_hint=stt_hint,
             )
         )
         transcript, stt_provider = res_stt.text, f"{res_stt.provider}/{res_stt.model}"
@@ -310,7 +368,7 @@ async def voice_audio_turn(
         and turn_res.get("reply")
     ):
         try:
-            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=600)
+            speak_text = clean_speech_text(str(turn_res["reply"]), max_chars=700)
             mp3_bytes, voice_engine = await _synthesize_speech_mp3(
                 db, speak_text, redis_client=redis_client
             )
@@ -322,10 +380,13 @@ async def voice_audio_turn(
         except Exception as exc:
             logger.warning("TTS synthesis failed: %s", exc)
 
-    return {
+    response_payload = {
         **turn_res,
+        "turnId": idemp_key,
         "transcript": transcript,
         "sttProvider": stt_provider,
         "audioBase64": audio_b64,
         "voiceEngine": voice_engine,
     }
+    await _save_cached_voice_turn(redis_client, idemp_key, response_payload)
+    return response_payload

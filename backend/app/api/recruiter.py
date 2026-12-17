@@ -28,6 +28,8 @@ from app.core.security import AdminSessionPayload
 from app.core.utils import get_redis
 from app.db.models.cms import Experience, Project, ResumeDocument, SkillGroup
 from app.db.session import get_db_session
+from app.rag.hybrid_retriever import hybrid_retrieve
+from app.services.llm_router import call_llm
 from app.services.voice import VoiceService
 
 router = APIRouter(prefix="/api/recruiter", tags=["recruiter"])
@@ -46,10 +48,11 @@ class AskResponse(BaseModel):
 @router.post("/ask", response_model=AskResponse)
 async def ask_recruiter(
     payload: AskRequest,
+    request: Request,
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> AskResponse:
-    """Answer recruiter questions using portfolio data and RAG."""
+    """Answer recruiter questions strictly from published portfolio data and `isPublic` RAG chunks."""
     # Get active resume
     resume = (
         await db.execute(
@@ -75,9 +78,10 @@ async def ask_recruiter(
         .all()
     )
 
-    # Build context
-    context_parts = []
+    # Strict public-firewall RAG lookup (`public_only=True`)
+    public_chunks = await hybrid_retrieve(db, payload.question, top_k=4, public_only=True)
 
+    context_parts = []
     if resume and resume.parsedJson:
         rj = resume.parsedJson
         context_parts.append(f"RESUME SUMMARY:\n{rj.get('summary', '')}")
@@ -90,24 +94,42 @@ async def ask_recruiter(
                 )
 
     context_parts.append("PORTFOLIO PROJECTS:")
-    for p in projects[:5]:
+    for p in projects[:8]:
         context_parts.append(f"- {p.title}: {p.summary} ({', '.join(p.techStack)})")
 
     context_parts.append("WORK EXPERIENCE:")
-    for e in experiences[:5]:
+    for e in experiences[:8]:
         context_parts.append(f"- {e.role} at {e.company} ({e.period}): {e.summary}")
 
     context_parts.append("SKILLS:")
     for s in skills:
         context_parts.append(f"- {s.title}: {', '.join(s.items)}")
 
+    if public_chunks:
+        context_parts.append("PUBLIC KNOWLEDGE CHUNKS:")
+        for ch in public_chunks:
+            context_parts.append(f"- {ch.title or ch.category}: {ch.content[:300]}")
+
     full_context = "\n\n".join(context_parts)
 
-    # TODO: Use actual LLM with RAG to generate answer
-    # For now, return a structured response based on keyword matching
+    llm_res = await call_llm(
+        db,
+        get_redis(request),
+        system_prompt=(
+            "You are Divyesh Bakaraniya's Recruiter AI assistant. Answer concisely and truthfully "
+            "using ONLY the verified published portfolio, active resume summary, and public knowledge "
+            "context provided. Never invent experience or disclose private tasks, finances, or credentials."
+        ),
+        user_prompt=f"Published context:\n{full_context}\n\nQuestion: {payload.question}",
+        agent_id="auto",
+    )
+    llm_answer = str(llm_res.get("text") or "").strip()
+    if llm_answer and str(llm_res.get("model") or "") != "deterministic":
+        sources = ["portfolio", "resume", *(["public_rag"] if public_chunks else [])]
+        return AskResponse(answer=llm_answer, sources=sources)
+
     question_lower = payload.question.lower()
     answer = generate_answer(question_lower, full_context, resume, projects, experiences, skills)
-
     return AskResponse(answer=answer, sources=["portfolio", "resume"])
 
 

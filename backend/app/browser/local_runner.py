@@ -26,9 +26,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import pathlib
 import re
 import time
 from collections.abc import Callable
@@ -154,7 +156,7 @@ _SNAPSHOT_JS = """
 (max) => {
   document.querySelectorAll('[data-jarvis-ref]').forEach((n) => n.removeAttribute('data-jarvis-ref'));
   const sel = 'a[href],button,input,textarea,select,[role="button"],[role="link"],' +
-    '[role="textbox"],[role="searchbox"],[role="tab"],[contenteditable="true"]';
+    '[role="textbox"],[role="searchbox"],[role="tab"],[role="checkbox"],[role="radio"],[contenteditable="true"]';
   const vh = window.innerHeight || 720;
   const out = [];
   for (const el of document.querySelectorAll(sel)) {
@@ -169,17 +171,40 @@ _SNAPSHOT_JS = """
     const role = el.getAttribute('role') || (el.tagName === 'A' ? 'link' :
       el.tagName === 'BUTTON' ? 'button' : el.tagName === 'SELECT' ? 'select' :
       el.tagName === 'TEXTAREA' ? 'textbox' :
+      el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' :
       el.type === 'search' ? 'searchbox' : el.tagName === 'INPUT' ? 'textbox' : 'element');
     const name = (el.getAttribute('aria-label') || el.innerText || el.placeholder ||
       el.getAttribute('title') || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
     let line = '[e' + idx + '] ' + role + ' "' + name + '"';
     if (el.tagName === 'A') line += ' href="' + (el.getAttribute('href') || '').slice(0, 100) + '"';
-    else if ('value' in el && el.tagName !== 'BUTTON') line += ' value="' + String(el.value || '').slice(0, 40) + '"';
+    else if (el.tagName === 'SELECT') {
+      const selOpt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex]?.text : '';
+      line += ' selected="' + String(selOpt || '').slice(0, 40) + '"';
+    } else if (el.type === 'checkbox' || el.type === 'radio' || el.hasAttribute('aria-checked')) {
+      const checked = el.checked ?? (el.getAttribute('aria-checked') === 'true');
+      line += ' checked=' + (checked ? 'true' : 'false');
+    } else if ('value' in el && el.tagName !== 'BUTTON') line += ' value="' + String(el.value || '').slice(0, 40) + '"';
     out.push(line);
   }
   return out;
 }
 """
+
+
+def _snapshot_tabs(page: Any) -> tuple[list[dict[str, Any]], int]:
+    """Return all open Playwright tabs and the active tab index."""
+    ctx = getattr(page, "context", None)
+    pages = list(getattr(ctx, "pages", None) or [])
+    if not pages:
+        return ([{"index": 0, "url": str(getattr(page, "url", "")), "active": True}], 0)
+    tabs: list[dict[str, Any]] = []
+    active_idx = 0
+    for idx, p in enumerate(pages):
+        is_act = p == page
+        if is_act:
+            active_idx = idx
+        tabs.append({"index": idx, "url": str(getattr(p, "url", "")), "active": is_act})
+    return tabs, active_idx
 
 
 async def capture_interactive_snapshot(page: Any) -> list[str]:
@@ -209,7 +234,13 @@ async def execute_page_action(
 ) -> dict[str, Any]:
     """Execute one bounded deterministic Playwright action without worker-side LLM calls."""
     act = action.strip().lower()
-    previous_url = str(page.url)
+    active_page = page
+    previous_url = str(active_page.url)
+    before_text = ""
+    with contextlib.suppress(Exception):
+        before_text = str(await active_page.inner_text("body"))
+    before_sig = hashlib.sha256(before_text.encode("utf-8", errors="ignore")).hexdigest()[:12]
+
     if act == "navigate":
         raw = (value or target or "").strip()
         try:
@@ -219,37 +250,75 @@ async def execute_page_action(
         if await is_blocked_host_or_ip((urlparse(safe_url).hostname or "").lower()):
             return {"ok": False, "action": act, "error": "Blocked private or internal host."}
         try:
-            await page.goto(safe_url, wait_until="domcontentloaded", timeout=12000)
+            await active_page.goto(safe_url, wait_until="domcontentloaded", timeout=12000)
         except Exception:
             with contextlib.suppress(Exception):
-                await page.goto(safe_url, wait_until="commit", timeout=8000)
+                await active_page.goto(safe_url, wait_until="commit", timeout=8000)
         with contextlib.suppress(Exception):
-            await page.wait_for_load_state("networkidle", timeout=1500)
+            await active_page.wait_for_load_state("networkidle", timeout=1500)
     elif act == "back":
-        await page.go_back(wait_until="domcontentloaded", timeout=10000)
+        await active_page.go_back(wait_until="domcontentloaded", timeout=10000)
     elif act == "snapshot":
         pass
     elif act == "click":
-        loc = await _find_target_locator(page, target)
+        loc = await _find_target_locator(active_page, target)
         if loc is None:
-            return {"ok": False, "error": f'Could not locate clickable target "{target}".'}
+            return {
+                "ok": False,
+                "action": act,
+                "error": f'Could not locate clickable target "{target}".',
+            }
         await _click_with_retry(loc)
         with contextlib.suppress(Exception):
-            await page.wait_for_load_state("domcontentloaded", timeout=2500)
-    elif act == "fill":
-        loc = await _find_target_locator(page, target)
+            await active_page.wait_for_load_state("domcontentloaded", timeout=2500)
+    elif act in ("check", "uncheck"):
+        loc = await _find_target_locator(active_page, target)
         if loc is None:
-            return {"ok": False, "error": f'Could not locate input field "{target}".'}
+            return {
+                "ok": False,
+                "action": act,
+                "error": f'Could not locate checkbox/radio "{target}".',
+            }
+        if act == "check":
+            await loc.check(timeout=6000)
+        else:
+            await loc.uncheck(timeout=6000)
+    elif act == "select_option":
+        loc = await _find_target_locator(active_page, target)
+        if loc is None:
+            return {"ok": False, "action": act, "error": f'Could not locate dropdown "{target}".'}
+        try:
+            await loc.select_option(label=value, timeout=6000)
+        except Exception:
+            await loc.select_option(value=value, timeout=6000)
+    elif act == "hover":
+        loc = await _find_target_locator(active_page, target)
+        if loc is None:
+            return {
+                "ok": False,
+                "action": act,
+                "error": f'Could not locate hover target "{target}".',
+            }
+        await loc.scroll_into_view_if_needed(timeout=3000)
+        await loc.hover(timeout=5000)
+    elif act == "fill":
+        loc = await _find_target_locator(active_page, target)
+        if loc is None:
+            return {
+                "ok": False,
+                "action": act,
+                "error": f'Could not locate input field "{target}".',
+            }
         await loc.fill(value, timeout=8000)
         if submit:
             await loc.press("Enter")
             with contextlib.suppress(Exception):
-                await page.wait_for_load_state("domcontentloaded", timeout=5000)
+                await active_page.wait_for_load_state("domcontentloaded", timeout=5000)
     elif act == "press":
-        await page.keyboard.press((value or target or "Enter")[:40])
+        await active_page.keyboard.press((value or target or "Enter")[:40])
     elif act == "scroll":
         delta_y = -600 if "up" in f"{target} {value}".lower() else 600
-        await page.mouse.wheel(0, delta_y)
+        await active_page.mouse.wheel(0, delta_y)
     elif act == "wait":
         try:
             delay = min(5.0, max(0.2, float(value or target or "1.0")))
@@ -258,15 +327,85 @@ async def execute_page_action(
         await asyncio.sleep(delay)
     elif act == "extract_text":
         pass
+    elif act == "list_tabs":
+        tabs, active_idx = _snapshot_tabs(active_page)
+        return {
+            "ok": True,
+            "action": act,
+            "url": str(active_page.url),
+            "currentUrl": str(active_page.url),
+            "title": str(await active_page.title()),
+            "tabs": tabs,
+            "activeTabIndex": active_idx,
+            "interactiveElements": await capture_interactive_snapshot(active_page),
+        }
+    elif act == "new_tab":
+        ctx = getattr(active_page, "context", None)
+        if ctx is None:
+            return {"ok": False, "action": act, "error": "Browser context unavailable for tabs."}
+        raw = (value or target or "").strip()
+        new_p = await ctx.new_page()
+        if raw:
+            try:
+                safe_url = validate_safe_target_url(raw)
+                if await is_blocked_host_or_ip((urlparse(safe_url).hostname or "").lower()):
+                    await new_p.close()
+                    return {
+                        "ok": False,
+                        "action": act,
+                        "error": "Blocked private or internal host.",
+                    }
+                with contextlib.suppress(Exception):
+                    await new_p.goto(safe_url, wait_until="domcontentloaded", timeout=12000)
+            except ValueError as exc:
+                await new_p.close()
+                return {"ok": False, "action": act, "error": f"Blocked or invalid URL: {exc}"}
+        with contextlib.suppress(Exception):
+            await new_p.bring_to_front()
+        active_page = new_p
+    elif act == "switch_tab":
+        ctx = getattr(active_page, "context", None)
+        pages = list(getattr(ctx, "pages", None) or [])
+        if not pages:
+            return {"ok": False, "action": act, "error": "No open tabs."}
+        raw_idx = re.sub(r"[^0-9]", "", value or target or "")
+        chosen_p = None
+        if raw_idx:
+            one_based = int(raw_idx) - 1
+            if 0 <= one_based < len(pages):
+                chosen_p = pages[one_based]
+        if chosen_p is None and (target or value):
+            needle = (target or value).strip().lower()
+            for candidate_p in pages:
+                if needle in str(candidate_p.url).lower():
+                    chosen_p = candidate_p
+                    break
+        if chosen_p is None:
+            return {"ok": False, "action": act, "error": f"Tab '{target or value}' not found."}
+        with contextlib.suppress(Exception):
+            await chosen_p.bring_to_front()
+        active_page = chosen_p
+    elif act == "close_tab":
+        ctx = getattr(active_page, "context", None)
+        pages = list(getattr(ctx, "pages", None) or [])
+        if len(pages) <= 1:
+            return {"ok": False, "action": act, "error": "Cannot close the last remaining tab."}
+        await active_page.close()
+        remaining = [p for p in getattr(ctx, "pages", []) if not p.is_closed()]
+        active_page = remaining[-1] if remaining else active_page
+        with contextlib.suppress(Exception):
+            await active_page.bring_to_front()
     else:
         return {"ok": False, "error": f'Unsupported browser action "{action}".'}
 
-    title = await page.title()
+    title = await active_page.title()
     body_text = ""
     with contextlib.suppress(Exception):
-        body_text = await page.inner_text("body")
-    elements = await capture_interactive_snapshot(page)
-    current_url = str(page.url)
+        body_text = await active_page.inner_text("body")
+    after_sig = hashlib.sha256(str(body_text).encode("utf-8", errors="ignore")).hexdigest()[:12]
+    elements = await capture_interactive_snapshot(active_page)
+    current_url = str(active_page.url)
+    tabs, active_idx = _snapshot_tabs(active_page)
     return {
         "ok": True,
         "action": act,
@@ -274,9 +413,12 @@ async def execute_page_action(
         "previousUrl": previous_url,
         "currentUrl": current_url,
         "urlChanged": current_url != previous_url,
+        "domChanged": after_sig != before_sig,
         "title": str(title),
         "textExcerpt": str(body_text)[:1500],
         "interactiveElements": elements,
+        "tabs": tabs,
+        "activeTabIndex": active_idx,
     }
 
 
@@ -547,14 +689,25 @@ async def execute_local_browser_session(
                 env={**os.environ, **media.env},
                 ignore_default_args=["--mute-audio"] if media.env else [],
                 headless=True,
-                args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--autoplay-policy=no-user-gesture-required",
+                    "--disable-background-timer-throttling",
+                    "--disable-renderer-backgrounding",
+                    "--disable-blink-features=AutomationControlled",
+                ],
             )
             context = await browser.new_context(
+                accept_downloads=True,
                 viewport={"width": 1280, "height": 720},
                 user_agent=(
                     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
                 ),
+            )
+            await context.add_init_script(
+                "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"
             )
             await context.route("**/*", ssrf_route_guard)
             cookies = await load_vault_cookies_for_site(db, session_row.site)
@@ -563,6 +716,42 @@ async def execute_local_browser_session(
                     await context.add_cookies(cookies)  # type: ignore[arg-type]
 
             page = await context.new_page()
+            active_page_ref: dict[str, Any] = {"page": page, "downloads": [], "dialogs": []}
+            dl_dir = pathlib.Path("/tmp/jarvis-downloads") / session_id
+            dl_dir.mkdir(parents=True, exist_ok=True)
+
+            async def _handle_download(download: Any) -> None:
+                fname = pathlib.Path(str(getattr(download, "suggested_filename", "download"))).name
+                dest = dl_dir / fname
+                with contextlib.suppress(Exception):
+                    await download.save_as(str(dest))
+                size = dest.stat().st_size if dest.exists() else 0
+                active_page_ref["downloads"].append(
+                    {"filename": fname, "savedPath": str(dest), "sizeBytes": size}
+                )
+                append_step_log(session_row, f"Downloaded {fname} ({size} bytes)")
+
+            def _attach_page_listeners(target_p: Any) -> None:
+                target_p.on("download", lambda d: asyncio.create_task(_handle_download(d)))
+
+                async def _on_dialog(dialog: Any) -> None:
+                    active_page_ref["dialogs"].append(
+                        {
+                            "type": str(getattr(dialog, "type", "alert")),
+                            "message": str(getattr(dialog, "message", ""))[:180],
+                        }
+                    )
+                    with contextlib.suppress(Exception):
+                        await dialog.dismiss()
+
+                target_p.on("dialog", lambda dlg: asyncio.create_task(_on_dialog(dlg)))
+
+            _attach_page_listeners(page)
+            context.on("page", _attach_page_listeners)
+            with contextlib.suppress(Exception):
+                initial_shot = await page.screenshot(type="jpeg", quality=60)
+                if initial_shot:
+                    media.frame = initial_shot
             cdp = await context.new_cdp_session(page)
 
             async def _on_frame(params: dict[str, Any]) -> None:
@@ -669,14 +858,16 @@ async def execute_local_browser_session(
                                     )
                         elif act == "input" and isinstance(cmd.get("input"), dict):
                             idle_tracker.touch()
-                            await forward_takeover_input(page, cmd["input"])
-                            await emit_screenshot_frame(
-                                page,
-                                redis_client,
-                                session_id,
-                                status=session_row.status,
-                                stage=session_row.stage,
-                            )
+                            cur_p = active_page_ref["page"]
+                            await forward_takeover_input(cur_p, cmd["input"])
+                            if not media.broadcasting:
+                                await emit_screenshot_frame(
+                                    cur_p,
+                                    redis_client,
+                                    session_id,
+                                    status=session_row.status,
+                                    stage=session_row.stage,
+                                )
                         elif act == "browser_act":
                             lock_val = await redis_get_str(
                                 redis_client, browser_lock_key(session_id)
@@ -694,36 +885,62 @@ async def execute_local_browser_session(
                                 sub_act = str(cmd.get("act") or "extract_text")
                                 sub_target = str(cmd.get("target") or "")
                                 sub_value = str(cmd.get("value") or "")
-                                try:
-                                    ack_res = await execute_page_action(
-                                        page,
-                                        action=sub_act,
-                                        target=sub_target,
-                                        value=sub_value,
-                                        submit=bool(cmd.get("submit")),
-                                    )
-                                except Exception as exc:
-                                    ack_res = {"ok": False, "error": str(exc)[:300]}
+                                cur_p = active_page_ref["page"]
+                                if sub_act == "list_downloads":
+                                    ack_res = {
+                                        "ok": True,
+                                        "action": "list_downloads",
+                                        "downloads": list(active_page_ref["downloads"]),
+                                        "dialogs": list(active_page_ref["dialogs"][-5:]),
+                                        "currentUrl": str(cur_p.url),
+                                    }
+                                else:
+                                    try:
+                                        ack_res = await execute_page_action(
+                                            cur_p,
+                                            action=sub_act,
+                                            target=sub_target,
+                                            value=sub_value,
+                                            submit=bool(cmd.get("submit")),
+                                        )
+                                        if sub_act in (
+                                            "new_tab",
+                                            "switch_tab",
+                                            "close_tab",
+                                        ) and ack_res.get("ok"):
+                                            pages_now = [
+                                                pg for pg in context.pages if not pg.is_closed()
+                                            ]
+                                            tidx = int(ack_res.get("activeTabIndex") or 0)
+                                            if 0 <= tidx < len(pages_now):
+                                                active_page_ref["page"] = pages_now[tidx]
+                                                cur_p = pages_now[tidx]
+                                        ack_res["downloads"] = list(active_page_ref["downloads"])
+                                        ack_res["dialogs"] = list(active_page_ref["dialogs"][-5:])
+                                    except Exception as exc:
+                                        ack_res = {"ok": False, "error": str(exc)[:300]}
                                 append_step_log(
                                     session_row,
                                     f"{sub_act} ({sub_target or 'page'}): {'ok' if ack_res.get('ok') else ack_res.get('error', 'failed')}",
                                 )
-                                session_row.sourceUrl = str(page.url)
-                                session_row.targetUrl = str(page.url)
+                                session_row.sourceUrl = str(cur_p.url)
+                                session_row.targetUrl = str(cur_p.url)
                                 session_row.stage = "interactive"
                                 await db.commit()
                                 await _publish_status_snapshot()
                                 await emit_screenshot_frame(
-                                    page,
+                                    cur_p,
                                     redis_client,
                                     session_id,
                                     status=session_row.status,
                                     stage=session_row.stage,
                                 )
                             if cmd_id:
+                                ack_clean = {k: v for k, v in ack_res.items() if k != "_activePage"}
                                 with contextlib.suppress(RedisError, OSError):
                                     await redis_client.publish(
-                                        browser_ack_channel(cmd_id), json.dumps(ack_res)
+                                        browser_ack_channel(cmd_id),
+                                        json.dumps(ack_clean, default=str),
                                     )
                 except (RedisError, asyncio.CancelledError, OSError):
                     pass

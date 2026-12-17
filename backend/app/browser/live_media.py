@@ -32,15 +32,22 @@ async def receive_video(redis: Redis, session_id: str) -> AsyncIterator[bytes]:
             return
         loop = asyncio.get_running_loop()
         refresh = loop.time() + 2
+        received_any = False
+        startup_waits = 0
         try:
             while True:
                 msg = await sub.get_message(timeout=6.0)
                 if not msg:
+                    # Allow one extra 6s startup grace window while Chromium/FFmpeg initializes
+                    if not received_any and startup_waits < 1:
+                        startup_waits += 1
+                        continue
                     break
                 if msg["type"] != "message":
                     continue
                 if not msg["data"]:
                     break
+                received_any = True
                 if loop.time() >= refresh:
                     if not await redis.eval(
                         "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('expire',KEYS[1],8) end",
@@ -97,6 +104,7 @@ class LiveMedia:
                 "PULSE_SINK": "browser",
                 "PULSE_RUNTIME_PATH": root,
                 "PULSE_STATE_PATH": root,
+                "XDG_RUNTIME_DIR": root,
             }
             self.pulse = await asyncio.create_subprocess_exec(
                 "pulseaudio",
@@ -107,6 +115,8 @@ class LiveMedia:
                 "--disable-shm=yes",
                 "-L",
                 "module-null-sink sink_name=browser rate=48000 channels=2",
+                "-L",
+                "module-always-sink",
                 "-L",
                 f"module-native-protocol-unix socket={socket} auth-cookie={root}/cookie",
                 env={**os.environ, **self.env},
@@ -163,14 +173,20 @@ class LiveMedia:
             "0",
             "-probesize",
             "32",
+            "-thread_queue_size",
+            "1024",
             "-f",
             "mjpeg",
             "-framerate",
             str(FPS),
             "-i",
             "pipe:0",
+            "-thread_queue_size",
+            "1024",
             "-f",
             "pulse",
+            "-channels",
+            "2",
             "-sample_rate",
             "48000",
             "-fragment_size",
@@ -179,6 +195,8 @@ class LiveMedia:
             "browser.monitor",
             "-vf",
             "scale=1280:720,format=yuv420p",
+            "-pix_fmt",
+            "yuv420p",
             "-c:v",
             "libx264",
             "-threads",
@@ -204,11 +222,11 @@ class LiveMedia:
             "-b:a",
             "96k",
             "-af",
-            "aresample=async=1:first_pts=0",
+            "aresample=async=1:min_hard_comp=0.100:first_pts=0",
             "-movflags",
             "+empty_moov+default_base_moof+frag_keyframe",
             "-frag_duration",
-            "150000",
+            "120000",
             "-flush_packets",
             "1",
             "-f",
@@ -235,7 +253,9 @@ class LiveMedia:
                 await asyncio.sleep(max(0, delay))
 
         async def send() -> None:
-            while data := await asyncio.wait_for(proc.stdout.read(65536), 5):
+            first_chunk = True
+            while data := await asyncio.wait_for(proc.stdout.read(65536), 10 if first_chunk else 5):
+                first_chunk = False
                 if not await redis.publish(f"{key}:{token}", base64.b64encode(data)):
                     return
 

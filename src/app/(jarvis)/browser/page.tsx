@@ -12,8 +12,10 @@ import { RequestActions } from "@/components/jarvis/request-actions";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Bot,
+  Briefcase,
   Check,
   Cookie,
+  ExternalLink,
   Globe,
   Hand,
   KeyRound,
@@ -40,7 +42,10 @@ import {
   type JarvisBannerNotice,
 } from "@/components/jarvis/jarvis-hud-nav";
 import { PageHeader } from "@/components/admin/page-header";
-import type { BrowserProviderOptionDto } from "@/components/jarvis/types";
+import type {
+  BrowserProviderOptionDto,
+  JobApplicationDto,
+} from "@/components/jarvis/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -111,6 +116,22 @@ interface CandidateProfile {
   currentTitle: string;
   noticePeriod: string;
   expectedSalary: string;
+  workAuthorization: string;
+  targetRoles: string;
+  preferredLocations: string;
+  workModes: string;
+  skills: string;
+  targetSalaryMin: string;
+  targetSalaryCurrency: string;
+}
+
+interface JobReadiness {
+  readyForDiscovery: boolean;
+  readyForDrafting: boolean;
+  missingCoreFields: string[];
+  missingPreferenceFields: string[];
+  resumeVersion: number | null;
+  skills: string[];
 }
 
 interface BrowserChoiceOption {
@@ -182,13 +203,24 @@ export default function BrowserPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [activeTab, setActiveTab] = useState<
-    "live" | "sessions" | "vault" | "profile" | "sites" | "providers"
+    "live" | "jobs" | "sessions" | "vault" | "profile" | "sites" | "providers"
   >("live");
+  const [jobs, setJobs] = useState<JobApplicationDto[]>([]);
+  const [jobReadiness, setJobReadiness] = useState<JobReadiness | null>(null);
+  const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
+  const [jobRoleQuery, setJobRoleQuery] = useState("");
+  const [jobLocQuery, setJobLocQuery] = useState("");
+  const [jobDraftUrl, setJobDraftUrl] = useState("");
+  const [jobsBusy, setJobsBusy] = useState(false);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
+  const [jobCoverDraft, setJobCoverDraft] = useState("");
+  const [jobNotesDraft, setJobNotesDraft] = useState("");
 
   // Multi-chat sidebar state (mirrors /chat page)
   const [chats, setChats] = useState<BrowserChatDto[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [chatSearch, setChatSearch] = useState("");
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -240,6 +272,13 @@ export default function BrowserPage() {
     currentTitle: "",
     noticePeriod: "",
     expectedSalary: "",
+    workAuthorization: "",
+    targetRoles: "",
+    preferredLocations: "",
+    workModes: "remote, hybrid, onsite",
+    skills: "",
+    targetSalaryMin: "",
+    targetSalaryCurrency: "INR",
   });
 
   const loadChatMessages = useCallback(async (chatId: string) => {
@@ -271,9 +310,25 @@ export default function BrowserPage() {
     }
   }, []);
 
+  const fetchJobs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/browser/jobs", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          jobs?: JobApplicationDto[];
+          readiness?: JobReadiness;
+        };
+        if (Array.isArray(data.jobs)) setJobs(data.jobs);
+        if (data.readiness) setJobReadiness(data.readiness);
+      }
+    } catch {
+      // keep existing tracked list
+    }
+  }, []);
+
   const fetchData = useCallback(async () => {
     try {
-      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes] =
+      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes, jRes] =
         await Promise.all([
           fetch("/api/browser/sessions", { cache: "no-store" }),
           fetch("/api/browser/sites", { cache: "no-store" }),
@@ -283,6 +338,7 @@ export default function BrowserPage() {
           fetch("/api/browser/providers/available", { cache: "no-store" }),
           fetch("/api/browser/candidate-profile", { cache: "no-store" }),
           fetch("/api/browser/chats", { cache: "no-store" }),
+          fetch("/api/browser/jobs", { cache: "no-store" }),
         ]);
       if (sRes.ok) {
         setSessions((await sRes.json()) as Session[]);
@@ -300,6 +356,8 @@ export default function BrowserPage() {
       }
       if (cpRes.ok) {
         const cp = (await cpRes.json()) as Record<string, unknown>;
+        const arrStr = (val: unknown) =>
+          Array.isArray(val) ? val.join(", ") : String(val ?? "");
         setProfile({
           fullName: String(cp.fullName ?? ""),
           email: String(cp.email ?? ""),
@@ -313,10 +371,26 @@ export default function BrowserPage() {
           currentTitle: String(cp.currentTitle ?? ""),
           noticePeriod: String(cp.noticePeriod ?? ""),
           expectedSalary: String(cp.expectedSalary ?? ""),
+          workAuthorization: String(cp.workAuthorization ?? ""),
+          targetRoles: arrStr(cp.targetRoles),
+          preferredLocations: arrStr(cp.preferredLocations),
+          workModes: arrStr(cp.workModes) || "remote, hybrid, onsite",
+          skills: arrStr(cp.skills),
+          targetSalaryMin:
+            cp.targetSalaryMin != null ? String(cp.targetSalaryMin) : "",
+          targetSalaryCurrency: String(cp.targetSalaryCurrency ?? "INR"),
         });
       }
       if (chRes.ok) {
         setChats((await chRes.json()) as BrowserChatDto[]);
+      }
+      if (jRes.ok) {
+        const jd = (await jRes.json()) as {
+          jobs?: JobApplicationDto[];
+          readiness?: JobReadiness;
+        };
+        if (Array.isArray(jd.jobs)) setJobs(jd.jobs);
+        if (jd.readiness) setJobReadiness(jd.readiness);
       }
     } catch {
       setNotice({
@@ -348,6 +422,8 @@ export default function BrowserPage() {
       .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes]) => {
         if (!active) return;
         if (window.location.hash === "#profile") setActiveTab("profile");
+        if (window.location.hash === "#jobs") setActiveTab("jobs");
+        void fetchJobs();
         let sessionList: Session[] = [];
         if (sRes.ok) {
           sessionList = (await sRes.json()) as Session[];
@@ -379,6 +455,22 @@ export default function BrowserPage() {
             currentTitle: String(cp.currentTitle ?? ""),
             noticePeriod: String(cp.noticePeriod ?? ""),
             expectedSalary: String(cp.expectedSalary ?? ""),
+            workAuthorization: String(cp.workAuthorization ?? ""),
+            targetRoles: Array.isArray(cp.targetRoles)
+              ? cp.targetRoles.join(", ")
+              : String(cp.targetRoles ?? ""),
+            preferredLocations: Array.isArray(cp.preferredLocations)
+              ? cp.preferredLocations.join(", ")
+              : String(cp.preferredLocations ?? ""),
+            workModes: Array.isArray(cp.workModes)
+              ? cp.workModes.join(", ")
+              : String(cp.workModes ?? "remote, hybrid, onsite"),
+            skills: Array.isArray(cp.skills)
+              ? cp.skills.join(", ")
+              : String(cp.skills ?? ""),
+            targetSalaryMin:
+              cp.targetSalaryMin != null ? String(cp.targetSalaryMin) : "",
+            targetSalaryCurrency: String(cp.targetSalaryCurrency ?? "INR"),
           });
         }
 
@@ -427,7 +519,7 @@ export default function BrowserPage() {
     return () => {
       active = false;
     };
-  }, [loadChatMessages]);
+  }, [fetchJobs, loadChatMessages]);
 
   // Subscribe to SSE screencast frames + resilient frame polling fallback for activeSessionId
   useEffect(() => {
@@ -843,7 +935,9 @@ export default function BrowserPage() {
       setLiveFrameB64(null);
       setLiveSteps([]);
     }
-    await fetchData();
+    if (action !== "input") {
+      await fetchData();
+    }
   };
 
   async function decideApplication(action: "approve" | "reject") {
@@ -979,13 +1073,17 @@ export default function BrowserPage() {
           yearsExperience: profile.yearsExperience
             ? Number(profile.yearsExperience)
             : null,
+          targetSalaryMin: profile.targetSalaryMin
+            ? Number(profile.targetSalaryMin)
+            : null,
         }),
       });
       if (res.ok) {
         setNotice({
           tone: "ok",
-          text: "Profile saved. Return to Live and repeat your job request.",
+          text: "Profile & career preferences saved cleanly.",
         });
+        await fetchJobs();
       } else {
         setNotice({
           tone: "bad",
@@ -997,6 +1095,115 @@ export default function BrowserPage() {
         tone: "bad",
         text: "Could not reach the server. Your edits are still here.",
       });
+    }
+  };
+
+  const handleDiscoverJobs = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setJobsBusy(true);
+    try {
+      const res = await fetch("/api/browser/jobs/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          role: jobRoleQuery.trim() || null,
+          location: jobLocQuery.trim() || null,
+          limit: 8,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        reply?: string;
+        needsInput?: boolean;
+        jobs?: JobApplicationDto[];
+      };
+      if (data.needsInput) {
+        setNotice({
+          tone: "bad",
+          text: data.reply || "Complete Candidate Profile first.",
+        });
+      } else {
+        setNotice({
+          tone: "ok",
+          text:
+            data.reply || `Discovered ${data.jobs?.length ?? 0} matching jobs.`,
+        });
+      }
+      await fetchJobs();
+    } catch {
+      setNotice({ tone: "bad", text: "Job discovery request failed." });
+    } finally {
+      setJobsBusy(false);
+    }
+  };
+
+  const handleDraftFromUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!jobDraftUrl.trim()) return;
+    setJobsBusy(true);
+    try {
+      const res = await fetch("/api/browser/jobs/draft-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobUrl: jobDraftUrl.trim() }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        reply?: string;
+        needsInput?: boolean;
+      };
+      setNotice({
+        tone: data.needsInput ? "bad" : "ok",
+        text: data.reply || "Application draft prepared.",
+      });
+      if (!data.needsInput) setJobDraftUrl("");
+      await fetchJobs();
+    } finally {
+      setJobsBusy(false);
+    }
+  };
+
+  const handlePrepareJobDraft = async (jobId: string) => {
+    setJobsBusy(true);
+    try {
+      const res = await fetch(
+        `/api/browser/jobs/${encodeURIComponent(jobId)}/draft`,
+        { method: "POST" },
+      );
+      const data = (await res.json()) as {
+        reply?: string;
+        needsInput?: boolean;
+      };
+      setNotice({
+        tone: data.needsInput ? "bad" : "ok",
+        text: data.reply || "Application draft updated.",
+      });
+      await fetchJobs();
+    } finally {
+      setJobsBusy(false);
+    }
+  };
+
+  const handleUpdateJob = async (
+    jobId: string,
+    patch: {
+      status?: string;
+      notes?: string;
+      coverNote?: string;
+      followUpDays?: number;
+    },
+  ) => {
+    const res = await fetch(`/api/browser/jobs/${encodeURIComponent(jobId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok) {
+      setNotice({ tone: "ok", text: "Application tracker updated." });
+      setEditingJobId(null);
+      await fetchJobs();
+    } else {
+      setNotice({ tone: "bad", text: "Could not update job record." });
     }
   };
 
@@ -1083,11 +1290,19 @@ export default function BrowserPage() {
     if (
       status === "completed" ||
       status === "running" ||
-      status === "submitted"
+      status === "submitted" ||
+      status === "interview" ||
+      status === "offer"
     )
       return "ok";
-    if (status === "failed") return "bad";
-    if (status === "takeover" || status === "review" || status === "pending")
+    if (status === "failed" || status === "rejected") return "bad";
+    if (
+      status === "takeover" ||
+      status === "review" ||
+      status === "pending" ||
+      status === "awaiting_approval" ||
+      status === "drafting"
+    )
       return "signal";
     return "default";
   };
@@ -1109,12 +1324,21 @@ export default function BrowserPage() {
         onValueChange={(v) =>
           setActiveTab(
             v as
-              "live" | "sessions" | "vault" | "profile" | "sites" | "providers",
+              | "live"
+              | "jobs"
+              | "sessions"
+              | "vault"
+              | "profile"
+              | "sites"
+              | "providers",
           )
         }
       >
-        <TabsList className="mb-6 flex-wrap">
+        <TabsList className="mb-6">
           <TabsTrigger value="live">Live Dock</TabsTrigger>
+          <TabsTrigger value="jobs">
+            Jobs &amp; Tracker ({jobs.length})
+          </TabsTrigger>
           <TabsTrigger value="sessions">
             Sessions ({sessions.length})
           </TabsTrigger>
@@ -1131,8 +1355,16 @@ export default function BrowserPage() {
         <TabsContent value="live">
           <div className="flex gap-4">
             {/* Multi-Chat Sidebar (same pattern as /chat) */}
-            {sidebarOpen ? (
-              <aside className="flex h-[560px] w-60 shrink-0 flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:h-auto max-md:shadow-2xl">
+            {desktopSidebarOpen || mobileDrawerOpen ? (
+              <aside
+                className={cn(
+                  "h-[560px] w-60 shrink-0 flex-col rounded-xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md",
+                  desktopSidebarOpen ? "md:flex" : "md:hidden",
+                  mobileDrawerOpen
+                    ? "max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:flex max-md:h-auto max-md:shadow-2xl"
+                    : "max-md:hidden",
+                )}
+              >
                 <div className="mb-2.5 flex items-center justify-between gap-2">
                   <span className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
                     Browser Chats
@@ -1149,7 +1381,10 @@ export default function BrowserPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSidebarOpen(false)}
+                      onClick={() => {
+                        setDesktopSidebarOpen(false);
+                        setMobileDrawerOpen(false);
+                      }}
                       aria-label="Hide browser chats sidebar"
                       className="rounded-lg p-1 text-cd-muted hover:text-cd-text"
                     >
@@ -1306,19 +1541,21 @@ export default function BrowserPage() {
               <div className="flex flex-col gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md lg:col-span-7">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
-                    {!sidebarOpen ? (
-                      <button
-                        type="button"
-                        onClick={() => setSidebarOpen(true)}
-                        aria-label="Open browser chats sidebar"
-                        className="rounded-lg border border-cd-line bg-cd-bg p-1 text-cd-text hover:border-cd-text"
-                      >
-                        <PanelLeftOpen
-                          className="size-3.5"
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesktopSidebarOpen(true);
+                        setMobileDrawerOpen(true);
+                      }}
+                      aria-label="Open browser chats sidebar"
+                      className={cn(
+                        "rounded-lg border border-cd-line bg-cd-bg p-1 text-cd-text hover:border-cd-text",
+                        desktopSidebarOpen ? "md:hidden" : "inline-flex",
+                        mobileDrawerOpen && "max-md:hidden",
+                      )}
+                    >
+                      <PanelLeftOpen className="size-3.5" aria-hidden="true" />
+                    </button>
                     <span>Session: {activeSessionId || "None"}</span>
                     <Badge dot tone={statusTone(liveStatus)}>
                       {liveStatus}
@@ -1442,6 +1679,11 @@ export default function BrowserPage() {
                   onPoint={(x, y) =>
                     void sendControl("input", {
                       input: { type: "click", x, y },
+                    })
+                  }
+                  onInput={(input) =>
+                    void sendControl("input", {
+                      input,
                     })
                   }
                 >
@@ -1655,6 +1897,361 @@ export default function BrowserPage() {
                 </form>
               </div>
             </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="jobs">
+          <div className="space-y-4">
+            {/* Readiness Banner */}
+            {jobReadiness ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                    <Briefcase className="size-3.5" aria-hidden="true" />
+                    <span>Candidate Profile &amp; Resume Readiness</span>
+                    <Badge
+                      dot
+                      tone={jobReadiness.readyForDrafting ? "ok" : "signal"}
+                    >
+                      {jobReadiness.readyForDrafting
+                        ? "Ready to Draft"
+                        : "Profile Gaps"}
+                    </Badge>
+                    {jobReadiness.resumeVersion ? (
+                      <Badge>Resume v{jobReadiness.resumeVersion}</Badge>
+                    ) : (
+                      <Badge tone="bad">No Active Resume</Badge>
+                    )}
+                  </div>
+                  {jobReadiness.missingCoreFields.length > 0 ||
+                  jobReadiness.missingPreferenceFields.length > 0 ? (
+                    <p className="text-xs text-cd-muted">
+                      Missing:{" "}
+                      {[
+                        ...jobReadiness.missingCoreFields,
+                        ...jobReadiness.missingPreferenceFields,
+                      ].join(", ")}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-cd-muted">
+                      Verified skills:{" "}
+                      {jobReadiness.skills.slice(0, 8).join(", ") ||
+                        "Configured"}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveTab("profile")}
+                >
+                  Edit Career Profile
+                </Button>
+              </div>
+            ) : null}
+
+            {/* Discovery & Quick Draft Forms */}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <form
+                onSubmit={handleDiscoverJobs}
+                className="flex flex-wrap items-end gap-2 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
+              >
+                <div className="min-w-[160px] flex-1">
+                  <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                    Target Role
+                  </label>
+                  <input
+                    type="text"
+                    value={jobRoleQuery}
+                    onChange={(e) => setJobRoleQuery(e.target.value)}
+                    placeholder={
+                      profile.currentTitle || "Full Stack / AI Engineer"
+                    }
+                    className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                  />
+                </div>
+                <div className="min-w-[140px] flex-1">
+                  <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                    Location / Remote
+                  </label>
+                  <input
+                    type="text"
+                    value={jobLocQuery}
+                    onChange={(e) => setJobLocQuery(e.target.value)}
+                    placeholder={profile.location || "Bengaluru / Remote"}
+                    className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                  />
+                </div>
+                <Button type="submit" variant="primary" disabled={jobsBusy}>
+                  <Search className="size-3.5" aria-hidden="true" />
+                  <span>{jobsBusy ? "Searching…" : "Discover Jobs"}</span>
+                </Button>
+              </form>
+
+              <form
+                onSubmit={handleDraftFromUrl}
+                className="flex flex-wrap items-end gap-2 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
+              >
+                <div className="min-w-[200px] flex-1">
+                  <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                    Prepare Draft From Job URL (Lever / Greenhouse / Ashby)
+                  </label>
+                  <input
+                    type="url"
+                    value={jobDraftUrl}
+                    onChange={(e) => setJobDraftUrl(e.target.value)}
+                    placeholder="https://jobs.lever.co/company/role-id"
+                    className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
+                  />
+                </div>
+                <Button type="submit" variant="outline" disabled={jobsBusy}>
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  <span>Prepare Draft</span>
+                </Button>
+              </form>
+            </div>
+
+            {/* Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  "all",
+                  "discovered",
+                  "drafting",
+                  "awaiting_approval",
+                  "submitted",
+                  "interview",
+                  "rejected",
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setJobStatusFilter(st)}
+                  className={cn(
+                    "rounded-full border px-3 py-1 font-mono text-3xs uppercase transition-colors",
+                    jobStatusFilter === st
+                      ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                      : "border-cd-line bg-cd-surface text-cd-muted hover:text-cd-text",
+                  )}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+
+            {/* Tracked Jobs List */}
+            {(() => {
+              const visibleJobs =
+                jobStatusFilter === "all"
+                  ? jobs
+                  : jobs.filter((j) => j.status === jobStatusFilter);
+              if (visibleJobs.length === 0) {
+                return (
+                  <EmptyState
+                    icon={<Briefcase className="size-4" aria-hidden="true" />}
+                    title="No jobs in this filter"
+                    description="Run Discover Jobs above or ask JARVIS in Chat: 'Find suitable software engineering jobs for me'."
+                  />
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  {visibleJobs.map((job) => {
+                    const isEditing = editingJobId === job.id;
+                    const jobTargetUrl =
+                      job.jobUrl ||
+                      job.canonicalUrl ||
+                      job.applicationUrl ||
+                      "#";
+                    const gaps = job.missingSkills ?? [];
+                    return (
+                      <div
+                        key={job.id}
+                        className="rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-cd-text">
+                                {job.role}
+                              </span>
+                              <span className="font-mono text-xs text-cd-muted">
+                                · {job.company}
+                              </span>
+                              <Badge dot tone={statusTone(job.status)}>
+                                {job.status}
+                              </Badge>
+                              <Badge tone="ok">{job.matchScore}% match</Badge>
+                            </div>
+                            <div className="font-mono text-3xs text-cd-muted">
+                              {job.location || "Remote / Flexible"}
+                              {job.workMode ? ` · ${job.workMode}` : ""} ·{" "}
+                              {job.source}
+                              {job.followUpAt
+                                ? ` · Follow-up: ${formatIstDateTime(job.followUpAt) ?? job.followUpAt}`
+                                : ""}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <a
+                              href={jobTargetUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-cd-line px-2.5 py-1.5 font-mono text-3xs text-cd-text no-underline hover:border-cd-text"
+                            >
+                              <span>Posting</span>
+                              <ExternalLink
+                                className="size-3"
+                                aria-hidden="true"
+                              />
+                            </a>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={jobsBusy}
+                              onClick={() => void handlePrepareJobDraft(job.id)}
+                            >
+                              Prepare Draft
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingJobId(null);
+                                } else {
+                                  setEditingJobId(job.id);
+                                  setJobCoverDraft(job.coverNote ?? "");
+                                  setJobNotesDraft(job.notes ?? "");
+                                }
+                              }}
+                            >
+                              {isEditing ? "Close" : "Review / Track"}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() => {
+                                setActiveTab("live");
+                                setCopilotInput(
+                                  `Apply for this job ${jobTargetUrl}`,
+                                );
+                              }}
+                            >
+                              Stage in Browser
+                            </Button>
+                          </div>
+                        </div>
+
+                        {job.matchReasons?.length > 0 ? (
+                          <div className="mt-2.5 text-xs text-cd-muted">
+                            <span className="font-mono text-3xs text-cd-faint uppercase">
+                              Why matched:{" "}
+                            </span>
+                            {job.matchReasons.join(" · ")}
+                          </div>
+                        ) : null}
+                        {gaps.length > 0 ? (
+                          <div className="mt-1 font-mono text-3xs text-cd-faint">
+                            Profile gaps: {gaps.join(", ")}
+                          </div>
+                        ) : null}
+
+                        {isEditing ? (
+                          <div className="mt-3 space-y-3 border-t border-cd-line pt-3">
+                            <div>
+                              <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                                Verified Cover Note / Application Summary
+                              </label>
+                              <textarea
+                                rows={4}
+                                value={jobCoverDraft}
+                                onChange={(e) =>
+                                  setJobCoverDraft(e.target.value)
+                                }
+                                className="w-full rounded-lg border border-cd-line bg-cd-bg p-2.5 text-xs text-cd-text outline-none focus:border-cd-text"
+                              />
+                            </div>
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                              <div>
+                                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                                  Tracker Notes
+                                </label>
+                                <input
+                                  type="text"
+                                  value={jobNotesDraft}
+                                  onChange={(e) =>
+                                    setJobNotesDraft(e.target.value)
+                                  }
+                                  placeholder="Recruiter contact, interview date…"
+                                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+                                  Application Status &amp; Follow-Up
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(
+                                    [
+                                      "drafting",
+                                      "awaiting_approval",
+                                      "submitted",
+                                      "interview",
+                                      "rejected",
+                                    ] as const
+                                  ).map((nextStatus) => (
+                                    <button
+                                      key={nextStatus}
+                                      type="button"
+                                      onClick={() =>
+                                        void handleUpdateJob(job.id, {
+                                          status: nextStatus,
+                                          coverNote: jobCoverDraft,
+                                          notes: jobNotesDraft,
+                                          followUpDays:
+                                            nextStatus === "submitted"
+                                              ? 5
+                                              : undefined,
+                                        })
+                                      }
+                                      className="rounded-md border border-cd-line px-2.5 py-1.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink"
+                                    >
+                                      Mark {nextStatus}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="flex justify-end">
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="sm"
+                                onClick={() =>
+                                  void handleUpdateJob(job.id, {
+                                    coverNote: jobCoverDraft,
+                                    notes: jobNotesDraft,
+                                  })
+                                }
+                              >
+                                Save Draft &amp; Notes
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
         </TabsContent>
 
@@ -1876,6 +2473,16 @@ export default function BrowserPage() {
                   ["portfolioUrl", "Portfolio URL"],
                   ["noticePeriod", "Notice Period"],
                   ["expectedSalary", "Expected CTC / Salary"],
+                  ["workAuthorization", "Work Authorization"],
+                  ["targetRoles", "Target Roles (comma separated)"],
+                  [
+                    "preferredLocations",
+                    "Preferred Locations (comma separated)",
+                  ],
+                  ["workModes", "Work Modes (remote, hybrid, onsite)"],
+                  ["skills", "Core Skills (comma separated)"],
+                  ["targetSalaryMin", "Minimum Target Salary (number)"],
+                  ["targetSalaryCurrency", "Salary Currency (INR / USD)"],
                 ] as const
               ).map(([key, label]) => (
                 <div key={key}>

@@ -101,6 +101,12 @@ def serialize_candidate_profile(profile: CandidateApplyProfile) -> dict[str, Any
         "noticePeriod": profile.noticePeriod,
         "expectedSalary": profile.expectedSalary,
         "workAuthorization": profile.workAuthorization,
+        "targetRoles": list(getattr(profile, "targetRoles", None) or []),
+        "preferredLocations": list(getattr(profile, "preferredLocations", None) or []),
+        "workModes": list(getattr(profile, "workModes", None) or ["remote", "hybrid", "onsite"]),
+        "skills": list(getattr(profile, "skills", None) or []),
+        "targetSalaryMin": getattr(profile, "targetSalaryMin", None),
+        "targetSalaryCurrency": getattr(profile, "targetSalaryCurrency", "INR") or "INR",
         "customAnswersJson": profile.customAnswersJson or {},
     }
 

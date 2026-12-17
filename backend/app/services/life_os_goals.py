@@ -12,7 +12,6 @@ Responsibilities:
 Dependencies:
     - sqlalchemy.ext.asyncio
     - app.db.models.life_os
-    - app.services.state_snapshot
 
 Used by:
     - app.api.life_os
@@ -40,7 +39,34 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
-from app.services.state_snapshot import compute_derived_goal_progress
+
+
+def compute_derived_goal_progress(
+    *,
+    kind: str | None,
+    target: float | None,
+    current: float | None,
+    loan_total_paid_rupees: float | None = None,
+    monthly_income_rupees: float | None = None,
+) -> dict[str, Any]:
+    """Compute canonical numeric goal progress percentage."""
+    norm_kind = (kind or "").lower()
+    is_debt = "loan" in norm_kind or "debt" in norm_kind
+    effective_current = current
+    if is_debt and loan_total_paid_rupees is not None:
+        effective_current = loan_total_paid_rupees
+    elif "income" in norm_kind and monthly_income_rupees is not None and effective_current is None:
+        effective_current = monthly_income_rupees
+
+    pct = 0
+    if target and target > 0 and effective_current is not None:
+        pct = min(100, max(0, round((effective_current / target) * 100)))
+    return {
+        "effectiveCurrent": effective_current,
+        "target": target,
+        "progressPct": pct,
+        "isDebtGoal": is_debt,
+    }
 
 
 def _norm_task_status(status_val: str | None) -> str:

@@ -50,6 +50,21 @@ logger = logging.getLogger(__name__)
 
 STT_SECRET_KEYS = ["elevenlabs", "fish_audio_tts", "groq", "gemini"]
 
+# Known Whisper hallucination phrases produced when decoding silence or white noise.
+_WHISPER_SILENCE_PHRASES = frozenset(
+    {
+        "thank you",
+        "thank you.",
+        "thanks for watching",
+        "thanks for watching.",
+        "you",
+        "bye",
+        "bye.",
+        "mbc news",
+        "subscribe",
+    }
+)
+
 
 class STTService:
     """Multi-provider speech-to-text orchestrator using DB-vaulted API keys."""
@@ -125,9 +140,28 @@ class STTService:
             )
         payload = resp.json()
         text = str(payload.get("text") or "").strip()
-        if not text:
-            raise VoiceProviderError("Groq Whisper returned empty text.", provider="groq")
+        if not text or not any(ch.isalnum() for ch in text):
+            raise VoiceProviderError(
+                "Groq Whisper detected silence/empty speech.",
+                provider="groq",
+                retryable=True,
+                trace_id=trace_id,
+            )
         segments = payload.get("segments")
+        avg_no_speech = 0.0
+        if isinstance(segments, list) and segments:
+            probs = [
+                float(seg.get("no_speech_prob") or 0.0) for seg in segments if isinstance(seg, dict)
+            ]
+            if probs:
+                avg_no_speech = sum(probs) / len(probs)
+        if text.lower().strip() in _WHISPER_SILENCE_PHRASES and avg_no_speech >= 0.45:
+            raise VoiceProviderError(
+                "Groq Whisper detected silence/ambient noise artifact.",
+                provider="groq",
+                retryable=True,
+                trace_id=trace_id,
+            )
         if (
             isinstance(segments, list)
             and segments
@@ -259,11 +293,13 @@ class STTService:
             )
             return await fish.transcribe_audio(stt_req)
         if prov == "groq" and secrets.get("groq"):
-            whisper_prompt = (
+            base_prompt = (
                 WHISPER_HINGLISH_PROMPT
                 if normalize_speech_locale(locale) in ("hinglish", "hi")
                 else "Indian English. JARVIS, Life OS, Obsidian, Bengaluru, LinkedIn, Naukri, Next.js, FastAPI."
             )
+            hint = (req.context_hint or "").strip()
+            whisper_prompt = f"{base_prompt} Context: {hint[:200]}" if hint else base_prompt
             return await self._transcribe_groq(
                 secrets["groq"] or "",
                 req,
@@ -271,10 +307,14 @@ class STTService:
                 prompt=whisper_prompt,
             )
         if prov == "gemini" and secrets.get("gemini"):
-            gem_prompt = (
+            base_gem = (
                 GEMINI_HINGLISH_PROMPT
                 if normalize_speech_locale(locale) in ("hinglish", "hi")
                 else GEMINI_ENGLISH_PROMPT
+            )
+            hint = (req.context_hint or "").strip()
+            gem_prompt = (
+                f"{base_gem}\nConversation vocabulary/context: {hint[:240]}" if hint else base_gem
             )
             return await self._transcribe_gemini(
                 secrets["gemini"] or "", req, prompt_text=gem_prompt

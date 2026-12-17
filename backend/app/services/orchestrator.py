@@ -60,10 +60,16 @@ from app.services.agent_registry import (
     route_prompt_to_agents,
 )
 from app.services.assistant_requests import browser_request, detail_request, task_reply
+from app.services.datetime_parser import parse_natural_datetime, resolve_settings_timezone
 from app.services.gmail_monitor import (
     execute_gmail_send_proposal,
     queue_gmail_send_proposal,
     sync_and_triage_gmail,
+)
+from app.services.job_workflow import (
+    discover_and_rank_jobs,
+    list_tracked_jobs,
+    prepare_job_application_draft,
 )
 from app.services.life_os_crud import (
     execute_crud_proposal,
@@ -72,11 +78,13 @@ from app.services.life_os_crud import (
     read_life_os_snapshot,
 )
 from app.services.llm_router import call_llm
+from app.services.media_controller import handle_media_intent
 from app.services.obsidian_tools import (
     create_obsidian_canvas,
     link_note_to_project,
     save_brainstorm_or_research_note,
 )
+from app.services.proactive_assistant import build_daily_briefing_payload
 from app.services.research_router import (
     ResearchContext,
     check_research_clarification,
@@ -87,6 +95,14 @@ from app.services.research_tools import (
     scrape_website_deep,
     search_news,
     web_search,
+)
+from app.services.session_context import (
+    format_session_context_for_prompt,
+    load_session_context,
+    record_focused_entity,
+    record_listed_entities,
+    resolve_referenced_entity,
+    save_session_context,
 )
 from app.services.skill_architect import materialize_skill_from_proposal
 from app.services.task_context import read_tasks, task_move
@@ -163,8 +179,38 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "life_os_read",
-            "description": "Read current Projects, Tasks, Habits, Goals, Finance Budgets, Entries, Commitments, and Reminders.",
-            "parameters": {"type": "object", "properties": {}, "required": []},
+            "description": (
+                "Read current Projects, Tasks (with subtasks), Habits, Goals, Schedules, "
+                "Finance Budgets/Entries/Commitments, and Reminders. Supports optional filtering and pagination."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "tasks",
+                            "projects",
+                            "habits",
+                            "goals",
+                            "reminders",
+                            "schedules",
+                            "finance",
+                            "budgets",
+                        ],
+                    },
+                    "search": {"type": "string"},
+                    "status": {"type": "string"},
+                    "due": {
+                        "type": "string",
+                        "enum": ["overdue", "today", "tomorrow", "upcoming"],
+                    },
+                    "limit": {"type": "integer"},
+                    "offset": {"type": "integer"},
+                },
+                "required": [],
+            },
         },
     },
     {
@@ -392,37 +438,80 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
 
     if tool_name == "life_os_read":
         return {
+            "timezone": result.get("timezone"),
+            "counts": result.get("counts"),
+            "filters": result.get("filters"),
             "projects": [
-                {"id": p.get("id"), "status": p.get("status"), "title": p.get("title")}
-                for p in (result.get("projects") or [])[:12]
+                {
+                    "id": p.get("id"),
+                    "status": p.get("status"),
+                    "title": p.get("title"),
+                    "priority": p.get("priority"),
+                    "targetDate": p.get("targetDate"),
+                }
+                for p in (result.get("projects") or [])[:25]
                 if isinstance(p, dict)
             ],
             "tasks": [
                 {
                     k: t.get(k)
-                    for k in ("id", "status", "title", "description", "dueDate", "priority")
+                    for k in (
+                        "id",
+                        "status",
+                        "title",
+                        "description",
+                        "dueDate",
+                        "priority",
+                        "workspaceProjectId",
+                        "subtasks",
+                    )
                 }
-                for t in (result.get("tasks") or [])[:15]
+                for t in (result.get("tasks") or [])[:30]
                 if isinstance(t, dict)
             ],
             "habits": [
                 {
                     "id": h.get("id"),
                     "title": h.get("name"),
+                    "cadence": h.get("cadence"),
                     "status": "active" if h.get("isActive") else "paused",
                 }
-                for h in (result.get("habits") or [])[:12]
+                for h in (result.get("habits") or [])[:20]
                 if isinstance(h, dict)
             ],
             "goals": [
-                {"id": g.get("id"), "title": g.get("title"), "status": g.get("status")}
-                for g in (result.get("goals") or [])[:10]
+                {
+                    "id": g.get("id"),
+                    "title": g.get("title"),
+                    "horizon": g.get("horizon"),
+                    "current": g.get("current"),
+                    "target": g.get("target"),
+                    "unit": g.get("unit"),
+                    "status": g.get("status"),
+                }
+                for g in (result.get("goals") or [])[:20]
                 if isinstance(g, dict)
             ],
             "reminders": [
-                {"id": r.get("id"), "title": r.get("title"), "dueAt": r.get("dueAt")}
-                for r in (result.get("reminders") or [])[:10]
+                {
+                    "id": r.get("id"),
+                    "title": r.get("title"),
+                    "dueAt": r.get("dueAt"),
+                    "dueDisplay": r.get("dueDisplay"),
+                }
+                for r in (result.get("reminders") or [])[:20]
                 if isinstance(r, dict)
+            ],
+            "schedules": [
+                {
+                    "id": s.get("id"),
+                    "name": s.get("name"),
+                    "startTime": s.get("startTime"),
+                    "weekdays": s.get("weekdays"),
+                    "isActive": s.get("isActive"),
+                }
+                for s in (result.get("schedules") or [])[:20]
+                if isinstance(s, dict)
             ],
             "budgets": [
                 {
@@ -430,7 +519,7 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
                     "title": b.get("category"),
                     "limitRupees": b.get("monthlyLimitRupees"),
                 }
-                for b in (result.get("budgets") or [])[:10]
+                for b in (result.get("budgets") or [])[:20]
                 if isinstance(b, dict)
             ],
         }
@@ -677,14 +766,19 @@ def _match_high_confidence_intent(
                 if len(title) >= 2 and not any(
                     w in title.lower() for w in (" and ", "task", "expense", "project")
                 ):
+                    parsed_rem = parse_natural_datetime(clean)
+                    rem_data: dict[str, Any] = {"title": title}
+                    if parsed_rem is not None:
+                        rem_data["dueAt"] = parsed_rem.dt_utc.isoformat()
                     return {
                         "tool": "propose_crud",
                         "output_key": "life_os_proposal",
                         "args": {
                             "entity": "reminder",
                             "operation": "create",
-                            "summary": f"Create reminder: {title}",
-                            "data": {"title": title},
+                            "summary": f"Create reminder: {title}"
+                            + (f" ({parsed_rem.display_local})" if parsed_rem else ""),
+                            "data": rem_data,
                         },
                     }
 
@@ -911,11 +1005,20 @@ async def _execute_tool_call(
             orbit_id="tasks",
             status="running",
         )
-        snap = await read_life_os_snapshot(db, redis_client=redis_client)
+        snap = await read_life_os_snapshot(
+            db,
+            redis_client=redis_client,
+            entity=args.get("entity"),
+            search=args.get("search"),
+            status=args.get("status"),
+            due=args.get("due"),
+            limit=int(args.get("limit") or 50),
+            offset=int(args.get("offset") or 0),
+        )
         await handle.emit(
             "tool_done",
             "ops",
-            f"Loaded {len(snap['projects'])} projects · {len(snap['tasks'])} tasks",
+            f"Loaded {len(snap['projects'])} projects · {len(snap['tasks'])} tasks (open total: {snap.get('counts', {}).get('tasksOpen', len(snap['tasks']))})",
             tool_id="life_os",
             tool_name="life_os_read",
             orbit_id="tasks",
@@ -1697,15 +1800,122 @@ async def run_neural_turn(
         browser_choice_card: dict[str, Any] | None = None
         browser_launched_card: dict[str, Any] | None = None
         notes_saved: list[dict[str, Any]] = []
+        media_action_payload: dict[str, Any] | None = None
+        media_state_payload: dict[str, Any] | None = None
+        job_listings_payload: list[dict[str, Any]] = []
         tokens_already_streamed = False
         reply_text = ""
         model_used = "pre_router"
+
+        tz_name = resolve_settings_timezone(settings_row)
+        session_ctx = await load_session_context(db, redis_client, session_id)
+        session_ctx_text = format_session_context_for_prompt(session_ctx)
 
         pre_hit = _match_high_confidence_intent(
             clean_prompt,
             requested_agent=agent_id,
             active_agents=active_agents,
         )
+
+        # Shared music & media intent (play, pause, resume, next, stop, volume, what's playing)
+        media_res = (
+            await handle_media_intent(
+                db,
+                redis_client,
+                prompt=clean_prompt,
+                session_id=session_id,
+                history=history,
+            )
+            if agent_id in ("auto", "browser", "skills")
+            else None
+        )
+
+        # Job search, ranking, drafts, and application tracker intent
+        jobs_action: dict[str, Any] | None = None
+        if not media_res and agent_id in ("auto", "browser"):
+            if re.match(
+                r"^(?:(?:show|list|what are|check)\s+)?(?:my\s+)?(?:tracked\s+|saved\s+|applied\s+)?job\s*(?:applications?|tracker|history|drafts?)\b",
+                clean_prompt,
+                re.I,
+            ):
+                tracked = await list_tracked_jobs(db, limit=12)
+                if tracked:
+                    lines = [f"Your tracked job applications ({len(tracked)}):"]
+                    for idx, j in enumerate(tracked[:8], 1):
+                        lines.append(
+                            f"{idx}. **{j['role']}** @ {j['company']} — `{j['status']}`"
+                            + (f" ({j['matchScore']}% match)" if j.get("matchScore") else "")
+                        )
+                    jobs_action = {"reply": "\n".join(lines), "jobs": tracked, "needsInput": False}
+                else:
+                    jobs_action = {
+                        "reply": "You have no tracked job applications yet. Say 'find suitable software engineering jobs' to start.",
+                        "jobs": [],
+                        "needsInput": True,
+                    }
+            elif re.match(
+                r"^(?:(?:please|can you|could you|jarvis)[, ]+)*(?:prepare|draft)\s+(?:an?\s+)?(?:job\s+)?application\b",
+                clean_prompt,
+                re.I,
+            ) and not _extract_url_from_prompt(clean_prompt):
+                job_ref = resolve_referenced_entity(
+                    clean_prompt, session_ctx, preferred_kind="jobs"
+                )
+                if job_ref.get("status") == "resolved":
+                    jobs_action = await prepare_job_application_draft(
+                        db, job_id=str(job_ref["item"].get("id") or "")
+                    )
+                else:
+                    jobs_action = await prepare_job_application_draft(db, job_url=clean_prompt)
+            elif re.match(
+                r"^(?:(?:please|can you|could you|jarvis)[, ]+)*(?:find|search|show|recommend|suggest|discover|look for|get)\b.*\b(?:suitable|matching|recommended|software|engineer|developer|backend|fullstack|frontend|ai)\b.*\b(?:jobs?|roles?|openings?|positions?|internships?)\b",
+                clean_prompt,
+                re.I,
+            ):
+                loc_m = re.search(r"\bin\s+([a-zA-Z ,.-]{2,40})$", clean_prompt.strip(".?! "), re.I)
+                jobs_action = await discover_and_rank_jobs(
+                    db,
+                    role_query=clean_prompt,
+                    location_query=loc_m.group(1).strip() if loc_m else None,
+                    limit=6,
+                )
+
+        # Daily briefing & upcoming schedule summary
+        briefing_hit: dict[str, Any] | None = None
+        if (
+            not media_res
+            and not jobs_action
+            and agent_id in ("auto", "life_os")
+            and re.match(
+                r"^(?:(?:give|show|what(?:'s| is)|read)\s+(?:me\s+)?(?:my\s+)?)?(?:daily\s+briefing|morning\s+briefing|today(?:'s)?\s+briefing|brief\s+me(?:\s+on\s+today)?|summarize\s+(?:my\s+)?(?:day|today|schedule))$",
+                clean_prompt.strip(" .?!"),
+                re.I,
+            )
+        ):
+            briefing = await build_daily_briefing_payload(db)
+            b_lines = [briefing["headline"]]
+            if briefing["overdue"]:
+                b_lines.append("\nOverdue tasks:")
+                for i, t in enumerate(briefing["overdue"][:5], 1):
+                    b_lines.append(f"{i}. {t['title']} ({t['dueDisplay']})")
+            if briefing["dueToday"]:
+                b_lines.append("\nScheduled later today:")
+                for t in briefing["dueToday"][:5]:
+                    b_lines.append(f"- {t['title']} ({t['dueDisplay']})")
+            if briefing["reminders"]:
+                b_lines.append("\nReminders:")
+                for r in briefing["reminders"][:5]:
+                    b_lines.append(f"- {r['title']} ({r['dueDisplay']})")
+            if briefing["schedules"]:
+                b_lines.append("\nActive routines:")
+                for s in briefing["schedules"][:5]:
+                    b_lines.append(f"- {s['startTime']} · {s['name']}")
+            if briefing["jobFollowups"]:
+                b_lines.append("\nJob follow-ups due:")
+                for j in briefing["jobFollowups"][:4]:
+                    b_lines.append(f"- {j['role']} @ {j['company']} ({j['status']})")
+            briefing_hit = {"reply": "\n".join(b_lines), "briefing": briefing}
+
         direct = (
             await browser_request(
                 db,
@@ -1716,17 +1926,41 @@ async def run_neural_turn(
                     if m.role == "assistant"
                 ],
             )
-            if agent_id in ("auto", "browser")
+            if not media_res
+            and not jobs_action
+            and not briefing_hit
+            and agent_id in ("auto", "browser")
             else None
         )
         detail = detail_request(clean_prompt, history) if agent_id in ("auto", "life_os") else None
         previous = next((m for m in recent_msgs if m.role == "assistant"), None)
-        if agent_id in ("auto", "life_os") and re.fullmatch(
-            r"(?:please )?(?:move|reschedule) (?:it|that task) to tomorrow[.!?]*",
-            clean_prompt,
+        if agent_id in ("auto", "life_os") and re.match(
+            r"^(?:please\s+)?(?:move|reschedule|postpone|push)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)\s+(?:to|for)\s+.+$",
+            clean_prompt.strip(".!? "),
             re.I,
         ):
-            pre_hit = await task_move(db, previous)
+            pre_hit = await task_move(db, previous, prompt=clean_prompt, tz_name=tz_name)
+        elif agent_id in ("auto", "life_os") and re.fullmatch(
+            r"(?:please\s+)?(?:mark|set|complete|finish)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)(?:\s+(?:as\s+)?(?:done|completed?|finished))?",
+            clean_prompt.strip(".!? "),
+            re.I,
+        ):
+            task_ref = resolve_referenced_entity(clean_prompt, session_ctx, preferred_kind="tasks")
+            if task_ref.get("status") == "resolved":
+                tid = str(task_ref["item"].get("id") or "")
+                ttitle = str(task_ref["item"].get("title") or "Task")
+                pre_hit = {
+                    "tool": "propose_crud",
+                    "output_key": "life_os_proposal",
+                    "args": {
+                        "entity": "task",
+                        "operation": "update",
+                        "targetId": tid,
+                        "data": {"status": "completed"},
+                        "summary": f"Mark task '{ttitle[:80]}' completed",
+                    },
+                }
+
         task_context = {}
         task_result = (
             await read_tasks(
@@ -1739,19 +1973,72 @@ async def run_neural_turn(
                     and pre_hit.get("tool") == "life_os_read"
                     and "task" in clean_prompt.lower()
                 ),
+                tz_name=tz_name,
             )
-            if not direct and agent_id in ("auto", "life_os")
+            if not media_res
+            and not jobs_action
+            and not briefing_hit
+            and not direct
+            and agent_id in ("auto", "life_os")
             else None
         )
         if direct and direct.get("applicationUrl"):
             clean_prompt = "Apply for this job " + direct["applicationUrl"]
             direct = None
-        if direct:
+        if media_res:
+            reply_text = media_res["reply"]
+            media_action_payload = media_res.get("mediaAction")
+            media_state_payload = media_res.get("mediaState")
+            if media_res.get("needsInput"):
+                tool_outputs["clarification"] = {"question": reply_text}
+        elif jobs_action:
+            reply_text = jobs_action["reply"]
+            job_listings_payload = list(jobs_action.get("jobs") or [])
+            if job_listings_payload:
+                session_ctx = record_listed_entities(
+                    session_ctx,
+                    kind="jobs",
+                    items=[
+                        {
+                            "id": j["id"],
+                            "title": f"{j['role']} @ {j['company']}",
+                            "url": j.get("canonicalUrl"),
+                        }
+                        for j in job_listings_payload
+                    ],
+                )
+                await save_session_context(db, redis_client, session_id, session_ctx)
+            if jobs_action.get("needsInput"):
+                tool_outputs["clarification"] = {"question": reply_text}
+        elif briefing_hit:
+            reply_text = briefing_hit["reply"]
+        elif direct:
             reply_text = direct["reply"]
             if direct.get("needsInput"):
                 tool_outputs["clarification"] = {"question": reply_text}
         elif task_result:
             reply_text, task_context = task_result
+            if isinstance(task_context, dict) and task_context.get("items"):
+                session_ctx = record_listed_entities(
+                    session_ctx,
+                    kind="tasks",
+                    items=list(task_context["items"]),
+                    offset=int(task_context.get("offset") or 0),
+                )
+                if task_context.get("focus"):
+                    focused_match = next(
+                        (
+                            it
+                            for it in task_context["items"]
+                            if it.get("id") == task_context["focus"]
+                        ),
+                        None,
+                    )
+                    if focused_match:
+                        session_ctx = record_focused_entity(
+                            session_ctx, kind="tasks", item=focused_match
+                        )
+                await save_session_context(db, redis_client, session_id, session_ctx)
         elif re.match(r"^(?:please )?apply\b", clean_prompt, re.I) and _extract_url_from_prompt(
             clean_prompt
         ):
@@ -1850,6 +2137,7 @@ async def run_neural_turn(
             loop_prompt = (
                 f"{routing_note}"
                 f"{browser_context_line}"
+                + (f"Session entity context:\n{session_ctx_text}\n\n" if session_ctx_text else "")
                 + (
                     f"Background Brain & Obsidian context:\n{rag_context}\n\n"
                     if rag_context != "{}"
@@ -2061,6 +2349,9 @@ async def run_neural_turn(
             "browserChoice": browser_choice_card,
             "browserLaunched": browser_launched_card,
             "notesSaved": notes_saved,
+            "mediaAction": media_action_payload,
+            "mediaState": media_state_payload,
+            "jobListings": job_listings_payload,
             "skillSuggestion": skill_suggestion,
         }
 
@@ -2108,6 +2399,9 @@ async def run_neural_turn(
             "browserChoice": browser_choice_card,
             "browserLaunched": browser_launched_card,
             "notesSaved": notes_saved,
+            "mediaAction": media_action_payload,
+            "mediaState": media_state_payload,
+            "jobListings": job_listings_payload,
             "skillSuggestion": skill_suggestion,
             "needsClarification": needs_clarification,
             "clarificationOptions": clarification_options,

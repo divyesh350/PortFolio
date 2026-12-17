@@ -46,6 +46,9 @@ import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
 import type {
   BrowserChoiceDto,
   BrowserLaunchedDto,
+  JobApplicationDto,
+  MediaActionDto,
+  MediaStateDto,
   SavedNoteDto,
   SkillSuggestionDto,
   TurnProposalDto,
@@ -82,6 +85,8 @@ interface MessageMetadata {
   browserLaunched?: BrowserLaunchedDto | null;
   notesSaved?: SavedNoteDto[];
   skillSuggestion?: SkillSuggestionDto | null;
+  jobListings?: JobApplicationDto[];
+  mediaAction?: MediaActionDto | null;
 }
 
 interface Message {
@@ -102,7 +107,8 @@ const CHAT_SUGGESTIONS = [
 export default function JarvisChatPage() {
   const [sessions, setSessions] = useState<ChatSessionDto[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [sessionSearch, setSessionSearch] = useState("");
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
@@ -355,7 +361,20 @@ export default function JarvisChatPage() {
     silenceDurationMs: voicePrefs.silenceDurationMs,
     speechLocale: voicePrefs.speechLocale,
     liveCall: voicePrefs.liveCall,
-    onTurnResult: () => {
+    onTurnResult: (res) => {
+      if (
+        typeof window !== "undefined" &&
+        (res.mediaAction || (res as { mediaState?: MediaStateDto }).mediaState)
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("jarvis:media-action", {
+            detail: {
+              mediaAction: res.mediaAction,
+              mediaState: (res as { mediaState?: MediaStateDto }).mediaState,
+            },
+          }),
+        );
+      }
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);
     },
@@ -448,9 +467,25 @@ export default function JarvisChatPage() {
           browserLaunched?: BrowserLaunchedDto | null;
           notesSaved?: SavedNoteDto[];
           skillSuggestion?: SkillSuggestionDto | null;
+          jobListings?: JobApplicationDto[];
+          mediaAction?: MediaActionDto | null;
+          mediaState?: MediaStateDto | null;
         };
         if (data.cancelled || ctrl.signal.aborted) {
           return;
+        }
+        if (
+          typeof window !== "undefined" &&
+          (data.mediaAction || data.mediaState)
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("jarvis:media-action", {
+              detail: {
+                mediaAction: data.mediaAction,
+                mediaState: data.mediaState,
+              },
+            }),
+          );
         }
         if (sid) clearStreamingReply(sid);
         if (data.runId) clearStreamingReply(data.runId);
@@ -472,6 +507,8 @@ export default function JarvisChatPage() {
               browserLaunched: data.browserLaunched,
               notesSaved: data.notesSaved,
               skillSuggestion: data.skillSuggestion,
+              jobListings: data.jobListings,
+              mediaAction: data.mediaAction,
             },
             createdAt: new Date().toISOString(),
           },
@@ -549,8 +586,16 @@ export default function JarvisChatPage() {
 
       <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 gap-4 px-3 py-4 sm:px-6">
         {/* Multi-Session Sidebar */}
-        {sidebarOpen ? (
-          <aside className="flex w-64 shrink-0 flex-col rounded-2xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:shadow-2xl">
+        {desktopSidebarOpen || mobileDrawerOpen ? (
+          <aside
+            className={cn(
+              "w-64 shrink-0 flex-col rounded-2xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md",
+              desktopSidebarOpen ? "md:flex" : "md:hidden",
+              mobileDrawerOpen
+                ? "max-md:fixed max-md:inset-y-16 max-md:left-3 max-md:z-40 max-md:flex max-md:shadow-2xl"
+                : "max-md:hidden",
+            )}
+          >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
                 Chat Sessions
@@ -567,7 +612,10 @@ export default function JarvisChatPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSidebarOpen(false)}
+                  onClick={() => {
+                    setDesktopSidebarOpen(false);
+                    setMobileDrawerOpen(false);
+                  }}
                   aria-label="Hide sessions sidebar"
                   className="rounded-lg p-1 text-cd-muted hover:text-cd-text"
                 >
@@ -712,16 +760,21 @@ export default function JarvisChatPage() {
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-cd-line pb-3">
             <div className="flex items-center gap-2.5">
-              {!sidebarOpen ? (
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  aria-label="Open sessions sidebar"
-                  className="rounded-lg border border-cd-line bg-cd-surface p-1.5 text-cd-text hover:border-cd-text"
-                >
-                  <PanelLeftOpen className="size-4" aria-hidden="true" />
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setDesktopSidebarOpen(true);
+                  setMobileDrawerOpen(true);
+                }}
+                aria-label="Open sessions sidebar"
+                className={cn(
+                  "rounded-lg border border-cd-line bg-cd-surface p-1.5 text-cd-text hover:border-cd-text",
+                  desktopSidebarOpen ? "md:hidden" : "inline-flex",
+                  mobileDrawerOpen && "max-md:hidden",
+                )}
+              >
+                <PanelLeftOpen className="size-4" aria-hidden="true" />
+              </button>
               <div>
                 <p className="font-mono text-3xs font-bold tracking-eyebrow text-cd-muted uppercase">
                   Neural Core · Multi-Agent Conversation
@@ -809,6 +862,9 @@ export default function JarvisChatPage() {
                 onSendNow={voice.stopListeningAndSend}
                 onStopPlayback={voice.stopPlayback}
                 onStopAll={voice.stopAll}
+                canRetryAudio={voice.canRetryAudio}
+                onRetryAudio={voice.retryLastAudio}
+                onEditTranscript={voice.editAndResendTranscript}
               />
             </div>
           ) : null}
@@ -900,6 +956,9 @@ export default function JarvisChatPage() {
                             browserLaunched={msg.metadata.browserLaunched}
                             notesSaved={msg.metadata.notesSaved}
                             skillSuggestion={msg.metadata.skillSuggestion}
+                            jobListings={msg.metadata.jobListings}
+                            mediaAction={msg.metadata.mediaAction}
+                            onPrompt={(prompt) => void sendPrompt(prompt)}
                             onStateUpdated={() =>
                               void loadMessages(activeSessionId)
                             }

@@ -57,9 +57,10 @@ from app.core.security import (
     verify_session_token,
     verify_tenant_token,
 )
-from app.core.utils import get_jarvis_settings, get_redis
+from app.core.utils import get_jarvis_settings, get_redis, redis_get_str, redis_set_str
 from app.db.session import get_db_session
 from app.services.orchestrator import run_neural_turn
+from app.services.session_context import build_stt_context_hint, load_session_context
 from app.services.voice import (
     STTRequest,
     STTService,
@@ -295,13 +296,43 @@ async def realtime_tts_ws(
 
     async def _run_live_turn(msg: dict[str, Any], msg_type: str) -> None:
         last_reply = ""
+        turn_id = str(msg.get("turnId") or "").strip() or None
+        session_id = str(msg.get("sessionId") or "").strip() or None
         try:
+            if turn_id:
+                cached = await redis_get_str(redis_client, f"jarvis:voice:turn:idemp:{turn_id}")
+                if cached:
+                    with contextlib.suppress(json.JSONDecodeError, TypeError):
+                        parsed = json.loads(cached)
+                        if isinstance(parsed, dict):
+                            last_reply = str(parsed.get("reply") or "")
+                            await websocket.send_json(
+                                {
+                                    "type": "turn_result",
+                                    **parsed,
+                                    "turnId": turn_id,
+                                    "deduplicated": True,
+                                }
+                            )
+                            if bool(msg.get("speakReply", True)) and last_reply:
+                                speak_text = clean_speech_text(last_reply, max_chars=700)
+                                if speak_text:
+                                    await _stream_tts_over_ws(
+                                        speak_text,
+                                        voice_id=msg.get("voiceId"),
+                                        model=msg.get("model"),
+                                        provider=msg.get("provider"),
+                                    )
+                            return
+
             transcript = str(msg.get("transcript") or msg.get("text") or "").strip()
             stt_provider: str | None = None
             if msg_type == "audio_turn":
                 audio_b64 = str(msg.get("audioBase64") or "").strip()
                 if not audio_b64:
-                    await websocket.send_json({"type": "error", "detail": "Empty audio payload."})
+                    await websocket.send_json(
+                        {"type": "error", "detail": "Empty audio payload.", "turnId": turn_id}
+                    )
                     return
                 try:
                     raw_bytes = (
@@ -316,6 +347,7 @@ async def realtime_tts_ws(
                         {
                             "type": "error",
                             "detail": "Invalid audio. Record again or type your request.",
+                            "turnId": turn_id,
                         }
                     )
                     return
@@ -329,12 +361,18 @@ async def realtime_tts_ws(
                     )
                     merged = merge_voice_fallback_config(raw_prefs)
                     lang_hint = stt_iso6391(str(merged.get("speechLocale") or "en-IN"))
+                session_ctx = await load_session_context(db, redis_client, session_id)
+                stt_hint = build_stt_context_hint(
+                    session_ctx,
+                    explicit_hint=str(msg.get("contextHint") or "").strip() or None,
+                )
                 res_stt = await STTService(db, redis_client).transcribe(
                     STTRequest(
                         audio_bytes=raw_bytes,
                         filename=str(msg.get("filename") or "voice.webm"),
                         content_type=str(msg.get("contentType") or "audio/webm"),
                         language=lang_hint,
+                        context_hint=stt_hint,
                     )
                 )
                 transcript = res_stt.text.strip()
@@ -346,11 +384,14 @@ async def realtime_tts_ws(
                         "type": "transcript",
                         "text": transcript,
                         "sttProvider": stt_provider,
+                        "turnId": turn_id,
                     }
                 )
 
             if not transcript:
-                await websocket.send_json({"type": "error", "detail": "No speech detected."})
+                await websocket.send_json(
+                    {"type": "error", "detail": "No speech detected.", "turnId": turn_id}
+                )
                 return
 
             async def _is_cancelled() -> bool:
@@ -364,20 +405,26 @@ async def realtime_tts_ws(
                 agent_id=str(msg.get("agentId") or "auto"),
                 provider_override=msg.get("providerOverride"),
                 model_override=msg.get("modelOverride"),
-                session_id=msg.get("sessionId"),
+                session_id=session_id,
                 disconnect_check=_is_cancelled,
             )
             if cancel_event.is_set() or turn_res.get("cancelled"):
                 return
             last_reply = str(turn_res.get("reply") or "")
-            await websocket.send_json(
-                {
-                    "type": "turn_result",
-                    **turn_res,
-                    "transcript": transcript,
-                    "sttProvider": stt_provider,
-                }
-            )
+            turn_payload = {
+                **turn_res,
+                "turnId": turn_id,
+                "transcript": transcript,
+                "sttProvider": stt_provider,
+            }
+            if turn_id:
+                await redis_set_str(
+                    redis_client,
+                    f"jarvis:voice:turn:idemp:{turn_id}",
+                    json.dumps(turn_payload, default=str),
+                    ex=600,
+                )
+            await websocket.send_json({"type": "turn_result", **turn_payload})
             if bool(msg.get("speakReply", True)) and last_reply:
                 speak_text = clean_speech_text(last_reply, max_chars=700)
                 if speak_text:
@@ -393,13 +440,23 @@ async def realtime_tts_ws(
             if not cancel_event.is_set():
                 with contextlib.suppress(Exception):
                     await websocket.send_json(
-                        {"type": "error", "detail": str(exc), "reply": last_reply}
+                        {
+                            "type": "error",
+                            "detail": str(exc),
+                            "reply": last_reply,
+                            "turnId": turn_id,
+                        }
                     )
         except Exception as exc:
             if not cancel_event.is_set():
                 with contextlib.suppress(Exception):
                     await websocket.send_json(
-                        {"type": "error", "detail": str(exc), "reply": last_reply}
+                        {
+                            "type": "error",
+                            "detail": str(exc),
+                            "reply": last_reply,
+                            "turnId": turn_id,
+                        }
                     )
 
     async def _run_raw_tts(msg: dict[str, Any]) -> None:

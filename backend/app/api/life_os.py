@@ -30,6 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
@@ -599,6 +600,19 @@ async def delete_area(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/goals/tree")
+async def get_goals_tree(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    horizon: str | None = None,
+    area_id: str | None = None,
+) -> dict[str, Any]:
+    """Return hydrated nested Goals Command tree with rollups, driftDays, projects, tasks & habits."""
+    from app.services.life_os_goals import list_goals_tree
+
+    return await list_goals_tree(db, horizon=horizon, area_id=area_id)
+
+
 @router.get("/goals")
 async def list_goals(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
@@ -768,7 +782,11 @@ async def list_tasks(
     goal_id: str | None = None,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
-    query = select(JarvisTask).order_by(JarvisTask.createdAt.desc())
+    query = (
+        select(JarvisTask)
+        .options(selectinload(JarvisTask.subtasks))
+        .order_by(JarvisTask.createdAt.desc())
+    )
     if project_id:
         query = query.where(JarvisTask.workspaceProjectId == project_id)
     if goal_id:
@@ -798,7 +816,7 @@ async def create_task(
     )
     db.add(task)
     await db.commit()
-    await db.refresh(task)
+    await db.refresh(task, attribute_names=["subtasks"])
     return serialize_task(task)
 
 
@@ -810,14 +828,18 @@ async def update_task(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     task = (
-        await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
+        await db.execute(
+            select(JarvisTask)
+            .options(selectinload(JarvisTask.subtasks))
+            .where(JarvisTask.id == task_id)
+        )
     ).scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(task, field, val)
     await db.commit()
-    await db.refresh(task)
+    await db.refresh(task, attribute_names=["subtasks"])
     return serialize_task(task)
 
 

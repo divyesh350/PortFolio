@@ -368,3 +368,61 @@ export interface BrainRetrieveResultDto {
     isPublic: boolean;
   }>;
 }
+
+export interface MediaTrackDto {
+  videoId: string;
+  title: string;
+  url: string;
+  query?: string;
+}
+
+export interface MediaStateDto {
+  status: "idle" | "playing" | "paused" | "stopped";
+  currentTrack?: MediaTrackDto | null;
+  queue?: MediaTrackDto[];
+  currentIndex?: number;
+  volume?: number;
+  progressSec?: number;
+  durationSec?: number;
+  lastEvent?: string;
+}
+
+export interface MediaActionDto {
+  action: string;
+  track?: MediaTrackDto | null;
+  volume?: number;
+  state?: MediaStateDto;
+}
+
+export interface JobApplicationDto {
+  id: string;
+  company: string;
+  role: string;
+  location: string | null;
+  workMode: string | null;
+  source: string;
+  jobUrl?: string | null;
+  canonicalUrl?: string | null;
+  applicationUrl?: string | null;
+  matchScore: number;
+  matchReasons: string[];
+  missingSkills?: string[];
+  status: string;
+  coverNote: string | null;
+  draftAnswers?: Record<string, string> | null;
+  notes: string | null;
+  followUpAt: string | null;
+  appliedAt: string | null;
+  createdAt: string;
+}
+
+export interface ProactiveNotificationDto {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  priority?: string;
+  severity?: string;
+  actionHref: string | null;
+  createdAt: string;
+}

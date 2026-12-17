@@ -47,6 +47,10 @@ import type {
   BrowserChoiceDto,
   BrowserLaunchedDto,
   ConnectedToolDto,
+  JobApplicationDto,
+  MediaActionDto,
+  MediaStateDto,
+  ProactiveNotificationDto,
   SavedNoteDto,
   SkillSuggestionDto,
   TodaySnapshotDto,
@@ -193,6 +197,9 @@ export function TodayHudClient() {
   const [turning, setTurning] = useState(false);
   const [gmailSyncing, setGmailSyncing] = useState(false);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [proactiveItems, setProactiveItems] = useState<
+    ProactiveNotificationDto[]
+  >([]);
   const [lastReply, setLastReply] = useState<{
     reply: string;
     runId?: string;
@@ -205,6 +212,8 @@ export function TodayHudClient() {
     browserLaunched?: BrowserLaunchedDto | null;
     notesSaved?: SavedNoteDto[];
     skillSuggestion?: SkillSuggestionDto | null;
+    jobListings?: JobApplicationDto[];
+    mediaAction?: MediaActionDto | null;
   } | null>(null);
   const [decidedProposals, setDecidedProposals] = useState<
     Record<string, string>
@@ -257,6 +266,19 @@ export function TodayHudClient() {
         if (!res.ok) return;
         const data = (await res.json()) as TodaySnapshotDto;
         setSnapshot(data);
+        void fetch("/api/jarvis/proactive/notifications?limit=5", {
+          cache: "no-store",
+        })
+          .then(async (pRes) => {
+            if (!pRes.ok) return;
+            const pData = (await pRes.json()) as {
+              notifications?: ProactiveNotificationDto[];
+            };
+            if (Array.isArray(pData.notifications)) {
+              setProactiveItems(pData.notifications);
+            }
+          })
+          .catch(() => {});
         if (data.pendingProposals.length < 15) {
           const pendingSet = new Set(data.pendingProposals.map((p) => p.id));
           setLastReply((prev) => {
@@ -445,8 +467,24 @@ export function TodayHudClient() {
           browserLaunched?: BrowserLaunchedDto | null;
           notesSaved?: SavedNoteDto[];
           skillSuggestion?: SkillSuggestionDto | null;
+          jobListings?: JobApplicationDto[];
+          mediaAction?: MediaActionDto | null;
+          mediaState?: MediaStateDto | null;
         };
         if (data.cancelled || ctrl.signal.aborted) return;
+        if (
+          typeof window !== "undefined" &&
+          (data.mediaAction || data.mediaState)
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("jarvis:media-action", {
+              detail: {
+                mediaAction: data.mediaAction,
+                mediaState: data.mediaState,
+              },
+            }),
+          );
+        }
         setLastReply({
           reply: data.reply,
           runId: data.runId,
@@ -459,6 +497,8 @@ export function TodayHudClient() {
           browserLaunched: data.browserLaunched,
           notesSaved: data.notesSaved,
           skillSuggestion: data.skillSuggestion,
+          jobListings: data.jobListings,
+          mediaAction: data.mediaAction,
         });
         await fetchToday(false);
       }
@@ -493,6 +533,24 @@ export function TodayHudClient() {
       coreRef.current?.setAudioEnergy(rms);
     },
     onTurnResult: (data) => {
+      const ext = data as unknown as {
+        mediaState?: MediaStateDto | null;
+        mediaAction?: MediaActionDto | null;
+        jobListings?: JobApplicationDto[];
+      };
+      if (
+        typeof window !== "undefined" &&
+        (ext.mediaAction || ext.mediaState)
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("jarvis:media-action", {
+            detail: {
+              mediaAction: ext.mediaAction,
+              mediaState: ext.mediaState,
+            },
+          }),
+        );
+      }
       setLastReply({
         reply: data.reply,
         runId: data.runId,
@@ -504,6 +562,8 @@ export function TodayHudClient() {
         browserLaunched: data.browserLaunched,
         notesSaved: data.notesSaved,
         skillSuggestion: data.skillSuggestion,
+        jobListings: ext.jobListings,
+        mediaAction: ext.mediaAction,
       });
       void fetchToday(false);
     },
@@ -819,6 +879,35 @@ export function TodayHudClient() {
             ))}
           </div>
         </section>
+
+        {/* Proactive Feed & Nudges */}
+        {proactiveItems.length > 0 ? (
+          <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <span>Proactive feed</span>
+              <Link
+                href="/settings"
+                className="text-cd-faint no-underline hover:text-cd-text"
+              >
+                Prefs
+              </Link>
+            </div>
+            <div className="space-y-1.5">
+              {proactiveItems.slice(0, 3).map((item) => (
+                <Link
+                  key={item.id}
+                  href={item.actionHref || "/life-os"}
+                  className="block rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-2xs no-underline transition-colors hover:border-cd-text"
+                >
+                  <div className="truncate font-semibold text-cd-text">
+                    {item.title}
+                  </div>
+                  <div className="truncate text-cd-muted">{item.body}</div>
+                </Link>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {/* Calendar · Clocks */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
@@ -1371,6 +1460,9 @@ export function TodayHudClient() {
               onSendNow={voice.stopListeningAndSend}
               onStopPlayback={voice.stopPlayback}
               onStopAll={voice.stopAll}
+              canRetryAudio={voice.canRetryAudio}
+              onRetryAudio={voice.retryLastAudio}
+              onEditTranscript={voice.editAndResendTranscript}
             />
           </div>
         ) : null}
@@ -1459,6 +1551,9 @@ export function TodayHudClient() {
                 lastReply.skillSuggestion ??
                 (lastReply.runId ? skillSuggestions[lastReply.runId] : null)
               }
+              jobListings={lastReply.jobListings}
+              mediaAction={lastReply.mediaAction}
+              onPrompt={(prompt) => void handleTurn(prompt)}
               onStateUpdated={() => void fetchToday(false)}
             />
             <SaveToObsidianDialog
@@ -1498,13 +1593,13 @@ export function TodayHudClient() {
           />
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap justify-center gap-1.5">
+        <div className="pointer-events-auto flex max-w-full flex-wrap justify-center gap-1.5 max-sm:flex-nowrap max-sm:justify-start max-sm:overflow-x-auto max-sm:px-1">
           {QUICK_PROMPTS.map((q) => (
             <button
               key={q}
               type="button"
               onClick={() => void handleTurn(q)}
-              className="rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
+              className="shrink-0 rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
             >
               {q.length > 28 ? `${q.slice(0, 26)}…` : q}
             </button>

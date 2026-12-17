@@ -184,6 +184,17 @@ async def _scheduled_gmail_monitor(redis_client: Redis | None = None) -> None:
         logger.error("Scheduled Gmail monitor failed: %s", exc)
 
 
+async def _scheduled_proactive_tick(redis_client: Redis | None = None) -> None:
+    from app.services.proactive_assistant import run_proactive_tick
+
+    maker = get_db_manager().get_active_session_maker()
+    try:
+        async with maker() as session:
+            await run_proactive_tick(session, redis_client)
+    except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
+        logger.error("Scheduled proactive assistant tick failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown for DB pools, Redis, and APScheduler."""
@@ -220,6 +231,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         IntervalTrigger(minutes=15),
         args=[redis_client],
         id="gmail_monitor_poll",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_proactive_tick,
+        IntervalTrigger(minutes=15),
+        args=[redis_client],
+        id="proactive_assistant_tick",
         replace_existing=True,
     )
     scheduler.start()

@@ -38,6 +38,9 @@ interface Goal {
   current: number | null;
   horizon: string;
   status: string;
+  progressPct?: number;
+  driftDays?: number | null;
+  area?: string | null;
 }
 
 interface Project {
@@ -59,6 +62,8 @@ interface Task {
   title: string;
   status: string;
   priority: string;
+  dueDate?: string | null;
+  subtasks?: Array<{ id: string; title: string; isCompleted: boolean }>;
 }
 
 interface FinanceBudget {
@@ -94,7 +99,11 @@ export default function LifeOsPage() {
   const [entries, setEntries] = useState<FinanceEntry[]>([]);
   const [commitments, setCommitments] = useState<RecurringCommitment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(0);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
+  const [taskFilter, setTaskFilter] = useState<
+    "all" | "pending" | "overdue" | "completed"
+  >("all");
   const [activeTab, setActiveTab] = useState<
     "tasks" | "habits" | "goals" | "projects" | "finance"
   >("tasks");
@@ -112,16 +121,28 @@ export default function LifeOsPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [gRes, pRes, hRes, tRes, bRes, eRes, cRes] = await Promise.all([
-        fetch("/api/life-os/goals", { cache: "no-store" }),
-        fetch("/api/life-os/projects", { cache: "no-store" }),
-        fetch("/api/life-os/habits", { cache: "no-store" }),
-        fetch("/api/life-os/tasks", { cache: "no-store" }),
-        fetch("/api/life-os/finance/budgets", { cache: "no-store" }),
-        fetch("/api/life-os/finance/entries?limit=25", { cache: "no-store" }),
-        fetch("/api/life-os/finance/commitments", { cache: "no-store" }),
-      ]);
-      if (gRes.ok) setGoals((await gRes.json()) as Goal[]);
+      const [gtRes, gRes, pRes, hRes, tRes, bRes, eRes, cRes] =
+        await Promise.all([
+          fetch("/api/life-os/goals/tree", { cache: "no-store" }),
+          fetch("/api/life-os/goals", { cache: "no-store" }),
+          fetch("/api/life-os/projects", { cache: "no-store" }),
+          fetch("/api/life-os/habits", { cache: "no-store" }),
+          fetch("/api/life-os/tasks", { cache: "no-store" }),
+          fetch("/api/life-os/finance/budgets", { cache: "no-store" }),
+          fetch("/api/life-os/finance/entries?limit=25", { cache: "no-store" }),
+          fetch("/api/life-os/finance/commitments", { cache: "no-store" }),
+        ]);
+      setNowMs(Date.now());
+      if (gtRes.ok) {
+        const treeData = (await gtRes.json()) as { flatGoals?: Goal[] };
+        if (Array.isArray(treeData.flatGoals)) {
+          setGoals(treeData.flatGoals);
+        } else if (gRes.ok) {
+          setGoals((await gRes.json()) as Goal[]);
+        }
+      } else if (gRes.ok) {
+        setGoals((await gRes.json()) as Goal[]);
+      }
       if (pRes.ok) setProjects((await pRes.json()) as Project[]);
       if (hRes.ok) setHabits((await hRes.json()) as Habit[]);
       if (tRes.ok) setTasks((await tRes.json()) as Task[]);
@@ -138,6 +159,7 @@ export default function LifeOsPage() {
   useEffect(() => {
     let active = true;
     Promise.all([
+      fetch("/api/life-os/goals/tree", { cache: "no-store" }),
       fetch("/api/life-os/goals", { cache: "no-store" }),
       fetch("/api/life-os/projects", { cache: "no-store" }),
       fetch("/api/life-os/habits", { cache: "no-store" }),
@@ -146,9 +168,19 @@ export default function LifeOsPage() {
       fetch("/api/life-os/finance/entries?limit=25", { cache: "no-store" }),
       fetch("/api/life-os/finance/commitments", { cache: "no-store" }),
     ])
-      .then(async ([gRes, pRes, hRes, tRes, bRes, eRes, cRes]) => {
+      .then(async ([gtRes, gRes, pRes, hRes, tRes, bRes, eRes, cRes]) => {
         if (!active) return;
-        if (gRes.ok) setGoals((await gRes.json()) as Goal[]);
+        setNowMs(Date.now());
+        if (gtRes.ok) {
+          const treeData = (await gtRes.json()) as { flatGoals?: Goal[] };
+          if (Array.isArray(treeData.flatGoals)) {
+            setGoals(treeData.flatGoals);
+          } else if (gRes.ok) {
+            setGoals((await gRes.json()) as Goal[]);
+          }
+        } else if (gRes.ok) {
+          setGoals((await gRes.json()) as Goal[]);
+        }
         if (pRes.ok) setProjects((await pRes.json()) as Project[]);
         if (hRes.ok) setHabits((await hRes.json()) as Habit[]);
         if (tRes.ok) setTasks((await tRes.json()) as Task[]);
@@ -374,7 +406,7 @@ export default function LifeOsPage() {
           )
         }
       >
-        <TabsList className="mb-6 flex-wrap">
+        <TabsList className="mb-6">
           <TabsTrigger value="tasks">Tasks ({tasks.length})</TabsTrigger>
           <TabsTrigger value="habits">Habits ({habits.length})</TabsTrigger>
           <TabsTrigger value="goals">Goals ({goals.length})</TabsTrigger>
@@ -413,83 +445,152 @@ export default function LifeOsPage() {
               </Button>
             </form>
 
-            <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
-              {isLoading ? (
-                <div className="p-8 text-center font-mono text-xs text-cd-muted">
-                  Loading tasks…
-                </div>
-              ) : tasks.length === 0 ? (
-                <EmptyState
-                  title="No tasks yet"
-                  description="Add a task above or ask JARVIS in Today or Chat."
-                />
-              ) : (
-                <ul className="divide-y divide-cd-line">
-                  {tasks.map((task) => {
-                    const done = task.status === "completed";
-                    return (
-                      <li
-                        key={task.id}
-                        className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-cd-surface-2/60"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void toggleTaskStatus(task)}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          {done ? (
-                            <CheckCircle2
-                              className="size-4 shrink-0 text-cd-ok"
-                              aria-hidden="true"
-                            />
-                          ) : (
-                            <Circle
-                              className="size-4 shrink-0 text-cd-muted"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span
-                            className={
-                              done
-                                ? "truncate text-sm text-cd-muted line-through"
-                                : "truncate text-sm font-medium text-cd-text"
-                            }
-                          >
-                            {task.title}
-                          </span>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Badge
-                            tone={
-                              task.priority === "high"
-                                ? "bad"
-                                : task.priority === "medium"
-                                  ? "signal"
-                                  : "default"
-                            }
-                          >
-                            {task.priority}
-                          </Badge>
-                          <ConfirmDialog
-                            title="Delete task"
-                            description={`Delete "${task.title}" permanently?`}
-                            onConfirm={() => void deleteTask(task.id)}
-                            trigger={
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label={`Delete ${task.title}`}
-                              >
-                                <Trash2 className="size-3.5 text-cd-muted hover:text-cd-bad" />
-                              </Button>
-                            }
-                          />
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["all", "pending", "overdue", "completed"] as const).map(
+                (f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setTaskFilter(f)}
+                    className={`rounded-full border px-2.5 py-1 font-mono text-3xs uppercase transition-colors ${
+                      taskFilter === f
+                        ? "border-cd-text bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                        : "border-cd-line bg-cd-surface text-cd-muted hover:text-cd-text"
+                    }`}
+                  >
+                    {f}
+                  </button>
+                ),
               )}
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md">
+              {(() => {
+                const filteredTasks = tasks.filter((task) => {
+                  const done = task.status === "completed";
+                  const isOver =
+                    !done &&
+                    nowMs > 0 &&
+                    Boolean(task.dueDate) &&
+                    new Date(task.dueDate!).getTime() < nowMs;
+                  if (taskFilter === "pending") return !done;
+                  if (taskFilter === "overdue") return isOver;
+                  if (taskFilter === "completed") return done;
+                  return true;
+                });
+                if (isLoading) {
+                  return (
+                    <div className="p-8 text-center font-mono text-xs text-cd-muted">
+                      Loading tasks…
+                    </div>
+                  );
+                }
+                if (filteredTasks.length === 0) {
+                  return (
+                    <EmptyState
+                      title="No tasks in this view"
+                      description="Add a task above, switch filter, or ask JARVIS in Today or Chat."
+                    />
+                  );
+                }
+                return (
+                  <ul className="divide-y divide-cd-line">
+                    {filteredTasks.map((task) => {
+                      const done = task.status === "completed";
+                      const isOverdue =
+                        !done &&
+                        nowMs > 0 &&
+                        Boolean(task.dueDate) &&
+                        new Date(task.dueDate!).getTime() < nowMs;
+                      const subs = task.subtasks ?? [];
+                      const doneSubs = subs.filter((s) => s.isCompleted).length;
+                      return (
+                        <li
+                          key={task.id}
+                          className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-cd-surface-2/60"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void toggleTaskStatus(task)}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            {done ? (
+                              <CheckCircle2
+                                className="size-4 shrink-0 text-cd-ok"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Circle
+                                className="size-4 shrink-0 text-cd-muted"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <span
+                                className={
+                                  done
+                                    ? "block truncate text-sm text-cd-muted line-through"
+                                    : "block truncate text-sm font-medium text-cd-text"
+                                }
+                              >
+                                {task.title}
+                              </span>
+                              {task.dueDate || subs.length > 0 ? (
+                                <span className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-3xs text-cd-muted">
+                                  {task.dueDate ? (
+                                    <span
+                                      className={isOverdue ? "text-cd-bad" : ""}
+                                    >
+                                      {isOverdue ? "Overdue · " : "Due "}
+                                      {formatIstDate(task.dueDate) ??
+                                        task.dueDate}
+                                    </span>
+                                  ) : null}
+                                  {subs.length > 0 ? (
+                                    <span>
+                                      {doneSubs}/{subs.length} subtasks
+                                    </span>
+                                  ) : null}
+                                </span>
+                              ) : null}
+                            </div>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {isOverdue ? (
+                              <Badge tone="bad">overdue</Badge>
+                            ) : null}
+                            <Badge
+                              tone={
+                                task.priority === "high"
+                                  ? "bad"
+                                  : task.priority === "medium"
+                                    ? "signal"
+                                    : "default"
+                              }
+                            >
+                              {task.priority}
+                            </Badge>
+                            <ConfirmDialog
+                              title="Delete task"
+                              description={`Delete "${task.title}" permanently?`}
+                              onConfirm={() => void deleteTask(task.id)}
+                              trigger={
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Delete ${task.title}`}
+                                >
+                                  <Trash2 className="size-3.5 text-cd-muted hover:text-cd-bad" />
+                                </Button>
+                              }
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                );
+              })()}
             </div>
           </div>
         </TabsContent>
@@ -591,12 +692,14 @@ export default function LifeOsPage() {
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {goals.map((goal) => {
                   const pct =
-                    goal.target && goal.current !== null
-                      ? Math.min(
-                          100,
-                          Math.round((goal.current / goal.target) * 100),
-                        )
-                      : 0;
+                    typeof goal.progressPct === "number"
+                      ? Math.min(100, Math.max(0, goal.progressPct))
+                      : goal.target && goal.current !== null
+                        ? Math.min(
+                            100,
+                            Math.round((goal.current / goal.target) * 100),
+                          )
+                        : 0;
                   return (
                     <div
                       key={goal.id}

@@ -127,6 +127,7 @@ model JarvisChatSession {
   agentId       String          @default("auto")
   pinned        Boolean         @default(false)
   archived      Boolean         @default(false)
+  contextJson   Json?
   lastMessageAt DateTime        @default(now())
   createdAt     DateTime        @default(now())
   updatedAt     DateTime        @updatedAt
@@ -497,16 +498,25 @@ model JarvisSettings {
   voiceEngineMode         String   @default("classic")
   liveVoiceStandbySec     Int      @default(25)
   runtimePreset           String   @default("auto")
-  wikiAutoCompileEnabled  Boolean  @default(true)
-  tier1FastReadsEnabled   Boolean  @default(true)
-  llmRotationPolicy       String   @default("free_first_best")
-  agentModelOverrides     Json?
-  gmailMonitorEnabled     Boolean  @default(false)
-  gmailPollMinutes        Int      @default(15)
-  requireApprovalForCrud  Boolean  @default(true)
-  defaultBrowserProvider  String   @default("ask")
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  wikiAutoCompileEnabled      Boolean  @default(true)
+  tier1FastReadsEnabled       Boolean  @default(true)
+  llmRotationPolicy           String   @default("free_first_best")
+  agentModelOverrides         Json?
+  gmailMonitorEnabled         Boolean  @default(false)
+  gmailPollMinutes            Int      @default(15)
+  requireApprovalForCrud      Boolean  @default(true)
+  defaultBrowserProvider      String   @default("ask")
+  primaryTimezone             String   @default("Asia/Kolkata")
+  quietHoursEnabled           Boolean  @default(false)
+  quietHoursStart             String   @default("22:00")
+  quietHoursEnd               String   @default("08:00")
+  proactiveBriefingEnabled    Boolean  @default(true)
+  proactiveBriefingTime       String   @default("08:30")
+  proactiveOverdueNudgeEnabled Boolean @default(true)
+  proactiveJobFollowupEnabled Boolean  @default(true)
+  proactiveTelegramEnabled    Boolean  @default(false)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
 }
 
 model JarvisSkill {
@@ -784,20 +794,59 @@ model GmailTriageItem {
 }
 
 model CandidateApplyProfile {
-  id                String   @id @default("singleton")
-  fullName          String   @default("")
-  email             String   @default("")
-  phone             String   @default("")
-  location          String   @default("")
-  linkedinUrl       String?
-  githubUrl         String?
-  portfolioUrl      String?
-  yearsExperience   Int?
-  currentTitle      String?
-  noticePeriod      String?
-  expectedSalary    String?
-  workAuthorization String?
-  customAnswersJson Json?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id                   String   @id @default("singleton")
+  fullName             String   @default("")
+  email                String   @default("")
+  phone                String   @default("")
+  location             String   @default("")
+  linkedinUrl          String?
+  githubUrl            String?
+  portfolioUrl         String?
+  yearsExperience      Int?
+  currentTitle         String?
+  noticePeriod         String?
+  expectedSalary       String?
+  workAuthorization    String?
+  targetRoles          String[] @default([])
+  preferredLocations   String[] @default([])
+  workModes            String[] @default(["remote", "hybrid", "onsite"])
+  skills               String[] @default([])
+  targetSalaryMin      Int?
+  targetSalaryCurrency String   @default("INR")
+  customAnswersJson    Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model JobApplication {
+  id                     String    @id @default(cuid())
+  company                String
+  role                   String
+  source                 String    @default("discovery")
+  jobUrl                 String?
+  canonicalUrl           String?
+  dedupeHash             String    @unique
+  location               String?
+  workMode               String?
+  salaryRange            String?
+  matchScore             Int       @default(0)
+  matchReasonsJson       Json      @default("[]")
+  descriptionSnippet     String?
+  draftAnswersJson       Json?
+  coverNote              String?
+  resumeVersion          Int?
+  status                 String    @default("discovered")
+  browserSessionId       String?
+  proposalId             String?
+  appliedAt              DateTime?
+  followUpAt             DateTime?
+  lastFollowUpNotifiedAt DateTime?
+  notes                  String?
+  historyJson            Json      @default("[]")
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([status, updatedAt(sort: Desc)])
+  @@index([matchScore(sort: Desc), createdAt(sort: Desc)])
+  @@index([followUpAt])
 }
