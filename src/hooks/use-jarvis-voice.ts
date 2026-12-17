@@ -198,32 +198,9 @@ export function useJarvisVoice({
   const silenceMsRef = useRef(silenceDurationMs);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
   const transcriptAccRef = useRef("");
   const finalTranscriptRef = useRef("");
   const finalConfidenceRef = useRef(0);
-  const serverStt = useRef<boolean | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetch("/api/jarvis/voice/live-token", {
-      method: "POST",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const info = await response.json();
-        serverStt.current = Boolean(
-          info.groqWhisperConfigured ||
-          info.geminiConfigured ||
-          info.elevenlabsConfigured ||
-          info.fishSttConfigured,
-        );
-      })
-      .catch(() => {
-        /* Preserve audio when provider readiness is unknown. */
-      });
-    return () => controller.abort();
-  }, []);
   const objectUrlRef = useRef<string | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
@@ -1723,42 +1700,49 @@ export function useJarvisVoice({
 
       attachSpeechRecognition();
 
-      chunksRef.current = [];
-      const recorder = new MediaRecorder(pipeline.cleanedStream);
+      const mimeType = [
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      const recorder = new MediaRecorder(
+        pipeline.cleanedStream,
+        mimeType ? { mimeType } : undefined,
+      );
+      const chunks: Blob[] = [];
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
       recorder.onstop = () => {
-        if (cancelledRef.current) {
-          chunksRef.current = [];
-          transcriptAccRef.current = "";
-          releaseMic();
-          setVState("idle");
+        if (cancelledRef.current || mediaRecorderRef.current !== recorder) {
           return;
         }
-        const blob = new Blob(chunksRef.current, {
-          type: recorder.mimeType || "audio/webm",
-        });
         const browserFinal = finalTranscriptRef.current.trim();
-        const browserConf = finalConfidenceRef.current;
+        const canUseBrowserFinal = reliableBrowserFinal(
+          speechLocaleRef.current,
+          browserFinal,
+          transcriptAccRef.current.trim(),
+          finalConfidenceRef.current,
+        );
         if (inLiveCallRef.current && liveModeRef.current) {
           stopUtteranceCapture();
         } else {
           releaseMic();
         }
-        const canUseBrowserFinal = reliableBrowserFinal(
-          speechLocaleRef.current,
-          browserFinal,
-          transcriptAccRef.current.trim(),
-          browserConf,
-        );
-        if (
-          canUseBrowserFinal &&
-          (serverStt.current === false || blob.size <= 256)
-        ) {
+        if (canUseBrowserFinal) {
+          setUsingServerTranscription(false);
+          lastAudioBlobRef.current = null;
+          lastAudioTurnIdRef.current = null;
+          setCanRetryAudio(false);
           void executeTextTurn(browserFinal);
-        } else if (blob.size > 256) {
+          return;
+        }
+
+        const blob = new Blob(chunks, {
+          type: chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm",
+        });
+        if (blob.size > 256) {
           setUsingServerTranscription(true);
           void executeAudioBlob(blob);
         } else if (inLiveCallRef.current && liveModeRef.current) {
@@ -1818,7 +1802,6 @@ export function useJarvisVoice({
     autoSendingRef.current = false;
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
-    chunksRef.current = [];
     transcriptAccRef.current = "";
     finalTranscriptRef.current = "";
     finalConfidenceRef.current = 0;
