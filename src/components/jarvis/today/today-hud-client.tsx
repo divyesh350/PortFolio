@@ -29,6 +29,7 @@ import {
   splitModelSelection,
 } from "@/components/jarvis/agent-model-bar";
 import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
+import { RequestActions } from "@/components/jarvis/request-actions";
 import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
 import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-panel";
 import {
@@ -94,6 +95,93 @@ function formatClock(timeZone: string, withSeconds: boolean): string {
   } catch {
     return "--:--";
   }
+}
+
+function DailyBrief({
+  snapshot,
+  minutes,
+}: {
+  snapshot: TodaySnapshotDto;
+  minutes: number;
+}) {
+  const info = snapshot.briefing;
+  const [enabled, setEnabled] = useState(false);
+  const [hidden, setHidden] = useState("");
+  const [snooze, setSnooze] = useState(0);
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const tick = () => {
+      setNow(Date.now());
+      setEnabled(localStorage.getItem("jv.brief") === "on");
+      setHidden(localStorage.getItem("jv.dismissed") ?? "");
+      setSnooze(Number(localStorage.getItem("jv.snooze")));
+    };
+    tick();
+    const timer = window.setInterval(tick, 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!info) return null;
+  const habits = snapshot.pulse.habits;
+  return (
+    <div className="mt-3 border-t border-cd-line text-sm text-cd-text">
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            localStorage.setItem("jv.brief", checked ? "on" : "off");
+            setEnabled(checked);
+          }}
+        />
+        Daily briefing · 8 am–9 pm IST
+      </label>
+      {enabled &&
+        minutes >= 480 &&
+        minutes < 1260 &&
+        hidden !== info.day &&
+        now >= snooze && (
+          <div className="space-y-2">
+            <p>
+              {info.overdue
+                ? "Review missed deadlines first."
+                : "Check today’s commitments before taking on more work."}
+            </p>
+            <Link className="block underline" href="/life-os">
+              {info.overdue} overdue · {info.dueToday} due today ·{" "}
+              {info.upcoming} due in the next two days
+            </Link>
+            <p>
+              {info.reminders} reminders today · {habits.completed}/
+              {habits.total} habits completed
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="min-h-11"
+                onClick={() => {
+                  const until = Date.now() + 3600000;
+                  localStorage.setItem("jv.snooze", String(until));
+                  setSnooze(until);
+                }}
+              >
+                Snooze 1 hour
+              </button>
+              <button
+                type="button"
+                className="min-h-11"
+                onClick={() => {
+                  localStorage.setItem("jv.dismissed", info.day);
+                  setHidden(info.day);
+                }}
+              >
+                Dismiss today
+              </button>
+            </div>
+          </div>
+        )}
+    </div>
+  );
 }
 
 export function TodayHudClient() {
@@ -447,7 +535,9 @@ export function TodayHudClient() {
     });
     if (res.ok) {
       const updates: Record<string, string> = {};
-      for (const id of ids) updates[id] = "approved";
+      const data = await res.json();
+      for (const item of data.results ?? [])
+        updates[item.proposalId] = item.status;
       setDecidedProposals((prev) => ({ ...prev, ...updates }));
       setLastReply((prev) =>
         prev?.proposals
@@ -811,6 +901,9 @@ export function TodayHudClient() {
               </div>
             ))}
           </div>
+          {snapshot && (
+            <DailyBrief snapshot={snapshot} minutes={currentIstMinutes} />
+          )}
         </section>
 
         {/* Gmail Attention Monitor */}
@@ -1077,7 +1170,10 @@ export function TodayHudClient() {
               <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
                 Approvals required ({snapshot?.pendingProposals.length})
               </span>
-              {(snapshot?.pendingProposals.length ?? 0) > 1 ? (
+              {(snapshot?.pendingProposals.length ?? 0) > 1 &&
+              !snapshot?.pendingProposals.some(
+                (p) => p.kind === "browser_apply_submit",
+              ) ? (
                 <button
                   type="button"
                   onClick={() => void handleBatchApproveAll()}
@@ -1094,22 +1190,34 @@ export function TodayHudClient() {
                   className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
                 >
                   <span className="truncate text-cd-text">{p.summary}</span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => void handleDecideProposal(p.id, "approve")}
-                      className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
-                    >
-                      <Check className="inline size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDecideProposal(p.id, "reject")}
-                      className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
-                    >
-                      <X className="inline size-3" />
-                    </button>
-                  </div>
+                  {p.kind === "browser_apply_submit" ? (
+                    <Link href="/browser" className="shrink-0 underline">
+                      Review form
+                    </Link>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Approve ${p.summary}`}
+                        onClick={() =>
+                          void handleDecideProposal(p.id, "approve")
+                        }
+                        className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                      >
+                        <Check className="inline size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Reject ${p.summary}`}
+                        onClick={() =>
+                          void handleDecideProposal(p.id, "reject")
+                        }
+                        className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
+                      >
+                        <X className="inline size-3" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1317,6 +1425,13 @@ export function TodayHudClient() {
             </div>
             <div className="max-h-56 overflow-y-auto text-cd-text">
               <JarvisMarkdown content={lastReply.reply} compact />
+              <RequestActions
+                key={lastReply.reply}
+                text={lastReply.reply}
+                busy={turning}
+                latest
+                send={handleTurn}
+              />
             </div>
             {lastReply.clarificationOptions &&
             lastReply.clarificationOptions.length > 0 ? (

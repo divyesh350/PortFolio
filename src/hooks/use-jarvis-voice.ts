@@ -24,7 +24,7 @@ import { voiceClient } from "@/lib/voice-client";
 import {
   DEFAULT_SPEECH_LOCALE,
   browserRecognitionBcp47,
-  hasDevanagariOrArabicScript,
+  reliableBrowserFinal,
   normalizeSpeechLocale,
   sttIso6391,
 } from "@/lib/speech-locale";
@@ -201,7 +201,7 @@ export function useJarvisVoice({
           info.groqWhisperConfigured ||
           info.geminiConfigured ||
           info.elevenlabsConfigured ||
-          info.fishConfigured,
+          info.fishSttConfigured,
         );
       })
       .catch(() => {
@@ -1009,18 +1009,24 @@ export function useJarvisVoice({
           } catch {
             // ignore
           }
-          finishAll(receivedResult);
+          finishAll(true);
         };
 
+        // Once sent, a missing acknowledgement cannot prove the tool didn't run.
         const onClose = () => {
           if (liveWsRef.current === ws) liveWsRef.current = null;
-          finishAll(receivedResult);
+          if (!signal.aborted && !cancelledRef.current) {
+            if (!receivedResult) {
+              setError(
+                "Connection lost. Check chat for the result before trying again.",
+              );
+            }
+            if (!startedPlayback) setVState("idle");
+          }
+          finishAll(true);
         };
 
-        const onSocketError = () => {
-          if (liveWsRef.current === ws) liveWsRef.current = null;
-          finishAll(receivedResult);
-        };
+        const onSocketError = onClose;
 
         const onMessage = (ev: MessageEvent) => {
           if (cancelledRef.current || signal.aborted) {
@@ -1433,6 +1439,7 @@ export function useJarvisVoice({
   }, [finishListeningCapture]);
 
   const startListening = useCallback(async () => {
+    window.dispatchEvent(new Event("jarvis:stop-music"));
     stopPlayback();
     setError(null);
     setCaptionStatus(null);
@@ -1602,7 +1609,9 @@ export function useJarvisVoice({
             if (allFinal && finalText.trim()) {
               finalTranscriptRef.current = finalText.trim();
               finalConfidenceRef.current =
-                confCount > 0 ? confSum / confCount : 0;
+                confCount === ev.results.length && confCount > 0
+                  ? confSum / confCount
+                  : 0;
             } else {
               finalConfidenceRef.current = 0;
             }
@@ -1676,12 +1685,12 @@ export function useJarvisVoice({
         } else {
           releaseMic();
         }
-        const canUseBrowserFinal =
-          speechLocaleRef.current === "en-IN" &&
-          browserFinal === transcriptAccRef.current.trim() &&
-          browserFinal.length >= 2 &&
-          browserConf >= 0.78 &&
-          !hasDevanagariOrArabicScript(browserFinal);
+        const canUseBrowserFinal = reliableBrowserFinal(
+          speechLocaleRef.current,
+          browserFinal,
+          transcriptAccRef.current.trim(),
+          browserConf,
+        );
         if (
           canUseBrowserFinal &&
           (serverStt.current === false || blob.size <= 256)
@@ -1725,6 +1734,7 @@ export function useJarvisVoice({
   }, [startListening]);
 
   const stopAll = useCallback(() => {
+    window.dispatchEvent(new Event("jarvis:stop-music"));
     const wasThinking = voiceStateRef.current === "thinking";
     cancelledRef.current = true;
     shouldResumeListenRef.current = false;

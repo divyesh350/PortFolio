@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function RequestActions({
   text,
@@ -15,9 +15,15 @@ export function RequestActions({
   busy: boolean;
   latest: boolean;
 }) {
-  const [playing, setPlaying] = useState(false);
+  const [activeTrack, setActiveTrack] = useState<string | null>(null);
+  useEffect(() => {
+    if (!activeTrack) return;
+    const stop = () => setActiveTrack(null);
+    window.addEventListener("jarvis:stop-music", stop);
+    return () => window.removeEventListener("jarvis:stop-music", stop);
+  }, [activeTrack]);
   const button =
-    "rounded-lg border border-cd-line-strong bg-cd-bg px-3 py-2 text-sm text-cd-text hover:border-cd-text disabled:opacity-50";
+    "inline-flex min-h-11 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 border border-cd-line-strong bg-cd-bg px-3 py-2 text-sm text-cd-text hover:border-cd-text disabled:opacity-50";
   if (text.startsWith("Open Job Applier Profile"))
     return (
       <div className="mt-3">
@@ -32,7 +38,11 @@ export function RequestActions({
         )}
       </div>
     );
-  if (text.startsWith("Your open tasks") && latest && text.includes("1. "))
+  if (
+    /^Your (open|completed) tasks/.test(text) &&
+    latest &&
+    text.includes("1. ")
+  )
     return (
       <button
         type="button"
@@ -74,6 +84,7 @@ export function RequestActions({
   const id =
     text.startsWith("Music match for ") &&
     text.match(/\nhttps:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/)?.[1];
+  const playing = activeTrack === id;
   if (id)
     return (
       <div className="mt-3 space-y-2">
@@ -85,11 +96,14 @@ export function RequestActions({
             src={"https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1"}
           />
         )}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             className={button}
-            onClick={() => setPlaying(!playing)}
+            onClick={() => {
+              window.dispatchEvent(new Event("jarvis:stop-music"));
+              setActiveTrack(playing ? null : id);
+            }}
           >
             {playing ? "Stop" : "Play here"}
           </button>

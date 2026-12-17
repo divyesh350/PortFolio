@@ -42,3 +42,20 @@ export const SPEECH_LOCALE_OPTIONS: Array<{ id: SpeechLocale; label: string }> =
     { id: "hinglish", label: "Hinglish (Hindi + English)" },
     { id: "hi", label: "Hindi" },
   ];
+
+export function reliableBrowserFinal(
+  locale: SpeechLocale,
+  final: string,
+  accumulated: string,
+  confidence?: number,
+) {
+  return (
+    locale === "en-IN" &&
+    final === accumulated &&
+    final.trim().length >= 2 &&
+    typeof confidence === "number" &&
+    confidence >= 0.78 &&
+    confidence <= 1 &&
+    !hasDevanagariOrArabicScript(final)
+  );
+}

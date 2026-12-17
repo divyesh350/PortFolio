@@ -29,7 +29,7 @@ jobs:
       - name: TypeScript typecheck
         run: pnpm typecheck
       - name: Unit & eval suites
-        run: pnpm test:evals && pnpm test
+        run: pnpm test:evals && pnpm test && pnpm test:e2e
 
   backend:
     name: Backend (FastAPI / Ruff / Pytest)

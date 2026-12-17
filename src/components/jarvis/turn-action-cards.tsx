@@ -123,7 +123,9 @@ export function TurnActionCards({
       });
       if (res.ok) {
         const next: Record<string, string> = {};
-        for (const id of pendingIds) next[id] = "approved";
+        const data = await res.json();
+        for (const item of data.results ?? [])
+          next[item.proposalId] = item.status;
         setResolvedIds((prev) => ({ ...prev, ...next }));
         onStateUpdated?.();
       } else {
@@ -187,7 +189,8 @@ export function TurnActionCards({
             <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
               Approval Required ({proposals.length})
             </span>
-            {proposals.length > 1 ? (
+            {proposals.length > 1 &&
+            !proposals.some((p) => p.kind === "browser_apply_submit") ? (
               <button
                 type="button"
                 disabled={busyId === "batch"}
