@@ -38,6 +38,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.copilot import run_browser_copilot_turn
+from app.browser.live_media import receive_video
 from app.browser.providers import list_browser_provider_options
 from app.browser.session_manager import (
     browser_frames_channel,
@@ -46,7 +47,7 @@ from app.browser.session_manager import (
     send_session_command,
     store_cookies_in_vault,
 )
-from app.core.auth import require_admin
+from app.core.auth import get_current_admin, require_admin
 from app.core.security import AdminSessionPayload
 from app.core.utils import redis_get_str
 from app.db.models.jarvis import (
@@ -644,6 +645,53 @@ async def capture_session_cookies(
     )
 
 
+@router.get("/sessions/{session_id}/video")
+async def watch_browser_video(
+    session_id: str,
+    request: Request,
+    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> StreamingResponse:
+    row = (
+        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+    ).scalar_one_or_none()
+    if not row or row.status not in {"running", "takeover", "review", "paused"}:
+        raise HTTPException(404, "Browser inactive")
+    if (row.providerUsed or row.provider) not in {
+        "docker",
+        "docker_chromium",
+        "local",
+        "local_indian_ip",
+    }:
+        raise HTTPException(409, "Provider supports preview only")
+    redis = getattr(request.app.state, "redis", None)
+    if redis is None:
+        raise HTTPException(503, "Media transport offline")
+    await db.close()
+
+    async def video() -> AsyncIterator[bytes]:
+        loop = asyncio.get_running_loop()
+        check = loop.time() + 5
+        async with contextlib.aclosing(receive_video(redis, session_id)) as chunks:
+            async for data in chunks:
+                if loop.time() >= check:
+                    current = await get_current_admin(request)
+                    if current is None or current.sid != admin.sid:
+                        break
+                    check = loop.time() + 5
+                yield data
+
+    return StreamingResponse(
+        video(),
+        media_type="video/mp4",
+        headers={
+            "Cache-Control": "private, no-store, no-transform",
+            "X-Accel-Buffering": "no",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        },
+    )
+
+
 @router.get("/sessions/{session_id}/stream")
 async def stream_browser_session(
     session_id: str,
@@ -719,7 +767,11 @@ async def get_browser_session_frame(
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
-    latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
+    latest_b64 = (
+        None
+        if request.query_params.get("metadata") == "1"
+        else await redis_get_str(redis_client, browser_latest_frame_key(session_id))
+    )
 
     return {
         "sessionId": session_row.id,

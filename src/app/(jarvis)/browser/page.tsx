@@ -6,6 +6,7 @@
  */
 
 "use client";
+import { LiveBrowser } from "@/components/jarvis/live-browser";
 import { RequestActions } from "@/components/jarvis/request-actions";
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -194,6 +195,7 @@ export default function BrowserPage() {
 
   // Live Dock state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [videoSession, setVideoSession] = useState<string | null>(null);
   const [liveFrameB64, setLiveFrameB64] = useState<string | null>(null);
   const [review, setReview] = useState<{
     sessionId: string;
@@ -437,6 +439,7 @@ export default function BrowserPage() {
     }
     let cancelled = false;
     let pollTimer: number | null = null;
+    const videoActive = videoSession === activeSessionId;
     let es: EventSource | null = null;
     setLiveFrameB64(null);
 
@@ -454,7 +457,7 @@ export default function BrowserPage() {
     const fetchLatestFrame = async () => {
       try {
         const res = await fetch(
-          `/api/browser/sessions/${activeSessionId}/frame`,
+          `/api/browser/sessions/${activeSessionId}/frame${videoActive ? "?metadata=1" : ""}`,
           { cache: "no-store" },
         );
         if (!res.ok || cancelled) return;
@@ -502,6 +505,11 @@ export default function BrowserPage() {
       void fetchLatestFrame();
     }, 2000);
 
+    if (videoActive)
+      return () => {
+        cancelled = true;
+        stopStreaming();
+      };
     es = new EventSource(`/api/browser/sessions/${activeSessionId}/stream`);
     es.addEventListener("snapshot", (ev) => {
       try {
@@ -545,7 +553,7 @@ export default function BrowserPage() {
       cancelled = true;
       stopStreaming();
     };
-  }, [activeSessionId]);
+  }, [activeSessionId, videoSession]);
 
   useEffect(() => {
     copilotEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1318,7 +1326,7 @@ export default function BrowserPage() {
                     </Badge>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {activeSessionId ? (
+                    {activeSessionId && videoSession !== activeSessionId ? (
                       <Button
                         variant="outline"
                         size="sm"
@@ -1422,7 +1430,22 @@ export default function BrowserPage() {
                       )}
                     </section>
                   )}
-                <div className="relative aspect-video overflow-hidden rounded-lg border border-cd-line bg-cd-bg">
+                <LiveBrowser
+                  key={activeSessionId ?? "idle"}
+                  session={
+                    ["running", "takeover", "review", "paused"].includes(
+                      liveStatus,
+                    )
+                      ? activeSessionId
+                      : null
+                  }
+                  onLive={setVideoSession}
+                  onPoint={(x, y) =>
+                    void sendControl("input", {
+                      input: { type: "click", x, y },
+                    })
+                  }
+                >
                   {liveFrameB64 ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -1442,7 +1465,7 @@ export default function BrowserPage() {
                       </span>
                     </div>
                   )}
-                </div>
+                </LiveBrowser>
 
                 <div className="border-t border-cd-line pt-3">
                   <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">

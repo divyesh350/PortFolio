@@ -7,7 +7,7 @@ Description: Local Indian-IP Playwright/Chromium browser runtime executed inside
 
 Responsibilities:
     - Launch Chromium lazily via `playwright.async_api` (keeps API slim without Chromium).
-    - Stream JPEG frames (`quality=60`, `maxWidth=1280`, `2-4 FPS`) to Redis Pub/Sub.
+    - Encode live A/V on demand and keep a lightweight JPEG fallback.
     - Relay interactive mouse clicks, scroll wheel, and keyboard input during `takeover`.
     - Run `web_research` autonomously (save findings into `02-Research/<slug>.md`) or
       prepare `job_apply` / `web_action` forms with `JarvisProposal` submit gating.
@@ -28,6 +28,7 @@ import base64
 import contextlib
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Callable
@@ -42,6 +43,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.application import prepare_application, submit_application, wait_for_decision
+from app.browser.live_media import LiveMedia
 from app.browser.session_manager import (
     append_step_log,
     browser_ack_channel,
@@ -505,7 +507,7 @@ async def execute_local_browser_session(
     )
     stop_event = asyncio.Event()
     submit_approved_event = asyncio.Event()
-    latest_frame_bytes: bytes | None = None
+    media = LiveMedia()
 
     async def _publish_status_snapshot() -> None:
         if redis_client is None:
@@ -532,7 +534,12 @@ async def execute_local_browser_session(
 
     try:
         async with async_playwright() as p:
+            if redis_client is not None:
+                await media.prepare()
             browser = await p.chromium.launch(
+                channel="chromium" if media.env else None,
+                env={**os.environ, **media.env},
+                ignore_default_args=["--mute-audio"] if media.env else [],
                 headless=True,
                 args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
             )
@@ -553,15 +560,16 @@ async def execute_local_browser_session(
             cdp = await context.new_cdp_session(page)
 
             async def _on_frame(params: dict[str, Any]) -> None:
-                nonlocal latest_frame_bytes
                 frame_id = params.get("sessionId")
                 data_b64 = str(params.get("data") or "")
                 if frame_id is not None:
                     with contextlib.suppress(Exception):
                         await cdp.send("Page.screencastFrameAck", {"sessionId": frame_id})
-                if data_b64 and throttle.should_emit():
+                if data_b64 and (media.broadcasting or throttle.should_emit()):
                     with contextlib.suppress(ValueError):
-                        latest_frame_bytes = base64.b64decode(data_b64)
+                        media.frame = base64.b64decode(data_b64)
+                    if media.broadcasting:
+                        return
                     await publish_screencast_frame(
                         redis_client,
                         session_id,
@@ -581,6 +589,8 @@ async def execute_local_browser_session(
                     "everyNthFrame": 1,
                 },
             )
+
+            media.start(redis_client, session_id)
 
             async def _control_listener() -> None:
                 if redis_client is None:
@@ -754,7 +764,7 @@ async def execute_local_browser_session(
                 stage=session_row.stage,
             )
             if shot:
-                latest_frame_bytes = shot
+                media.frame = shot
 
             session_kind = getattr(session_row, "sessionKind", None) or "general"
             is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"
@@ -839,6 +849,7 @@ async def execute_local_browser_session(
         if browser is not None:
             with contextlib.suppress(Exception):
                 await browser.close()
+        await media.close()
         await release_browser_lock(redis_client, session_id)
         await redis_delete(redis_client, browser_latest_frame_key(session_id))
         elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))

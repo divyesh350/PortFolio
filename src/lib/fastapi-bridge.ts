@@ -155,8 +155,12 @@ export async function proxyRequestToFastApi(
     });
   }
 
-  if (contentType?.includes("text/event-stream") && upstream.body) {
-    responseHeaders.set("cache-control", "no-cache, no-transform");
+  if (
+    (contentType?.includes("text/event-stream") ||
+      contentType?.startsWith("video/mp4")) &&
+    upstream.body
+  ) {
+    responseHeaders.set("cache-control", "private, no-store, no-transform");
     responseHeaders.set("x-accel-buffering", "no");
     return new NextResponse(upstream.body, {
       status: upstream.status,
