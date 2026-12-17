@@ -35,7 +35,8 @@ from app.browser.session_manager import (
 )
 from app.core.utils import get_jarvis_settings
 from app.db.models.jarvis import BrowserSession
-from app.services.candidate_profile import get_or_create_candidate_profile
+from app.services.assistant_requests import browser_request
+from app.services.candidate_profile import get_or_create_candidate_profile, missing_profile_fields
 from app.services.llm_router import call_llm
 
 logger = logging.getLogger(__name__)
@@ -592,7 +593,34 @@ async def run_browser_copilot_turn(
                     awaiting_target_url = True
                 break
 
-    wants_fresh_session = bool(_NEW_SESSION_HINT_RE.search(clean_msg))
+    if not provider and not recovered_pending_url:
+        pending_instruction = None
+    instruction = pending_instruction or clean_msg
+    direct = await browser_request(db, instruction, history)
+    if direct and direct.get("applicationUrl"):
+        pending_instruction = None
+        instruction = clean_msg = "Apply for this job " + direct["applicationUrl"]
+        direct = None
+    if direct:
+        return direct
+    is_job = bool(re.search(r"\b(?:apply|job application)\b", instruction, re.I))
+    if is_job:
+        missing = missing_profile_fields(await get_or_create_candidate_profile(db))
+        if missing:
+            return {
+                "reply": "Open Job Applier Profile, update "
+                + ", ".join(missing)
+                + ", then save and repeat your request.",
+                "needsInput": True,
+                "missingFields": missing,
+            }
+        if not (_extract_explicit_url(instruction) or recovered_pending_url):
+            return {
+                "reply": "Paste the application URL or ask me to find jobs first.",
+                "needsInput": True,
+                "missingFields": ["Job URL"],
+            }
+    wants_fresh_session = is_job or bool(_NEW_SESSION_HINT_RE.search(clean_msg))
 
     # 3. Dynamically resolve any site name, domain, or URL + optional follow-up action
     explicit_url, followup_instruction = await _resolve_dynamic_open_target(
@@ -619,32 +647,6 @@ async def run_browser_copilot_turn(
     )
 
     if active_session is None or wants_new_open:
-        is_job = any(
-            k in (pending_instruction or clean_msg).lower()
-            for k in ("apply", "job application", "job apply")
-        )
-        if is_job:
-            profile = await get_or_create_candidate_profile(db)
-            missing: list[str] = []
-            if not (profile.fullName or "").strip():
-                missing.append("Full Name")
-            if not (profile.email or "").strip():
-                missing.append("Email")
-            if not (profile.phone or "").strip():
-                missing.append("Phone")
-            if not explicit_url:
-                missing.append("Job URL")
-            if missing:
-                return {
-                    "reply": (
-                        "Before I launch Job Applier, I am missing: "
-                        f"{', '.join(missing)}. Please provide them here or update the Job Applier Profile tab."
-                    ),
-                    "needsInput": True,
-                    "missingFields": missing,
-                    "sessionId": active_session.id if active_session else None,
-                }
-
         if not explicit_url:
             return {
                 "reply": "Which website or URL should I open?",

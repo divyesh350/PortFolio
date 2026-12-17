@@ -9,6 +9,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -61,7 +62,9 @@ def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: st
         return profile.email or None
     if any(k in low for k in ("phone", "mobile", "contact number")):
         return profile.phone or None
-    if any(k in low for k in ("city", "location", "address")):
+    if "address" in low or "relocation" in low:
+        return None
+    if any(k in low for k in ("city", "location")):
         return profile.location or None
     if "linkedin" in low:
         return profile.linkedinUrl
@@ -75,9 +78,11 @@ def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: st
         return profile.currentTitle
     if "notice" in low:
         return profile.noticePeriod
-    if any(k in low for k in ("salary", "compensation", "ctc")):
+    if any(k in low for k in ("salary", "compensation", "ctc")) and any(
+        k in low for k in ("expected", "desired", "target")
+    ):
         return profile.expectedSalary
-    if any(k in low for k in ("authorized", "sponsorship", "visa", "work auth")):
+    if low in ("work authorization", "work authorisation"):
         return profile.workAuthorization
     return None
 
@@ -98,3 +103,20 @@ def serialize_candidate_profile(profile: CandidateApplyProfile) -> dict[str, Any
         "workAuthorization": profile.workAuthorization,
         "customAnswersJson": profile.customAnswersJson or {},
     }
+
+
+def missing_profile_fields(profile: CandidateApplyProfile) -> list[str]:
+    missing = [
+        label
+        for key, label in (
+            ("fullName", "Full name"),
+            ("currentTitle", "Current title"),
+            ("location", "Location"),
+        )
+        if not (getattr(profile, key, None) or "").strip()
+    ]
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", (profile.email or "").strip()):
+        missing.append("Email")
+    if not 7 <= len(re.sub(r"\D", "", profile.phone or "")) <= 15:
+        missing.append("Phone")
+    return missing

@@ -142,6 +142,15 @@ class STTService:
                 retryable=True,
                 trace_id=trace_id,
             )
+        if segments and all(
+            isinstance(seg, dict) and (seg.get("avg_logprob") or 0) < -1.0 for seg in segments
+        ):
+            raise VoiceProviderError(
+                "Unclear speech. Please repeat that.",
+                provider="groq",
+                retryable=True,
+                trace_id=trace_id,
+            )
         detected_lang = str(payload.get("language") or "").strip() or language
         return STTResponse(
             text=text,
@@ -253,7 +262,7 @@ class STTService:
             whisper_prompt = (
                 WHISPER_HINGLISH_PROMPT
                 if normalize_speech_locale(locale) in ("hinglish", "hi")
-                else None
+                else "Indian English. JARVIS, Life OS, Obsidian, Bengaluru, LinkedIn, Naukri, Next.js, FastAPI."
             )
             return await self._transcribe_groq(
                 secrets["groq"] or "",

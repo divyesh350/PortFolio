@@ -19,6 +19,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from redis.asyncio import Redis
 from sqlalchemy import desc, select
@@ -151,6 +152,12 @@ async def read_life_os_snapshot(
                 "status": t.status,
                 "priority": t.priority,
                 "workspaceProjectId": t.workspaceProjectId,
+                "description": (t.description or "")[:400],
+                "dueDate": t.dueDate.astimezone(ZoneInfo("Asia/Kolkata")).strftime(
+                    "%d %b %Y, %I:%M %p IST"
+                )
+                if t.dueDate
+                else None,
             }
             for t in tasks
         ],

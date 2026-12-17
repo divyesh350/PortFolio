@@ -600,6 +600,8 @@ async def control_browser_session(
         return {"cancelled": True, "reply": ""}
     redis_client = getattr(request.app.state, "redis", None)
     extra: dict[str, Any] = {}
+    if payload.action.strip().lower() in ("submit", "approve_submit"):
+        raise HTTPException(status_code=400, detail="Use the application approval card.")
     if payload.act:
         extra["act"] = payload.act
     if payload.target is not None:
@@ -727,6 +729,10 @@ async def get_browser_session_frame(
         "targetUrl": session_row.targetUrl,
         "stepLogJson": session_row.stepLogJson,
         "imageBase64": latest_b64,
+        "submitProposalId": session_row.submitProposalId,
+        "applicationReview": session_row.fieldSummaryJson
+        if session_row.status in ("review", "takeover")
+        else None,
     }
 
 
