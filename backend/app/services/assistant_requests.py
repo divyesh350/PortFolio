@@ -120,6 +120,10 @@ async def browser_request(
             if 1 <= n <= len(urls):
                 return {"applicationUrl": urls[n - 1]}
             return {"reply": "Choose one of the displayed job numbers.", "needsInput": True}
+    if last == "Which song or artist should I play?" and re.search(
+        r"\b(tasks?|reminders?|jobs?|habits?|projects?|overdue|pending)\b", clean, re.I
+    ):
+        return None
     if (
         last == "Which song or artist should I play?"
         and re.fullmatch(r"[\w &',-]{1,90}", clean)
@@ -131,6 +135,10 @@ async def browser_request(
     ):
         clean = "Play " + re.sub(r"^(?:the song is |the artist is |song )", "", clean, flags=re.I)
     play = _PLAY.match(clean)
+    if play and re.match(
+        r"(?:(?:my|the) )?(?:reminders?|tasks?|messages?|schedule)\b", play[1], re.I
+    ):
+        return None
     jobs = _JOB.match(clean)
     if not jobs and not play:
         return None
@@ -159,6 +167,15 @@ async def browser_request(
             flags=re.I,
         )
         terms = " ".join(terms.split())
+        if re.search(r"@|(?:\d[ .()-]*){7,}", terms):
+            return {
+                "reply": "Please give just a role and location, without contact details.",
+                "needsInput": True,
+            }
+        place = re.search(r"(?:^| )in (.+)$", terms, re.I)
+        if place:
+            location = place[1]
+            terms = terms[: place.start()].strip()
         query = f"{terms or role} {location} jobs (site:jobs.lever.co OR site:boards.greenhouse.io OR site:job-boards.greenhouse.io)"
     else:
         song = re.sub(r"\s+on youtube$", "", play[1], flags=re.I).strip()
@@ -168,8 +185,9 @@ async def browser_request(
     try:
         result = await web_search(db, query, limit=8)
     except (RuntimeError, OSError, ValueError, httpx.HTTPError):
-        result = {}
+        return {"reply": "Search is unavailable. Try again later.", "needsInput": True}
     links = []
+    seen = set()
     for item in result.get("results") or []:
         url = str(item.get("url") or "")
         try:
@@ -190,6 +208,18 @@ async def browser_request(
                 "job-boards.greenhouse.io",
             ) or not re.fullmatch(r"/[\w-]+/(?:jobs/)?[\w-]+(?:/apply)?/?", u.path):
                 continue
+            parts = u.path.strip("/").removesuffix("/apply").split("/")
+            if u.hostname == "jobs.lever.co":
+                if len(parts) != 2 or parts[-1] == "apply":
+                    continue
+                key = ("lever", *parts)
+            else:
+                if len(parts) != 3 or parts[1] != "jobs" or not parts[2].isdigit():
+                    continue
+                key = ("greenhouse", parts[0], parts[2])
+            if key in seen:
+                continue
+            seen.add(key)
             title = re.sub(r"[^\w .,+&/-]", "", str(item.get("title") or "Job listing"))[:95]
             target = "https://" + u.hostname + u.path.rstrip("/")
             if u.hostname == "jobs.lever.co" and not target.endswith("/apply"):

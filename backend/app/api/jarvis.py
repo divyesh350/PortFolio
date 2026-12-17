@@ -62,6 +62,7 @@ from app.db.models.life_os import (
     HabitDefinition,
     HabitLog,
     JarvisTask,
+    Reminder,
     ScheduleWindow,
 )
 from app.db.models.obsidian import ObsidianNoteIndex
@@ -433,9 +434,31 @@ async def get_today_overview(
     month_start = now_ist.replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(UTC)
 
     settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
-    tasks_all = (await db.execute(select(JarvisTask).limit(200))).scalars().all()
-    tasks_total = len(tasks_all)
-    tasks_done = sum(1 for t in tasks_all if t.status == "completed")
+    start = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=1)
+    due = JarvisTask.dueDate
+    pending = JarvisTask.status.not_in(("done", "completed", "cancelled", "canceled"))
+    reminder_count = (
+        select(func.count(Reminder.id))
+        .where(
+            Reminder.isCompleted.is_(False),
+            Reminder.isPaused.is_(False),
+            Reminder.dueAt >= start,
+            Reminder.dueAt < end,
+        )
+        .scalar_subquery()
+    )
+    counts = await db.execute(
+        select(
+            func.count(JarvisTask.id).label("task_total"),
+            func.count().filter(JarvisTask.status.in_(("done", "completed"))),
+            func.count().filter(pending, due < start),
+            func.count().filter(pending, due >= start, due < end),
+            func.count().filter(pending, due >= end, due < end + timedelta(days=2)),
+            reminder_count,
+        )
+    )
+    tasks_total, tasks_done, overdue, due_today, upcoming, reminders = counts.one()
 
     habits_active = (
         (await db.execute(select(HabitDefinition).where(HabitDefinition.isActive.is_(True))))
@@ -452,6 +475,8 @@ async def get_today_overview(
         .all()
     )
 
+    active_names = {habit.name for habit in habits_active}
+    habit_logs_today = [log for log in habit_logs_today if log.habitName in active_names]
     budgets = (
         (await db.execute(select(FinanceBudget).where(FinanceBudget.isActive.is_(True))))
         .scalars()
@@ -792,6 +817,13 @@ async def get_today_overview(
             if settings_row and isinstance(settings_row.dashboardTimezonesJson, list)
             else ["Asia/Kolkata", "America/Los_Angeles", "America/New_York"]
         ),
+        "briefing": {
+            "day": today_date.isoformat(),
+            "overdue": overdue,
+            "dueToday": due_today,
+            "upcoming": upcoming,
+            "reminders": reminders,
+        },
         "pulse": {
             "tasks": {"completed": tasks_done, "total": tasks_total},
             "habits": {"completed": len(habit_logs_today), "total": len(habits_active)},
@@ -1430,6 +1462,20 @@ async def batch_decide_proposals(
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
     results: list[dict[str, Any]] = []
+    if (
+        payload.action == "approve"
+        and (
+            await db.execute(
+                select(JarvisProposal.id)
+                .where(
+                    JarvisProposal.id.in_(payload.proposalIds[:20]),
+                    JarvisProposal.kind == "browser_apply_submit",
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    ):
+        raise HTTPException(409, "Review each browser submission individually.")
     for pid in payload.proposalIds[:20]:
         prop = (
             await db.execute(select(JarvisProposal).where(JarvisProposal.id == pid))

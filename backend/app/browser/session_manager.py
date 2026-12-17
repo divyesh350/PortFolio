@@ -165,6 +165,111 @@ async def release_browser_lock(redis_client: Redis | None, session_id: str) -> N
     await redis_delete(redis_client, browser_lock_key(session_id))
 
 
+def review_payload(session_row: BrowserSession) -> dict[str, Any]:
+    return {
+        "sessionId": session_row.id,
+        "site": session_row.site,
+        "provider": session_row.providerUsed or session_row.provider,
+        "url": session_row.targetUrl or session_row.sourceUrl,
+        "fieldSummary": session_row.fieldSummaryJson,
+    }
+
+
+async def decide_submission(
+    db: AsyncSession, redis_client: Redis | None, proposal_id: str, action: str
+) -> dict[str, Any]:
+    """Serialize approval and cancellation before publishing a single review decision."""
+    from fastapi import HTTPException
+
+    prop = (
+        await db.execute(
+            select(JarvisProposal)
+            .where(JarvisProposal.id == proposal_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if (
+        not prop
+        or prop.kind != "browser_apply_submit"
+        or prop.status != "pending"
+        or action not in ("approve", "reject")
+    ):
+        raise HTTPException(409, "Review already resolved or unavailable.")
+    sid = prop.payload.get("sessionId")
+    session = (
+        await db.execute(
+            select(BrowserSession)
+            .where(BrowserSession.id == sid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(UTC)
+    active = (
+        session
+        and session.submitProposalId == prop.id
+        and session.status == "review"
+        and session.stage == "awaiting_submit_approval"
+    )
+    if action == "approve":
+        if not active or prop.expiresAt <= now or review_payload(session) != prop.payload:
+            raise HTTPException(409, "Review expired or changed. Prepare a new application.")
+        if redis_client is None:
+            raise HTTPException(503, "Browser worker unavailable. No approval sent.")
+    prop.status = "approved" if action == "approve" else "rejected"
+    prop.resolvedAt = now
+    if active:
+        session.stage = "dispatching" if action == "approve" else "cancelled"
+    await db.commit()
+    if active and redis_client is not None:
+        command = {
+            "action": "approve_submit" if action == "approve" else "stop",
+            "proposalId": proposal_id,
+        }
+        try:
+            listeners = await redis_client.publish(browser_ctrl_channel(sid), json.dumps(command))
+        except (RedisError, OSError):
+            listeners = 0
+        if not listeners and action == "approve":
+            raise HTTPException(
+                503,
+                "Approval recorded. Delivery unconfirmed. Check the application manually before retrying.",
+            )
+    return {
+        "success": True,
+        "proposalId": proposal_id,
+        "status": prop.status,
+        "execution": {"action": action, "submitted": False},
+    }
+
+
+async def claim_submission(db: AsyncSession, session_id: str, proposal_id: str) -> bool:
+    """Only one subscribed worker may progress from dispatch to click."""
+    from sqlalchemy import update
+
+    claim = await db.execute(
+        update(BrowserSession)
+        .where(
+            BrowserSession.id == session_id,
+            BrowserSession.status == "review",
+            BrowserSession.stage == "dispatching",
+            BrowserSession.submitProposalId == proposal_id,
+            select(JarvisProposal.id)
+            .where(
+                JarvisProposal.id == proposal_id,
+                JarvisProposal.status == "approved",
+                JarvisProposal.expiresAt > datetime.now(UTC),
+            )
+            .exists(),
+        )
+        .values(stage="submitting")
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return claim.rowcount == 1
+
+
 async def ensure_submit_proposal(
     db: AsyncSession,
     redis_client: Redis | None,
@@ -182,13 +287,7 @@ async def ensure_submit_proposal(
         if existing is not None:
             return existing
 
-    payload = {
-        "sessionId": session_row.id,
-        "site": session_row.site,
-        "provider": session_row.providerUsed or session_row.provider,
-        "url": session_row.targetUrl or session_row.sourceUrl,
-        "fieldSummary": session_row.fieldSummaryJson,
-    }
+    payload = review_payload(session_row)
     ph = hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:24]
@@ -401,7 +500,9 @@ async def send_session_command(
         await db.commit()
 
     cmd_id = uuid4().hex[:12]
-    message = {"action": act, "cmdId": cmd_id, **(payload or {})}
+    if act in ("submit", "approve_submit"):
+        return {"ok": False, "error": "Use the individual application review."}
+    message = {**(payload or {}), "action": act, "cmdId": cmd_id}
     if redis_client is None:
         return {"ok": True, "dispatched": False, "reason": "Redis not available"}
 

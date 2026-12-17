@@ -73,6 +73,12 @@ class _FakeAsyncSession:
             entity = first.get("entity")
             expr = first.get("expr")
             text_expr = str(expr).lower() if expr is not None else ""
+            if first.get("name") == "task_total":
+                from unittest.mock import Mock
+
+                counts = Mock()
+                counts.one.return_value = (len(self.table_rows[JarvisTask]), 0, 0, 0, 0, 0)
+                return counts
             if "count(" in text_expr or "sum(" in text_expr or "coalesce(" in text_expr:
                 if "count(" in text_expr and entity in self.table_rows:
                     return FakeResult(scalar=len(self.table_rows[entity]))
@@ -214,6 +220,7 @@ def test_tools_and_today_endpoints_with_readable_orbit_labels() -> None:
     today_resp = client.get("/api/jarvis/today")
     assert today_resp.status_code == 200
     today_data = today_resp.json()
+    assert today_data["pulse"]["tasks"]["total"] == 1
     assert today_data["assistantName"] == "JARVIS"
     assert len(today_data["orbitItems"]) >= 8
     assert all(len(item["label"]) >= 4 for item in today_data["orbitItems"])

@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.browser.providers import list_browser_provider_options
 from app.browser.session_manager import (
     create_browser_session,
+    decide_submission,
     get_active_browser_session,
-    send_session_command,
 )
 from app.core.config import get_settings
 from app.core.utils import (
@@ -89,6 +89,7 @@ from app.services.research_tools import (
     web_search,
 )
 from app.services.skill_architect import materialize_skill_from_proposal
+from app.services.task_context import read_tasks, task_move
 from app.services.telemetry_bus import TelemetryRunHandle, is_run_cancelled, start_run
 
 logger = logging.getLogger(__name__)
@@ -1719,6 +1720,29 @@ async def run_neural_turn(
             else None
         )
         detail = detail_request(clean_prompt, history) if agent_id in ("auto", "life_os") else None
+        previous = next((m for m in recent_msgs if m.role == "assistant"), None)
+        if agent_id in ("auto", "life_os") and re.fullmatch(
+            r"(?:please )?(?:move|reschedule) (?:it|that task) to tomorrow[.!?]*",
+            clean_prompt,
+            re.I,
+        ):
+            pre_hit = await task_move(db, previous)
+        task_context = {}
+        task_result = (
+            await read_tasks(
+                db,
+                clean_prompt,
+                previous,
+                detail=bool(detail),
+                listing=bool(
+                    pre_hit
+                    and pre_hit.get("tool") == "life_os_read"
+                    and "task" in clean_prompt.lower()
+                ),
+            )
+            if not direct and agent_id in ("auto", "life_os")
+            else None
+        )
         if direct and direct.get("applicationUrl"):
             clean_prompt = "Apply for this job " + direct["applicationUrl"]
             direct = None
@@ -1726,11 +1750,8 @@ async def run_neural_turn(
             reply_text = direct["reply"]
             if direct.get("needsInput"):
                 tool_outputs["clarification"] = {"question": reply_text}
-        elif detail or (
-            pre_hit and pre_hit.get("tool") == "life_os_read" and "task" in clean_prompt.lower()
-        ):
-            snap = await read_life_os_snapshot(db)
-            reply_text = task_reply(snap, clean_prompt, detailed=bool(detail))
+        elif task_result:
+            reply_text, task_context = task_result
         elif re.match(r"^(?:please )?apply\b", clean_prompt, re.I) and _extract_url_from_prompt(
             clean_prompt
         ):
@@ -2029,6 +2050,7 @@ async def run_neural_turn(
         )
 
         metadata_payload = {
+            "taskContext": task_context,
             "runId": handle.run.id,
             "agents": active_agents,
             "regions": regions,
@@ -2579,6 +2601,8 @@ async def decide_proposal_with_side_effect(
     action: str,
 ) -> dict[str, Any]:
     """Approve or reject ANY `JarvisProposal`, executing domain side effects and emitting SSE."""
+    if proposal.kind == "browser_apply_submit":
+        return await decide_submission(db, redis_client, proposal.id, action)
     handle = await start_run(
         db,
         redis_client,
@@ -2609,13 +2633,6 @@ async def decide_proposal_with_side_effect(
             execution_result = await materialize_skill_from_proposal(db, proposal)
         elif proposal.kind == "gmail_send":
             execution_result = await execute_gmail_send_proposal(db, proposal)
-        elif proposal.kind == "browser_apply_submit":
-            sid = str(p.get("sessionId") or "")
-            if sid:
-                execution_result = await send_session_command(
-                    db, redis_client, sid, "approve_submit"
-                )
-
         await db.commit()
         if proposal.kind in ("life_os_crud", "finance_crud", "finance_expense"):
             await invalidate_life_os_snapshot_cache(redis_client)
