@@ -44,12 +44,15 @@ async def get_or_create_candidate_profile(db: AsyncSession) -> CandidateApplyPro
 def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: str) -> str | None:
     """Match a form input's label/placeholder against known candidate profile attributes."""
     low = (label or "").strip().lower()
-    if not low:
+    if not low or re.search(
+        r"\b(?:sponsorship|visa|gender|ethnicity|race|disability|religion|salary|compensation|ctc|authorization|authorisation|eligible|veteran|consent|agree|reference|referee|emergency|manager|supervisor|recruiter)\b",
+        low,
+    ):
         return None
 
     custom = profile.customAnswersJson if isinstance(profile.customAnswersJson, dict) else {}
     for key, val in custom.items():
-        if str(key).lower() in low and val:
+        if str(key).strip().lower() == low and val:
             return str(val)
 
     if any(k in low for k in ("full name", "your name", "candidate name")) or low == "name":
@@ -72,18 +75,15 @@ def resolve_deterministic_field_answer(profile: CandidateApplyProfile, label: st
         return profile.githubUrl
     if any(k in low for k in ("portfolio", "website", "personal url")):
         return profile.portfolioUrl
-    if any(k in low for k in ("years", "experience")) and profile.yearsExperience is not None:
+    if (
+        low.strip(" *:") in ("years of experience", "total years of experience", "total experience")
+        and profile.yearsExperience is not None
+    ):
         return str(profile.yearsExperience)
     if any(k in low for k in ("current title", "current role", "job title")):
         return profile.currentTitle
     if "notice" in low:
         return profile.noticePeriod
-    if any(k in low for k in ("salary", "compensation", "ctc")) and any(
-        k in low for k in ("expected", "desired", "target")
-    ):
-        return profile.expectedSalary
-    if low in ("work authorization", "work authorisation"):
-        return profile.workAuthorization
     return None
 
 
@@ -117,6 +117,9 @@ def missing_profile_fields(profile: CandidateApplyProfile) -> list[str]:
     ]
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", (profile.email or "").strip()):
         missing.append("Email")
-    if not 7 <= len(re.sub(r"\D", "", profile.phone or "")) <= 15:
+    if (
+        not re.fullmatch(r"\+?[0-9 ()-]+", (profile.phone or "").strip())
+        or not 7 <= len(re.sub(r"\D", "", profile.phone or "")) <= 15
+    ):
         missing.append("Phone")
     return missing

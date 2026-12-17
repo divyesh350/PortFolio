@@ -1,0 +1,167 @@
+# Route and module inventory
+
+## Browser smoke
+
+The [initial run](smoke.txt) checked 360, 390, 768, 1024 and 1440 pixels. The [repeat run](verify.txt) checked the four changed layouts. Synthetic session and offline API fixtures limit these results to the page shell.
+
+- `/artifacts` page loaded
+- `/brain` page loaded
+- `/browser` page loaded
+- `/chat` page loaded
+- `/life-os` layout fixed and rechecked
+- `/login` page loaded
+- `/obsidian` layout fixed and rechecked
+- `/recruiter` page loaded
+- `/settings` layout fixed and rechecked
+- `/skills` page loaded
+- `/today` page loaded
+- `/` page loaded
+- `/admin/experience` page loaded
+- `/admin/login` page loaded
+- `/admin` layout fixed and rechecked
+- `/admin/projects` page loaded
+- `/admin/resume` page loaded
+- `/admin/skills` page loaded
+- `/u/[username]` blocked on published profile, synthetic username returned 404
+
+## Next handlers
+
+Local requests use route handlers and the FastAPI bridge. Caddy sends API requests directly to FastAPI on both hosts. Handler parity remains untested.
+
+- `/api/admin/[...path]` untested
+- `/api/admin/cms/content/merge` untested
+- `/api/admin/cms/experience/[id]` untested
+- `/api/admin/cms/experience/reorder` untested
+- `/api/admin/cms/experience` untested
+- `/api/admin/cms/projects/[id]` untested
+- `/api/admin/cms/projects/reorder` untested
+- `/api/admin/cms/projects` untested
+- `/api/admin/cms/resume/[id]/activate` untested
+- `/api/admin/cms/resume/[id]/sync` untested
+- `/api/admin/cms/resume` untested
+- `/api/admin/cms/resume/upload` untested
+- `/api/admin/cms/skills/groups/[id]` untested
+- `/api/admin/cms/skills/groups` untested
+- `/api/admin/cms/skills/marquee/[id]` untested
+- `/api/admin/cms/skills/marquee` untested
+- `/api/auth/google/callback` untested
+- `/api/auth/google/connect-workspace` untested
+- `/api/auth/google/login` untested
+- `/api/auth/login` untested
+- `/api/auth/logout` untested
+- `/api/auth/me` untested
+- `/api/auth` untested
+- `/api/brain/[...path]` untested
+- `/api/browser/[...path]` untested
+- `/api/health` untested
+- `/api/jarvis/[...path]` untested
+- `/api/jarvis/messages` untested
+- `/api/jarvis/skills` untested
+- `/api/life-os/[...path]` untested
+- `/api/obsidian/[...path]` untested
+- `/api/portfolio` untested
+- `/api/recruiter/[...path]` untested
+- `/api/resume` untested
+- `/api/settings/[...path]` untested
+- `/api/settings` untested
+- `/api/telegram/[...path]` untested
+- `/api/voice/[...path]` untested
+
+## Backend modules
+
+Changed modules received suite-level checks. Other modules are marked untested unless specifically exercised here. Each route below comes from a static decorator and omits router prefixes.
+
+- `backend/app/__init__.py` untested individually
+- `backend/app/api/__init__.py` untested individually
+- `backend/app/api/artifacts.py` untested individually `GET '/api/jarvis/artifacts'`, `GET '/api/jarvis/artifacts/{artifact_id}'`, `GET '/api/jarvis/artifacts/{artifact_id}/preview'`, `POST '/api/jarvis/artifacts/{artifact_id}/pin'`, `DELETE '/api/jarvis/artifacts/{artifact_id}'`, `POST '/api/jarvis/artifacts/backfill'`
+- `backend/app/api/audio_input.py` changed
+- `backend/app/api/auth.py` untested individually `POST '/login'`, `POST '/logout'`, `GET '/me'`, `GET '/google/login'`, `GET '/google/connect-workspace'`, `GET '/google/callback'`
+- `backend/app/api/brain.py` untested individually `GET '/graph'`, `GET '/nodes/{node_id:path}'`, `POST '/retrieve'`, `POST '/memories'`, `PATCH '/memories/{memory_id}'`, `DELETE '/memories/{memory_id}'`, `POST '/compact'`
+- `backend/app/api/browser.py` untested individually `GET '/sessions'`, `POST '/sessions'`, `GET '/sessions/{session_id}'`, `PATCH '/sessions/{session_id}'`, `DELETE '/sessions/{session_id}'`, `GET '/sites'`, `POST '/sites'`, `PATCH '/sites/{site}'`, `DELETE '/sites/{site}'`, `GET '/providers'`, `POST '/providers'`, `PATCH '/providers/{provider}'`, `DELETE '/providers/{provider}'`, `GET '/connections'`, `GET '/connections/{site}'`, `GET '/vault'`, `GET '/providers/available'`, `POST '/launch'`, `POST '/sessions/{session_id}/control'`, `POST '/sessions/{session_id}/capture-cookies'`, `GET '/sessions/{session_id}/stream'`, `GET '/sessions/{session_id}/frame'`, `GET '/chats'`, `POST '/chats'`, `PATCH '/chats/{chat_id}'`, `DELETE '/chats/{chat_id}'`, `GET '/chats/{chat_id}/messages'`, `POST '/copilot'`, `POST '/vault/import'`, `DELETE '/vault/{entry_id}'`, `GET '/candidate-profile'`, `PUT '/candidate-profile'`
+- `backend/app/api/cms.py` untested individually `GET '/projects'`, `POST '/projects'`, `PATCH '/projects/{project_id}'`, `DELETE '/projects/{project_id}'`, `POST '/projects/reorder'`, `GET '/experience'`, `POST '/experience'`, `PATCH '/experience/{exp_id}'`, `DELETE '/experience/{exp_id}'`, `POST '/experience/reorder'`, `GET '/skills/groups'`, `POST '/skills/groups'`, `PATCH '/skills/groups/{group_id}'`, `DELETE '/skills/groups/{group_id}'`, `GET '/skills/marquee'`, `POST '/skills/marquee'`, `PATCH '/skills/marquee/{row_id}'`, `DELETE '/skills/marquee/{row_id}'`, `POST '/content/merge'`, `GET '/resume'`, `POST '/resume/upload'`, `POST '/resume/{resume_id}/activate'`, `POST '/resume/{resume_id}/sync'`, `DELETE '/resume/{resume_id}'`
+- `backend/app/api/health.py` untested individually `GET '/api/health'`
+- `backend/app/api/jarvis.py` changed `GET '/tools'`, `GET '/runs'`, `POST '/runs/cancel-active'`, `POST '/runs/{run_id}/cancel'`, `GET '/events/stream'`, `POST '/turn'`, `GET '/agents-and-models'`, `GET '/gmail/attention'`, `POST '/gmail/sync'`, `POST '/gmail/items/{item_id}/dismiss'`, `GET '/today'`, `GET '/chat/sessions'`, `POST '/chat/sessions'`, `PATCH '/chat/sessions/{session_id}'`, `DELETE '/chat/sessions/{session_id}'`, `GET '/messages'`, `POST '/messages'`, `GET '/skills'`, `POST '/skills'`, `GET '/skills/{slug}'`, `PATCH '/skills/{slug}'`, `DELETE '/skills/{slug}'`, `POST '/skills/{slug}/run'`, `GET '/artifacts'`, `POST '/artifacts'`, `GET '/artifacts/{artifact_id}'`, `PATCH '/artifacts/{artifact_id}'`, `DELETE '/artifacts/{artifact_id}'`, `GET '/proposals'`, `POST '/proposals/{proposal_id}/decide'`, `POST '/proposals/batch-decide'`, `GET '/settings'`, `PATCH '/settings'`, `GET '/persona'`, `POST '/persona'`
+- `backend/app/api/life_os.py` untested individually `GET '/areas'`, `POST '/areas'`, `PATCH '/areas/{area_id}'`, `DELETE '/areas/{area_id}'`, `GET '/goals'`, `POST '/goals'`, `PATCH '/goals/{goal_id}'`, `DELETE '/goals/{goal_id}'`, `GET '/projects'`, `POST '/projects'`, `PATCH '/projects/{project_id}'`, `DELETE '/projects/{project_id}'`, `GET '/tasks'`, `POST '/tasks'`, `PATCH '/tasks/{task_id}'`, `DELETE '/tasks/{task_id}'`, `POST '/tasks/{task_id}/subtasks'`, `PATCH '/subtasks/{subtask_id}'`, `DELETE '/subtasks/{subtask_id}'`, `GET '/habits'`, `POST '/habits'`, `PATCH '/habits/{habit_id}'`, `DELETE '/habits/{habit_id}'`, `POST '/habits/{habit_id}/log'`, `GET '/habits/{habit_id}/logs'`, `GET '/finance/budgets'`, `POST '/finance/budgets'`, `PATCH '/finance/budgets/{budget_id}'`, `DELETE '/finance/budgets/{budget_id}'`, `GET '/finance/entries'`, `POST '/finance/entries'`, `PATCH '/finance/entries/{entry_id}'`, `DELETE '/finance/entries/{entry_id}'`, `GET '/finance/commitments'`, `POST '/finance/commitments'`, `PATCH '/finance/commitments/{commitment_id}'`, `DELETE '/finance/commitments/{commitment_id}'`, `GET '/schedules'`, `POST '/schedules'`, `PATCH '/schedules/{schedule_id}'`, `DELETE '/schedules/{schedule_id}'`, `POST '/schedules/{schedule_id}/run'`, `GET '/reminders'`, `POST '/reminders'`, `PATCH '/reminders/{reminder_id}'`, `DELETE '/reminders/{reminder_id}'`, `GET '/notifications'`, `POST '/notifications'`, `POST '/notifications/{notification_id}/dismiss'`
+- `backend/app/api/obsidian.py` untested individually `GET '/notes'`, `GET '/notes/{path:path}'`, `POST '/sync'`, `GET '/search'`, `POST '/suggest-title'`, `POST '/notes'`, `PUT '/notes/{path:path}'`, `GET '/backlinks/{path:path}'`, `POST '/link-project'`, `POST '/wiki/compile'`
+- `backend/app/api/portfolio.py` untested individually `GET '/portfolio'`, `GET '/projects'`, `GET '/experience'`, `GET '/skills'`
+- `backend/app/api/recruiter.py` untested individually `POST '/ask'`, `GET '/profile'`, `GET '/voice-session'`, `POST '/voice-session'`
+- `backend/app/api/resume.py` untested individually `GET '/resume'`
+- `backend/app/api/settings.py` untested individually `GET ''`, `PATCH ''`, `GET '/assistant-name'`, `PATCH '/assistant-name'`, `GET '/secrets'`, `PUT '/secrets/{key_name}'`, `DELETE '/secrets/{key_name}'`, `POST '/secrets/{key_name}/test'`
+- `backend/app/api/skills.py` untested individually `GET '/api/jarvis/skills'`, `POST '/api/jarvis/skills'`, `POST '/api/jarvis/skills/{slug}/run'`
+- `backend/app/api/telegram.py` untested individually `POST '/webhook'`, `POST '/send'`, `GET '/status'`
+- `backend/app/api/unified_voice.py` changed `POST '/tts'`, `POST '/stream'`, `WEBSOCKET '/realtime/ws'`, `GET '/voices'`, `POST '/clone'`, `GET '/realtime/token'`, `POST '/transcribe'`, `GET '/transcribe/token'`, `POST '/live-tool'`, `POST '/agent'`, `POST '/agents/auto-discover'`, `POST '/agent/session'`, `GET '/fallback-config'`, `POST '/fallback-config'`, `GET '/health'`, `GET '/usage'`
+- `backend/app/api/voice.py` changed `POST '/transcribe'`, `POST '/speak'`, `POST '/live-token'`, `POST '/turn'`, `POST '/audio-turn'`
+- `backend/app/browser/__init__.py` untested individually
+- `backend/app/browser/application.py` changed
+- `backend/app/browser/copilot.py` untested individually
+- `backend/app/browser/local_runner.py` changed
+- `backend/app/browser/providers.py` changed
+- `backend/app/browser/session_manager.py` changed
+- `backend/app/browser/worker.py` untested individually
+- `backend/app/core/__init__.py` untested individually
+- `backend/app/core/auth.py` untested individually
+- `backend/app/core/config.py` untested individually
+- `backend/app/core/redaction.py` untested individually
+- `backend/app/core/security.py` untested individually
+- `backend/app/core/storage_guard.py` untested individually
+- `backend/app/core/utils.py` untested individually
+- `backend/app/db/__init__.py` untested individually
+- `backend/app/db/models/__init__.py` untested individually
+- `backend/app/db/models/base.py` untested individually
+- `backend/app/db/models/cms.py` untested individually
+- `backend/app/db/models/jarvis.py` untested individually
+- `backend/app/db/models/life_os.py` untested individually
+- `backend/app/db/models/obsidian.py` untested individually
+- `backend/app/db/models/settings.py` untested individually
+- `backend/app/db/models/skills_artifacts.py` untested individually
+- `backend/app/db/neon_sync.py` untested individually
+- `backend/app/db/session.py` untested individually
+- `backend/app/main.py` untested individually
+- `backend/app/obsidian/__init__.py` untested individually
+- `backend/app/obsidian/mcp_server.py` untested individually
+- `backend/app/obsidian/router_index.py` untested individually
+- `backend/app/obsidian/vault_service.py` untested individually
+- `backend/app/obsidian/vault_watcher.py` untested individually
+- `backend/app/obsidian/wiki_compiler.py` untested individually
+- `backend/app/owner_main.py` untested individually
+- `backend/app/rag/__init__.py` untested individually
+- `backend/app/rag/hybrid_retriever.py` untested individually
+- `backend/app/rag/memory_compactor.py` untested individually
+- `backend/app/rag/session_memory.py` untested individually
+- `backend/app/services/__init__.py` untested individually
+- `backend/app/services/agent_registry.py` untested individually
+- `backend/app/services/approval_engine.py` changed
+- `backend/app/services/artifact_service.py` untested individually
+- `backend/app/services/assistant_requests.py` changed
+- `backend/app/services/b2_storage.py` untested individually
+- `backend/app/services/candidate_profile.py` changed
+- `backend/app/services/entitlements.py` untested individually
+- `backend/app/services/gmail_monitor.py` untested individually
+- `backend/app/services/life_os_crud.py` untested individually
+- `backend/app/services/life_os_goals.py` untested individually
+- `backend/app/services/llm_router.py` untested individually
+- `backend/app/services/obsidian_tools.py` untested individually
+- `backend/app/services/orchestrator.py` changed
+- `backend/app/services/research_router.py` untested individually
+- `backend/app/services/research_tools.py` untested individually
+- `backend/app/services/resume_service.py` untested individually
+- `backend/app/services/secrets.py` untested individually
+- `backend/app/services/skill_architect.py` untested individually
+- `backend/app/services/task_context.py` changed
+- `backend/app/services/telemetry_bus.py` untested individually
+- `backend/app/services/tool_registry.py` untested individually
+- `backend/app/services/voice/__init__.py` untested individually
+- `backend/app/services/voice/base.py` untested individually
+- `backend/app/services/voice/providers/__init__.py` untested individually
+- `backend/app/services/voice/providers/azure.py` untested individually
+- `backend/app/services/voice/providers/edge.py` untested individually
+- `backend/app/services/voice/providers/elevenlabs.py` untested individually
+- `backend/app/services/voice/providers/fish_audio.py` untested individually
+- `backend/app/services/voice/providers/google_tts.py` untested individually
+- `backend/app/services/voice/providers/murf.py` untested individually
+- `backend/app/services/voice/providers/openai_tts.py` untested individually
+- `backend/app/services/voice/registry.py` untested individually
+- `backend/app/services/voice/service.py` untested individually
+- `backend/app/services/voice/speech_locale.py` untested individually
+- `backend/app/services/voice/stt.py` untested individually
+- `backend/app/services/voice/types.py` untested individually

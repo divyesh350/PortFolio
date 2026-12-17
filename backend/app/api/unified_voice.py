@@ -47,6 +47,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audio_input import MAX_AUDIO, read_audio, valid_audio
 from app.core.auth import require_admin
 from app.core.config import get_settings
 from app.core.security import (
@@ -302,7 +303,22 @@ async def realtime_tts_ws(
                 if not audio_b64:
                     await websocket.send_json({"type": "error", "detail": "Empty audio payload."})
                     return
-                raw_bytes = base64.b64decode(audio_b64)
+                try:
+                    raw_bytes = (
+                        base64.b64decode(audio_b64, validate=True)
+                        if len(audio_b64) <= 4 * ((MAX_AUDIO + 2) // 3)
+                        else b""
+                    )
+                except ValueError:
+                    raw_bytes = b""
+                if not valid_audio(raw_bytes, str(msg.get("contentType") or "audio/webm")):
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "detail": "Invalid audio. Record again or type your request.",
+                        }
+                    )
+                    return
                 lang_hint = msg.get("language")
                 if not lang_hint:
                     settings_row = await get_jarvis_settings(db, create_if_missing=False)
@@ -509,9 +525,7 @@ async def unified_transcribe(
     diarize: Annotated[bool, Form()] = False,
 ) -> dict[str, Any]:
     """Batch speech-to-text with fallback (ElevenLabs Scribe -> Fish ASR -> Groq -> Gemini)."""
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    raw = await read_audio(file)
     stt = STTService(db, get_redis(request))
     try:
         res = await stt.transcribe(

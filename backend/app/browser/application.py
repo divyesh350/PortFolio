@@ -1,6 +1,7 @@
 """Shared application form preparation and confirmation checks."""
 
 import asyncio
+import hashlib
 import re
 from typing import Any
 from urllib.parse import urlparse
@@ -43,7 +44,24 @@ async def prepare_application(page: Any, profile: Any) -> dict:
     return {"answers": filled, "unknownQuestions": unknown}
 
 
-async def submit_application(page: Any, review_url: str) -> str:
+async def form_digest(page: Any) -> bytes:
+    """Keep the reviewed form fingerprint in worker memory only."""
+    state = await page.evaluate("""() => JSON.stringify(
+      Array.from(document.querySelectorAll('input,textarea,select,button'), el => [
+        el.form?.action, el.form?.method, el.formAction, el.name, el.type, el.value,
+        el.checked, el.disabled, el.required, el.innerText, el.labels?.[0]?.innerText,
+        el.getAttribute('aria-label'), Array.from(el.files || [], f => [f.name,f.size,f.lastModified])
+      ]))""")
+    return hashlib.sha256(state.encode()).digest()
+
+
+async def submit_application(
+    page: Any,
+    review_url: str,
+    *,
+    reviewed: bytes | None = None,
+    stopped: asyncio.Event | None = None,
+) -> str:
     if page.url != review_url:
         return "page_changed"
     host = urlparse(page.url).hostname or ""
@@ -67,6 +85,10 @@ async def submit_application(page: Any, review_url: str) -> str:
     )
     if await receipt.first.is_visible():
         return "already_applied"
+    if reviewed is not None and (await form_digest(page) != reviewed or page.url != review_url):
+        return "page_changed"
+    if stopped is not None and stopped.is_set():
+        return "stopped"
     try:
         await buttons.first.click(timeout=5000)
         await receipt.first.wait_for(state="visible", timeout=8000)

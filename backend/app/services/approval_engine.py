@@ -37,7 +37,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.browser.session_manager import create_browser_session, send_session_command
+from app.browser.session_manager import create_browser_session
 from app.core.utils import redis_delete
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import (
@@ -239,10 +239,7 @@ async def _execute_proposal_side_effect(
             mutated.append("browser")
 
     elif kind in ("browser_apply_submit", "browser_web_action"):
-        sid = str(payload.get("sessionId") or "").strip()
-        if sid:
-            execution = await send_session_command(db, redis_client, sid, "approve_submit")
-            mutated.append("browser")
+        raise ValueError("Use the individual browser review to submit.")
 
     elif kind in ("create_task", "task_create"):
         title = str(payload.get("title") or prop.summary).strip()

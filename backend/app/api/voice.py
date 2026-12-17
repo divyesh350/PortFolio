@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.audio_input import read_audio
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
 from app.core.utils import get_jarvis_settings, get_redis
@@ -122,9 +123,7 @@ async def transcribe_voice(
 ) -> dict[str, Any]:
     """Transcribe recorded microphone audio into text via unified STTService."""
     t0 = time.monotonic()
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    raw = await read_audio(file)
     text, provider = await _transcribe_audio_bytes(
         db,
         raw,
@@ -192,13 +191,14 @@ async def issue_live_voice_token(
     fish_key = secrets.get("fish_audio_tts") or secrets.get("fish_audio_agents")
     return {
         "mode": "hybrid"
-        if (groq_key or gemini_key or eleven_key or fish_key)
+        if (groq_key or gemini_key or eleven_key or secrets.get("fish_audio_tts"))
         else "browser_speech",
         "activeVoiceProvider": settings_row.activeVoiceProvider if settings_row else "edge",
         "voiceEngineMode": settings_row.voiceEngineMode if settings_row else "classic",
         "geminiConfigured": bool(gemini_key),
         "groqWhisperConfigured": bool(groq_key),
         "fishConfigured": bool(fish_key),
+        "fishSttConfigured": bool(secrets.get("fish_audio_tts")),
         "murfConfigured": bool(secrets.get("murf")),
         "elevenlabsConfigured": bool(eleven_key),
         "elevenlabsAgentConfigured": bool(secrets.get("elevenlabs_agent_id")),
@@ -274,9 +274,7 @@ async def voice_audio_turn(
     language: Annotated[str | None, Form()] = None,
 ) -> dict[str, Any]:
     """Single-request audio upload -> STT -> Multi-Agent Orchestrator -> TTS MP3 response."""
-    raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    raw = await read_audio(file)
     redis_client = getattr(request.app.state, "redis", None)
     lang_hint = language or await _stt_language_hint(db)
     try:

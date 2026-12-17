@@ -1,0 +1,119 @@
+life-os [
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Obsidian'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Skills'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Browser'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Artifacts'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Settings'
+  ],
+  [
+    'SPAN',
+    'ml-1 shrink-0 border-l border-cd-line pl-1.5',
+    'Sign out'
+  ],
+  [
+    'BUTTON',
+    'inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border font-medium transition',
+    'Sign out'
+  ],
+  [ 'SPAN', '', 'Sign out' ]
+]
+life-os /life-os [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+settings [
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Obsidian'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Skills'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Browser'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Artifacts'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Settings'
+  ],
+  [
+    'SPAN',
+    'ml-1 shrink-0 border-l border-cd-line pl-1.5',
+    'Sign out'
+  ],
+  [
+    'BUTTON',
+    'inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border font-medium transition',
+    'Sign out'
+  ],
+  [ 'SPAN', '', 'Sign out' ]
+]
+settings /settings [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+obsidian [
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Obsidian'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Skills'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Browser'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Artifacts'
+  ],
+  [
+    'A',
+    'shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline tran',
+    'Settings'
+  ],
+  [
+    'SPAN',
+    'ml-1 shrink-0 border-l border-cd-line pl-1.5',
+    'Sign out'
+  ],
+  [
+    'BUTTON',
+    'inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border font-medium transition',
+    'Sign out'
+  ],
+  [ 'SPAN', '', 'Sign out' ]
+]
+obsidian /obsidian [] JARVIS TODAY BRAIN CHAT LIFE OS OBSIDIAN SKILLS BROWSER ARTIFACTS SETT
+admin []
+admin /admin [] COMMAND DECK Live Divyesh · Portfolio  PORTFOLIO CMS  Overview Project

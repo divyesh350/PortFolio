@@ -235,6 +235,13 @@ export interface ProviderModelGroupDto {
 }
 
 export interface TodaySnapshotDto {
+  briefing?: {
+    day: string;
+    overdue: number;
+    dueToday: number;
+    upcoming: number;
+    reminders: number;
+  };
   assistantName: string;
   timezones: string[];
   pulse: {
