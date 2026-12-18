@@ -781,11 +781,14 @@ async def list_tasks(
     project_id: str | None = None,
     goal_id: str | None = None,
     status: str | None = None,
+    due_before: datetime | None = None,
+    due_after: datetime | None = None,
+    priority: str | None = None,
 ) -> list[dict[str, Any]]:
     query = (
         select(JarvisTask)
         .options(selectinload(JarvisTask.subtasks))
-        .order_by(JarvisTask.createdAt.desc())
+        .order_by(JarvisTask.priority.asc(), JarvisTask.dueDate.asc(), JarvisTask.createdAt.desc())
     )
     if project_id:
         query = query.where(JarvisTask.workspaceProjectId == project_id)
@@ -793,6 +796,12 @@ async def list_tasks(
         query = query.where(JarvisTask.goalId == goal_id)
     if status:
         query = query.where(JarvisTask.status == status)
+    if due_before:
+        query = query.where(JarvisTask.dueDate < due_before)
+    if due_after:
+        query = query.where(JarvisTask.dueDate > due_after)
+    if priority:
+        query = query.where(JarvisTask.priority == priority)
     rows = (await db.execute(query)).scalars().all()
     return [serialize_task(r) for r in rows]
 

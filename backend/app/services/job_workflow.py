@@ -179,19 +179,26 @@ async def assess_candidate_readiness(db: AsyncSession) -> dict[str, Any]:
         missing_prefs.append("Key Skills")
     if not resume_ctx["hasResume"]:
         missing_prefs.append("Active Resume PDF")
+    # Check for missing preference fields
+    preferred_locations = list(getattr(profile, "preferredLocations", None) or [])
+    if not preferred_locations and not (profile.location or "").strip():
+        missing_prefs.append("Preferred Location")
+    work_modes = list(getattr(profile, "workModes", None) or [])
+    if not work_modes:
+        missing_prefs.append("Work Mode")
 
     return {
         "profile": profile,
         "resume": resume_ctx,
         "skills": skills,
         "targetRoles": target_roles or ([profile.currentTitle] if profile.currentTitle else []),
-        "preferredLocations": list(getattr(profile, "preferredLocations", None) or [])
+        "preferredLocations": preferred_locations
         or ([profile.location] if profile.location else []),
-        "workModes": list(getattr(profile, "workModes", None) or ["remote", "hybrid", "onsite"]),
+        "workModes": work_modes or ["remote", "hybrid", "onsite"],
         "missingCoreFields": missing_core,
         "missingPreferenceFields": missing_prefs,
         "readyForDiscovery": not missing_core,
-        "readyForDrafting": not missing_core and resume_ctx["hasResume"],
+        "readyForDrafting": not missing_core and resume_ctx["hasResume"] and not missing_prefs,
     }
 
 
@@ -412,6 +419,7 @@ async def discover_and_rank_jobs(
             "needsInput": True,
             "jobs": [],
             "missingPreferenceFields": readiness["missingPreferenceFields"],
+            "missingCoreFields": readiness["missingCoreFields"],
             "reply": (
                 f"No direct verified ATS listings found for '{search_role}'"
                 + (f" in {search_loc}" if search_loc else "")
@@ -455,12 +463,14 @@ async def prepare_job_application_draft(
     readiness = await assess_candidate_readiness(db)
     profile: CandidateApplyProfile = readiness["profile"]
     missing_core = readiness["missingCoreFields"]
-    if missing_core:
+    missing_prefs = readiness["missingPreferenceFields"]
+    missing = missing_core + missing_prefs
+    if missing:
         return {
             "ok": False,
             "needsInput": True,
-            "missingFields": missing_core,
-            "reply": f"Please fill {', '.join(missing_core)} in Candidate Profile before drafting.",
+            "missingFields": missing,
+            "reply": f"Please fill {', '.join(missing)} in Candidate Profile before drafting.",
         }
 
     job_row: JobApplication | None = None

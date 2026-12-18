@@ -410,6 +410,54 @@ async def test_job_workflow_readiness_dedupe_and_draft_gating(monkeypatch: Any) 
 
 
 # ---------------------------------------------------------------------------
+# 5a. Job Workflow: Missing Preference Fields in Draft Preparation
+# ---------------------------------------------------------------------------
+
+
+async def test_job_workflow_draft_missing_preference_fields(monkeypatch: Any) -> None:
+    """Incomplete profile (missing preferred locations or work modes) blocks draft preparation."""
+    from app.services.job_workflow import prepare_job_application_draft
+
+    profile_missing_prefs = CandidateApplyProfile(
+        fullName="Divyesh Kumar",
+        email="divyesh@example.com",
+        phone="+91-9800000000",
+        location="Bengaluru",
+        currentTitle="Senior Full-Stack Engineer",
+        targetRoles=["Senior Software Engineer"],
+        preferredLocations=[],  # missing
+        workModes=[],  # missing
+        skills=["TypeScript", "Next.js"],
+    )
+    db_incomplete = _MemAsyncDB({CandidateApplyProfile: [profile_missing_prefs]})
+    monkeypatch.setattr(
+        job_workflow,
+        "get_or_create_candidate_profile",
+        lambda _db: _async_return(profile_missing_prefs),
+    )
+    monkeypatch.setattr(
+        job_workflow,
+        "get_active_resume_context",
+        lambda _db: _async_return(
+            {"hasResume": True, "version": 2, "skills": ["TypeScript", "Next.js"], "summary": ""}
+        ),
+    )
+
+    # Mock web search to return a job
+    async def fake_web_search(_db: Any, query: str, *, limit: int = 8) -> dict[str, Any]:
+        del _db, query, limit
+        return {"results": [{"title": "Test Job", "url": "https://example.com/job"}]}
+
+    monkeypatch.setattr(job_workflow, "web_search", fake_web_search)
+
+    draft = await prepare_job_application_draft(db_incomplete)  # type: ignore[arg-type]
+    assert draft["ok"] is False
+    assert draft["needsInput"] is True
+    # "Work Mode" is singular with spaces in the missing preference fields
+    assert "preferredLocations" in draft["missingFields"] or "Work Mode" in draft["missingFields"]
+
+
+# ---------------------------------------------------------------------------
 # 5. Proactive Assistant: Quiet Hours, Briefings, Reminders & Deduplication
 # ---------------------------------------------------------------------------
 

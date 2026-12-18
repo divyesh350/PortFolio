@@ -663,6 +663,7 @@ class CandidateApplyProfile(Base):
         "targetSalaryCurrency", String, default="INR", nullable=False
     )
     customAnswersJson: Mapped[Any | None] = mapped_column("customAnswersJson", JSONB, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

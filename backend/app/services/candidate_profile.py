@@ -108,6 +108,7 @@ def serialize_candidate_profile(profile: CandidateApplyProfile) -> dict[str, Any
         "targetSalaryMin": getattr(profile, "targetSalaryMin", None),
         "targetSalaryCurrency": getattr(profile, "targetSalaryCurrency", "INR") or "INR",
         "customAnswersJson": profile.customAnswersJson or {},
+        "version": profile.version,
     }
 
 
