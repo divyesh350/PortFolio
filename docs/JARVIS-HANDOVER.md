@@ -84,3 +84,27 @@ the browser profile acceptance cases and remaining tickets in plan order.
 Resume with the dental clinic scenario across reopened chat, Gmail worker
 receipt verification and browser reconnect coverage. Complete vault indexing
 retry and artifact sync, then continue through the remaining tickets in plan order.
+
+## Follow-up from d81a925
+
+- Migration ownership is documented in [JARVIS database migrations](./JARVIS-DATABASE-MIGRATIONS.md).
+  The historical failure is Alembic 0005 indexing a field that the Prisma v16
+  migration drops. The disposable rehearsal passed fresh Prisma install, upgrade
+  with a preexisting profile, pgvector queries, backup restore and redeploy.
+  An Alembic-only database still needs a compatibility review before adoption.
+- Ticket 02: signed-cookie Chromium test passed through Next, the real FastAPI
+  application and a disposable PostgreSQL CandidateApplyProfile table, without
+  intercepting profile requests. It covered 401, save, salary normalization,
+  hard reload, and concurrent edits. The backend ran with lifespan disabled.
+- Ticket 03: cursor tests passed for missing, out-of-order and duplicate events.
+  PostgreSQL verified Gmail retry delay, attempt limit and abandoned claims.
+  Real socket interruption, external receipt reconciliation and non-Gmail
+  durable delivery remain open.
+- Ticket 04: a scheduled worker archives research artifacts to a stable,
+  timestamped Obsidian path. PostgreSQL integration exercised vault downtime,
+  indexing failure, eventual linkage and preservation of manual edits.
+  Resume with the complete dental follow-up and approved delivery scenario.
+
+The PostgreSQL tests skip when `JARVIS_TEST_POSTGRES_URL` is unset. The live
+media test is gated on its native tools. Six PostgreSQL integration tests were
+run separately against an isolated test instance and passed.

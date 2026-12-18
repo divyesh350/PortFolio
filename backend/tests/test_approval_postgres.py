@@ -100,3 +100,52 @@ async def test_approval_reserves_once_and_persists_receipts(
             assert mail is not None and mail.executionReceipt["status"] == "unknown"
     finally:
         await engine.dispose()
+
+
+async def test_delivery_backoff_and_abandoned_claim(
+    postgres_app: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, engine = postgres_app()
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    send = AsyncMock(return_value={"ok": False, "retryable": True})
+    monkeypatch.setattr(gmail_delivery, "execute_gmail_send_proposal", send)
+    try:
+        async with engine.begin() as conn:
+            for model in (JarvisProposal, JarvisExecutionRun, JarvisToolCallEvent):
+                await conn.run_sync(model.__table__.create)
+        async with sessions.begin() as db:
+            for proposal_id, status, age in (
+                ("retry", "queued", timedelta(seconds=45)),
+                ("crashed", "executing", timedelta(minutes=20)),
+            ):
+                db.add(
+                    JarvisProposal(
+                        id=proposal_id,
+                        source="test",
+                        kind="gmail_send",
+                        summary=proposal_id,
+                        expiresAt=now + timedelta(hours=1),
+                        payload={},
+                        payloadHash="test",
+                        status=status,
+                        updatedAt=now - age,
+                        executionReceipt={"attempts": 2},
+                    )
+                )
+        async with sessions() as db:
+            await gmail_delivery.recover_abandoned_gmail(db)
+            assert not await gmail_delivery.dispatch_queued_gmail(db, None)
+            assert (await db.get(JarvisProposal, "crashed")).status == "unknown"
+            retry = await db.get(JarvisProposal, "retry")
+            retry.updatedAt = now - timedelta(seconds=75)
+            await db.commit()
+            assert await gmail_delivery.dispatch_queued_gmail(db, None)
+            assert not await gmail_delivery.dispatch_queued_gmail(db, None)
+            await db.refresh(retry)
+            assert retry.status == "failed"
+            assert retry.executionReceipt["attempts"] == 3
+            assert send.await_count == 1
+    finally:
+        await engine.dispose()

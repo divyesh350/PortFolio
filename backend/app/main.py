@@ -57,6 +57,7 @@ from app.obsidian.vault_watcher import ObsidianVaultWatcher
 from app.rag.memory_compactor import run_memory_compactor
 from app.services.gmail_delivery import dispatch_queued_gmail, recover_abandoned_gmail
 from app.services.gmail_monitor import sync_and_triage_gmail
+from app.services.research_archive import sync_next_research_note
 from app.services.telemetry_bus import start_run
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,15 @@ async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None
         logger.error("Scheduled memory compactor failed: %s", exc)
 
 
+async def _scheduled_research_archive() -> None:
+    maker = get_db_manager().get_active_session_maker()
+    try:
+        async with maker() as session:
+            await sync_next_research_note(session, get_settings().obsidian_vault_path)
+    except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
+        logger.warning("Research archive pending: %s", type(exc).__name__)
+
+
 async def _scheduled_gmail_delivery(redis_client: Redis | None = None) -> None:
     maker = get_db_manager().get_active_session_maker()
     try:
@@ -256,6 +266,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         IntervalTrigger(seconds=15),
         args=[redis_client],
         id="gmail_delivery",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_research_archive,
+        IntervalTrigger(seconds=30),
+        id="research_archive",
         replace_existing=True,
     )
     scheduler.start()

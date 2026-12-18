@@ -7,7 +7,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from redis.asyncio import Redis
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models.jarvis import JarvisProposal
@@ -51,6 +51,8 @@ async def recover_abandoned_gmail(db: AsyncSession) -> None:
 
 async def dispatch_queued_gmail(db: AsyncSession, redis_client: Redis | None) -> bool:
     """Reserve and process one approved message. Only pre-send failures are retried."""
+    now = datetime.now(UTC)
+    attempts = JarvisProposal.executionReceipt["attempts"].as_integer()
     proposal = (
         await db.scalars(
             select(JarvisProposal)
@@ -58,8 +60,14 @@ async def dispatch_queued_gmail(db: AsyncSession, redis_client: Redis | None) ->
                 JarvisProposal.kind == "gmail_send",
                 JarvisProposal.status == "queued",
                 or_(
-                    JarvisProposal.executionReceipt["attempts"].as_integer() == 0,
-                    JarvisProposal.updatedAt <= datetime.now(UTC) - RETRY_DELAY,
+                    attempts == 0,
+                    *(
+                        and_(
+                            attempts == attempt,
+                            JarvisProposal.updatedAt <= now - RETRY_DELAY * 2 ** (attempt - 1),
+                        )
+                        for attempt in range(1, MAX_ATTEMPTS)
+                    ),
                 ),
             )
             .order_by(JarvisProposal.updatedAt, JarvisProposal.id)

@@ -12,6 +12,10 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 
 ## Ticket 00 — Establish the baseline
 
+**VERIFIED for migration rehearsal.** Fresh Prisma install, populated upgrade,
+pgvector initialization, snapshot restore and redeploy passed on disposable
+PostgreSQL. Alembic-only adoption remains outside this verification.
+
 ### Requirements
 
 - [x] Feature branch created from main at appropriate commit
@@ -96,6 +100,10 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 ---
 
 ## Ticket 02 — Candidate profile persistence and rendering
+
+**VERIFIED for real-stack Chromium save and conflict.** Next proxied authenticated
+requests to FastAPI backed by isolated PostgreSQL. Hard reload and the losing
+tab's HTTP 409 and retained draft passed without profile API interception.
 
 ### Requirements
 

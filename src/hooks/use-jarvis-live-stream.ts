@@ -10,6 +10,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { JarvisEventCursor } from "./jarvis-event-cursor";
 import type {
   ExecutionRunDto,
   SkillSuggestionDto,
@@ -138,14 +139,17 @@ export function useJarvisLiveStream(
     let retryTimer: number | null = null;
 
     const running = new Set<string>();
-    const sequences = new Map<string, number>();
+    const terminal = new Set<string>();
+    const sequences = new Map<string, JarvisEventCursor>();
     const pendingRecovery = new Map<string, number>();
 
     const remember = (event: ToolCallEventDto) => {
-      sequences.set(
-        event.runId,
-        Math.max(sequences.get(event.runId) ?? 0, event.sequence),
-      );
+      let cursor = sequences.get(event.runId);
+      if (!cursor) {
+        cursor = new JarvisEventCursor();
+        sequences.set(event.runId, cursor);
+      }
+      return cursor.receive(event.sequence);
     };
 
     const recover = async (runId: string, signal: AbortSignal) => {
@@ -177,6 +181,18 @@ export function useJarvisLiveStream(
     const connect = () => {
       if (closed) return;
       const controller = new AbortController();
+      const recoveringRuns = new Set<string>();
+      const recoverOnce = async (runId: string) => {
+        if (recoveringRuns.has(runId)) return;
+        recoveringRuns.add(runId);
+        try {
+          await recover(runId, controller.signal);
+        } catch {
+          // Keep the saved cursor for the next event or reconnect.
+        } finally {
+          recoveringRuns.delete(runId);
+        }
+      };
       recovery = controller;
       source = new EventSource("/api/jarvis/events/stream");
 
@@ -203,12 +219,15 @@ export function useJarvisLiveStream(
               ...recent.map((event) => event.runId),
             ])) {
               if (!pendingRecovery.has(runId)) {
-                pendingRecovery.set(runId, sequences.get(runId) ?? 0);
+                pendingRecovery.set(
+                  runId,
+                  sequences.get(runId)?.afterSequence ?? 0,
+                );
               }
             }
             for (const runId of pendingRecovery.keys()) {
               // Keep the saved cursor if fetch fails so the next reconnect can resume.
-              void recover(runId, controller.signal).catch(() => {});
+              void recoverOnce(runId);
             }
           }
           recent.forEach(remember);
@@ -274,9 +293,14 @@ export function useJarvisLiveStream(
             handleSkillFrame(frame as unknown as SkillSuggestionFrame);
             return;
           }
-          if (frame.run) {
+          const event = frame.kind === "event" ? frame.event : undefined;
+          if (event && !remember(event)) return;
+          if (frame.run && !terminal.has(frame.run.id)) {
             if (frame.run.status === "running") running.add(frame.run.id);
-            else running.delete(frame.run.id);
+            else {
+              running.delete(frame.run.id);
+              terminal.add(frame.run.id);
+            }
             setActiveRuns((prev) => {
               const filtered = prev.filter((r) => r.id !== frame.run.id);
               return frame.run.status === "running"
@@ -284,13 +308,16 @@ export function useJarvisLiveStream(
                 : filtered;
             });
           }
-          if (frame.kind === "event" && frame.event) {
-            const ev = frame.event;
-            remember(ev);
-            setEvents((prev) => {
-              if (prev.some((item) => item.id === ev.id)) return prev;
-              return [...prev, ev].slice(-80);
-            });
+          if (event) {
+            const ev = event;
+            const cursor = sequences.get(ev.runId);
+            if (cursor?.hasGap) {
+              if (!pendingRecovery.has(ev.runId)) {
+                pendingRecovery.set(ev.runId, cursor.afterSequence);
+              }
+              void recoverOnce(ev.runId);
+            }
+            setEvents((previous) => mergeEvents(previous, [ev]));
             for (const cb of listenersRef.current) {
               cb(ev);
             }
@@ -306,7 +333,7 @@ export function useJarvisLiveStream(
         controller.abort();
         for (const id of running) {
           if (!pendingRecovery.has(id))
-            pendingRecovery.set(id, sequences.get(id) ?? 0);
+            pendingRecovery.set(id, sequences.get(id)?.afterSequence ?? 0);
         }
         source?.close();
         source = null;
