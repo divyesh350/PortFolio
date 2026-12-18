@@ -54,6 +54,7 @@ from app.db.models.jarvis import (
     JarvisMessage,
     JarvisProposal,
     JarvisSettings,
+    JarvisToolCallEvent,
     KnowledgeEmbedding,
     PersonaConfig,
 )
@@ -267,6 +268,38 @@ async def list_execution_runs(
     return out
 
 
+@router.get("/runs/{run_id}/events")
+async def replay_run_events(
+    run_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    after_sequence: int = Query(default=0, alias="afterSequence", ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> dict[str, Any]:
+    """Recover committed events for a single execution from its last seen sequence."""
+    run = await db.get(JarvisExecutionRun, run_id)
+    if run is None:
+        raise HTTPException(404, "Execution run not found")
+    events = (
+        await db.scalars(
+            select(JarvisToolCallEvent)
+            .where(
+                JarvisToolCallEvent.runId == run_id,
+                JarvisToolCallEvent.sequence > after_sequence,
+            )
+            .order_by(JarvisToolCallEvent.sequence)
+            .limit(limit + 1)
+        )
+    ).all()
+    page = events[:limit]
+    return {
+        "run": serialize_run(run),
+        "events": [serialize_event(event) for event in page],
+        "nextSequence": page[-1].sequence if page else after_sequence,
+        "hasMore": len(events) > limit,
+    }
+
+
 @router.post("/runs/cancel-active")
 async def cancel_active_runs(
     request: Request,
@@ -297,17 +330,23 @@ async def stream_telemetry_events(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> StreamingResponse:
     """Stream live Neural Core tool & execution events via SSE."""
-    snapshot = await load_recent_snapshot(db, limit_events=40)
     redis_client = _get_redis(request)
 
+    async def snapshot_frame() -> str:
+        snapshot = await load_recent_snapshot(db, limit_events=40)
+        await db.rollback()
+        return f"event: snapshot\ndata: {json.dumps(snapshot, default=str)}\n\n"
+
     async def event_generator() -> AsyncIterator[str]:
-        yield f"event: snapshot\ndata: {json.dumps(snapshot, default=str)}\n\n"
         if redis_client is None:
+            yield await snapshot_frame()
             return
 
         pubsub = redis_client.pubsub()
         try:
+            # Subscribe first so events committed during the snapshot are also queued.
             await pubsub.subscribe(LIVE_EVENTS_CHANNEL)
+            yield await snapshot_frame()
             while True:
                 if await request.is_disconnected():
                     break

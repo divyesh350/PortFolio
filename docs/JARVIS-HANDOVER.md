@@ -34,3 +34,32 @@ The sandboxed Docker socket probe returned permission denied.
    against Ticket 03. Map each entry point to a durable execution ID, persisted
    events and independent cancellation before implementing gaps. Continue
    through Ticket 04 and the remaining tracker in order.
+
+## Follow-up milestone from 42f89d1
+
+Started a private PostgreSQL 17 cluster using a temporary Unix socket. Set
+`JARVIS_TEST_POSTGRES_URL` to a disposable instance and run
+`cd backend && .venv/bin/pytest -q tests/test_jarvis_postgres.py`.
+Both tests passed. The test creates and removes a unique schema.
+
+- Ticket 02: the API fixture verified the grouped salary normalization, zero
+  years of experience, preference round-trip, hidden answer preservation,
+  independent GETs, application and connection-pool recreation, one winning
+  concurrent save with a 409 for the other, invalid salary 422 and signed-out
+  GET/PUT 401. The test uses an ASGI transport and an authentication override
+  for signed-in requests. It does not start a browser or restart PostgreSQL.
+- Ticket 02: the form preserves the draft and reports an uncertain outcome
+  after a 20-second save timeout. Browser hard reload, network fault, provider
+  failure and delayed response tests remain open.
+- Tickets 00–02: full migration chain remains blocked on this local Postgres
+  installation because the Prisma chain requires the pgvector extension.
+  The API tests create individual tables using SQLAlchemy metadata.
+- Ticket 03: the authenticated per-run event replay endpoint pages by sequence
+  from Postgres. Tests covered run isolation, pagination and a missing run.
+  Live SSE now subscribes before taking its snapshot. Client reconnect replay
+  and durable cancellation, approval, delivery and receipts remain open.
+
+Resume by wiring client reconnect to the per-run replay API and using a
+transactional approval transition. External transports need explicit
+idempotency or reconciliation before retrying an ambiguous send. Complete
+the browser profile acceptance cases and remaining tickets in plan order.

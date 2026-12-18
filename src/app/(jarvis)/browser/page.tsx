@@ -1155,6 +1155,7 @@ export default function BrowserPage() {
     try {
       const res = await fetch("/api/browser/candidate-profile", {
         method: "PUT",
+        signal: AbortSignal.timeout(20_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...profile, version: savedProfile.version }),
       });
@@ -1188,10 +1189,13 @@ export default function BrowserPage() {
                 : "Profile save failed. Your edits are still here.",
         });
       }
-    } catch {
+    } catch (error) {
       setNotice({
         tone: "bad",
-        text: "Could not reach the server. Your edits are still here.",
+        text:
+          error instanceof DOMException && error.name === "TimeoutError"
+            ? "Save timed out. Your edits are still here. The server may have saved them."
+            : "Could not reach the server. Your edits are still here.",
       });
     } finally {
       setProfileSaving(false);

@@ -60,6 +60,9 @@ class _FakeAsyncSession:
     async def commit(self) -> None:
         self.committed += 1
 
+    async def rollback(self) -> None:
+        pass
+
     async def refresh(self, obj: Any, attribute_names: list[str] | None = None) -> None:
         del obj, attribute_names
         return None

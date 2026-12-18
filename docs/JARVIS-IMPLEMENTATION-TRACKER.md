@@ -130,6 +130,12 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
   verification remain open. The separately referenced acceptance fixture was
   absent from the supplied attachments.
 
+- VERIFIED (isolated PostgreSQL API test) — fixture GET/PUT round-trip,
+  application recreation, concurrent writers with one HTTP 409, hidden answers,
+  HTTP 422 for invalid salary and HTTP 401 for unauthenticated requests.
+- IN_PROGRESS — browser hard reload, network faults, provider failure and
+  delayed response. A save timeout retains the draft and reports uncertainty.
+
 ### Changed Files (audit needed)
 
 - `backend/app/api/browser.py` — Candidate profile update with version conflict detection
@@ -174,6 +180,11 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 - [ ] All specified tests pass
 
 ### Verification Status
+
+- VERIFIED (isolated PostgreSQL API test) — authenticated per-run event replay
+  pages persisted events by sequence and isolates other runs.
+- IMPLEMENTED — live stream subscribes before the snapshot. Client reconnect
+  replay and the persistent approval, receipt and delivery paths remain open.
 
 - [ ] NOT IMPLEMENTATED — fresh implementation required from scratch
 - [ ] No shared execution infrastructure exists
