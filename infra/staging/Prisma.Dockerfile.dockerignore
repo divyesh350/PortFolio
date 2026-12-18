@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+backend
+data
+docs
+.cursor
+**/.env*
+**/.venv
+**/__pycache__
+**/.pytest_cache
+agent-transcripts

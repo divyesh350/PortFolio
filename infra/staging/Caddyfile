@@ -1,0 +1,23 @@
+{
+	auto_https off
+	admin off
+}
+:80 {
+	route {
+		@external path /api/telegram/* /api/auth/google* /api/auth/workspace* /api/browser/*submit* /api/browser/vault/* /api/settings/secrets*
+		handle @external {
+			respond "External integrations disabled in staging" 403
+		}
+		handle /api/* {
+			reverse_proxy api:8000 {
+				flush_interval -1
+			}
+		}
+		handle /ws/* {
+			reverse_proxy api:8000
+		}
+		handle {
+			reverse_proxy web:3000
+		}
+	}
+}

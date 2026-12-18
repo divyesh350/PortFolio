@@ -10,10 +10,10 @@ Set JARVIS_BROWSER_DB_IS_DISPOSABLE=1 to authorize fixture writes.
 from __future__ import annotations
 
 import os
-
-from playwright.sync_api import expect, sync_playwright
+from pathlib import Path
 
 from app.core.security import AdminSessionPayload, create_session_token
+from playwright.sync_api import expect, sync_playwright
 
 ORIGIN = os.environ.get("JARVIS_BROWSER_ORIGIN", "http://127.0.0.1:3117")
 SECRET = "jarvis-local-browser-test-secret-only"
@@ -25,21 +25,39 @@ def main() -> None:
             "This test writes a synthetic profile. Use only a disposable database."
         )
 
-    jwt = create_session_token(
-        AdminSessionPayload(
-            sub="synthetic-user", email="synthetic@example.test", name="Synthetic"
-        ),
-        secret_override=SECRET,
-    )
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=os.environ.get("CHROME_EXECUTABLE"))
         context = browser.new_context()
         assert (
             context.request.get(ORIGIN + "/api/browser/candidate-profile").status == 401
         )
-        context.add_cookies(
-            [{"name": "portfolio_admin_session", "value": jwt, "url": ORIGIN}]
-        )
+        staging_env = os.environ.get("JARVIS_BROWSER_STAGING_ENV")
+        if staging_env:
+            env = dict(
+                line.split("=", 1)
+                for line in Path(staging_env).read_text().splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            )
+            login = context.request.post(
+                ORIGIN + "/api/auth/login",
+                data={
+                    "email": env["STAGING_ADMIN_EMAIL"],
+                    "password": env["STAGING_ADMIN_PASSWORD"],
+                },
+            )
+            assert login.ok, f"Staging login returned HTTP {login.status}"
+        else:
+            jwt = create_session_token(
+                AdminSessionPayload(
+                    sub="synthetic-user",
+                    email="synthetic@example.test",
+                    name="Synthetic",
+                ),
+                secret_override=SECRET,
+            )
+            context.add_cookies(
+                [{"name": "portfolio_admin_session", "value": jwt, "url": ORIGIN}]
+            )
         initial = context.request.get(ORIGIN + "/api/browser/candidate-profile")
         assert initial.ok, initial.text()
         seeded = context.request.put(
