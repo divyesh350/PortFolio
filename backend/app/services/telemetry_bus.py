@@ -47,11 +47,29 @@ LIVE_EVENTS_CHANNEL = "jarvis:live:events"
 LIVE_RECENT_KEY = "jarvis:live:recent"
 CANCEL_ALL_KEY = "jarvis:run:cancel:all"
 MAX_RECENT_EVENTS = 100
+APPROVAL_VALIDATE_KEY = "jarvis:approval:validate"
+APPROVAL_EXECUTE_KEY = "jarvis:approval:execute"
+APPROVAL_EXPIRY_KEY = "jarvis:approval:expiry"
 
 
 def cancel_run_key(run_id: str) -> str:
     """Return the Redis key flagging an individual execution run as cancelled."""
     return f"jarvis:run:cancel:{run_id}"
+
+
+def approval_validate_key() -> str:
+    """Return the Redis key for approval validation state."""
+    return APPROVAL_VALIDATE_KEY
+
+
+def approval_execute_key() -> str:
+    """Return the Redis key for approval execution state."""
+    return APPROVAL_EXECUTE_KEY
+
+
+def approval_expiry_key(run_id: str) -> str:
+    """Return the Redis key for approval expiry tracking."""
+    return f"jarvis:approval:expiry:{run_id}"
 
 
 def redact_payload(value: Any) -> Any:

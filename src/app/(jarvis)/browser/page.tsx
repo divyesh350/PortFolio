@@ -267,6 +267,9 @@ export default function BrowserPage() {
 
   // Candidate Profile
   const [profileSaving, setProfileSaving] = useState(false);
+  const [_savedProfile, setSavedProfile] = useState<CandidateProfile | null>(
+    null,
+  );
   const [profile, setProfile] = useState<CandidateProfile>({
     fullName: "",
     email: "",
@@ -287,6 +290,45 @@ export default function BrowserPage() {
     targetSalaryMin: "",
     targetSalaryCurrency: "INR",
   });
+
+  // Profile loader: fetches profile from DB on mount and sets _savedProfile
+  useEffect(() => {
+    const loadProfile = async () => {
+      try {
+        const res = await fetch("/api/browser/candidate-profile", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+
+        setSavedProfile(data);
+        // Populate form fields from saved profile, preserving empty strings for unset fields
+        setProfile((prev) => ({
+          ...prev,
+          fullName: data.fullName ?? "",
+          email: data.email ?? "",
+          phone: data.phone ?? "",
+          location: data.location ?? "",
+          linkedinUrl: data.linkedinUrl ?? "",
+          portfolioUrl: data.portfolioUrl ?? "",
+          yearsExperience: data.yearsExperience ?? "",
+          currentTitle: data.currentTitle ?? "",
+          noticePeriod: data.noticePeriod ?? "",
+          expectedSalary: data.expectedSalary ?? "",
+          workAuthorization: data.workAuthorization ?? "",
+          targetRoles: data.targetRoles ?? "",
+          preferredLocations: data.preferredLocations ?? "",
+          workModes: data.workModes ?? "remote, hybrid, onsite",
+          skills: data.skills ?? "",
+          targetSalaryMin: data.targetSalaryMin ?? "",
+          targetSalaryCurrency: data.targetSalaryCurrency ?? "INR",
+        }));
+      } catch (err) {
+        console.error("Failed to load profile:", err);
+      }
+    };
+    loadProfile();
+  }, []);
 
   const loadChatMessages = useCallback(async (chatId: string) => {
     try {
@@ -1153,6 +1195,10 @@ export default function BrowserPage() {
         body: JSON.stringify(profile),
       });
       if (res.ok) {
+        const data = await res.json();
+        // Update _savedProfile with persisted state from backend
+
+        setSavedProfile(data);
         setNotice({
           tone: "ok",
           text: "Candidate profile saved.",
