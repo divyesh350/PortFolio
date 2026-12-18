@@ -126,15 +126,12 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 - IMPLEMENTED — profile writes acquire a PostgreSQL row lock before comparing
   versions; updates preserve hidden answers when omitted.
 - IMPLEMENTED — Prisma and Alembic migrations both add the version column.
-- IN_PROGRESS — live database, hard reload, concurrent writers and failed-save
-  verification remain open. The separately referenced acceptance fixture was
-  absent from the supplied attachments.
-
 - VERIFIED (isolated PostgreSQL API test) — fixture GET/PUT round-trip,
   application recreation, concurrent writers with one HTTP 409, hidden answers,
   HTTP 422 for invalid salary and HTTP 401 for unauthenticated requests.
-- IN_PROGRESS — browser hard reload, network faults, provider failure and
-  delayed response. A save timeout retains the draft and reports uncertainty.
+- VERIFIED (Chromium with intercepted API) — hard reload, delayed and obsolete
+  GET responses, network faults, provider failure, two-tab conflicts, and draft
+  retention without false success messages.
 
 ### Changed Files (audit needed)
 
@@ -156,6 +153,11 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 ---
 
 ## Ticket 03 — Shared execution, progress and approvals
+
+**IN_PROGRESS.** Client reconnect uses stored event cursors. PostgreSQL tests
+cover independent cancellation, approval conflicts, expiry and invalidation.
+Gmail approvals use a durable queue. Broad transport recovery and original
+acceptance coverage remain open.
 
 ### Requirements
 
@@ -212,6 +214,10 @@ open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
 ---
 
 ## Ticket 04 — Obsidian, Artifacts and chat continuity
+
+**IN_PROGRESS.** Atomic note writes, distinct capture identities, persisted
+conversation research, artifact links, Markdown preview and downloads are
+implemented. The dental clinic scenario and indexing recovery remain open.
 
 ### Requirements
 

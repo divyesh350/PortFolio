@@ -63,3 +63,24 @@ Resume by wiring client reconnect to the per-run replay API and using a
 transactional approval transition. External transports need explicit
 idempotency or reconciliation before retrying an ambiguous send. Complete
 the browser profile acceptance cases and remaining tickets in plan order.
+
+## Follow-up from 4ebb247
+
+- Ticket 02: headless Chromium passed the profile fixture with intercepted API
+  responses, including hard reload, two tabs, 409, 422, 401, timeout, failed
+  providers, out-of-order GET and draft preservation. PostgreSQL API
+  persistence and Chromium UI behavior were exercised in separate tests.
+- Database: all 33 Prisma migrations applied on a fresh disposable pgvector
+  container. Alembic advanced from a stamped 0016 baseline through 17 and 0018. Replaying historical Alembic on top of the latest Prisma schema fails
+  at 0005 on its legacy provider index. Fresh combined-chain parity remains open.
+- Ticket 03: reconnect uses per-run event recovery. PostgreSQL serializes
+  cancellation and terminal publication. Approval receipts record expiry,
+  invalidation and outcomes. Gmail approvals queue durably and a scheduler
+  claims them; ambiguous sends need reconciliation before any retry.
+- Ticket 04: notes use atomic replacement and distinct capture paths.
+  Chat persists research artifacts and loads same-session research for follow-up.
+  Artifact deep links, Markdown preview and downloads are implemented.
+
+Resume with the dental clinic scenario across reopened chat, Gmail worker
+receipt verification and browser reconnect coverage. Complete vault indexing
+retry and artifact sync, then continue through the remaining tickets in plan order.

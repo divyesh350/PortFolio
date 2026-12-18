@@ -1511,6 +1511,7 @@ async def list_proposals(
             "summary": p.summary,
             "payload": p.payload,
             "payloadHash": p.payloadHash,
+            "executionReceipt": p.executionReceipt,
             "status": p.status,
             "expiresAt": p.expiresAt.isoformat(),
             "resolvedAt": p.resolvedAt.isoformat() if p.resolvedAt else None,

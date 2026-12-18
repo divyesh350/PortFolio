@@ -48,6 +48,28 @@ export interface SkillSuggestionFrame {
   skillSuggestion?: SkillSuggestionDto | null;
 }
 
+interface ReplayPage {
+  events: ToolCallEventDto[];
+  nextSequence: number;
+  hasMore: boolean;
+}
+
+function mergeEvents(
+  previous: ToolCallEventDto[],
+  incoming: ToolCallEventDto[],
+) {
+  const unique = new Map(previous.map((event) => [event.id, event]));
+  for (const event of incoming) unique.set(event.id, event);
+  return [...unique.values()]
+    .sort(
+      (a, b) =>
+        (a.createdAt ?? "").localeCompare(b.createdAt ?? "") ||
+        a.runId.localeCompare(b.runId) ||
+        a.sequence - b.sequence,
+    )
+    .slice(-80);
+}
+
 type SignalListener = (event: ToolCallEventDto) => void;
 type TokenListener = (frame: TokenFrame) => void;
 
@@ -115,8 +137,47 @@ export function useJarvisLiveStream(
     let source: EventSource | null = null;
     let retryTimer: number | null = null;
 
+    const running = new Set<string>();
+    const sequences = new Map<string, number>();
+    const pendingRecovery = new Map<string, number>();
+
+    const remember = (event: ToolCallEventDto) => {
+      sequences.set(
+        event.runId,
+        Math.max(sequences.get(event.runId) ?? 0, event.sequence),
+      );
+    };
+
+    const recover = async (runId: string, signal: AbortSignal) => {
+      let cursor = pendingRecovery.get(runId) ?? 0;
+      while (!signal.aborted) {
+        const response = await fetch(
+          `/api/jarvis/runs/${encodeURIComponent(runId)}/events?afterSequence=${cursor}`,
+          { signal, cache: "no-store" },
+        );
+        if (!response.ok) throw new Error("Execution event recovery failed");
+        const page = (await response.json()) as ReplayPage;
+        if (signal.aborted) return;
+        setEvents((previous) => mergeEvents(previous, page.events));
+        page.events.forEach(remember);
+        if (!page.hasMore) {
+          pendingRecovery.delete(runId);
+          return;
+        }
+        if (page.nextSequence <= cursor)
+          throw new Error("Execution recovery cursor stalled");
+        cursor = page.nextSequence;
+        pendingRecovery.set(runId, cursor);
+      }
+    };
+
+    let reconnecting = false;
+    let recovery: AbortController | null = null;
+
     const connect = () => {
       if (closed) return;
+      const controller = new AbortController();
+      recovery = controller;
       source = new EventSource("/api/jarvis/events/stream");
 
       source.addEventListener("open", () => {
@@ -130,25 +191,28 @@ export function useJarvisLiveStream(
             activeRuns?: ExecutionRunDto[];
             recentEvents?: ToolCallEventDto[];
           };
-          if (Array.isArray(data.activeRuns)) {
-            setActiveRuns(data.activeRuns);
-          }
-          if (
-            Array.isArray(data.recentEvents) &&
-            data.recentEvents.length > 0
-          ) {
-            setEvents((prev) => {
-              const merged = [...prev];
-              const seen = new Set(merged.map((e) => e.id));
-              for (const ev of data.recentEvents ?? []) {
-                if (!seen.has(ev.id)) {
-                  merged.push(ev);
-                  seen.add(ev.id);
-                }
+          const runs = data.activeRuns ?? [];
+          const recent = data.recentEvents ?? [];
+          running.clear();
+          for (const run of runs) running.add(run.id);
+          setActiveRuns(runs);
+
+          if (reconnecting) {
+            for (const runId of new Set([
+              ...running,
+              ...recent.map((event) => event.runId),
+            ])) {
+              if (!pendingRecovery.has(runId)) {
+                pendingRecovery.set(runId, sequences.get(runId) ?? 0);
               }
-              return merged.slice(-80);
-            });
+            }
+            for (const runId of pendingRecovery.keys()) {
+              // Keep the saved cursor if fetch fails so the next reconnect can resume.
+              void recover(runId, controller.signal).catch(() => {});
+            }
           }
+          recent.forEach(remember);
+          setEvents((previous) => mergeEvents(previous, recent));
         } catch {
           // Ignore malformed snapshot frame
         }
@@ -211,6 +275,8 @@ export function useJarvisLiveStream(
             return;
           }
           if (frame.run) {
+            if (frame.run.status === "running") running.add(frame.run.id);
+            else running.delete(frame.run.id);
             setActiveRuns((prev) => {
               const filtered = prev.filter((r) => r.id !== frame.run.id);
               return frame.run.status === "running"
@@ -220,6 +286,7 @@ export function useJarvisLiveStream(
           }
           if (frame.kind === "event" && frame.event) {
             const ev = frame.event;
+            remember(ev);
             setEvents((prev) => {
               if (prev.some((item) => item.id === ev.id)) return prev;
               return [...prev, ev].slice(-80);
@@ -235,6 +302,12 @@ export function useJarvisLiveStream(
 
       source.onerror = () => {
         setConnected(false);
+        reconnecting = true;
+        controller.abort();
+        for (const id of running) {
+          if (!pendingRecovery.has(id))
+            pendingRecovery.set(id, sequences.get(id) ?? 0);
+        }
         source?.close();
         source = null;
         if (!closed) {
@@ -247,6 +320,7 @@ export function useJarvisLiveStream(
 
     return () => {
       closed = true;
+      recovery?.abort();
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       source?.close();
     };

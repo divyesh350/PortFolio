@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -522,16 +523,18 @@ async def test_life_os_and_research_redis_caches_and_invalidation(
     assert len(snap_cached["tasks"]) == 1
 
     # Approving a proposal invalidates the snapshot cache
+    payload = {"entity": "task", "operation": "create", "after": {"title": "Third Task"}}
     prop = JarvisProposal(
         id="p-1",
         source="neural_core",
         kind="life_os_crud",
         summary="Create task: Second Task",
-        payload={"entity": "task", "operation": "create", "after": {"title": "Third Task"}},
-        payloadHash="h",
+        payload=payload,
+        payloadHash=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24],
         status="pending",
-        expiresAt=datetime.now(UTC),
+        expiresAt=datetime.now(UTC) + timedelta(hours=1),
     )
+    db.add(prop)
     await decide_proposal_with_side_effect(db, redis, proposal=prop, action="approve")  # type: ignore[arg-type]
     snap_fresh = await read_life_os_snapshot(db, redis_client=redis)  # type: ignore[arg-type]
     assert len(snap_fresh["tasks"]) == 3

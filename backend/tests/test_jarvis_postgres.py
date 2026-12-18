@@ -17,6 +17,7 @@ from app.api.jarvis import router as jarvis_router
 from app.core.auth import get_current_admin
 from app.db.models.jarvis import CandidateApplyProfile, JarvisExecutionRun, JarvisToolCallEvent
 from app.db.session import get_db_session
+from app.services.telemetry_bus import request_run_cancel, start_run
 
 PROFILE = "/api/browser/candidate-profile"
 FIXTURE = {
@@ -155,5 +156,38 @@ async def test_replay_events_recovers_only_requested_run(postgres_app) -> None:
                 ("first", 3)
             ]
             assert (await client.get("/api/jarvis/runs/missing/events")).status_code == 404
+    finally:
+        await scoped.dispose()
+
+
+async def test_cancelled_execution_survives_new_session_and_isolates_other_runs(
+    postgres_app,
+) -> None:
+    _, scoped = postgres_app()
+    try:
+        async with scoped.begin() as conn:
+            await conn.run_sync(JarvisExecutionRun.__table__.create)
+        sessions = async_sessionmaker(scoped, expire_on_commit=False)
+        async with sessions() as worker, sessions() as sibling, sessions() as controller:
+            cancelled = await start_run(worker, None, trigger_type="chat", title="Cancel this")
+            unaffected = await start_run(sibling, None, trigger_type="chat", title="Preserve this")
+            cancelled_id = cancelled.run.id
+            unaffected_id = unaffected.run.id
+
+            assert not await cancelled.cancellation_requested()
+            result = await request_run_cancel(controller, None, run_id=cancelled_id)
+            assert [run["id"] for run in result] == [cancelled_id]
+            assert await cancelled.cancellation_requested()
+            assert not await unaffected.cancellation_requested()
+
+            # A late completion must preserve the cancellation already committed by another client.
+            assert (await cancelled.finish("completed")).status == "cancelled"
+            assert (await unaffected.finish("completed")).status == "completed"
+            assert await request_run_cancel(controller, None, run_id=unaffected_id) == []
+
+        async with sessions() as independent:
+            row = await independent.get(JarvisExecutionRun, cancelled_id)
+            assert row is not None and row.status == "cancelled"
+            assert row.endedAt is not None
     finally:
         await scoped.dispose()

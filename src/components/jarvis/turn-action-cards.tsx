@@ -48,7 +48,10 @@ interface TurnActionCardsProps {
 }
 
 function parseAlreadyResolvedStatus(detail: string): string | null {
-  const m = /already\s+(approved|rejected|expired)/i.exec(detail);
+  const m =
+    /already\s+(approved|rejected|expired|invalidated|queued|executing|unknown|failed)/i.exec(
+      detail,
+    );
   return m?.[1]?.toLowerCase() ?? null;
 }
 
@@ -84,10 +87,19 @@ export function TurnActionCards({
         body: JSON.stringify({ action }),
       });
       if (res.ok) {
+        const data = (await res.json()) as {
+          status?: string;
+          success?: boolean;
+        };
+        if (!data.status)
+          throw new Error("The server did not confirm a proposal status.");
+        const status = data.status;
         setResolvedIds((prev) => ({
           ...prev,
-          [proposalId]: action === "approve" ? "approved" : "rejected",
+          [proposalId]: status,
         }));
+        if (data.success === false)
+          setErrorMsg(`Proposal execution is ${status}.`);
         onStateUpdated?.();
         return;
       }
@@ -97,8 +109,9 @@ export function TurnActionCards({
         message?: string;
       };
       const detail = errBody.detail || errBody.error || errBody.message || "";
-      const already =
-        res.status === 400 ? parseAlreadyResolvedStatus(detail) : null;
+      const already = [400, 409].includes(res.status)
+        ? parseAlreadyResolvedStatus(detail)
+        : null;
       if (already) {
         setResolvedIds((prev) => ({ ...prev, [proposalId]: already }));
         onStateUpdated?.();

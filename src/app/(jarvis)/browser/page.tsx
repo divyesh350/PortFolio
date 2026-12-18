@@ -407,10 +407,14 @@ export default function BrowserPage() {
         await Promise.all([
           fetch("/api/browser/sessions", { cache: "no-store" }),
           fetch("/api/browser/sites", { cache: "no-store" }),
-          fetch("/api/browser/providers", { cache: "no-store" }),
+          fetch("/api/browser/providers", { cache: "no-store" }).catch(
+            () => null,
+          ),
           fetch("/api/browser/connections", { cache: "no-store" }),
           fetch("/api/browser/vault", { cache: "no-store" }),
-          fetch("/api/browser/providers/available", { cache: "no-store" }),
+          fetch("/api/browser/providers/available", {
+            cache: "no-store",
+          }).catch(() => null),
           fetch("/api/browser/chats", { cache: "no-store" }),
           fetch("/api/browser/jobs", { cache: "no-store" }),
         ]);
@@ -418,10 +422,10 @@ export default function BrowserPage() {
         setSessions((await sRes.json()) as Session[]);
       }
       if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
-      if (pRes.ok) setProviderConfigs((await pRes.json()) as ProviderConfig[]);
+      if (pRes?.ok) setProviderConfigs((await pRes.json()) as ProviderConfig[]);
       if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
       if (vRes.ok) setVaultEntries((await vRes.json()) as VaultEntry[]);
-      if (avRes.ok) {
+      if (avRes?.ok) {
         const av = (await avRes.json()) as {
           options?: BrowserProviderOptionDto[];
           recommended?: string;
@@ -459,10 +463,12 @@ export default function BrowserPage() {
     Promise.all([
       fetch("/api/browser/sessions", { cache: "no-store" }),
       fetch("/api/browser/sites", { cache: "no-store" }),
-      fetch("/api/browser/providers", { cache: "no-store" }),
+      fetch("/api/browser/providers", { cache: "no-store" }).catch(() => null),
       fetch("/api/browser/connections", { cache: "no-store" }),
       fetch("/api/browser/vault", { cache: "no-store" }),
-      fetch("/api/browser/providers/available", { cache: "no-store" }),
+      fetch("/api/browser/providers/available", { cache: "no-store" }).catch(
+        () => null,
+      ),
       fetch("/api/browser/chats", { cache: "no-store" }),
     ])
       .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, chRes]) => {
@@ -477,11 +483,11 @@ export default function BrowserPage() {
           setSessions(sessionList);
         }
         if (scRes.ok) setSiteConfigs((await scRes.json()) as SiteConfig[]);
-        if (pRes.ok)
+        if (pRes?.ok)
           setProviderConfigs((await pRes.json()) as ProviderConfig[]);
         if (cRes.ok) setConnections((await cRes.json()) as SiteConnection[]);
         if (vRes.ok) setVaultEntries((await vRes.json()) as VaultEntry[]);
-        if (avRes.ok) {
+        if (avRes?.ok) {
           const av = (await avRes.json()) as {
             options?: BrowserProviderOptionDto[];
           };

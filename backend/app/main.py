@@ -55,6 +55,7 @@ from app.db.neon_sync import run_nightly_b2_backup
 from app.db.session import get_db_manager
 from app.obsidian.vault_watcher import ObsidianVaultWatcher
 from app.rag.memory_compactor import run_memory_compactor
+from app.services.gmail_delivery import dispatch_queued_gmail, recover_abandoned_gmail
 from app.services.gmail_monitor import sync_and_triage_gmail
 from app.services.telemetry_bus import start_run
 
@@ -171,6 +172,16 @@ async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None
         logger.error("Scheduled memory compactor failed: %s", exc)
 
 
+async def _scheduled_gmail_delivery(redis_client: Redis | None = None) -> None:
+    maker = get_db_manager().get_active_session_maker()
+    try:
+        async with maker() as session:
+            await recover_abandoned_gmail(session)
+            await dispatch_queued_gmail(session, redis_client)
+    except (SQLAlchemyError, OSError, RuntimeError) as exc:
+        logger.error("Scheduled Gmail delivery failed: %s", type(exc).__name__)
+
+
 async def _scheduled_gmail_monitor(redis_client: Redis | None = None) -> None:
     maker = get_db_manager().get_active_session_maker()
     try:
@@ -238,6 +249,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         IntervalTrigger(minutes=15),
         args=[redis_client],
         id="proactive_assistant_tick",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_gmail_delivery,
+        IntervalTrigger(seconds=15),
+        args=[redis_client],
+        id="gmail_delivery",
         replace_existing=True,
     )
     scheduler.start()

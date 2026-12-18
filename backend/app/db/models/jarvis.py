@@ -183,6 +183,7 @@ class JarvisProposal(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     payloadHash: Mapped[str] = mapped_column("payloadHash", String, nullable=False)
+    executionReceipt: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
     expiresAt: Mapped[datetime] = mapped_column(
         "expiresAt", DateTime(timezone=True), nullable=False
