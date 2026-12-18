@@ -1251,18 +1251,18 @@ async def update_candidate_profile(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    prof = await get_or_create_candidate_profile(db)
+    prof = await get_or_create_candidate_profile(db, for_update=True)
     if prof.version != payload.version:
         raise HTTPException(
             status_code=409,
             detail="Profile has been modified by another session. Please refresh and try again.",
         )
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    for field, value in payload.model_dump(exclude_unset=True, exclude={"version"}).items():
         setattr(prof, field, value)
     prof.version += 1
+    saved = serialize_candidate_profile(prof)
     await db.commit()
-    await db.refresh(prof)
-    return serialize_candidate_profile(prof)
+    return saved
 
 
 class JobDiscoverRequest(BaseModel):

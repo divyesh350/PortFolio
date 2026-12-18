@@ -5,6 +5,9 @@
 **Last Updated:** Fri Dec 18 2026
 **Branch:** `impl/jarvis-tickets-00-16`
 
+Historical check results below describe the previous run. Current evidence and
+open gates are recorded in [JARVIS-HANDOVER.md](./JARVIS-HANDOVER.md).
+
 ---
 
 ## Ticket 00 — Establish the baseline
@@ -12,18 +15,18 @@
 ### Requirements
 
 - [x] Feature branch created from main at appropriate commit
-- [x] Docker Postgres running for development
-- [x] All Prisma migrations applied (head at 0016_jarvis_complete_platform)
-- [x] Database seeded with reference content
-- [x] All checks pass before proceeding
+- [ ] Docker Postgres running for development
+- [ ] All Prisma migrations applied (head at 0016_jarvis_complete_platform)
+- [ ] Database seeded with reference content
+- [ ] All checks pass before proceeding
 
 ### Acceptance Criteria
 
 - [x] Feature branch created and checked out
-- [x] Docker Postgres container running with jarvis user/database
-- [x] All 33 Prisma migrations + Alembic 0016 applied
-- [x] Database seeded successfully
-- [x] All verification commands pass with 0 failures
+- [ ] Docker Postgres container running with jarvis user/database
+- [ ] All 33 Prisma migrations + Alembic 0016 applied
+- [ ] Database seeded successfully
+- [ ] All verification commands pass with 0 failures
 
 ### Verification Status
 
@@ -65,7 +68,7 @@
 - [x] Payload `habitName` is ignored; `habit_id` from path is authoritative
 - [x] Same habit/date triggers upsert (toggle existing log on/off)
 - [x] 5 regression tests pass
-- [x] All existing checks still pass
+- [ ] All existing checks still pass
 
 ### Verification Status
 
@@ -97,9 +100,9 @@
 ### Requirements
 
 - [ ] Verify complete GET → PUT → database persistence → independent GET → hard reload flow
-- [ ] Implement one frontend profile loader
-- [ ] Separate saved profile state from unsaved form state
-- [ ] Prevent unrelated requests from resetting profile information
+- [x] Implement one frontend profile loader (IMPLEMENTED)
+- [x] Separate saved profile state from unsaved form state (IMPLEMENTED)
+- [x] Prevent unrelated requests from resetting profile information (IMPLEMENTED)
 - [ ] Verify every profile field, including hidden custom answers
 - [ ] Test concurrent edits, failed requests, stale responses and authentication failures
 - [ ] Verify the original acceptance fixture
@@ -118,14 +121,14 @@
 
 ### Verification Status
 
-- [ ] NOT YET VERIFIED — requires reimplementation per original spec
-- [ ] Current implementation has version field with optimistic locking but lacks:
-  - Profile state separation (saved vs unsaved form state)
-  - Prevention of unrelated requests resetting profile
-  - Full GET → PUT → persistence → GET → hard reload flow verification
-  - Concurrent edit testing
-  - Stale response handling
-  - Authentication failure handling
+- IMPLEMENTED — one abortable browser profile loader; separate form draft and
+  saved version; saves send the version; unrelated refreshes leave the draft intact.
+- IMPLEMENTED — profile writes acquire a PostgreSQL row lock before comparing
+  versions; updates preserve hidden answers when omitted.
+- IMPLEMENTED — Prisma and Alembic migrations both add the version column.
+- IN_PROGRESS — live database, hard reload, concurrent writers and failed-save
+  verification remain open. The separately referenced acceptance fixture was
+  absent from the supplied attachments.
 
 ### Changed Files (audit needed)
 
@@ -137,9 +140,9 @@
 
 ### Required Corrective Actions
 
-- [ ] Audit existing profile form state management
-- [ ] Separate saved profile state from unsaved form state
-- [ ] Implement one frontend profile loader
+- [x] Audit existing profile form state management (IMPLEMENTED)
+- [x] Separate saved profile state from unsaved form state (IMPLEMENTED)
+- [x] Implement one frontend profile loader (IMPLEMENTED)
 - [ ] Add persistence verification flow (GET → PUT → DB → GET → reload)
 - [ ] Add regression tests for concurrent edits, failures, stale responses, auth failures
 - [ ] Verify original acceptance fixture passes

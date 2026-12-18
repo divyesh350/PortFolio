@@ -20,9 +20,13 @@ from app.core.config import get_settings
 from app.db.models.jarvis import CandidateApplyProfile
 
 
-async def get_or_create_candidate_profile(db: AsyncSession) -> CandidateApplyProfile:
+async def get_or_create_candidate_profile(
+    db: AsyncSession, *, for_update: bool = False
+) -> CandidateApplyProfile:
     """Return singleton `CandidateApplyProfile`, initializing defaults if absent."""
     profile_query = select(CandidateApplyProfile).where(CandidateApplyProfile.id == "singleton")
+    if for_update:
+        profile_query = profile_query.with_for_update().execution_options(populate_existing=True)
     row = (await db.execute(profile_query)).scalar_one_or_none()
     if row is not None:
         return row

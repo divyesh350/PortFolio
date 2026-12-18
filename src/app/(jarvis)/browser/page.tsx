@@ -267,9 +267,10 @@ export default function BrowserPage() {
 
   // Candidate Profile
   const [profileSaving, setProfileSaving] = useState(false);
-  const [_savedProfile, setSavedProfile] = useState<CandidateProfile | null>(
+  const [savedProfile, setSavedProfile] = useState<{ version: number } | null>(
     null,
   );
+  const [profileLoadError, setProfileLoadError] = useState("");
   const [profile, setProfile] = useState<CandidateProfile>({
     fullName: "",
     email: "",
@@ -291,43 +292,68 @@ export default function BrowserPage() {
     targetSalaryCurrency: "INR",
   });
 
-  // Profile loader: fetches profile from DB on mount and sets _savedProfile
   useEffect(() => {
+    const controller = new AbortController();
     const loadProfile = async () => {
       try {
         const res = await fetch("/api/browser/candidate-profile", {
           cache: "no-store",
+          signal: controller.signal,
         });
-        if (!res.ok) return;
-        const data = await res.json();
-
-        setSavedProfile(data);
-        // Populate form fields from saved profile, preserving empty strings for unset fields
-        setProfile((prev) => ({
-          ...prev,
-          fullName: data.fullName ?? "",
-          email: data.email ?? "",
-          phone: data.phone ?? "",
-          location: data.location ?? "",
-          linkedinUrl: data.linkedinUrl ?? "",
-          portfolioUrl: data.portfolioUrl ?? "",
-          yearsExperience: data.yearsExperience ?? "",
-          currentTitle: data.currentTitle ?? "",
-          noticePeriod: data.noticePeriod ?? "",
-          expectedSalary: data.expectedSalary ?? "",
-          workAuthorization: data.workAuthorization ?? "",
-          targetRoles: data.targetRoles ?? "",
-          preferredLocations: data.preferredLocations ?? "",
-          workModes: data.workModes ?? "remote, hybrid, onsite",
-          skills: data.skills ?? "",
-          targetSalaryMin: data.targetSalaryMin ?? "",
-          targetSalaryCurrency: data.targetSalaryCurrency ?? "INR",
-        }));
-      } catch (err) {
-        console.error("Failed to load profile:", err);
+        if (!res.ok) {
+          throw new Error(
+            res.status === 401 || res.status === 403
+              ? "Sign in again to load your candidate profile."
+              : "Could not load your candidate profile. Reload to try again.",
+          );
+        }
+        const cp = (await res.json()) as Record<string, unknown>;
+        if (controller.signal.aborted) return;
+        if (typeof cp.version !== "number")
+          throw new Error("Invalid profile version.");
+        setSavedProfile({ version: cp.version });
+        setProfile({
+          fullName: String(cp.fullName ?? ""),
+          email: String(cp.email ?? ""),
+          phone: String(cp.phone ?? ""),
+          location: String(cp.location ?? ""),
+          linkedinUrl: String(cp.linkedinUrl ?? ""),
+          githubUrl: String(cp.githubUrl ?? ""),
+          portfolioUrl: String(cp.portfolioUrl ?? ""),
+          yearsExperience:
+            cp.yearsExperience != null ? String(cp.yearsExperience) : "",
+          currentTitle: String(cp.currentTitle ?? ""),
+          noticePeriod: String(cp.noticePeriod ?? ""),
+          expectedSalary: String(cp.expectedSalary ?? ""),
+          workAuthorization: String(cp.workAuthorization ?? ""),
+          targetRoles: Array.isArray(cp.targetRoles)
+            ? cp.targetRoles.join(", ")
+            : String(cp.targetRoles ?? ""),
+          preferredLocations: Array.isArray(cp.preferredLocations)
+            ? cp.preferredLocations.join(", ")
+            : String(cp.preferredLocations ?? ""),
+          workModes: Array.isArray(cp.workModes)
+            ? cp.workModes.join(", ")
+            : String(cp.workModes ?? "remote, hybrid, onsite"),
+          skills: Array.isArray(cp.skills)
+            ? cp.skills.join(", ")
+            : String(cp.skills ?? ""),
+          targetSalaryMin:
+            cp.targetSalaryMin != null ? String(cp.targetSalaryMin) : "",
+          targetSalaryCurrency: String(cp.targetSalaryCurrency ?? "INR"),
+        });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setProfileLoadError(
+            error instanceof Error
+              ? error.message
+              : "Could not load your candidate profile.",
+          );
+        }
       }
     };
-    loadProfile();
+    void loadProfile();
+    return () => controller.abort();
   }, []);
 
   const loadChatMessages = useCallback(async (chatId: string) => {
@@ -377,7 +403,7 @@ export default function BrowserPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes, jRes] =
+      const [sRes, scRes, pRes, cRes, vRes, avRes, chRes, jRes] =
         await Promise.all([
           fetch("/api/browser/sessions", { cache: "no-store" }),
           fetch("/api/browser/sites", { cache: "no-store" }),
@@ -385,7 +411,6 @@ export default function BrowserPage() {
           fetch("/api/browser/connections", { cache: "no-store" }),
           fetch("/api/browser/vault", { cache: "no-store" }),
           fetch("/api/browser/providers/available", { cache: "no-store" }),
-          fetch("/api/browser/candidate-profile", { cache: "no-store" }),
           fetch("/api/browser/chats", { cache: "no-store" }),
           fetch("/api/browser/jobs", { cache: "no-store" }),
         ]);
@@ -402,33 +427,6 @@ export default function BrowserPage() {
           recommended?: string;
         };
         if (Array.isArray(av.options)) setAvailableEngines(av.options);
-      }
-      if (cpRes.ok) {
-        const cp = (await cpRes.json()) as Record<string, unknown>;
-        const arrStr = (val: unknown) =>
-          Array.isArray(val) ? val.join(", ") : String(val ?? "");
-        setProfile({
-          fullName: String(cp.fullName ?? ""),
-          email: String(cp.email ?? ""),
-          phone: String(cp.phone ?? ""),
-          location: String(cp.location ?? ""),
-          linkedinUrl: String(cp.linkedinUrl ?? ""),
-          githubUrl: String(cp.githubUrl ?? ""),
-          portfolioUrl: String(cp.portfolioUrl ?? ""),
-          yearsExperience:
-            cp.yearsExperience != null ? String(cp.yearsExperience) : "",
-          currentTitle: String(cp.currentTitle ?? ""),
-          noticePeriod: String(cp.noticePeriod ?? ""),
-          expectedSalary: String(cp.expectedSalary ?? ""),
-          workAuthorization: String(cp.workAuthorization ?? ""),
-          targetRoles: arrStr(cp.targetRoles),
-          preferredLocations: arrStr(cp.preferredLocations),
-          workModes: arrStr(cp.workModes) || "remote, hybrid, onsite",
-          skills: arrStr(cp.skills),
-          targetSalaryMin:
-            cp.targetSalaryMin != null ? String(cp.targetSalaryMin) : "",
-          targetSalaryCurrency: String(cp.targetSalaryCurrency ?? "INR"),
-        });
       }
       if (chRes.ok) {
         setChats((await chRes.json()) as BrowserChatDto[]);
@@ -465,10 +463,9 @@ export default function BrowserPage() {
       fetch("/api/browser/connections", { cache: "no-store" }),
       fetch("/api/browser/vault", { cache: "no-store" }),
       fetch("/api/browser/providers/available", { cache: "no-store" }),
-      fetch("/api/browser/candidate-profile", { cache: "no-store" }),
       fetch("/api/browser/chats", { cache: "no-store" }),
     ])
-      .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, cpRes, chRes]) => {
+      .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, chRes]) => {
         if (!active) return;
         if (window.location.hash === "#profile") setActiveTab("profile");
         if (window.location.hash === "#jobs") setActiveTab("jobs");
@@ -489,39 +486,6 @@ export default function BrowserPage() {
             options?: BrowserProviderOptionDto[];
           };
           if (Array.isArray(av.options)) setAvailableEngines(av.options);
-        }
-        if (cpRes.ok) {
-          const cp = (await cpRes.json()) as Record<string, unknown>;
-          setProfile({
-            fullName: String(cp.fullName ?? ""),
-            email: String(cp.email ?? ""),
-            phone: String(cp.phone ?? ""),
-            location: String(cp.location ?? ""),
-            linkedinUrl: String(cp.linkedinUrl ?? ""),
-            githubUrl: String(cp.githubUrl ?? ""),
-            portfolioUrl: String(cp.portfolioUrl ?? ""),
-            yearsExperience:
-              cp.yearsExperience != null ? String(cp.yearsExperience) : "",
-            currentTitle: String(cp.currentTitle ?? ""),
-            noticePeriod: String(cp.noticePeriod ?? ""),
-            expectedSalary: String(cp.expectedSalary ?? ""),
-            workAuthorization: String(cp.workAuthorization ?? ""),
-            targetRoles: Array.isArray(cp.targetRoles)
-              ? cp.targetRoles.join(", ")
-              : String(cp.targetRoles ?? ""),
-            preferredLocations: Array.isArray(cp.preferredLocations)
-              ? cp.preferredLocations.join(", ")
-              : String(cp.preferredLocations ?? ""),
-            workModes: Array.isArray(cp.workModes)
-              ? cp.workModes.join(", ")
-              : String(cp.workModes ?? "remote, hybrid, onsite"),
-            skills: Array.isArray(cp.skills)
-              ? cp.skills.join(", ")
-              : String(cp.skills ?? ""),
-            targetSalaryMin:
-              cp.targetSalaryMin != null ? String(cp.targetSalaryMin) : "",
-            targetSalaryCurrency: String(cp.targetSalaryCurrency ?? "INR"),
-          });
         }
 
         let chatList: BrowserChatDto[] = [];
@@ -1186,18 +1150,16 @@ export default function BrowserPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (profileSaving) return;
+    if (profileSaving || !savedProfile) return;
     setProfileSaving(true);
     try {
       const res = await fetch("/api/browser/candidate-profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(profile),
+        body: JSON.stringify({ ...profile, version: savedProfile.version }),
       });
       if (res.ok) {
         const data = await res.json();
-        // Update _savedProfile with persisted state from backend
-
         setSavedProfile(data);
         setNotice({
           tone: "ok",
@@ -1221,7 +1183,9 @@ export default function BrowserPage() {
             ? `Enter a non-negative whole number for ${invalidNumbers.join(" and ")}.`
             : res.status === 401 || res.status === 403
               ? "Sign in again to save your candidate profile."
-              : "Profile save failed. Your edits are still here.",
+              : res.status === 409
+                ? "Another session saved a newer profile. Copy your edits before reloading."
+                : "Profile save failed. Your edits are still here.",
         });
       }
     } catch {
@@ -2643,7 +2607,15 @@ export default function BrowserPage() {
               <UserCheck className="size-3.5" aria-hidden="true" />
               Job Applier Autofill Profile (Submit remains approval-gated)
             </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {!savedProfile && (
+              <p role="status" className="mb-4 text-sm text-cd-muted">
+                {profileLoadError || "Loading candidate profile…"}
+              </p>
+            )}
+            <fieldset
+              disabled={!savedProfile}
+              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+            >
               {(
                 [
                   ["fullName", "Full Name"],
@@ -2687,9 +2659,13 @@ export default function BrowserPage() {
                   />
                 </div>
               ))}
-            </div>
+            </fieldset>
             <div className="mt-4 flex justify-end">
-              <Button type="submit" variant="primary" disabled={profileSaving}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={profileSaving || !savedProfile}
+              >
                 <Save className="size-3.5" aria-hidden="true" />
                 <span>
                   {profileSaving ? "Saving…" : "Save Candidate Profile"}
