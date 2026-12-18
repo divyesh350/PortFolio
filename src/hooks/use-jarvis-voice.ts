@@ -306,9 +306,14 @@ export function useJarvisVoice({
       }
     }
     if (audioElRef.current) {
-      audioElRef.current.pause();
-      audioElRef.current.currentTime = 0;
+      const audio = audioElRef.current;
       audioElRef.current = null;
+      audio.onplaying = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
     }
     if (objectUrlRef.current) {
       URL.revokeObjectURL(objectUrlRef.current);
@@ -426,7 +431,9 @@ export function useJarvisVoice({
 
   const playAudioBase64 = useCallback(
     async (b64: string, fallbackText?: string) => {
+      const resumeAfterPlayback = shouldResumeListenRef.current;
       stopPlayback();
+      shouldResumeListenRef.current = resumeAfterPlayback;
       if (!b64) {
         if (fallbackText) {
           setVState("speaking");
@@ -541,7 +548,9 @@ export function useJarvisVoice({
         setVState("idle");
         return;
       }
+      const resumeAfterPlayback = shouldResumeListenRef.current;
       stopPlayback();
+      shouldResumeListenRef.current = resumeAfterPlayback;
 
       const finishPlayback = () => {
         stopBargeInMonitor();
@@ -592,8 +601,13 @@ export function useJarvisVoice({
           objectUrlRef.current = url;
           const audio = new Audio(url);
           audioElRef.current = audio;
-          setVState("speaking");
-
+          audio.onplaying = () => {
+            if (audioElRef.current !== audio) return;
+            audio.onplaying = null;
+            setVState("speaking");
+            startEnergyTick();
+            void startBargeInMonitor();
+          };
           audio.onended = finishPlayback;
           audio.onerror = () => {
             stopBargeInMonitor();
@@ -639,7 +653,7 @@ export function useJarvisVoice({
               sb.appendBuffer(copy.buffer);
             });
 
-          let startedPlay = false;
+          let playbackStart: Promise<void> | undefined;
           let msePlayFailed = false;
           for await (const frame of voiceClient.stream({
             text: clean,
@@ -656,12 +670,10 @@ export function useJarvisVoice({
               if (!msePlayFailed) {
                 try {
                   await appendChunk(frame.chunk);
-                  if (!startedPlay) {
-                    startedPlay = true;
-                    startEnergyTick();
-                    await audio.play();
-                    void startBargeInMonitor();
-                  }
+                  // The decoder may need later chunks before play() resolves.
+                  playbackStart ??= audio.play().catch(() => {
+                    msePlayFailed = true;
+                  });
                 } catch {
                   msePlayFailed = true;
                   audio.pause();
@@ -671,12 +683,18 @@ export function useJarvisVoice({
               throw new Error(frame.detail || "TTS stream error");
             }
           }
-          if (!msePlayFailed && startedPlay) {
-            if (mediaSource.readyState === "open") {
-              mediaSource.endOfStream();
-            }
-            return;
+          if (audioElRef.current !== audio || signal?.aborted) return;
+          if (
+            !msePlayFailed &&
+            playbackStart &&
+            mediaSource.readyState === "open"
+          ) {
+            mediaSource.endOfStream();
+            await playbackStart;
+            if (audioElRef.current !== audio || signal?.aborted) return;
+            if (!msePlayFailed) return;
           }
+          audio.pause();
           if (objectUrlRef.current) {
             URL.revokeObjectURL(objectUrlRef.current);
             objectUrlRef.current = null;
@@ -722,9 +740,9 @@ export function useJarvisVoice({
       } catch (err) {
         if (
           cancelledRef.current ||
+          signal?.aborted ||
           (err instanceof Error && err.name === "AbortError")
         ) {
-          setVState("idle");
           return;
         }
         if (collectedChunks.length > 0) {
@@ -846,7 +864,7 @@ export function useJarvisVoice({
         let lastReplyText = "";
         let startedPlayback = false;
         let mseFailed = false;
-        let msePlaySucceeded = false;
+        let playbackStart: Promise<void> | undefined;
         let appendedCount = 0;
         const collectedChunks: BlobPart[] = [];
         let mediaSource: MediaSource | null = null;
@@ -919,7 +937,13 @@ export function useJarvisVoice({
             const audio = new Audio(url);
             activeAudio = audio;
             audioElRef.current = audio;
-            setVState("speaking");
+            audio.onplaying = () => {
+              if (audioElRef.current !== audio) return;
+              audio.onplaying = null;
+              setVState("speaking");
+              startEnergyTick();
+              void startBargeInMonitor();
+            };
             audio.onended = finishPlayback;
             audio.onerror = () => {
               mseFailed = true;
@@ -960,7 +984,7 @@ export function useJarvisVoice({
             if (sourceOpenPromise) {
               await sourceOpenPromise;
             }
-            if (mseFailed || !mediaSource || !sourceBuffer) {
+            if (settled || mseFailed || !mediaSource || !sourceBuffer) {
               return;
             }
             const sb = sourceBuffer;
@@ -986,16 +1010,18 @@ export function useJarvisVoice({
                 done();
               }
             });
-            if (!startedPlayback && activeAudio && !mseFailed) {
+            if (
+              !settled &&
+              !startedPlayback &&
+              activeAudio &&
+              activeAudio === audioElRef.current &&
+              !mseFailed
+            ) {
               startedPlayback = true;
-              startEnergyTick();
-              try {
-                await activeAudio.play();
-                msePlaySucceeded = true;
-                void startBargeInMonitor();
-              } catch {
+              // Keep appending while the decoder waits for enough MP3 frames.
+              playbackStart = activeAudio.play().catch(() => {
                 mseFailed = true;
-              }
+              });
             }
           });
         };
@@ -1074,18 +1100,28 @@ export function useJarvisVoice({
           if (mType === "flush") {
             void appendQueue.then(async () => {
               if (
+                settled ||
+                (activeAudio && audioElRef.current !== activeAudio)
+              ) {
+                return;
+              }
+              if (
                 !mseFailed &&
                 appendedCount > 0 &&
-                msePlaySucceeded &&
+                playbackStart &&
                 mediaSource?.readyState === "open"
               ) {
                 try {
                   mediaSource.endOfStream();
+                  await playbackStart;
                 } catch {
-                  // ignore
+                  mseFailed = true;
                 }
-                finishAll(true);
-                return;
+                if (settled || audioElRef.current !== activeAudio) return;
+                if (!mseFailed) {
+                  finishAll(true);
+                  return;
+                }
               }
               if (activeAudio) {
                 activeAudio.pause();
@@ -1140,7 +1176,9 @@ export function useJarvisVoice({
             } else {
               // Never replay a reply after receiving partial audio.
               if (collectedChunks.length > 0) {
-                setError("Voice playback was interrupted. The text reply is available in chat.");
+                setError(
+                  "Voice playback was interrupted. The text reply is available in chat.",
+                );
                 finishPlayback();
                 finishAll(true);
                 return;
@@ -1740,7 +1778,8 @@ export function useJarvisVoice({
         }
 
         const blob = new Blob(chunks, {
-          type: chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm",
+          type:
+            chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm",
         });
         if (blob.size > 256) {
           setUsingServerTranscription(true);

@@ -1440,16 +1440,21 @@ export function TodayHudClient() {
               liveMode={voice.liveMode}
               pausePhase={voice.pausePhase}
               voiceEngineLabel={voice.voiceEngineLabel}
-              liveActionLabel={
-                activeRuns.length > 0 && events.length > 0
-                  ? (() => {
-                      const latest = events[events.length - 1];
-                      return latest?.toolName
-                        ? `Executing ${latest.toolName} · ${latest.summary}`
-                        : latest?.summary || null;
-                    })()
-                  : null
-              }
+              liveActionLabel={(() => {
+                const run = activeRuns.find(
+                  (entry) => entry.triggerType === "chat",
+                );
+                const latest =
+                  run &&
+                  events
+                    .slice()
+                    .reverse()
+                    .find((event) => event.runId === run.id);
+                if (!latest) return null;
+                return latest.eventType === "tool_start" && latest.toolName
+                  ? `Running ${latest.toolName}`
+                  : latest.summary || null;
+              })()}
               autoSendCapMs={voice.autoSendCapMs}
               captionStatus={voice.captionStatus}
               usingServerTranscription={voice.usingServerTranscription}
