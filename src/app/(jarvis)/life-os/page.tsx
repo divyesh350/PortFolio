@@ -157,50 +157,9 @@ export default function LifeOsPage() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetch("/api/life-os/goals/tree", { cache: "no-store" }),
-      fetch("/api/life-os/goals", { cache: "no-store" }),
-      fetch("/api/life-os/projects", { cache: "no-store" }),
-      fetch("/api/life-os/habits", { cache: "no-store" }),
-      fetch("/api/life-os/tasks", { cache: "no-store" }),
-      fetch("/api/life-os/finance/budgets", { cache: "no-store" }),
-      fetch("/api/life-os/finance/entries?limit=25", { cache: "no-store" }),
-      fetch("/api/life-os/finance/commitments", { cache: "no-store" }),
-    ])
-      .then(async ([gtRes, gRes, pRes, hRes, tRes, bRes, eRes, cRes]) => {
-        if (!active) return;
-        setNowMs(Date.now());
-        if (gtRes.ok) {
-          const treeData = (await gtRes.json()) as { flatGoals?: Goal[] };
-          if (Array.isArray(treeData.flatGoals)) {
-            setGoals(treeData.flatGoals);
-          } else if (gRes.ok) {
-            setGoals((await gRes.json()) as Goal[]);
-          }
-        } else if (gRes.ok) {
-          setGoals((await gRes.json()) as Goal[]);
-        }
-        if (pRes.ok) setProjects((await pRes.json()) as Project[]);
-        if (hRes.ok) setHabits((await hRes.json()) as Habit[]);
-        if (tRes.ok) setTasks((await tRes.json()) as Task[]);
-        if (bRes.ok) setBudgets((await bRes.json()) as FinanceBudget[]);
-        if (eRes.ok) setEntries((await eRes.json()) as FinanceEntry[]);
-        if (cRes.ok)
-          setCommitments((await cRes.json()) as RecurringCommitment[]);
-      })
-      .catch(() => {
-        if (active) {
-          setNotice({ tone: "bad", text: "Failed to load Life OS records." });
-        }
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchData();
+  }, [fetchData]);
 
   const createTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -259,13 +218,22 @@ export default function LifeOsPage() {
   };
 
   const logHabitToday = async (habitId: string, name: string) => {
+    // Default to today in IST
+    const now = new Date();
+    const istOffset = 5.5 * 60 * 60 * 1000; // UTC+5:30
+    const istDate = new Date(now.getTime() + istOffset);
+    const logDate = istDate.toISOString().split("T")[0]; // YYYY-MM-DD
+
     const res = await fetch(`/api/life-os/habits/${habitId}/log`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ completed: true }),
+      body: JSON.stringify({ logDate, completed: true }),
     });
     if (res.ok) {
       setNotice({ tone: "ok", text: `Checked in: ${name}` });
+      await fetchData();
+    } else {
+      setNotice({ tone: "bad", text: "Failed to log habit check-in." });
     }
   };
 
