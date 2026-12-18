@@ -53,12 +53,32 @@ docker compose --env-file .env.staging -f docker-compose.staging.yml exec -T pos
   pg_dump -Fc -U staging -d jarvis_staging > jarvis-staging-before-upgrade.dump
 ```
 
-To roll back, stop this Compose project, check out the previous staging release
-in a separate checkout, and launch its Compose file with the staging credentials.
-If migrations changed, restore a pre-upgrade staging backup into a fresh staging
-database first. Keep the existing volumes available until the restore is
-verified. For a deliberately disposable reset only, `down --volumes` removes
-this project's staging data. See the [migration runbook](../../docs/JARVIS-DATABASE-MIGRATIONS.md).
+### Roll back to a pre-upgrade snapshot
+
+Check out the previous staging release separately. Use these commands from the
+current staging checkout to validate a restore before switching the database
+name. They retain the post-upgrade database for inspection.
+
+```sh
+stage() { docker compose --env-file .env.staging -f docker-compose.staging.yml "$@"; }
+stage stop edge web api worker
+stage exec -T postgres createdb -U staging jarvis_staging_rollback
+stage exec -T postgres pg_restore -U staging -d jarvis_staging_rollback --exit-on-error \
+  < jarvis-staging-before-upgrade.dump
+stage exec -T postgres psql -U staging -d jarvis_staging_rollback \
+  -c 'SELECT count(*) FROM "_prisma_migrations";'
+stage exec -T postgres psql -U staging -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+ALTER DATABASE jarvis_staging RENAME TO jarvis_staging_after_upgrade;
+ALTER DATABASE jarvis_staging_rollback RENAME TO jarvis_staging;
+COMMIT;
+SQL
+```
+
+Then run the startup and smoke commands from the previous staging checkout
+using the same staging credentials and Compose project name. For a deliberately
+disposable reset only, `down --volumes` removes this project's staging data.
+See the [migration runbook](../../docs/JARVIS-DATABASE-MIGRATIONS.md).
 
 ## Capacity estimates for a second deployment
 
