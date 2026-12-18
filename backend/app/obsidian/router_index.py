@@ -20,7 +20,7 @@ from app.core.utils import (
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.life_os import LifeGoal, WorkspaceProject
 from app.db.models.skills_artifacts import JarvisSkill
-from app.obsidian.vault_service import resolve_safe_vault_path
+from app.obsidian.vault_service import resolve_safe_vault_path, write_note_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -38,13 +38,6 @@ DOMAIN_FILES = (
 def router_cache_key(tenant_id: str = "default") -> str:
     del tenant_id
     return "jarvis:vault:router:v1"
-
-
-def _atomic_write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(path)
 
 
 async def invalidate_router_cache(
@@ -124,7 +117,7 @@ async def rebuild_vault_routers(
         body = "\n".join(lines) + "\n"
         rel = f"00-Routers/{slug}.md"
         path = resolve_safe_vault_path(root, rel)
-        _atomic_write(path, body)
+        write_note_atomic(path, body)
         written[rel] = body
 
     root_lines = [
@@ -144,7 +137,7 @@ async def rebuild_vault_routers(
 
     root_md = "\n".join(root_lines)[:3200]
     jarvis_path = resolve_safe_vault_path(root, "JARVIS.md")
-    _atomic_write(jarvis_path, root_md + "\n")
+    write_note_atomic(jarvis_path, root_md + "\n")
     written["JARVIS.md"] = root_md
 
     try:

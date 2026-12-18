@@ -705,7 +705,7 @@ export function TodayHudClient() {
       body: JSON.stringify({ action }),
     });
     if (res.ok) {
-      const nextStatus = action === "approve" ? "approved" : "rejected";
+      const { status: nextStatus } = (await res.json()) as { status: string };
       setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
       setLastReply((prev) =>
         prev?.proposals

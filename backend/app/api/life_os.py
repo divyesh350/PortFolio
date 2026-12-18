@@ -188,8 +188,8 @@ class HabitUpdate(BaseModel):
 
 
 class HabitLogCreate(BaseModel):
-    habitName: str
-    logDate: date
+    habitName: str | None = None
+    logDate: date | None = None
     completed: bool = True
     notes: str | None = None
 
@@ -781,11 +781,14 @@ async def list_tasks(
     project_id: str | None = None,
     goal_id: str | None = None,
     status: str | None = None,
+    due_before: datetime | None = None,
+    due_after: datetime | None = None,
+    priority: str | None = None,
 ) -> list[dict[str, Any]]:
     query = (
         select(JarvisTask)
         .options(selectinload(JarvisTask.subtasks))
-        .order_by(JarvisTask.createdAt.desc())
+        .order_by(JarvisTask.priority.asc(), JarvisTask.dueDate.asc(), JarvisTask.createdAt.desc())
     )
     if project_id:
         query = query.where(JarvisTask.workspaceProjectId == project_id)
@@ -793,6 +796,12 @@ async def list_tasks(
         query = query.where(JarvisTask.goalId == goal_id)
     if status:
         query = query.where(JarvisTask.status == status)
+    if due_before:
+        query = query.where(JarvisTask.dueDate < due_before)
+    if due_after:
+        query = query.where(JarvisTask.dueDate > due_after)
+    if priority:
+        query = query.where(JarvisTask.priority == priority)
     rows = (await db.execute(query)).scalars().all()
     return [serialize_task(r) for r in rows]
 
@@ -1036,9 +1045,39 @@ async def log_habit(
     ).scalar_one_or_none()
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
+
+    # Use habit_id as authoritative - ignore habitName if provided
+    # Default logDate to today in user's timezone (Asia/Kolkata)
+    from datetime import datetime
+
+    import pytz
+
+    ist = pytz.timezone("Asia/Kolkata")
+    today_ist = datetime.now(ist).date()
+    log_date = payload.logDate or today_ist
+
+    # Check if log already exists for this habit/date (upsert behavior for toggle)
+    existing_log = (
+        await db.execute(
+            select(HabitLog).where(
+                HabitLog.habitName == habit.name,
+                HabitLog.logDate == log_date,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing_log:
+        # Update existing log (toggle off or update notes)
+        existing_log.completed = payload.completed
+        existing_log.notes = payload.notes
+        existing_log.updatedAt = datetime.now(pytz.UTC)
+        await db.commit()
+        await db.refresh(existing_log)
+        return serialize_habit_log(existing_log)
+
     log = HabitLog(
         habitName=habit.name,
-        logDate=payload.logDate,
+        logDate=log_date,
         completed=payload.completed,
         notes=payload.notes,
     )

@@ -72,7 +72,7 @@ async def test_request_run_cancel_marks_running_rows_and_publishes() -> None:
     assert run.status == "cancelled"
     assert run.summary == "Cancelled by user"
     assert db.committed is True
-    assert redis.kv.get(CANCEL_ALL_KEY) is not None
+    assert redis.kv.get(CANCEL_ALL_KEY) is None
     assert redis.kv.get(cancel_run_key("run-abc")) is not None
     assert len(redis.published) == 1
 
@@ -83,6 +83,7 @@ async def test_assert_not_cancelled_raises_on_disconnect_or_redis() -> None:
     handle = SimpleNamespace(
         run=SimpleNamespace(id="run-xyz"),
         started_epoch=time.time(),
+        cancellation_requested=AsyncMock(return_value=False),
     )
 
     await _assert_not_cancelled(redis, handle, AsyncMock(return_value=False))  # type: ignore[arg-type]

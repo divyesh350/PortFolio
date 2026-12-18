@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   Archive,
+  Download,
   FileCode2,
   Pencil,
   Plus,
@@ -21,6 +22,7 @@ import {
   JarvisStatusBanner,
   type JarvisBannerNotice,
 } from "@/components/jarvis/jarvis-hud-nav";
+import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
 import { PageHeader } from "@/components/admin/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,25 @@ interface Artifact {
   isPinnedApp: boolean;
   isArchived: boolean;
   createdAt: string;
+}
+
+function downloadArtifact(artifact: Artifact) {
+  const content = artifact.contentText;
+  if (!content) return;
+  const extension =
+    artifact.kind === "json"
+      ? "json"
+      : artifact.kind === "markdown"
+        ? "md"
+        : "txt";
+  const url = URL.createObjectURL(
+    new Blob([content], { type: "text/plain;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${artifact.title.replace(/[^a-z0-9 -]/gi, "_")}.${extension}`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function ArtifactsPage() {
@@ -96,6 +117,30 @@ export default function ArtifactsPage() {
       active = false;
     };
   }, [showArchived]);
+
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("id");
+    if (!id) return;
+    const controller = new AbortController();
+    void fetch(`/api/jarvis/artifacts/${encodeURIComponent(id)}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Artifact unavailable");
+        const artifact = (await res.json()) as Artifact;
+        if (!controller.signal.aborted) setSelected(artifact);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setNotice({
+            tone: "bad",
+            text: "Could not open the linked artifact.",
+          });
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
   const resetForm = () => {
     setFormData({
@@ -340,6 +385,16 @@ export default function ArtifactsPage() {
                     <Pencil className="size-3" />
                     <span>Edit</span>
                   </Button>
+                  {selected.contentText && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => downloadArtifact(selected)}
+                    >
+                      <Download className="size-3" aria-hidden="true" />
+                      <span>Download</span>
+                    </Button>
+                  )}
                   <ConfirmDialog
                     title="Delete artifact"
                     description={`Delete "${selected.title}" permanently?`}
@@ -357,9 +412,15 @@ export default function ArtifactsPage() {
                 <p className="text-sm text-cd-muted">{selected.summary}</p>
               ) : null}
 
-              <pre className="max-h-[420px] overflow-auto rounded-lg border border-cd-line bg-cd-bg/80 p-3.5 font-mono text-xs/relaxed whitespace-pre-wrap text-cd-text-soft">
-                {selected.contentText || "No body content stored."}
-              </pre>
+              {selected.kind === "markdown" && selected.contentText ? (
+                <div className="max-h-[420px] overflow-auto rounded-lg border border-cd-line bg-cd-bg/80 p-3.5">
+                  <JarvisMarkdown content={selected.contentText} />
+                </div>
+              ) : (
+                <pre className="max-h-[420px] overflow-auto rounded-lg border border-cd-line bg-cd-bg/80 p-3.5 font-mono text-xs/relaxed whitespace-pre-wrap text-cd-text-soft">
+                  {selected.contentText || "No body content stored."}
+                </pre>
+              )}
             </div>
           )}
         </div>

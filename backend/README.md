@@ -10,7 +10,7 @@ Single Python API for the portfolio CMS and the JARVIS OS. How each feature beha
 | `app.browser.worker.WorkerSettings` | Compose service `worker` (`arq …`) | `execute_browser_session_job`, `suggest_skill_from_turn_job`, `distill_turn_memory_job` |
 | `app.owner_main:app`                | Not in `docker-compose.yml`        | Stub `GET /api/owner/health` only                                                       |
 
-Alembic head: **`0016_jarvis_complete_platform`**.
+Prisma deploys the shared schema. The historical Alembic head is **`0018_approval_receipts`**. See [JARVIS database migrations](../docs/JARVIS-DATABASE-MIGRATIONS.md) for ownership, verification, and recovery.
 
 ## What the API does
 

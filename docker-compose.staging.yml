@@ -1,0 +1,173 @@
+name: jarvis-staging
+
+x-runtime: &runtime
+  networks: [staging]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
+  DATABASE_URL_SYNC: postgresql://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
+  REDIS_URL: redis://redis:6379/0
+  OBSIDIAN_VAULT_PATH: /vault
+  AUTH_SECRET: ${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
+  ADMIN_EMAIL: ${STAGING_ADMIN_EMAIL:?Set STAGING_ADMIN_EMAIL}
+  ADMIN_PASSWORD: ${STAGING_ADMIN_PASSWORD:?Set STAGING_ADMIN_PASSWORD}
+  PUBLIC_HOST: localhost
+  JARVIS_HOST: localhost
+  NEON_BACKUP_URL: ""
+  B2_BUCKET: ""
+  GOOGLE_CLIENT_ID: ""
+  TELEGRAM_BOT_TOKEN: ""
+
+services:
+  edge:
+    <<: *runtime
+    image: caddy:2-alpine
+    container_name: jarvis-staging-edge
+    ports: ["127.0.0.1:${STAGING_PORT:-3330}:80"]
+    networks: [ingress, staging]
+    volumes: ["./infra/staging/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    healthcheck:
+      test:
+        ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/api/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      web: { condition: service_healthy }
+      api: { condition: service_healthy }
+
+  web:
+    <<: *runtime
+    build:
+      context: .
+      dockerfile: infra/staging/Web.Dockerfile
+    container_name: jarvis-staging-web
+    environment:
+      AUTH_SECRET: ${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
+      FASTAPI_INTERNAL_URL: http://api:8000
+      DATABASE_URL: postgresql://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
+      PUBLIC_HOST: localhost
+      JARVIS_HOST: localhost
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: *runtime
+    build:
+      context: ./backend
+      dockerfile: ../infra/staging/Backend.Dockerfile
+    container_name: jarvis-staging-api
+    environment: *backend-env
+    volumes: ["vault:/vault"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *runtime
+    build:
+      context: ./backend
+      dockerfile: ../infra/staging/Backend.Dockerfile
+      args:
+        INSTALL_PLAYWRIGHT: "true"
+    container_name: jarvis-staging-worker
+    command: ["arq", "app.browser.worker.WorkerSettings"]
+    environment: *backend-env
+    volumes: ["vault:/vault"]
+    shm_size: 512mb
+    healthcheck:
+      test: ["CMD", "arq", "--check", "app.browser.worker.WorkerSettings"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  migrate:
+    <<: *runtime
+    restart: "no"
+    build:
+      context: .
+      dockerfile: infra/staging/Prisma.Dockerfile
+    container_name: jarvis-staging-migrate
+    environment:
+      DATABASE_URL: postgresql://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    <<: *runtime
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: jarvis-staging-postgres
+    environment:
+      POSTGRES_USER: staging
+      POSTGRES_PASSWORD: ${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}
+      POSTGRES_DB: jarvis_staging
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U staging -d jarvis_staging"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    <<: *runtime
+    image: redis:7-alpine
+    container_name: jarvis-staging-redis
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+networks:
+  staging:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  ingress: {}
+
+volumes:
+  postgres: {}
+  redis: {}
+  vault: {}

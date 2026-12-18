@@ -31,7 +31,7 @@ from app.core.config import get_settings
 from app.core.security import AdminSessionPayload
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.session import get_db_session
-from app.obsidian.vault_service import resolve_safe_vault_path
+from app.obsidian.vault_service import resolve_safe_vault_path, write_note_atomic
 from app.obsidian.vault_watcher import index_single_note, sync_full_vault
 from app.obsidian.wiki_compiler import compile_wiki_incremental
 from app.services.obsidian_tools import (
@@ -258,8 +258,7 @@ async def update_obsidian_note(
         target = resolve_safe_vault_path(vault_root, path)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(payload.content, encoding="utf-8")
+    write_note_atomic(target, payload.content)
     await index_single_note(db, Path(path), target)
     await db.commit()
     return {"ok": True, "relativePath": path}

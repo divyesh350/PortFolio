@@ -719,7 +719,9 @@ export default function SettingsPage() {
                   Strict Free — no paid LLM fallback
                 </option>
                 <option value="performance">Fast Free — speed priority</option>
-                <option value="hybrid">Free First, Paid Fallback (Opt-in)</option>
+                <option value="hybrid">
+                  Free First, Paid Fallback (Opt-in)
+                </option>
                 <option value="best_quality">
                   Highest Quality First (Includes Paid)
                 </option>

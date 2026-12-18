@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from app.browser.providers import list_browser_provider_options
@@ -14,7 +14,7 @@ from app.db.models.jarvis import (
     ProviderSecret,
     SessionVaultEntry,
 )
-from app.db.models.life_os import JarvisTask, WorkspaceProject
+from app.db.models.life_os import HabitDefinition, HabitLog, JarvisTask, WorkspaceProject
 from app.db.models.skills_artifacts import JarvisSkill
 from app.services.agent_registry import route_prompt_to_agents
 from app.services.life_os_crud import execute_crud_proposal, queue_crud_proposal
@@ -39,6 +39,9 @@ class _InMemSession:
             obj.createdAt = datetime.now(UTC)
         if hasattr(obj, "updatedAt") and getattr(obj, "updatedAt", None) is None:
             obj.updatedAt = datetime.now(UTC)
+        # Set date field for HabitLog if not set
+        if hasattr(obj, "date") and getattr(obj, "date", None) is None:
+            obj.date = datetime.now(UTC)
         self.rows.setdefault(type(obj), []).append(obj)
         self.added.append(obj)
 
@@ -204,3 +207,149 @@ async def test_browser_providers_and_portable_cookie_vault(monkeypatch: Any) -> 
     assert opts["recommended"] == "docker_chromium"
     assert opts["hasSavedCookies"] is True
     get_settings.cache_clear()
+
+
+async def test_habit_log_defaults_to_today_ist() -> None:
+    """Habit log endpoint defaults logDate to today in IST when not provided."""
+    from app.api.life_os import HabitLogCreate, log_habit
+
+    db = _InMemSession()
+    habit = HabitDefinition(
+        id="habit-1",
+        name="Morning Run",
+        description="Run 5km",
+        targetDays=7,
+        cadence="daily",
+        scheduledDays=[],
+        targetPerWeek=7,
+        areaId=None,
+        goalId=None,
+        isActive=True,
+        sortOrder=0,
+    )
+    db.rows[HabitDefinition] = [habit]
+
+    # Call log_habit without logDate - should default to today IST
+    payload = HabitLogCreate(habitName="Morning Run", completed=True)
+    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+
+    assert result["habitName"] == "Morning Run"
+    assert result["completed"] is True
+    assert "logDate" in result
+    # Verify it's today in IST
+    import pytz
+
+    ist = pytz.timezone("Asia/Kolkata")
+    today_ist = datetime.now(ist).date().isoformat()
+    assert result["logDate"] == today_ist
+    assert len(db.rows[HabitLog]) == 1
+    # Check date field is set
+    assert db.rows[HabitLog][0].date is not None
+
+
+async def test_habit_log_upsert_toggles_off() -> None:
+    """Habit log upserts when same habit/date exists (toggle off)."""
+    from app.api.life_os import HabitLogCreate, log_habit
+
+    db = _InMemSession()
+    habit = HabitDefinition(
+        id="habit-1",
+        name="Morning Run",
+        description="Run 5km",
+        targetDays=7,
+        cadence="daily",
+        scheduledDays=[],
+        targetPerWeek=7,
+        areaId=None,
+        goalId=None,
+        isActive=True,
+        sortOrder=0,
+    )
+    db.rows[HabitDefinition] = [habit]
+
+    # First check-in
+    payload1 = HabitLogCreate(habitName="Morning Run", logDate=date(2026, 12, 18), completed=True)
+    result1 = await log_habit("habit-1", payload1, None, db)  # type: ignore[arg-type]
+    assert result1["completed"] is True
+    assert len(db.rows[HabitLog]) == 1
+
+    # Second call with completed=False should UPDATE existing log (toggle off)
+    payload2 = HabitLogCreate(habitName="Morning Run", logDate=date(2026, 12, 18), completed=False)
+    result2 = await log_habit("habit-1", payload2, None, db)  # type: ignore[arg-type]
+    assert result2["completed"] is False
+    assert len(db.rows[HabitLog]) == 1  # Still only one log
+    assert db.rows[HabitLog][0].completed is False
+
+
+async def test_habit_log_accepts_explicit_date() -> None:
+    """Habit log accepts explicit logDate for backfill."""
+    from app.api.life_os import HabitLogCreate, log_habit
+
+    db = _InMemSession()
+    habit = HabitDefinition(
+        id="habit-1",
+        name="Reading",
+        description="Read 30min",
+        targetDays=7,
+        cadence="daily",
+        scheduledDays=[],
+        targetPerWeek=7,
+        areaId=None,
+        goalId=None,
+        isActive=True,
+        sortOrder=0,
+    )
+    db.rows[HabitDefinition] = [habit]
+
+    # Log with explicit past date
+    payload = HabitLogCreate(habitName="Reading", logDate=date(2026, 12, 1), completed=True)
+    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+
+    assert result["logDate"] == "2026-12-01"
+    assert result["completed"] is True
+
+
+async def test_habit_log_ignores_habit_name_uses_id() -> None:
+    """Habit log ignores habitName in payload, uses habit_id from path."""
+    from app.api.life_os import HabitLogCreate, log_habit
+
+    db = _InMemSession()
+    habit = HabitDefinition(
+        id="habit-1",
+        name="Actual Habit",
+        description="Real habit",
+        targetDays=7,
+        cadence="daily",
+        scheduledDays=[],
+        targetPerWeek=7,
+        areaId=None,
+        goalId=None,
+        isActive=True,
+        sortOrder=0,
+    )
+    db.rows[HabitDefinition] = [habit]
+
+    # Try to log with wrong habitName - should use the actual habit's name
+    payload = HabitLogCreate(habitName="Wrong Name", logDate=date(2026, 12, 18), completed=True)
+    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+
+    assert result["habitName"] == "Actual Habit"  # Uses actual habit name, not payload
+    assert len(db.rows[HabitLog]) == 1
+    assert db.rows[HabitLog][0].habitName == "Actual Habit"
+
+
+async def test_habit_log_404_on_missing_habit() -> None:
+    """Habit log returns 404 when habit doesn't exist."""
+    from fastapi import HTTPException
+
+    from app.api.life_os import HabitLogCreate, log_habit
+
+    db = _InMemSession()
+    payload = HabitLogCreate(habitName="NonExistent", logDate=date(2026, 12, 18), completed=True)
+
+    try:
+        await log_habit("non-existent-id", payload, None, db)  # type: ignore[arg-type]
+        raise AssertionError("Expected HTTPException")
+    except HTTPException as e:
+        assert e.status_code == 404
+        assert e.detail == "Habit not found"

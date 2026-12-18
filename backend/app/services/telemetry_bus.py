@@ -47,11 +47,29 @@ LIVE_EVENTS_CHANNEL = "jarvis:live:events"
 LIVE_RECENT_KEY = "jarvis:live:recent"
 CANCEL_ALL_KEY = "jarvis:run:cancel:all"
 MAX_RECENT_EVENTS = 100
+APPROVAL_VALIDATE_KEY = "jarvis:approval:validate"
+APPROVAL_EXECUTE_KEY = "jarvis:approval:execute"
+APPROVAL_EXPIRY_KEY = "jarvis:approval:expiry"
 
 
 def cancel_run_key(run_id: str) -> str:
     """Return the Redis key flagging an individual execution run as cancelled."""
     return f"jarvis:run:cancel:{run_id}"
+
+
+def approval_validate_key() -> str:
+    """Return the Redis key for approval validation state."""
+    return APPROVAL_VALIDATE_KEY
+
+
+def approval_execute_key() -> str:
+    """Return the Redis key for approval execution state."""
+    return APPROVAL_EXECUTE_KEY
+
+
+def approval_expiry_key(run_id: str) -> str:
+    """Return the Redis key for approval expiry tracking."""
+    return f"jarvis:approval:expiry:{run_id}"
 
 
 def redact_payload(value: Any) -> Any:
@@ -134,6 +152,20 @@ class TelemetryRunHandle:
         self.started_epoch = time.time()
         self._emit_lock = asyncio.Lock()
 
+    async def cancellation_requested(self) -> bool:
+        """Read committed cancellation state even after Redis eviction or restart."""
+        await self.db.refresh(self.run, ["status"])
+        return self.run.status == "cancelled"
+
+    async def lock_terminal_transition(self) -> None:
+        """Serialize completion and cancellation on this execution's row."""
+        await self.db.execute(
+            select(JarvisExecutionRun)
+            .where(JarvisExecutionRun.id == self.run.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
     async def emit_token(
         self,
         delta: str,
@@ -195,6 +227,7 @@ class TelemetryRunHandle:
             self.db.add(event)
             await self.db.commit()
             await self.db.refresh(event)
+            await self.db.refresh(self.run)
 
             frame = {
                 "kind": "event",
@@ -210,13 +243,15 @@ class TelemetryRunHandle:
         summary: str | None = None,
     ) -> JarvisExecutionRun:
         """Mark the run completed/failed and emit a run-status frame."""
-        elapsed = int((time.monotonic() - self._started_mono) * 1000)
-        self.run.status = status
-        self.run.latencyMs = elapsed
-        self.run.endedAt = datetime.now(UTC)
-        if summary is not None:
-            self.run.summary = redact_secrets(summary)[:1000]
-        await self.db.commit()
+        async with self._emit_lock:
+            await self.lock_terminal_transition()
+            if self.run.status == "running":
+                self.run.status = status
+                self.run.latencyMs = int((time.monotonic() - self._started_mono) * 1000)
+                self.run.endedAt = datetime.now(UTC)
+                if summary is not None:
+                    self.run.summary = redact_secrets(summary)[:1000]
+            await self.db.commit()
         await self.db.refresh(self.run)
 
         frame = {
@@ -323,16 +358,14 @@ async def request_run_cancel(
     now = datetime.now(UTC)
     now_ts = str(time.time())
 
-    if redis_client is not None:
-        with contextlib.suppress(RedisError, OSError):
-            if run_id:
-                await redis_client.set(cancel_run_key(run_id), now_ts, ex=300)
-            else:
-                await redis_client.set(CANCEL_ALL_KEY, now_ts, ex=60)
-
     stmt = select(JarvisExecutionRun).where(JarvisExecutionRun.status == "running")
     if run_id:
         stmt = stmt.where(JarvisExecutionRun.id == run_id)
+    stmt = (
+        stmt.order_by(JarvisExecutionRun.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     runs = list((await db.execute(stmt)).scalars().all())
 
     cancelled: list[dict[str, Any]] = []
@@ -341,13 +374,14 @@ async def request_run_cancel(
         run.endedAt = now
         if not run.summary:
             run.summary = "Cancelled by user"
-        if redis_client is not None:
-            with contextlib.suppress(RedisError, OSError):
-                await redis_client.set(cancel_run_key(run.id), now_ts, ex=300)
         cancelled.append(serialize_run(run))
 
+    await db.commit()
     if runs:
-        await db.commit()
+        if redis_client is not None:
+            with contextlib.suppress(RedisError, OSError):
+                for run in cancelled:
+                    await redis_client.set(cancel_run_key(run["id"]), now_ts, ex=300)
         for run in runs:
             await db.refresh(run)
             await _publish_live_frame(

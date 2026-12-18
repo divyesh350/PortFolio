@@ -84,6 +84,7 @@ interface MessageMetadata {
   browserChoice?: BrowserChoiceDto | null;
   browserLaunched?: BrowserLaunchedDto | null;
   notesSaved?: SavedNoteDto[];
+  researchArtifactId?: string | null;
   skillSuggestion?: SkillSuggestionDto | null;
   jobListings?: JobApplicationDto[];
   mediaAction?: MediaActionDto | null;
@@ -466,6 +467,7 @@ export default function JarvisChatPage() {
           browserChoice?: BrowserChoiceDto | null;
           browserLaunched?: BrowserLaunchedDto | null;
           notesSaved?: SavedNoteDto[];
+          researchArtifactId?: string | null;
           skillSuggestion?: SkillSuggestionDto | null;
           jobListings?: JobApplicationDto[];
           mediaAction?: MediaActionDto | null;
@@ -506,6 +508,7 @@ export default function JarvisChatPage() {
               browserChoice: data.browserChoice,
               browserLaunched: data.browserLaunched,
               notesSaved: data.notesSaved,
+              researchArtifactId: data.researchArtifactId,
               skillSuggestion: data.skillSuggestion,
               jobListings: data.jobListings,
               mediaAction: data.mediaAction,
@@ -949,6 +952,18 @@ export default function JarvisChatPage() {
                             )}
                           />
                         ) : null}
+                        {msg.metadata?.researchArtifactId && (
+                          <Link
+                            className="inline-flex items-center gap-1 text-sm underline"
+                            href={`/artifacts?id=${encodeURIComponent(msg.metadata.researchArtifactId)}`}
+                          >
+                            Open saved research
+                            <ArrowUpRight
+                              className="size-3"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        )}
                         {msg.role === "assistant" && msg.metadata ? (
                           <TurnActionCards
                             proposals={msg.metadata.proposals}

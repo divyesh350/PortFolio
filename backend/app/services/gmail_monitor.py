@@ -23,6 +23,9 @@ import json
 import logging
 import re
 from datetime import UTC, datetime, timedelta
+from email.headerregistry import Address
+from email.message import EmailMessage
+from email.policy import SMTP
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -504,17 +507,30 @@ async def queue_gmail_send_proposal(
 
 async def execute_gmail_send_proposal(db: AsyncSession, proposal: JarvisProposal) -> dict[str, Any]:
     """Send an approved Gmail message (`gmail_send` proposal only)."""
-    access_token, _ = await get_valid_google_access_token(db)
+    p = proposal.payload or {}
+    recipient = p.get("to")
+    subject = p.get("subject")
+    body = p.get("body")
+    if not isinstance(recipient, str) or not isinstance(subject, str) or not isinstance(body, str):
+        return {"ok": False, "error": "Invalid Gmail recipient, subject, or message."}
+
+    message = EmailMessage(policy=SMTP)
+    try:
+        message["To"] = Address(addr_spec=recipient)
+        message["Subject"] = subject
+        message["Message-ID"] = f"<approval-{proposal.id}@jarvis.invalid>"
+        message.set_content(body)
+    except ValueError:
+        return {"ok": False, "error": "Invalid Gmail message headers or body."}
+
+    try:
+        access_token, _ = await get_valid_google_access_token(db)
+    except httpx.HTTPError:
+        # Credential refresh failed before contacting the send endpoint.
+        return {"ok": False, "retryable": True, "error": "Google credential refresh unavailable."}
     if not access_token:
         return {"ok": False, "error": "Google Workspace not connected."}
-    p = proposal.payload or {}
-    raw_mime = (
-        f"To: {p.get('to', '')}\r\n"
-        f"Subject: {p.get('subject', '')}\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n\r\n"
-        f"{p.get('body', '')}"
-    )
-    encoded = base64.urlsafe_b64encode(raw_mime.encode("utf-8")).decode("ascii")
+    encoded = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
     body_json: dict[str, Any] = {"raw": encoded}
     if p.get("threadId"):
         body_json["threadId"] = p["threadId"]
@@ -525,6 +541,11 @@ async def execute_gmail_send_proposal(db: AsyncSession, proposal: JarvisProposal
             headers={"Authorization": f"Bearer {access_token}"},
             json=body_json,
         )
+        if resp.status_code >= 500:
+            resp.raise_for_status()
         if not resp.is_success:
             return {"ok": False, "error": f"Gmail send HTTP {resp.status_code}"}
-        return {"ok": True, "messageId": resp.json().get("id")}
+        message_id = resp.json().get("id")
+        if not isinstance(message_id, str) or not message_id:
+            raise ValueError("Gmail accepted delivery without returning a message ID.")
+        return {"ok": True, "messageId": message_id}

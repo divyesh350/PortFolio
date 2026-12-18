@@ -16,6 +16,7 @@ from app.db.models.jarvis import KnowledgeEmbedding
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.session import get_db_session
 from app.main import create_app
+from app.obsidian.vault_service import capture_thought, write_note_atomic
 from app.services import obsidian_tools, research_tools
 from app.services.research_router import (
     GooglePlacesTool,
@@ -298,3 +299,17 @@ async def test_firecrawl_failure_does_not_mislabel_tavily_as_firecrawl(
     res = await router.research(db, "SaaS pricing model documentation")  # type: ignore[arg-type]
     assert res.provider == "tavily"
     assert res.data["results"][0]["title"] == "Tavily Result"
+
+
+def test_same_title_captures_keep_separate_note_identity(tmp_path: Path) -> None:
+    first = capture_thought(tmp_path, title="Dental clinic research", content="Initial evidence")
+    second = capture_thought(tmp_path, title="Dental clinic research", content="New evidence")
+    first_path = tmp_path / first["relative_path"]
+    second_path = tmp_path / second["relative_path"]
+    assert first_path != second_path
+    assert "Initial evidence" in first_path.read_text()
+    assert "New evidence" in second_path.read_text()
+
+    write_note_atomic(first_path, "Updated evidence")
+    assert first_path.read_text() == "Updated evidence"
+    assert "New evidence" in second_path.read_text()

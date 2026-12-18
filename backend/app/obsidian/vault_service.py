@@ -21,10 +21,14 @@ Created: 2026-12-07
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from stat import S_IMODE
+from tempfile import NamedTemporaryFile
 from typing import Any
+from uuid import uuid4
 
 import yaml
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -221,6 +225,21 @@ def discover_wikilinks(
     return matched
 
 
+def write_note_atomic(path: Path, content: str) -> None:
+    """Replace a vault file only after its complete contents are available."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(content)
+            file.close()
+            with suppress(FileNotFoundError):
+                temporary.chmod(S_IMODE(path.stat().st_mode))
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def capture_thought(
     vault_root: str | Path,
     *,
@@ -237,7 +256,7 @@ def capture_thought(
 
     now_ist = datetime.now(IST)
     stem = slugify_note_name(title)
-    rel_path = f"{safe_folder}/{now_ist.strftime('%Y-%m-%d')}-{stem}.md"
+    rel_path = f"{safe_folder}/{now_ist.strftime('%Y-%m-%d')}-{stem}-{uuid4().hex[:12]}.md"
     target = resolve_safe_vault_path(vault_root, rel_path)
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -256,7 +275,7 @@ def capture_thought(
         frontmatter,
         f"# {title.strip()}\n\n{content.strip()}{links_section}",
     )
-    target.write_text(markdown, encoding="utf-8")
+    write_note_atomic(target, markdown)
     return {"relative_path": rel_path, "title": title.strip(), "wikilinks": links}
 
 
@@ -334,7 +353,7 @@ def save_research_report(
         f"## Key Findings\n{findings_md or '- None recorded'}\n\n"
         f"## Sources\n{sources_md or '- Internal analysis'}"
     )
-    target.write_text(render_markdown_note(frontmatter, body), encoding="utf-8")
+    write_note_atomic(target, render_markdown_note(frontmatter, body))
     return {"relative_path": rel_path, "title": topic.strip()}
 
 

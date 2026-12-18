@@ -194,6 +194,7 @@ model JarvisProposal {
   summary     String
   payload     Json
   payloadHash String
+  executionReceipt Json?
   status      String    @default("pending")
   expiresAt   DateTime
   resolvedAt  DateTime?
@@ -814,6 +815,7 @@ model CandidateApplyProfile {
   targetSalaryMin      Int?
   targetSalaryCurrency String   @default("INR")
   customAnswersJson    Json?
+  version              Int      @default(1)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 }
