@@ -10,9 +10,8 @@ COPY prisma ./prisma
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 
-FROM base AS builder
-COPY --link --from=deps /app/node_modules ./node_modules
-COPY --link . .
+FROM deps AS builder
+COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_STANDALONE=1
 RUN --mount=type=cache,target=/app/.next/cache \

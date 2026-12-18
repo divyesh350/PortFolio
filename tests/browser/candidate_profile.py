@@ -84,7 +84,7 @@ def main() -> None:
 
         context.add_init_script(
             "const timeout = AbortSignal.timeout.bind(AbortSignal); "
-            "AbortSignal.timeout = (ms) => timeout(ms === 20000 ? 250 : ms);"
+            "AbortSignal.timeout = (ms) => timeout(ms === 20000 && window.__jarvisProfileTimeoutTest ? 250 : ms);"
         )
         first = context.new_page()
         # Let the first Strict Mode mount receive its late response after cleanup.
@@ -160,6 +160,8 @@ def main() -> None:
             ("timeout", "Save timed out."),
         ):
             status_override = status
+            if status == "timeout":
+                second.evaluate("window.__jarvisProfileTimeoutTest = true")
             second.get_by_role("button", name="Save Candidate Profile").click()
             expect(second.get_by_text(message, exact=False)).to_be_visible(timeout=25_000)
             expect(second_name).to_have_value("Second tab unsaved draft")

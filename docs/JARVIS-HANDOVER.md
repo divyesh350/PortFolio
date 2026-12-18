@@ -108,3 +108,23 @@ retry and artifact sync, then continue through the remaining tickets in plan ord
 The PostgreSQL tests skip when `JARVIS_TEST_POSTGRES_URL` is unset. The live
 media test is gated on its native tools. Six PostgreSQL integration tests were
 run separately against an isolated test instance and passed.
+
+## Isolated staging for e9e10a2
+
+Staging uses the separate [Compose project](../docker-compose.staging.yml)
+and [runbook](../infra/staging/README.md). The project does not load production
+environment files. The database, Redis and vault are staging-only volumes.
+The staging network was verified as an internal bridge with isolated gateway
+mode. Caddy is the sole ingress and binds to loopback.
+
+Verified on the local staging instance: PostgreSQL 17 initialized pgvector 0.8.7,
+Prisma applied all 33 migrations, Redis and FastAPI became healthy, and the
+authenticated API read checks returned HTTP 200 for Today, chat, skills,
+artifacts, proposals, runs, Obsidian, tasks, schedules, candidate profile and jobs.
+The backend verifier passed 111 tests with its six disposable PostgreSQL tests
+enabled. One native-media test skipped because the host lacked FFmpeg. Frontend
+unit, eval and host-routing suites passed.
+
+The migrated staging API also passed an authenticated synthetic profile save,
+normalization, hidden-answer round-trip, and stale-write conflict. The intercepted
+Chromium suite passed after limiting its shortened timeout to the timeout case.
