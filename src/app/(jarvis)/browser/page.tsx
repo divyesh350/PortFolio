@@ -2,7 +2,7 @@
  * @file page.tsx
  * @description JARVIS Browser Automation Control — Live CDP Screencast Dock with
  *              Multi-Chat Copilot threads, user-command Start/Stop sessions, dynamic URL
- *              resolution, Take Over login, Portable Session Cookie Vault, and Job Applier Profile.
+ *              resolution, Take Over login, Connected Sites, and Job Applier Profile.
  */
 
 "use client";
@@ -1282,10 +1282,12 @@ export default function BrowserPage() {
         needsInput?: boolean;
         jobs?: JobApplicationDto[];
       };
-      if (data.needsInput) {
+      if (!res.ok || !data.ok || data.needsInput) {
         setNotice({
           tone: "bad",
-          text: data.reply || "Complete Candidate Profile first.",
+          text:
+            data.reply ||
+            "Job search failed. Check your connection and sign-in.",
         });
       } else {
         setNotice({
@@ -1317,12 +1319,26 @@ export default function BrowserPage() {
         reply?: string;
         needsInput?: boolean;
       };
+      if (!res.ok || !data.ok || data.needsInput) {
+        setNotice({
+          tone: "bad",
+          text:
+            data.reply ||
+            "Could not prepare this draft. Check the posting URL and profile.",
+        });
+        return;
+      }
       setNotice({
-        tone: data.needsInput ? "bad" : "ok",
+        tone: "ok",
         text: data.reply || "Application draft prepared.",
       });
-      if (!data.needsInput) setJobDraftUrl("");
+      setJobDraftUrl("");
       await fetchJobs();
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not confirm draft creation. Check the tracker before retrying.",
+      });
     } finally {
       setJobsBusy(false);
     }
