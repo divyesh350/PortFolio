@@ -231,5 +231,29 @@ async def test_career_concurrent_first_load(postgres_app):
             degraded = (await client.get("/api/browser/jobs")).json()
             assert degraded["readiness"] is None
             assert degraded["jobs"][0]["company"] == "Example"
+            repair = next(migrations.glob("20261219000000*/migration.sql")).read_text()
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text('ALTER TABLE "CandidateApplyProfile" DROP COLUMN "targetRoles"')
+                )
+                await conn.execute(
+                    text("""UPDATE "CandidateApplyProfile" SET "fullName"='Existing'""")
+                )
+                await conn.execute(text(repair))
+            restored = (await client.get(PROFILE)).json()
+            assert restored["fullName"] == "Existing" and restored["version"] == 1
+            saved = await client.put(PROFILE, json={**FIXTURE, "version": 1})
+            assert saved.status_code == 200 and saved.json()["version"] == 2
+            async with engine.begin() as conn:
+                await conn.execute(text(repair))
+            assert (await client.get(PROFILE)).json() == saved.json()
+            assert (await client.get("/api/browser/jobs")).json()["readiness"] is not None
+            assert (await client.put(PROFILE, json={"version": 1})).status_code == 409
+            async with engine.begin() as conn:
+                await conn.execute(text('DROP TABLE "CandidateApplyProfile"'))
+            assert (await client.get(PROFILE)).status_code == 503
+            async with engine.begin() as conn:
+                await conn.execute(text(repair))
+            assert (await client.get(PROFILE)).json()["version"] == 1
     finally:
         await engine.dispose()
