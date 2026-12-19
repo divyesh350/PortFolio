@@ -191,3 +191,45 @@ async def test_cancelled_execution_survives_new_session_and_isolates_other_runs(
             assert row.endedAt is not None
     finally:
         await scoped.dispose()
+
+
+async def test_career_concurrent_first_load(postgres_app):
+    from pathlib import Path
+
+    from app.db.models.cms import ResumeDocument
+    from app.db.models.jarvis import JobApplication
+
+    app, engine = postgres_app()
+    app.dependency_overrides[get_current_admin] = object
+    migrations = Path(__file__).parents[2] / "prisma" / "migrations"
+    try:
+        async with engine.begin() as conn:
+            for prefix, statement in [
+                ("20261215150000", 'CREATE TABLE IF NOT EXISTS "CandidateApplyProfile"'),
+                ("20261217000000", 'ALTER TABLE "CandidateApplyProfile"'),
+                ("20261218000000", 'ALTER TABLE "CandidateApplyProfile"'),
+            ]:
+                sql = next(migrations.glob(f"{prefix}*/migration.sql")).read_text()
+                await conn.execute(text(statement + sql.split(statement, 1)[1].split(";")[0]))
+            for model in (ResumeDocument, JobApplication):
+                await conn.run_sync(model.__table__.create)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            profile, jobs = await asyncio.gather(
+                client.get(PROFILE), client.get("/api/browser/jobs")
+            )
+            assert profile.json()["version"] == 1
+            assert jobs.json()["jobs"] == []
+            assert jobs.json()["readiness"]["readyForDrafting"] is False
+            async with engine.begin() as conn:
+                await conn.execute(text('ALTER TABLE "CandidateApplyProfile" DROP COLUMN version'))
+                await conn.execute(
+                    JobApplication.__table__.insert().values(
+                        company="Example", role="Developer", dedupeHash="test"
+                    )
+                )
+            assert (await client.get(PROFILE)).status_code == 503
+            degraded = (await client.get("/api/browser/jobs")).json()
+            assert degraded["readiness"] is None
+            assert degraded["jobs"][0]["company"] == "Example"
+    finally:
+        await engine.dispose()

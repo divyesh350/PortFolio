@@ -239,6 +239,8 @@ export function TodayHudClient() {
     jobListings?: JobApplicationDto[];
     mediaAction?: MediaActionDto | null;
   } | null>(null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [decisionError, setDecisionError] = useState("");
   const [decidedProposals, setDecidedProposals] = useState<
     Record<string, string>
   >({});
@@ -612,31 +614,52 @@ export function TodayHudClient() {
   const handleBatchApproveAll = async () => {
     const ids = (snapshot?.pendingProposals ?? []).map((p) => p.id);
     if (ids.length === 0) return;
-    coreRef.current?.pulseRegion("finance", "router", 2000);
-    const res = await fetch("/api/jarvis/proposals/batch-decide", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ proposalIds: ids, action: "approve" }),
-    });
-    if (res.ok) {
-      const updates: Record<string, string> = {};
-      const data = await res.json();
-      for (const item of data.results ?? [])
-        updates[item.proposalId] = item.status;
-      setDecidedProposals((prev) => ({ ...prev, ...updates }));
-      setLastReply((prev) =>
-        prev?.proposals
-          ? {
-              ...prev,
-              proposals: prev.proposals.map((p) => {
-                const nextStatus = updates[p.proposalId];
-                return nextStatus ? { ...p, status: nextStatus } : p;
-              }),
-            }
-          : prev,
+    if (decisionBusy) return;
+    setDecisionBusy(true);
+    setDecisionError("");
+    try {
+      coreRef.current?.pulseRegion("finance", "router", 2000);
+      const res = await fetch("/api/jarvis/proposals/batch-decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proposalIds: ids, action: "approve" }),
+      });
+      if (res.ok) {
+        const updates: Record<string, string> = {};
+        const data = await res.json();
+        for (const item of data.results ?? [])
+          updates[item.proposalId] = item.status;
+        setDecidedProposals((prev) => ({ ...prev, ...updates }));
+        setLastReply((prev) =>
+          prev?.proposals
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) => {
+                  const nextStatus = updates[p.proposalId];
+                  return nextStatus ? { ...p, status: nextStatus } : p;
+                }),
+              }
+            : prev,
+        );
+      } else {
+        const data = await res.json().catch(() => null);
+        setDecisionError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : "Decision unconfirmed. Check the latest status before retrying.",
+        );
+      }
+    } catch {
+      setDecisionError(
+        "Connection lost. Check the latest status before retrying.",
       );
+    } finally {
+      try {
+        await fetchToday(false);
+      } finally {
+        setDecisionBusy(false);
+      }
     }
-    await fetchToday(false);
   };
 
   const handleRunSkill = async (slug: string) => {
@@ -719,27 +742,50 @@ export function TodayHudClient() {
     proposalId: string,
     action: "approve" | "reject",
   ) => {
-    coreRef.current?.pulseRegion("finance", "router", 2000);
-    const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
-    });
-    if (res.ok) {
-      const { status: nextStatus } = (await res.json()) as { status: string };
-      setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
-      setLastReply((prev) =>
-        prev?.proposals
-          ? {
-              ...prev,
-              proposals: prev.proposals.map((p) =>
-                p.proposalId === proposalId ? { ...p, status: nextStatus } : p,
-              ),
-            }
-          : prev,
+    if (decisionBusy) return;
+    setDecisionBusy(true);
+    setDecisionError("");
+    try {
+      coreRef.current?.pulseRegion("finance", "router", 2000);
+      const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (res.ok) {
+        const { status: nextStatus } = (await res.json()) as { status: string };
+        setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
+        setLastReply((prev) =>
+          prev?.proposals
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) =>
+                  p.proposalId === proposalId
+                    ? { ...p, status: nextStatus }
+                    : p,
+                ),
+              }
+            : prev,
+        );
+      } else {
+        const data = await res.json().catch(() => null);
+        setDecisionError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : "Decision unconfirmed. Check the latest status before retrying.",
+        );
+      }
+    } catch {
+      setDecisionError(
+        "Connection lost. Check the latest status before retrying.",
       );
+    } finally {
+      try {
+        await fetchToday(false);
+      } finally {
+        setDecisionBusy(false);
+      }
     }
-    await fetchToday(false);
   };
 
   const selectedRegionId: BrainRegionId | null =
@@ -1084,6 +1130,11 @@ export function TodayHudClient() {
             : "hidden lg:flex",
         )}
       >
+        {decisionError && (
+          <p role="alert" className="text-sm text-cd-muted">
+            {decisionError}
+          </p>
+        )}
         {/* Pending Approvals Banner (when any exist) */}
         {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
           <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
@@ -1097,6 +1148,7 @@ export function TodayHudClient() {
               ) ? (
                 <button
                   type="button"
+                  disabled={decisionBusy}
                   onClick={() => void handleBatchApproveAll()}
                   className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
                 >
@@ -1119,6 +1171,7 @@ export function TodayHudClient() {
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
+                        disabled={decisionBusy}
                         aria-label={`Approve ${p.summary}`}
                         onClick={() =>
                           void handleDecideProposal(p.id, "approve")
@@ -1129,6 +1182,7 @@ export function TodayHudClient() {
                       </button>
                       <button
                         type="button"
+                        disabled={decisionBusy}
                         aria-label={`Reject ${p.summary}`}
                         onClick={() =>
                           void handleDecideProposal(p.id, "reject")

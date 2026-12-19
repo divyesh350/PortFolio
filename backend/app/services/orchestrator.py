@@ -86,6 +86,7 @@ from app.services.obsidian_tools import (
     save_brainstorm_or_research_note,
 )
 from app.services.proactive_assistant import build_daily_briefing_payload
+from app.services.proposal_lock import lock_proposal
 from app.services.research_router import (
     ResearchContext,
     check_research_clarification,
@@ -3018,14 +3019,7 @@ async def decide_proposal_with_side_effect(
     if proposal.kind == "browser_apply_submit":
         return await decide_submission(db, redis_client, proposal_id, action)
 
-    proposal = (
-        await db.execute(
-            select(JarvisProposal)
-            .where(JarvisProposal.id == proposal_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    proposal = await lock_proposal(db, proposal_id)
     if proposal is None:
         raise HTTPException(404, "Proposal not found.")
     if proposal.status != "pending":

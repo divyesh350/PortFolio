@@ -234,6 +234,9 @@ export default function BrowserPage() {
   const [activeTab, setActiveTab] = useState<
     "live" | "jobs" | "sessions" | "vault" | "profile" | "sites" | "providers"
   >(career ? "jobs" : "live");
+  const [jobsError, setJobsError] = useState("");
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+  const jobsRequest = useRef(0);
   const [jobs, setJobs] = useState<JobApplicationDto[]>([]);
   const [jobReadiness, setJobReadiness] = useState<JobReadiness | null>(null);
   const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
@@ -343,7 +346,9 @@ export default function BrowserPage() {
           throw new Error(
             res.status === 401 || res.status === 403
               ? "Sign in again to load your candidate profile."
-              : "Could not load your candidate profile. Reload to try again.",
+              : res.status === 503
+                ? "Profile unavailable. Check database migrations on the active server."
+                : "Could not load your candidate profile. Retry to reconnect.",
           );
         }
         const cp = (await res.json()) as Record<string, unknown>;
@@ -426,38 +431,46 @@ export default function BrowserPage() {
   }, []);
 
   const fetchJobs = useCallback(async () => {
+    const request = ++jobsRequest.current;
     try {
       const res = await fetch("/api/browser/jobs", { cache: "no-store" });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          jobs?: JobApplicationDto[];
-          readiness?: JobReadiness;
-        };
-        if (Array.isArray(data.jobs)) setJobs(data.jobs);
-        if (data.readiness) setJobReadiness(data.readiness);
-      }
+      if (!res.ok) throw new Error();
+      const data = (await res.json()) as {
+        jobs?: JobApplicationDto[];
+        readiness?: JobReadiness | null;
+        readinessError?: string;
+      };
+      if (request !== jobsRequest.current) return;
+      if (!Array.isArray(data.jobs)) throw new Error();
+      setJobs(data.jobs);
+      setJobsLoaded(true);
+      setJobReadiness(data.readiness ?? null);
+      setJobsError(data.readinessError ?? "");
     } catch {
-      // keep existing tracked list
+      if (request !== jobsRequest.current) return;
+      setJobReadiness(null);
+      setJobsError(
+        "Could not refresh tracked jobs. Any visible results may be outdated.",
+      );
     }
   }, []);
 
   const fetchData = useCallback(async () => {
     try {
-      const [sRes, scRes, pRes, cRes, vRes, avRes, chRes, jRes] =
-        await Promise.all([
-          fetch("/api/browser/sessions", { cache: "no-store" }),
-          fetch("/api/browser/sites", { cache: "no-store" }),
-          fetch("/api/browser/providers", { cache: "no-store" }).catch(
-            () => null,
-          ),
-          fetch("/api/browser/connections", { cache: "no-store" }),
-          fetch("/api/browser/vault", { cache: "no-store" }),
-          fetch("/api/browser/providers/available", {
-            cache: "no-store",
-          }).catch(() => null),
-          fetch("/api/browser/chats", { cache: "no-store" }),
-          fetch("/api/browser/jobs", { cache: "no-store" }),
-        ]);
+      const [sRes, scRes, pRes, cRes, vRes, avRes, chRes] = await Promise.all([
+        fetch("/api/browser/sessions", { cache: "no-store" }),
+        fetch("/api/browser/sites", { cache: "no-store" }),
+        fetch("/api/browser/providers", { cache: "no-store" }).catch(
+          () => null,
+        ),
+        fetch("/api/browser/connections", { cache: "no-store" }),
+        fetch("/api/browser/vault", { cache: "no-store" }),
+        fetch("/api/browser/providers/available", {
+          cache: "no-store",
+        }).catch(() => null),
+        fetch("/api/browser/chats", { cache: "no-store" }),
+        fetchJobs(),
+      ]);
       if (sRes.ok) {
         setSessions((await sRes.json()) as Session[]);
       }
@@ -475,14 +488,6 @@ export default function BrowserPage() {
       if (chRes.ok) {
         setChats((await chRes.json()) as BrowserChatDto[]);
       }
-      if (jRes.ok) {
-        const jd = (await jRes.json()) as {
-          jobs?: JobApplicationDto[];
-          readiness?: JobReadiness;
-        };
-        if (Array.isArray(jd.jobs)) setJobs(jd.jobs);
-        if (jd.readiness) setJobReadiness(jd.readiness);
-      }
     } catch {
       setNotice({
         tone: "bad",
@@ -491,7 +496,7 @@ export default function BrowserPage() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [fetchJobs]);
 
   useEffect(() => {
     let active = true;
@@ -500,6 +505,13 @@ export default function BrowserPage() {
         ? new URLSearchParams(window.location.search).get("session")
         : null;
 
+    queueMicrotask(() => {
+      if (!active) return;
+      if (window.location.hash === "#profile") setActiveTab("profile");
+      if (window.location.hash === "#jobs") setActiveTab("jobs");
+      if (window.location.hash === "#vault") setActiveTab("vault");
+      void fetchJobs();
+    });
     Promise.all([
       fetch("/api/browser/sessions", { cache: "no-store" }),
       fetch("/api/browser/sites", { cache: "no-store" }),
@@ -513,10 +525,6 @@ export default function BrowserPage() {
     ])
       .then(async ([sRes, scRes, pRes, cRes, vRes, avRes, chRes]) => {
         if (!active) return;
-        if (window.location.hash === "#profile") setActiveTab("profile");
-        if (window.location.hash === "#jobs") setActiveTab("jobs");
-        if (window.location.hash === "#vault") setActiveTab("vault");
-        void fetchJobs();
         let sessionList: Session[] = [];
         if (sRes.ok) {
           sessionList = (await sRes.json()) as Session[];
@@ -1611,7 +1619,7 @@ export default function BrowserPage() {
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
-      <StatStrip items={stats} className="mb-6" />
+      {!career && <StatStrip items={stats} className="mb-6" />}
 
       <Tabs
         value={activeTab}
@@ -1628,18 +1636,19 @@ export default function BrowserPage() {
           )
         }
       >
-        <TabsList className="mb-6">
+        <TabsList className="mb-6 h-auto flex-wrap">
           <TabsTrigger value="live">Live Dock</TabsTrigger>
           <TabsTrigger value="jobs">
-            Jobs &amp; Tracker ({jobs.length})
+            Jobs &amp; Tracker {jobsLoaded ? `(${jobs.length})` : ""}
           </TabsTrigger>
+          <TabsTrigger value="profile">Job Applier Profile</TabsTrigger>
           <TabsTrigger value="sessions">
             Sessions ({sessions.length})
           </TabsTrigger>
           <TabsTrigger value="vault">
             Connected Sites ({activeVaultCount})
           </TabsTrigger>
-          <TabsTrigger value="profile">Job Applier Profile</TabsTrigger>
+
           <TabsTrigger value="sites">
             Site Rules ({siteConfigs.length})
           </TabsTrigger>
@@ -2193,6 +2202,18 @@ export default function BrowserPage() {
         </TabsContent>
 
         <TabsContent value="jobs">
+          {jobsError && (
+            <p role="alert" className="mb-4 text-sm text-cd-muted">
+              {jobsError}{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => void fetchJobs()}
+              >
+                Retry
+              </button>
+            </p>
+          )}
           <div className="space-y-4">
             <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4">
               <div>
@@ -2376,6 +2397,9 @@ export default function BrowserPage() {
                 jobStatusFilter === "all"
                   ? jobs
                   : jobs.filter((j) => j.status === jobStatusFilter);
+              if (!jobsLoaded && !jobsError)
+                return <p role="status">Loading tracked jobs…</p>;
+              if (jobsError && visibleJobs.length === 0) return null;
               if (visibleJobs.length === 0) {
                 return (
                   <EmptyState
@@ -2797,7 +2821,11 @@ export default function BrowserPage() {
             )}
             <fieldset
               disabled={!savedProfile || profileSaving}
-              className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              className={
+                profileLoadError
+                  ? "hidden"
+                  : "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+              }
             >
               {(
                 [
@@ -2845,7 +2873,10 @@ export default function BrowserPage() {
                 </div>
               ))}
             </fieldset>
-            <p className="my-3 text-xs text-cd-muted">
+            <p
+              hidden={Boolean(profileLoadError)}
+              className="my-3 text-xs text-cd-muted"
+            >
               Use whole years and annual minimum salary in the selected
               currency.{" "}
               {dirty
@@ -2858,7 +2889,9 @@ export default function BrowserPage() {
               notice={profileMessage}
               onDismiss={() => setProfileMessage(null)}
             />
-            <div className="mt-4 flex justify-end">
+            <div
+              className={profileLoadError ? "hidden" : "mt-4 flex justify-end"}
+            >
               <Button
                 type="submit"
                 variant="primary"
