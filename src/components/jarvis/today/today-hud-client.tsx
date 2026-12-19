@@ -12,6 +12,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { ExecutionConsole } from "../agent-inbox";
+import { AppOrbit, FocusList } from "./workspace";
+import "./command.css";
 import {
   Check,
   Mail,
@@ -73,7 +76,7 @@ const QUICK_PROMPTS = [
   "Log ₹500 lunch and remind me to hit the gym",
   "What do you remember about my resume?",
   "Show my open tasks and habits",
-  "Hey Jarvis",
+  "Run Job Scout",
 ] as const;
 
 const DEFAULT_REGION: BrainRegionSpec = BRAIN_REGIONS[1] ?? {
@@ -189,6 +192,27 @@ function DailyBrief({
 }
 
 export function TodayHudClient() {
+  const [cancelError, setCancelError] = useState("");
+  const [apps, setApps] = useState(true);
+  const [workers, setWorkers] = useState(0);
+  const [signal, setSignal] = useState("");
+  const timeout = useRef<number | null>(null);
+  const onActivity = useCallback((count: number, state: string) => {
+    setWorkers(count);
+    if (state) {
+      setSignal(
+        state === "Ready" ? "completed" : state === "Cancelled" ? "" : "error",
+      );
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+      timeout.current = window.setTimeout(() => setSignal(""), 3400);
+    }
+  }, []);
+  useEffect(
+    () => () => {
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+    },
+    [],
+  );
   const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [promptInput, setPromptInput] = useState("");
@@ -396,7 +420,8 @@ export function TodayHudClient() {
 
   // Auto-scroll SSE trace
   useEffect(() => {
-    traceEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = traceEndRef.current?.parentElement;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [events.length]);
 
   const currentIstMinutes = useMemo(() => {
@@ -645,20 +670,16 @@ export function TodayHudClient() {
   const stopExecution = useCallback(() => {
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
-    skillAbortRef.current?.abort();
-    skillAbortRef.current = null;
     setTurning(false);
-    voice.stopAll();
-    void fetch("/api/jarvis/runs/cancel-active", { method: "POST" })
-      .then(() => fetchToday(false))
-      .catch(() => {});
-  }, [fetchToday, voice]);
+    voice.stopLocal();
+  }, [voice]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
-        (turning || activeRuns.length > 0 || voice.voiceState !== "idle")
+        !document.querySelector(".ja-drawer") &&
+        (turning || voice.voiceState !== "idle")
       ) {
         e.preventDefault();
         stopExecution();
@@ -666,7 +687,7 @@ export function TodayHudClient() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeRuns.length, stopExecution, turning, voice.voiceState]);
+  }, [stopExecution, turning, voice.voiceState]);
 
   const handleTriggerAction = async (kind: string | null) => {
     if (kind === "vault_sync") {
@@ -767,18 +788,34 @@ export function TodayHudClient() {
   const memCount = pulse?.memory.activeMemories ?? 0;
   const memPct = Math.min(100, Math.round((memCount / 100) * 100));
 
+  const toggleVoice =
+    voice.voiceState === "thinking" ? voice.stopLocal : voice.toggleListening;
+  const phase = voice.error
+    ? "error"
+    : voice.voiceState !== "idle"
+      ? voice.voiceState
+      : turning
+        ? "thinking"
+        : snapshot?.pendingProposals.length
+          ? "approval"
+          : signal || "idle";
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text">
+    <div
+      data-phase={phase}
+      data-workers={workers}
+      data-pane={mobilePane}
+      className="ja-hud relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text"
+    >
       {/* Interactive 3D Point-Cloud Neural Core Canvas */}
       <NeuralCoreCanvas
         ref={coreRef}
-        orbitItems={snapshot?.orbitItems ?? []}
+        orbitItems={apps ? [] : (snapshot?.orbitItems ?? [])}
         selectedRegionId={selectedRegionId}
         activeToolIds={activeToolIds}
         activeOrbitIds={activeOrbitIds}
         subscribeSignals={subscribeSignals}
         onSelectRegion={(region) => setInspector({ kind: "region", region })}
-        onClickCoreOrb={voice.toggleListening}
+        onClickCoreOrb={toggleVoice}
         onSelectOrbitLoom={(loom) => {
           if (loom) {
             setInspector({ kind: "loom", loom });
@@ -788,6 +825,7 @@ export function TodayHudClient() {
         }}
       />
 
+      {apps && <AppOrbit />}
       {/* Top Center Header & Status Chip */}
       <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         <JarvisHudNav compact />
@@ -796,7 +834,8 @@ export function TodayHudClient() {
             {snapshot?.assistantName || "JARVIS"}
           </h1>
           <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Neural core · live reasoning &amp; connected tools
+            {phase} · {workers} background ·{" "}
+            {connected ? "Live" : "Reconnecting"}
           </p>
           <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md">
             <span
@@ -813,13 +852,32 @@ export function TodayHudClient() {
           </div>
         </div>
 
+        <div className="ja-switch">
+          <button
+            type="button"
+            aria-pressed={apps}
+            onClick={() => {
+              coreRef.current?.closeLoom();
+              setApps(true);
+            }}
+          >
+            Apps
+          </button>
+          <button
+            type="button"
+            aria-pressed={!apps}
+            onClick={() => setApps(false)}
+          >
+            Tools
+          </button>
+        </div>
         {/* Mobile pane switcher */}
         <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
           {(
             [
               ["core", "Core"],
-              ["left", "Pulse & Routines"],
-              ["right", "Tools & Trace"],
+              ["left", "My day"],
+              ["right", "Operations"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -856,10 +914,11 @@ export function TodayHudClient() {
           <div className="divide-y divide-cd-line/70 text-xs">
             {[
               {
-                href: "/brain",
-                name: "Second Brain",
-                hint: "memory graph",
+                href: "/career",
+                name: "Career",
+                hint: "Job Scout",
               },
+              { href: "/brain", name: "Second Brain", hint: "memory graph" },
               {
                 href: "/life-os",
                 name: "Life OS",
@@ -953,10 +1012,11 @@ export function TodayHudClient() {
           </div>
         </section>
 
+        <FocusList />
         {/* Today Pulse */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Today pulse · live DB
+            Daily progress
           </div>
           <div className="space-y-2">
             {[
@@ -973,7 +1033,7 @@ export function TodayHudClient() {
               {
                 label: "Budget",
                 pct: budgetPct,
-                value: `${budgetPct}%`,
+                value: pulse?.budget.limitPaise ? `${budgetPct}%` : "—",
               },
               {
                 label: "Memory",
@@ -1000,10 +1060,90 @@ export function TodayHudClient() {
               </div>
             ))}
           </div>
+          {pulse && (
+            <p className="ja-budget">
+              {(pulse.budget.spentPaise / 100).toLocaleString("en-IN", {
+                style: "currency",
+                currency: "INR",
+              })}{" "}
+              spent
+            </p>
+          )}
           {snapshot && (
             <DailyBrief snapshot={snapshot} minutes={currentIstMinutes} />
           )}
         </section>
+      </aside>
+
+      {/* Right Floating Rail */}
+      <aside
+        className={cn(
+          "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-y-auto",
+          mobilePane === "right"
+            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
+            : "hidden lg:flex",
+        )}
+      >
+        {/* Pending Approvals Banner (when any exist) */}
+        {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
+          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
+                Approvals required ({snapshot?.pendingProposals.length})
+              </span>
+              {(snapshot?.pendingProposals.length ?? 0) > 1 &&
+              !snapshot?.pendingProposals.some(
+                (p) => p.kind === "browser_apply_submit",
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => void handleBatchApproveAll()}
+                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                >
+                  Approve all
+                </button>
+              ) : null}
+            </div>
+            <div className="max-h-28 space-y-1.5 overflow-y-auto">
+              {snapshot?.pendingProposals.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
+                >
+                  <span className="truncate text-cd-text">{p.summary}</span>
+                  {p.kind === "browser_apply_submit" ? (
+                    <Link href="/browser" className="shrink-0 underline">
+                      Review form
+                    </Link>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Approve ${p.summary}`}
+                        onClick={() =>
+                          void handleDecideProposal(p.id, "approve")
+                        }
+                        className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                      >
+                        <Check className="inline size-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Reject ${p.summary}`}
+                        onClick={() =>
+                          void handleDecideProposal(p.id, "reject")
+                        }
+                        className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
+                      >
+                        <X className="inline size-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {/* Gmail Attention Monitor */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
@@ -1042,6 +1182,49 @@ export function TodayHudClient() {
               ))}
             </ul>
           )}
+        </section>
+
+        {/* Skills Deck · Tap to Run */}
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+              Skills deck · tap to run
+            </span>
+            <Link
+              href="/skills"
+              className="font-mono text-3xs text-cd-faint no-underline hover:text-cd-text"
+            >
+              Manage
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(snapshot?.skills ?? []).map((sk) => (
+              <button
+                key={sk.slug}
+                type="button"
+                onClick={() => void handleRunSkill(sk.slug)}
+                className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+              >
+                ▶ {sk.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("vault_sync")}
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+            >
+              <RefreshCw className="size-2.5" aria-hidden="true" />
+              sync-vault
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("brain_compact")}
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+            >
+              <Sparkles className="size-2.5" aria-hidden="true" />
+              compact-memory
+            </button>
+          </div>
         </section>
 
         {/* Routines · IST */}
@@ -1111,17 +1294,6 @@ export function TodayHudClient() {
             ))}
           </ul>
         </section>
-      </aside>
-
-      {/* Right Floating Rail */}
-      <aside
-        className={cn(
-          "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-hidden",
-          mobilePane === "right"
-            ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
-            : "hidden lg:flex",
-        )}
-      >
         {/* Dynamic Inspector Box */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           {inspector.kind === "region" ? (
@@ -1262,67 +1434,6 @@ export function TodayHudClient() {
           )}
         </section>
 
-        {/* Pending Approvals Banner (when any exist) */}
-        {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
-          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
-                Approvals required ({snapshot?.pendingProposals.length})
-              </span>
-              {(snapshot?.pendingProposals.length ?? 0) > 1 &&
-              !snapshot?.pendingProposals.some(
-                (p) => p.kind === "browser_apply_submit",
-              ) ? (
-                <button
-                  type="button"
-                  onClick={() => void handleBatchApproveAll()}
-                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
-                >
-                  Approve all
-                </button>
-              ) : null}
-            </div>
-            <div className="max-h-28 space-y-1.5 overflow-y-auto">
-              {snapshot?.pendingProposals.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
-                >
-                  <span className="truncate text-cd-text">{p.summary}</span>
-                  {p.kind === "browser_apply_submit" ? (
-                    <Link href="/browser" className="shrink-0 underline">
-                      Review form
-                    </Link>
-                  ) : (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Approve ${p.summary}`}
-                        onClick={() =>
-                          void handleDecideProposal(p.id, "approve")
-                        }
-                        className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
-                      >
-                        <Check className="inline size-3" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Reject ${p.summary}`}
-                        onClick={() =>
-                          void handleDecideProposal(p.id, "reject")
-                        }
-                        className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
-                      >
-                        <X className="inline size-3" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
-
         {/* Connected Tools Matrix */}
         <ConnectedToolsPanel
           connectors={snapshot?.tools.connectors ?? []}
@@ -1334,60 +1445,48 @@ export function TodayHudClient() {
             coreRef.current?.pulseRegion(tool.regionId, null, 2000);
           }}
         />
+      </aside>
 
-        {/* Skills Deck · Tap to Run */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Skills deck · tap to run
-            </span>
-            <Link
-              href="/skills"
-              className="font-mono text-3xs text-cd-faint no-underline hover:text-cd-text"
-            >
-              Manage
-            </Link>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {(snapshot?.skills ?? []).map((sk) => (
-              <button
-                key={sk.slug}
-                type="button"
-                onClick={() => void handleRunSkill(sk.slug)}
-                className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-              >
-                ▶ {sk.name}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => void handleTriggerAction("vault_sync")}
-              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-            >
-              <RefreshCw className="size-2.5" aria-hidden="true" />
-              sync-vault
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleTriggerAction("brain_compact")}
-              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-            >
-              <Sparkles className="size-2.5" aria-hidden="true" />
-              compact-memory
-            </button>
-          </div>
-        </section>
-
+      <ExecutionConsole onActivity={onActivity}>
         {/* Glass-box Trace · SSE */}
         <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between">
             <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Glass-box trace · SSE
+              Live activity
             </span>
             <span className="font-mono text-3xs text-cd-faint">
               {events.length} events
             </span>
           </div>
+          {activeRuns.map((run) => (
+            <div
+              key={run.id}
+              className="flex justify-between gap-3 py-2 text-xs"
+            >
+              <span className="truncate">{run.title}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  setCancelError("");
+                  try {
+                    const res = await fetch(
+                      "/api/jarvis/runs/" +
+                        encodeURIComponent(run.id) +
+                        "/cancel",
+                      { method: "POST" },
+                    );
+                    if (!res.ok) throw Error();
+                    await fetchToday(false);
+                  } catch {
+                    setCancelError("Could not confirm cancellation.");
+                  }
+                }}
+              >
+                Stop run
+              </button>
+            </div>
+          ))}
+          {cancelError && <p role="alert">{cancelError}</p>}
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {events.length === 0 ? (
               <p className="py-4 text-center font-mono text-2xs text-cd-faint">
@@ -1400,6 +1499,7 @@ export function TodayHudClient() {
                   type="button"
                   onClick={() => {
                     setInspector({ kind: "event", event: ev });
+                    setMobilePane("right");
                     coreRef.current?.pulseRegion(ev.regionId, null, 2000);
                   }}
                   className={cn(
@@ -1433,10 +1533,9 @@ export function TodayHudClient() {
             <div ref={traceEndRef} />
           </div>
         </section>
-      </aside>
-
+      </ExecutionConsole>
       {/* Bottom Center Command Dock */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
+      <div className="ja-dock pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         {voice.voiceState !== "idle" || voice.error ? (
           <div className="pointer-events-auto w-full max-w-150">
             <VoiceStagePanel
@@ -1469,10 +1568,10 @@ export function TodayHudClient() {
               lastEndpointReason={voice.lastEndpointReason}
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
-              onToggleListening={voice.toggleListening}
+              onToggleListening={toggleVoice}
               onSendNow={voice.stopListeningAndSend}
               onStopPlayback={voice.stopPlayback}
-              onStopAll={voice.stopAll}
+              onStopAll={voice.stopLocal}
               canRetryAudio={voice.canRetryAudio}
               onRetryAudio={voice.retryLastAudio}
               onEditTranscript={voice.editAndResendTranscript}
@@ -1628,7 +1727,7 @@ export function TodayHudClient() {
         >
           <button
             type="button"
-            onClick={voice.toggleListening}
+            onClick={toggleVoice}
             title="Click Orb or Mic to speak with JARVIS"
             aria-label="Speak with JARVIS"
             className={cn(
@@ -1652,11 +1751,11 @@ export function TodayHudClient() {
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
-          {turning || activeRuns.length > 0 ? (
+          {turning || voice.voiceState === "thinking" ? (
             <button
               type="button"
               onClick={stopExecution}
-              title="Stop AI execution (Esc)"
+              title="Stop this conversation turn (Esc)"
               className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
               <Square className="size-3.5 fill-current" aria-hidden="true" />

@@ -339,8 +339,8 @@ export const NeuralCoreCanvas = forwardRef<
       const rightPad = mobile ? 0 : 332;
       const midW = Math.max(260, W - leftPad - rightPad);
       cx0 = leftPad + midW / 2;
-      cy0 = mobile ? H * 0.4 : H * 0.48;
-      sc = Math.min(midW / 3.9, mobile ? H * 0.2 : H * 0.255);
+      cy0 = mobile ? H * 0.43 : H * 0.455;
+      sc = Math.min(midW / 3.9, mobile ? H * 0.17 : H * 0.19);
       readColors();
     };
 
@@ -528,6 +528,7 @@ export const NeuralCoreCanvas = forwardRef<
       const f = 1 / (1 - Z * 0.22);
       const voiceScale =
         1 +
+        breath +
         audioEnergyRef.current * 0.1 +
         (voiceModeRef.current === "listening" ? 0.03 : 0);
       return {
@@ -647,6 +648,17 @@ export const NeuralCoreCanvas = forwardRef<
       }
     };
 
+    let breath = 0;
+    let previousState = "";
+    let since = 0;
+    const colors: Record<string, string> = {
+      listening: "65,221,228",
+      thinking: "174,144,255",
+      speaking: "95,172,255",
+      approval: "243,176,88",
+      error: "255,109,112",
+      completed: "93,227,165",
+    };
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -662,6 +674,62 @@ export const NeuralCoreCanvas = forwardRef<
       const rx = sc * 1.62;
       const ry = sc * 1.62;
 
+      const state = cv.parentElement?.dataset.phase ?? "idle";
+      if (state !== previousState) {
+        previousState = state;
+        since = now;
+      }
+      const tone = colors[state] ?? fgRgb;
+      const cycle = reducedMotion
+        ? 0.5
+        : (1 + Math.sin(now / (state === "idle" ? 1450 : 370))) / 2;
+      breath = reducedMotion ? 0 : cycle * (state === "idle" ? 0.035 : 0.055);
+      const halo = ctx.createRadialGradient(cx0, cy0, 0, cx0, cy0, sc * 1.35);
+      halo.addColorStop(
+        0,
+        `rgba(${tone},${(state === "idle" ? 0.047 : 0.13) + 0.034 * cycle})`,
+      );
+      halo.addColorStop(1, `rgba(${tone},0)`);
+      ctx.fillStyle = halo;
+      ctx.fillRect(cx0 - sc * 1.35, cy0 - sc * 1.35, sc * 2.7, sc * 2.7);
+      if (
+        state === "completed" ||
+        state === "listening" ||
+        state === "thinking"
+      ) {
+        const t = reducedMotion ? 0.45 : ((now - since) % 1700) / 1700;
+        ctx.beginPath();
+        const start = state === "thinking" ? t * 2 * Math.PI : 0;
+        ctx.arc(
+          cx0,
+          cy0,
+          sc * (state === "thinking" ? 1.18 : 1 + t * 0.5),
+          start,
+          start + (state === "thinking" ? 4 : Math.PI * 2),
+        );
+        ctx.strokeStyle = `rgba(${tone},${0.65 * (1 - t)})`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+      const count = Math.min(
+        12,
+        Number(cv.parentElement?.dataset.workers) || 0,
+      );
+      for (let n = 0; n < count; n++) {
+        const angle =
+          (reducedMotion ? 0 : now / 2600) + (n * 2 * Math.PI) / count;
+        const radius = sc * 1.36;
+        ctx.beginPath();
+        ctx.arc(
+          cx0 + radius * Math.cos(angle),
+          cy0 + radius * Math.sin(angle),
+          3.4,
+          0,
+          2 * Math.PI,
+        );
+        ctx.fillStyle = "rgb(98,214,231)";
+        ctx.fill();
+      }
       // Outer Orbital Ring
       const items = orbitRef.current;
       ringHovIdx = null;
@@ -747,7 +815,7 @@ export const NeuralCoreCanvas = forwardRef<
         const ringRadius = sc * (1.06 + e * 0.16);
         ctx.beginPath();
         ctx.arc(cx0, cy0, ringRadius, 0, 6.283);
-        ctx.strokeStyle = `rgba(${fgRgb},${0.25 + e * 0.55})`;
+        ctx.strokeStyle = `rgba(${tone},${0.25 + e * 0.55})`;
         ctx.lineWidth = voiceModeRef.current === "listening" ? 1.8 : 1.2;
         ctx.stroke();
       }
@@ -847,7 +915,7 @@ export const NeuralCoreCanvas = forwardRef<
         const v = g[i] ?? 0;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (0.7 + 1.1 * dp) * p.f + v * 2.6, 0, 6.283);
-        ctx.fillStyle = `rgba(${fgRgb},${0.14 + 0.42 * dp + 0.7 * v})`;
+        ctx.fillStyle = `rgba(${tone},${0.14 + 0.42 * dp + 0.7 * v})`;
         ctx.fill();
       }
 

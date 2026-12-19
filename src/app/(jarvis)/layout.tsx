@@ -5,6 +5,7 @@
 
 import type { Metadata } from "next";
 import { commandDeckFontClasses } from "@/lib/design/fonts";
+import { AgentInbox } from "@/components/jarvis/agent-inbox";
 import { MediaPlayerBar } from "@/components/jarvis/media-player-bar";
 
 export const metadata: Metadata = {
@@ -22,6 +23,7 @@ export default function JarvisRootLayout({
       className={`${commandDeckFontClasses} admin-command-deck min-h-screen bg-cd-bg text-cd-text antialiased`}
     >
       {children}
+      <AgentInbox />
       <MediaPlayerBar />
     </div>
   );

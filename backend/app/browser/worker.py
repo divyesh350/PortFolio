@@ -26,6 +26,7 @@ from app.core.utils import close_http_clients
 from app.db.models.jarvis import JarvisMessage
 from app.db.session import get_db_manager
 from app.rag.session_memory import distill_turn_memory
+from app.services.background_agents import run_specialist
 from app.services.skill_architect import maybe_suggest_skill_from_turn
 from app.services.telemetry_bus import _publish_live_frame
 
@@ -130,6 +131,7 @@ def _redis_settings() -> RedisSettings:
 
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [
+        run_specialist,
         execute_browser_session_job,
         suggest_skill_from_turn_job,
         distill_turn_memory_job,

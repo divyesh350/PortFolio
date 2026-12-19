@@ -1750,6 +1750,27 @@ async def run_neural_turn(
                         chat_session.title = auto_title or "New Chat"
             await db.commit()
 
+        from app.services.background_agents import queue_task, route_task
+
+        task = None
+        if save_messages and agent_id in ("auto", "research"):
+            task = route_task(clean_prompt)
+        if task:
+            reply = await queue_task(db, task[0], task[1], session_id)
+            db.add(JarvisMessage(sessionId=session_id, role="assistant", content=reply))
+            await db.commit()
+            await handle.finish("completed", reply)
+            if on_reply_ready:
+                await on_reply_ready(reply)
+            return {
+                "reply": reply,
+                "runId": handle.run.id,
+                "model": "dispatcher",
+                "agents": [task[0]],
+                "regions": regions,
+                "proposals": [],
+            }
+
         await handle.emit(
             "pre_route",
             "router",
