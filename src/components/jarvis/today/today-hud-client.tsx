@@ -12,6 +12,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { ExecutionConsole } from "../agent-inbox";
+import { AppOrbit, FocusList } from "./workspace";
+import "./command.css";
 import {
   Check,
   Mail,
@@ -73,7 +76,7 @@ const QUICK_PROMPTS = [
   "Log ₹500 lunch and remind me to hit the gym",
   "What do you remember about my resume?",
   "Show my open tasks and habits",
-  "Hey Jarvis",
+  "Run Job Scout",
 ] as const;
 
 const DEFAULT_REGION: BrainRegionSpec = BRAIN_REGIONS[1] ?? {
@@ -189,6 +192,26 @@ function DailyBrief({
 }
 
 export function TodayHudClient() {
+  const [apps, setApps] = useState(true);
+  const [workers, setWorkers] = useState(0);
+  const [signal, setSignal] = useState("");
+  const timeout = useRef<number | null>(null);
+  const onActivity = useCallback((count: number, state: string) => {
+    setWorkers(count);
+    if (state) {
+      setSignal(
+        state === "Ready" ? "completed" : state === "Cancelled" ? "" : "error",
+      );
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+      timeout.current = window.setTimeout(() => setSignal(""), 3400);
+    }
+  }, []);
+  useEffect(
+    () => () => {
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+    },
+    [],
+  );
   const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [promptInput, setPromptInput] = useState("");
@@ -396,7 +419,8 @@ export function TodayHudClient() {
 
   // Auto-scroll SSE trace
   useEffect(() => {
-    traceEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const list = traceEndRef.current?.parentElement;
+    if (list) list.scrollTop = list.scrollHeight;
   }, [events.length]);
 
   const currentIstMinutes = useMemo(() => {
@@ -767,12 +791,26 @@ export function TodayHudClient() {
   const memCount = pulse?.memory.activeMemories ?? 0;
   const memPct = Math.min(100, Math.round((memCount / 100) * 100));
 
+  const phase = voice.error
+    ? "error"
+    : voice.voiceState !== "idle"
+      ? voice.voiceState
+      : turning
+        ? "thinking"
+        : snapshot?.pendingProposals.length
+          ? "approval"
+          : signal || "idle";
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text">
+    <div
+      data-phase={phase}
+      data-workers={workers}
+      data-pane={mobilePane}
+      className="ja-hud relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text"
+    >
       {/* Interactive 3D Point-Cloud Neural Core Canvas */}
       <NeuralCoreCanvas
         ref={coreRef}
-        orbitItems={snapshot?.orbitItems ?? []}
+        orbitItems={apps ? [] : (snapshot?.orbitItems ?? [])}
         selectedRegionId={selectedRegionId}
         activeToolIds={activeToolIds}
         activeOrbitIds={activeOrbitIds}
@@ -788,6 +826,7 @@ export function TodayHudClient() {
         }}
       />
 
+      {apps && <AppOrbit />}
       {/* Top Center Header & Status Chip */}
       <header className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         <JarvisHudNav compact />
@@ -795,15 +834,16 @@ export function TodayHudClient() {
           <h1 className="text-xl font-semibold tracking-[0.16em] text-cd-text uppercase">
             {snapshot?.assistantName || "JARVIS"}
           </h1>
-          <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Neural core · live reasoning &amp; connected tools
+          <p className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+            {phase} · {workers} background ·{" "}
+            {connected ? "Live" : "Reconnecting"}
           </p>
-          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md">
+          <div className="bg-cd-surface/80 text-3xs pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line px-3 py-1 font-mono tracking-wider text-cd-text uppercase backdrop-blur-md">
             <span
               className={cn(
                 "size-1.5 rounded-full",
                 activeRuns.length > 0 || turning
-                  ? "animate-ping bg-cd-ok"
+                  ? "bg-cd-ok animate-ping"
                   : connected
                     ? "animate-pulse bg-cd-text"
                     : "bg-cd-warn",
@@ -813,13 +853,32 @@ export function TodayHudClient() {
           </div>
         </div>
 
+        <div className="ja-switch">
+          <button
+            type="button"
+            aria-pressed={apps}
+            onClick={() => {
+              coreRef.current?.closeLoom();
+              setApps(true);
+            }}
+          >
+            Apps
+          </button>
+          <button
+            type="button"
+            aria-pressed={!apps}
+            onClick={() => setApps(false)}
+          >
+            Tools
+          </button>
+        </div>
         {/* Mobile pane switcher */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
+        <div className="bg-cd-surface/85 pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line p-1 backdrop-blur-md lg:hidden">
           {(
             [
               ["core", "Core"],
-              ["left", "Pulse & Routines"],
-              ["right", "Tools & Trace"],
+              ["left", "My day"],
+              ["right", "Operations"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -827,9 +886,9 @@ export function TodayHudClient() {
               type="button"
               onClick={() => setMobilePane(id)}
               className={cn(
-                "rounded-full px-3 py-1 font-mono text-3xs tracking-wider uppercase",
+                "text-3xs rounded-full px-3 py-1 font-mono tracking-wider uppercase",
                 mobilePane === id
-                  ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
+                  ? "bg-cd-btn-bg text-cd-btn-ink font-semibold"
                   : "text-cd-muted",
               )}
             >
@@ -849,17 +908,18 @@ export function TodayHudClient() {
         )}
       >
         {/* Micro Apps */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="text-3xs tracking-label mb-1.5 font-mono text-cd-muted uppercase">
             Micro apps
           </div>
           <div className="divide-y divide-cd-line/70 text-xs">
             {[
               {
-                href: "/brain",
-                name: "Second Brain",
-                hint: "memory graph",
+                href: "/career",
+                name: "Career",
+                hint: "Job Scout",
               },
+              { href: "/brain", name: "Second Brain", hint: "memory graph" },
               {
                 href: "/life-os",
                 name: "Life OS",
@@ -882,7 +942,7 @@ export function TodayHudClient() {
                 className="flex items-center justify-between py-1.5 text-cd-text no-underline transition-colors hover:text-white"
               >
                 <span>{app.name}</span>
-                <span className="font-mono text-3xs text-cd-muted uppercase">
+                <span className="text-3xs font-mono text-cd-muted uppercase">
                   {app.hint}
                 </span>
               </Link>
@@ -892,8 +952,8 @@ export function TodayHudClient() {
 
         {/* Proactive Feed & Nudges */}
         {proactiveItems.length > 0 ? (
-          <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between font-mono text-3xs tracking-label text-cd-muted uppercase">
+          <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+            <div className="text-3xs tracking-label mb-1.5 flex items-center justify-between font-mono text-cd-muted uppercase">
               <span>Proactive feed</span>
               <Link
                 href="/settings"
@@ -907,7 +967,7 @@ export function TodayHudClient() {
                 <Link
                   key={item.id}
                   href={item.actionHref || "/life-os"}
-                  className="block rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-2xs no-underline transition-colors hover:border-cd-text"
+                  className="text-2xs block rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 no-underline transition-colors hover:border-cd-text"
                 >
                   <div className="truncate font-semibold text-cd-text">
                     {item.title}
@@ -920,8 +980,8 @@ export function TodayHudClient() {
         ) : null}
 
         {/* Calendar · Clocks */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
             Calendar · clocks
           </div>
           <div
@@ -930,7 +990,7 @@ export function TodayHudClient() {
           >
             {clocks.ist}
           </div>
-          <div className="font-mono text-3xs tracking-wider text-cd-muted uppercase">
+          <div className="text-3xs font-mono tracking-wider text-cd-muted uppercase">
             IST · Bengaluru
           </div>
           <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-cd-line/70 pt-2">
@@ -939,7 +999,7 @@ export function TodayHudClient() {
               ["ET", clocks.et],
             ].map(([label, val]) => (
               <div key={label}>
-                <div className="font-mono text-3xs text-cd-faint uppercase">
+                <div className="text-3xs text-cd-faint font-mono uppercase">
                   {label}
                 </div>
                 <div
@@ -953,10 +1013,11 @@ export function TodayHudClient() {
           </div>
         </section>
 
+        <FocusList />
         {/* Today Pulse */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
-            Today pulse · live DB
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="text-3xs tracking-label mb-2 font-mono text-cd-muted uppercase">
+            Daily progress
           </div>
           <div className="space-y-2">
             {[
@@ -973,7 +1034,7 @@ export function TodayHudClient() {
               {
                 label: "Budget",
                 pct: budgetPct,
-                value: `${budgetPct}%`,
+                value: pulse?.budget.limitPaise ? `${budgetPct}%` : "—",
               },
               {
                 label: "Memory",
@@ -985,7 +1046,7 @@ export function TodayHudClient() {
                 key={bar.label}
                 className="grid grid-cols-[54px_1fr_42px] items-center gap-2"
               >
-                <span className="font-mono text-3xs text-cd-muted uppercase">
+                <span className="text-3xs font-mono text-cd-muted uppercase">
                   {bar.label}
                 </span>
                 <div className="h-1 overflow-hidden rounded-full bg-cd-line">
@@ -994,279 +1055,41 @@ export function TodayHudClient() {
                     style={{ width: `${bar.pct}%` }}
                   />
                 </div>
-                <span className="text-right font-mono text-2xs text-cd-text">
+                <span className="text-2xs text-right font-mono text-cd-text">
                   {bar.value}
                 </span>
               </div>
             ))}
           </div>
+          {pulse && (
+            <p className="ja-budget">
+              {(pulse.budget.spentPaise / 100).toLocaleString("en-IN", {
+                style: "currency",
+                currency: "INR",
+              })}{" "}
+              spent
+            </p>
+          )}
           {snapshot && (
             <DailyBrief snapshot={snapshot} minutes={currentIstMinutes} />
           )}
-        </section>
-
-        {/* Gmail Attention Monitor */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
-              <Mail className="size-3" aria-hidden="true" />
-              Gmail attention
-            </span>
-            <button
-              type="button"
-              disabled={gmailSyncing}
-              onClick={() => void handleSyncGmail()}
-              className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
-            >
-              {gmailSyncing ? "Syncing…" : "Sync"}
-            </button>
-          </div>
-          {(snapshot?.gmailAttention?.length ?? 0) === 0 ? (
-            <p className="font-mono text-2xs text-cd-faint">
-              No unread emails flagged for attention.
-            </p>
-          ) : (
-            <ul className="max-h-24 space-y-1 overflow-y-auto text-xs">
-              {snapshot?.gmailAttention?.map((gm) => (
-                <li
-                  key={gm.id}
-                  className="rounded-md border border-cd-line bg-cd-bg/60 px-2 py-1"
-                >
-                  <div className="truncate font-medium text-cd-text">
-                    {gm.subject}
-                  </div>
-                  <div className="truncate font-mono text-3xs text-cd-muted">
-                    [{gm.urgency}] {gm.sender}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        {/* Routines · IST */}
-        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Routines · IST
-            </span>
-            <span className="font-mono text-3xs text-cd-faint">
-              {routinesWithState.length}
-            </span>
-          </div>
-          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
-            {routinesWithState.map((r) => (
-              <li
-                key={r.id}
-                className={cn(
-                  "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
-                  r.state === "next"
-                    ? "bg-cd-btn-bg font-medium text-cd-btn-ink"
-                    : r.state === "running"
-                      ? "border border-cd-ok/40 bg-cd-ok/15 text-cd-ok"
-                      : "hover:bg-cd-surface-2/70",
-                )}
-              >
-                <div className="min-w-0">
-                  <div className="truncate">{r.name}</div>
-                  <div
-                    className={cn(
-                      "font-mono text-3xs",
-                      r.state === "next"
-                        ? "text-cd-btn-ink/75"
-                        : "text-cd-faint",
-                    )}
-                  >
-                    {r.timeIst} IST
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    title={`Run ${r.name} now`}
-                    onClick={() => void handleRunRoutine(r.id, r.isSystem)}
-                    className={cn(
-                      "hidden rounded-sm p-1 group-hover:inline-flex",
-                      r.state === "next"
-                        ? "hover:bg-black/15"
-                        : "hover:bg-cd-line",
-                    )}
-                  >
-                    <Play className="size-3" aria-hidden="true" />
-                  </button>
-                  <span
-                    className={cn(
-                      "font-mono text-3xs uppercase",
-                      r.state === "next"
-                        ? "text-cd-btn-ink"
-                        : r.state === "running"
-                          ? "font-semibold text-cd-ok"
-                          : "text-cd-muted",
-                    )}
-                  >
-                    {r.state}
-                  </span>
-                </div>
-              </li>
-            ))}
-          </ul>
         </section>
       </aside>
 
       {/* Right Floating Rail */}
       <aside
         className={cn(
-          "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-hidden",
+          "absolute inset-y-4 right-4 z-20 w-79 flex-col gap-2.5 overflow-y-auto",
           mobilePane === "right"
             ? "top-36 bottom-28 left-4 flex w-auto lg:inset-y-4 lg:left-auto lg:w-79"
             : "hidden lg:flex",
         )}
       >
-        {/* Dynamic Inspector Box */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          {inspector.kind === "region" ? (
-            <>
-              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-                Selected region
-              </div>
-              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
-                {inspector.region.name}
-              </h2>
-              <div className="font-mono text-3xs text-cd-muted uppercase">
-                {inspector.region.anatomy}
-              </div>
-              <p className="mt-1.5 text-xs text-cd-muted">
-                {inspector.region.description}
-              </p>
-            </>
-          ) : inspector.kind === "tool" ? (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-                  Tool · {inspector.tool.category}
-                </span>
-                <span className="font-mono text-3xs text-cd-text uppercase">
-                  {inspector.tool.status}
-                </span>
-              </div>
-              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
-                {inspector.tool.name}
-              </h2>
-              <p className="mt-1 text-xs text-cd-muted">
-                {inspector.tool.healthDetail}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {inspector.tool.tools.map((sub) => (
-                  <span
-                    key={sub.name}
-                    className="rounded-sm border border-cd-line bg-cd-bg/60 px-1.5 py-0.5 font-mono text-3xs text-cd-text-soft"
-                  >
-                    {sub.name}
-                    {sub.approval ? " · gated" : ""}
-                  </span>
-                ))}
-              </div>
-              <div className="mt-2 flex gap-1.5">
-                <Link
-                  href={inspector.tool.href}
-                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
-                >
-                  Open
-                </Link>
-                {inspector.tool.id === "obsidian" ||
-                inspector.tool.id === "brain_rag" ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleTriggerAction(
-                        inspector.tool.id === "obsidian"
-                          ? "vault_sync"
-                          : "brain_compact",
-                      )
-                    }
-                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
-                  >
-                    {inspector.tool.id === "obsidian"
-                      ? "Sync now"
-                      : "Compact now"}
-                  </button>
-                ) : null}
-              </div>
-            </>
-          ) : inspector.kind === "loom" ? (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-                  Orbit · {inspector.loom.orbitItem.category}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => coreRef.current?.closeLoom()}
-                  className="text-cd-muted hover:text-cd-text"
-                  aria-label="Close orbit branch"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
-                {inspector.loom.leafLabel || inspector.loom.orbitItem.title}
-              </h2>
-              <div className="font-mono text-3xs text-cd-muted">
-                {inspector.loom.orbitItem.title} › {inspector.loom.groupLabel}
-                {inspector.loom.leafLabel
-                  ? ` › ${inspector.loom.leafLabel}`
-                  : ""}
-              </div>
-              <p className="mt-1.5 text-xs text-cd-muted">
-                {inspector.loom.orbitItem.description}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <Link
-                  href={inspector.loom.orbitItem.href}
-                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
-                >
-                  Open
-                </Link>
-                {inspector.loom.orbitItem.actionKind ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleTriggerAction(
-                        inspector.loom.orbitItem.actionKind,
-                      )
-                    }
-                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
-                  >
-                    Re-run
-                  </button>
-                ) : null}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-                Trace event · {inspector.event.eventType}
-              </div>
-              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
-                {inspector.event.toolName || inspector.event.regionId}
-              </h2>
-              <p className="mt-1 text-xs text-cd-muted">
-                {inspector.event.summary}
-              </p>
-              {inspector.event.payload ? (
-                <pre className="mt-2 max-h-20 overflow-auto rounded-sm bg-cd-bg/80 p-1.5 font-mono text-3xs text-cd-text-soft">
-                  {JSON.stringify(inspector.event.payload, null, 2)}
-                </pre>
-              ) : null}
-            </>
-          )}
-        </section>
-
         {/* Pending Approvals Banner (when any exist) */}
         {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
-          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
+          <section className="border-cd-warn/40 bg-cd-surface/85 rounded-xl border p-3 backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
+              <span className="text-cd-warn text-3xs tracking-label font-mono uppercase">
                 Approvals required ({snapshot?.pendingProposals.length})
               </span>
               {(snapshot?.pendingProposals.length ?? 0) > 1 &&
@@ -1276,7 +1099,7 @@ export function TodayHudClient() {
                 <button
                   type="button"
                   onClick={() => void handleBatchApproveAll()}
-                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                  className="bg-cd-btn-bg text-3xs text-cd-btn-ink rounded-sm px-2 py-0.5 font-mono font-semibold uppercase"
                 >
                   Approve all
                 </button>
@@ -1301,7 +1124,7 @@ export function TodayHudClient() {
                         onClick={() =>
                           void handleDecideProposal(p.id, "approve")
                         }
-                        className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
+                        className="bg-cd-btn-bg text-3xs text-cd-btn-ink rounded-sm px-2 py-0.5 font-mono font-semibold uppercase"
                       >
                         <Check className="inline size-3" />
                       </button>
@@ -1311,7 +1134,7 @@ export function TodayHudClient() {
                         onClick={() =>
                           void handleDecideProposal(p.id, "reject")
                         }
-                        className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
+                        className="text-3xs hover:text-cd-bad rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-cd-muted uppercase"
                       >
                         <X className="inline size-3" />
                       </button>
@@ -1322,6 +1145,295 @@ export function TodayHudClient() {
             </div>
           </section>
         ) : null}
+
+        {/* Gmail Attention Monitor */}
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-3xs tracking-label inline-flex items-center gap-1.5 font-mono text-cd-muted uppercase">
+              <Mail className="size-3" aria-hidden="true" />
+              Gmail attention
+            </span>
+            <button
+              type="button"
+              disabled={gmailSyncing}
+              onClick={() => void handleSyncGmail()}
+              className="text-3xs rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
+            >
+              {gmailSyncing ? "Syncing…" : "Sync"}
+            </button>
+          </div>
+          {(snapshot?.gmailAttention?.length ?? 0) === 0 ? (
+            <p className="text-2xs text-cd-faint font-mono">
+              No unread emails flagged for attention.
+            </p>
+          ) : (
+            <ul className="max-h-24 space-y-1 overflow-y-auto text-xs">
+              {snapshot?.gmailAttention?.map((gm) => (
+                <li
+                  key={gm.id}
+                  className="rounded-md border border-cd-line bg-cd-bg/60 px-2 py-1"
+                >
+                  <div className="truncate font-medium text-cd-text">
+                    {gm.subject}
+                  </div>
+                  <div className="text-3xs truncate font-mono text-cd-muted">
+                    [{gm.urgency}] {gm.sender}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Skills Deck · Tap to Run */}
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              Skills deck · tap to run
+            </span>
+            <Link
+              href="/skills"
+              className="text-3xs text-cd-faint font-mono no-underline hover:text-cd-text"
+            >
+              Manage
+            </Link>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(snapshot?.skills ?? []).map((sk) => (
+              <button
+                key={sk.slug}
+                type="button"
+                onClick={() => void handleRunSkill(sk.slug)}
+                className="text-3xs rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+              >
+                ▶ {sk.name}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("vault_sync")}
+              className="text-3xs inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+            >
+              <RefreshCw className="size-2.5" aria-hidden="true" />
+              sync-vault
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleTriggerAction("brain_compact")}
+              className="text-3xs inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+            >
+              <Sparkles className="size-2.5" aria-hidden="true" />
+              compact-memory
+            </button>
+          </div>
+        </section>
+
+        {/* Routines · IST */}
+        <section className="bg-cd-surface/80 flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              Routines · IST
+            </span>
+            <span className="text-3xs text-cd-faint font-mono">
+              {routinesWithState.length}
+            </span>
+          </div>
+          <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
+            {routinesWithState.map((r) => (
+              <li
+                key={r.id}
+                className={cn(
+                  "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
+                  r.state === "next"
+                    ? "bg-cd-btn-bg text-cd-btn-ink font-medium"
+                    : r.state === "running"
+                      ? "border-cd-ok/40 bg-cd-ok/15 text-cd-ok border"
+                      : "hover:bg-cd-surface-2/70",
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="truncate">{r.name}</div>
+                  <div
+                    className={cn(
+                      "text-3xs font-mono",
+                      r.state === "next"
+                        ? "text-cd-btn-ink/75"
+                        : "text-cd-faint",
+                    )}
+                  >
+                    {r.timeIst} IST
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    title={`Run ${r.name} now`}
+                    onClick={() => void handleRunRoutine(r.id, r.isSystem)}
+                    className={cn(
+                      "hidden rounded-sm p-1 group-hover:inline-flex",
+                      r.state === "next"
+                        ? "hover:bg-black/15"
+                        : "hover:bg-cd-line",
+                    )}
+                  >
+                    <Play className="size-3" aria-hidden="true" />
+                  </button>
+                  <span
+                    className={cn(
+                      "text-3xs font-mono uppercase",
+                      r.state === "next"
+                        ? "text-cd-btn-ink"
+                        : r.state === "running"
+                          ? "text-cd-ok font-semibold"
+                          : "text-cd-muted",
+                    )}
+                  >
+                    {r.state}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+        {/* Dynamic Inspector Box */}
+        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+          {inspector.kind === "region" ? (
+            <>
+              <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                Selected region
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.region.name}
+              </h2>
+              <div className="text-3xs font-mono text-cd-muted uppercase">
+                {inspector.region.anatomy}
+              </div>
+              <p className="mt-1.5 text-xs text-cd-muted">
+                {inspector.region.description}
+              </p>
+            </>
+          ) : inspector.kind === "tool" ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                  Tool · {inspector.tool.category}
+                </span>
+                <span className="text-3xs font-mono text-cd-text uppercase">
+                  {inspector.tool.status}
+                </span>
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.tool.name}
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                {inspector.tool.healthDetail}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {inspector.tool.tools.map((sub) => (
+                  <span
+                    key={sub.name}
+                    className="text-3xs text-cd-text-soft rounded-sm border border-cd-line bg-cd-bg/60 px-1.5 py-0.5 font-mono"
+                  >
+                    {sub.name}
+                    {sub.approval ? " · gated" : ""}
+                  </span>
+                ))}
+              </div>
+              <div className="mt-2 flex gap-1.5">
+                <Link
+                  href={inspector.tool.href}
+                  className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase no-underline hover:border-cd-text"
+                >
+                  Open
+                </Link>
+                {inspector.tool.id === "obsidian" ||
+                inspector.tool.id === "brain_rag" ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleTriggerAction(
+                        inspector.tool.id === "obsidian"
+                          ? "vault_sync"
+                          : "brain_compact",
+                      )
+                    }
+                    className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase hover:border-cd-text"
+                  >
+                    {inspector.tool.id === "obsidian"
+                      ? "Sync now"
+                      : "Compact now"}
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : inspector.kind === "loom" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                  Orbit · {inspector.loom.orbitItem.category}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => coreRef.current?.closeLoom()}
+                  className="text-cd-muted hover:text-cd-text"
+                  aria-label="Close orbit branch"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.loom.leafLabel || inspector.loom.orbitItem.title}
+              </h2>
+              <div className="text-3xs font-mono text-cd-muted">
+                {inspector.loom.orbitItem.title} › {inspector.loom.groupLabel}
+                {inspector.loom.leafLabel
+                  ? ` › ${inspector.loom.leafLabel}`
+                  : ""}
+              </div>
+              <p className="mt-1.5 text-xs text-cd-muted">
+                {inspector.loom.orbitItem.description}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <Link
+                  href={inspector.loom.orbitItem.href}
+                  className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase no-underline hover:border-cd-text"
+                >
+                  Open
+                </Link>
+                {inspector.loom.orbitItem.actionKind ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleTriggerAction(
+                        inspector.loom.orbitItem.actionKind,
+                      )
+                    }
+                    className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase hover:border-cd-text"
+                  >
+                    Re-run
+                  </button>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                Trace event · {inspector.event.eventType}
+              </div>
+              <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
+                {inspector.event.toolName || inspector.event.regionId}
+              </h2>
+              <p className="mt-1 text-xs text-cd-muted">
+                {inspector.event.summary}
+              </p>
+              {inspector.event.payload ? (
+                <pre className="text-3xs text-cd-text-soft mt-2 max-h-20 overflow-auto rounded-sm bg-cd-bg/80 p-1.5 font-mono">
+                  {JSON.stringify(inspector.event.payload, null, 2)}
+                </pre>
+              ) : null}
+            </>
+          )}
+        </section>
 
         {/* Connected Tools Matrix */}
         <ConnectedToolsPanel
@@ -1334,63 +1446,22 @@ export function TodayHudClient() {
             coreRef.current?.pulseRegion(tool.regionId, null, 2000);
           }}
         />
+      </aside>
 
-        {/* Skills Deck · Tap to Run */}
-        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Skills deck · tap to run
-            </span>
-            <Link
-              href="/skills"
-              className="font-mono text-3xs text-cd-faint no-underline hover:text-cd-text"
-            >
-              Manage
-            </Link>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {(snapshot?.skills ?? []).map((sk) => (
-              <button
-                key={sk.slug}
-                type="button"
-                onClick={() => void handleRunSkill(sk.slug)}
-                className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-              >
-                ▶ {sk.name}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => void handleTriggerAction("vault_sync")}
-              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-            >
-              <RefreshCw className="size-2.5" aria-hidden="true" />
-              sync-vault
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleTriggerAction("brain_compact")}
-              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
-            >
-              <Sparkles className="size-2.5" aria-hidden="true" />
-              compact-memory
-            </button>
-          </div>
-        </section>
-
+      <ExecutionConsole onActivity={onActivity}>
         {/* Glass-box Trace · SSE */}
-        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+        <section className="bg-cd-surface/80 flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line p-3 backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
-              Glass-box trace · SSE
+            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              Live activity
             </span>
-            <span className="font-mono text-3xs text-cd-faint">
+            <span className="text-3xs text-cd-faint font-mono">
               {events.length} events
             </span>
           </div>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {events.length === 0 ? (
-              <p className="py-4 text-center font-mono text-2xs text-cd-faint">
+              <p className="text-2xs text-cd-faint py-4 text-center font-mono">
                 Run a prompt, skill, or vault sync to watch live traces.
               </p>
             ) : (
@@ -1400,6 +1471,7 @@ export function TodayHudClient() {
                   type="button"
                   onClick={() => {
                     setInspector({ kind: "event", event: ev });
+                    setMobilePane("right");
                     coreRef.current?.pulseRegion(ev.regionId, null, 2000);
                   }}
                   className={cn(
@@ -1410,16 +1482,16 @@ export function TodayHudClient() {
                         ? "border-cd-ok bg-cd-ok/10"
                         : ev.status === "pending_approval"
                           ? "border-cd-warn bg-cd-warn/10"
-                          : "border-cd-text bg-cd-surface-2/60 hover:bg-cd-surface-2",
+                          : "bg-cd-surface-2/60 hover:bg-cd-surface-2 border-cd-text",
                   )}
                 >
-                  <span className="font-mono text-3xs text-cd-muted">
+                  <span className="text-3xs font-mono text-cd-muted">
                     {ev.latencyMs != null
                       ? `${(ev.latencyMs / 1000).toFixed(1)}s`
                       : formatIstTime(ev.createdAt) || "live"}
                   </span>
                   <span className="min-w-0">
-                    <em className="block truncate font-mono text-3xs text-cd-muted uppercase not-italic">
+                    <em className="text-3xs block truncate font-mono text-cd-muted uppercase not-italic">
                       {ev.eventType}
                       {ev.toolName ? ` · ${ev.toolName}` : ` · ${ev.regionId}`}
                     </em>
@@ -1433,10 +1505,9 @@ export function TodayHudClient() {
             <div ref={traceEndRef} />
           </div>
         </section>
-      </aside>
-
+      </ExecutionConsole>
       {/* Bottom Center Command Dock */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
+      <div className="ja-dock pointer-events-none absolute inset-x-3 bottom-4 z-20 flex flex-col items-center gap-2 lg:right-84 lg:left-71">
         {voice.voiceState !== "idle" || voice.error ? (
           <div className="pointer-events-auto w-full max-w-150">
             <VoiceStagePanel
@@ -1488,16 +1559,16 @@ export function TodayHudClient() {
             return null;
           }
           return (
-            <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line bg-cd-surface/90 p-3 text-xs text-cd-text backdrop-blur-md">
+            <div className="bg-cd-surface/90 pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line p-3 text-xs text-cd-text backdrop-blur-md">
               <JarvisMarkdown content={liveText} compact />
             </div>
           );
         })()}
 
         {lastReply ? (
-          <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
+          <div className="border-cd-line-strong bg-cd-surface/90 pointer-events-auto w-full max-w-150 rounded-xl border p-3 text-xs backdrop-blur-md">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+              <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
                 {lastReply.model}
                 {lastReply.agents?.length
                   ? ` · ${lastReply.agents.join("+")}`
@@ -1508,13 +1579,13 @@ export function TodayHudClient() {
                 <button
                   type="button"
                   onClick={() => setSaveDialogOpen(true)}
-                  className="font-mono text-3xs text-cd-muted underline-offset-2 hover:text-cd-text hover:underline"
+                  className="text-3xs font-mono text-cd-muted underline-offset-2 hover:text-cd-text hover:underline"
                 >
                   Save to Obsidian
                 </button>
                 <Link
                   href="/chat"
-                  className="font-mono text-3xs text-cd-text no-underline underline-offset-2 hover:underline"
+                  className="text-3xs font-mono text-cd-text no-underline underline-offset-2 hover:underline"
                 >
                   Open Chat
                 </Link>
@@ -1547,7 +1618,7 @@ export function TodayHudClient() {
                     type="button"
                     disabled={turning}
                     onClick={() => void handleTurn(opt)}
-                    className="rounded-full border border-cd-line-strong bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-3xs text-cd-text transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink disabled:opacity-50"
+                    className="border-cd-line-strong text-3xs hover:bg-cd-btn-bg hover:text-cd-btn-ink rounded-full border bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-cd-text transition-colors hover:border-cd-text disabled:opacity-50"
                   >
                     {opt}
                   </button>
@@ -1612,7 +1683,7 @@ export function TodayHudClient() {
               key={q}
               type="button"
               onClick={() => void handleTurn(q)}
-              className="shrink-0 rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
+              className="bg-cd-surface/80 text-3xs shrink-0 rounded-full border border-cd-line px-2.5 py-1 font-mono tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
             >
               {q.length > 28 ? `${q.slice(0, 26)}…` : q}
             </button>
@@ -1634,8 +1705,8 @@ export function TodayHudClient() {
             className={cn(
               "inline-flex shrink-0 items-center justify-center rounded-xl border px-3 py-2.5 backdrop-blur-md transition-colors",
               voice.voiceState === "listening"
-                ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
-                : "border-cd-line bg-cd-surface/85 text-cd-text hover:border-cd-text",
+                ? "bg-cd-btn-bg text-cd-btn-ink border-cd-text"
+                : "bg-cd-surface/85 border-cd-line text-cd-text hover:border-cd-text",
             )}
           >
             {voice.voiceState === "listening" ? (
@@ -1650,14 +1721,14 @@ export function TodayHudClient() {
             onChange={(e) => setPromptInput(e.target.value)}
             placeholder="Click the Orb to speak, or ask JARVIS…"
             autoComplete="off"
-            className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
+            className="bg-cd-surface/85 placeholder:text-cd-faint min-w-0 flex-1 rounded-xl border border-cd-line px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none focus:border-cd-text"
           />
           {turning || activeRuns.length > 0 ? (
             <button
               type="button"
               onClick={stopExecution}
               title="Stop AI execution (Esc)"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
+              className="bg-cd-surface hover:bg-cd-btn-bg hover:text-cd-btn-ink inline-flex items-center gap-1.5 rounded-xl border border-cd-text px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors"
             >
               <Square className="size-3.5 fill-current" aria-hidden="true" />
               <span>Stop</span>
@@ -1666,7 +1737,7 @@ export function TodayHudClient() {
             <button
               type="submit"
               disabled={!promptInput.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
+              className="bg-cd-btn-bg text-cd-btn-ink hover:bg-cd-btn-bg-hover inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors disabled:opacity-50"
             >
               <Send className="size-3.5" aria-hidden="true" />
               <span>Think</span>
