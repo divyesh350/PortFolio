@@ -538,7 +538,8 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=10.0) as client:
             if norm == "gemini":
                 r = await client.get(
-                    f"https://generativelanguage.googleapis.com/v1beta/models?key={value}"
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": value},
                 )
                 ok = r.is_success
                 detail = "Gemini models API reachable" if ok else f"HTTP {r.status_code}"

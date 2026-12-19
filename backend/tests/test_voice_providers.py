@@ -668,8 +668,10 @@ async def test_groq_stt_retries_gemini_when_spanish_misdetected(monkeypatch: Any
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("auth_error", [False, True])
 async def test_hinglish_groq_hindi_verifies_with_gemini_and_keeps_fallback(
     monkeypatch: Any,
+    auth_error: bool,
 ) -> None:
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
     db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
@@ -707,6 +709,10 @@ async def test_hinglish_groq_hindi_verifies_with_gemini_and_keeps_fallback(
     # If Gemini fails, fall back cleanly to Groq's Hindi transcript
     async def fail_gemini(*args: Any, **kwargs: Any) -> STTResponse:
         del args, kwargs
+        if auth_error:
+            raise VoiceProviderError(
+                "Unauthorized", provider="gemini", authentication_error=True, status_code=401
+            )
         raise VoiceProviderError("Gemini timeout", provider="gemini", timeout=True)
 
     monkeypatch.setattr("app.services.voice.stt.STTService._transcribe_gemini", fail_gemini)
@@ -844,3 +850,47 @@ def test_merge_live_call_config_defaults_and_clamps() -> None:
         == DEFAULT_LIVE_CALL["utteranceCeilingMs"]
     )
     assert merge_live_call_config({"noCaptionCapMs": 7500})["noCaptionCapMs"] == 7500
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {},
+        {"fallbackOn": {"authenticationError": True}},
+        {"fallbackOn": {"authenticationError": False}},
+        {"enabled": False},
+        {"maxFallbacks": 0},
+        {"excludedProviders": ["groq"]},
+    ],
+)
+async def test_gemini_auth_fallback(monkeypatch: Any, policy: dict) -> None:
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
+    db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    db.rows[JarvisSettings][0].modelPreferences = {
+        "voice": {"speechLocale": "en-IN", "sttOrder": ["gemini", "groq"], **policy}
+    }
+    await upsert_secret(db, "gemini", "rejected_test_secret")
+    await upsert_secret(db, "groq", "groq_test_secret")
+    client = AsyncMock()
+    client.post.return_value = httpx.Response(401)
+    monkeypatch.setattr("app.services.voice.stt.get_http_client", lambda: client)
+    groq = AsyncMock(
+        return_value=STTResponse(text="Hello", provider="groq", model="whisper", latency_ms=4)
+    )
+    monkeypatch.setattr(STTService, "_transcribe_groq", groq)
+    service = STTService(db, FakeRedis())
+    request = STTRequest(audio_bytes=b"sample")
+    if policy and not policy.get("fallbackOn", {}).get("authenticationError"):
+        with pytest.raises(VoiceProviderError, match="Settings") as err:
+            await service.transcribe(request)
+        assert "rejected_test_secret" not in str(err.value)
+        groq.assert_not_awaited()
+    else:
+        result = await service.transcribe(request)
+        assert result.provider == "groq" and result.fallback_count == 1
+    assert "?" not in client.post.call_args.args[0]
+    assert client.post.call_args.kwargs["headers"]["x-goog-api-key"] == "rejected_test_secret"
