@@ -834,11 +834,11 @@ export function TodayHudClient() {
           <h1 className="text-xl font-semibold tracking-[0.16em] text-cd-text uppercase">
             {snapshot?.assistantName || "JARVIS"}
           </h1>
-          <p className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+          <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
             {phase} · {workers} background ·{" "}
             {connected ? "Live" : "Reconnecting"}
           </p>
-          <div className="bg-cd-surface/80 text-3xs pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line px-3 py-1 font-mono tracking-wider text-cd-text uppercase backdrop-blur-md">
+          <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-2 rounded-full border border-cd-line bg-cd-surface/80 px-3 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md">
             <span
               className={cn(
                 "size-1.5 rounded-full",
@@ -873,7 +873,7 @@ export function TodayHudClient() {
           </button>
         </div>
         {/* Mobile pane switcher */}
-        <div className="bg-cd-surface/85 pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line p-1 backdrop-blur-md lg:hidden">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-cd-line bg-cd-surface/85 p-1 backdrop-blur-md lg:hidden">
           {(
             [
               ["core", "Core"],
@@ -908,8 +908,8 @@ export function TodayHudClient() {
         )}
       >
         {/* Micro Apps */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
-          <div className="text-3xs tracking-label mb-1.5 font-mono text-cd-muted uppercase">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
             Micro apps
           </div>
           <div className="divide-y divide-cd-line/70 text-xs">
@@ -942,7 +942,7 @@ export function TodayHudClient() {
                 className="flex items-center justify-between py-1.5 text-cd-text no-underline transition-colors hover:text-white"
               >
                 <span>{app.name}</span>
-                <span className="text-3xs font-mono text-cd-muted uppercase">
+                <span className="font-mono text-3xs text-cd-muted uppercase">
                   {app.hint}
                 </span>
               </Link>
@@ -952,8 +952,8 @@ export function TodayHudClient() {
 
         {/* Proactive Feed & Nudges */}
         {proactiveItems.length > 0 ? (
-          <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
-            <div className="text-3xs tracking-label mb-1.5 flex items-center justify-between font-mono text-cd-muted uppercase">
+          <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between font-mono text-3xs tracking-label text-cd-muted uppercase">
               <span>Proactive feed</span>
               <Link
                 href="/settings"
@@ -967,7 +967,7 @@ export function TodayHudClient() {
                 <Link
                   key={item.id}
                   href={item.actionHref || "/life-os"}
-                  className="text-2xs block rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 no-underline transition-colors hover:border-cd-text"
+                  className="block rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-2xs no-underline transition-colors hover:border-cd-text"
                 >
                   <div className="truncate font-semibold text-cd-text">
                     {item.title}
@@ -980,8 +980,8 @@ export function TodayHudClient() {
         ) : null}
 
         {/* Calendar · Clocks */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
-          <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
             Calendar · clocks
           </div>
           <div
@@ -990,7 +990,7 @@ export function TodayHudClient() {
           >
             {clocks.ist}
           </div>
-          <div className="text-3xs font-mono tracking-wider text-cd-muted uppercase">
+          <div className="font-mono text-3xs tracking-wider text-cd-muted uppercase">
             IST · Bengaluru
           </div>
           <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-cd-line/70 pt-2">
@@ -999,7 +999,7 @@ export function TodayHudClient() {
               ["ET", clocks.et],
             ].map(([label, val]) => (
               <div key={label}>
-                <div className="text-3xs text-cd-faint font-mono uppercase">
+                <div className="font-mono text-3xs text-cd-faint uppercase">
                   {label}
                 </div>
                 <div
@@ -1015,8 +1015,8 @@ export function TodayHudClient() {
 
         <FocusList />
         {/* Today Pulse */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
-          <div className="text-3xs tracking-label mb-2 font-mono text-cd-muted uppercase">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
+          <div className="mb-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
             Daily progress
           </div>
           <div className="space-y-2">
@@ -1046,7 +1046,7 @@ export function TodayHudClient() {
                 key={bar.label}
                 className="grid grid-cols-[54px_1fr_42px] items-center gap-2"
               >
-                <span className="text-3xs font-mono text-cd-muted uppercase">
+                <span className="font-mono text-3xs text-cd-muted uppercase">
                   {bar.label}
                 </span>
                 <div className="h-1 overflow-hidden rounded-full bg-cd-line">
@@ -1055,7 +1055,7 @@ export function TodayHudClient() {
                     style={{ width: `${bar.pct}%` }}
                   />
                 </div>
-                <span className="text-2xs text-right font-mono text-cd-text">
+                <span className="text-right font-mono text-2xs text-cd-text">
                   {bar.value}
                 </span>
               </div>
@@ -1087,9 +1087,9 @@ export function TodayHudClient() {
       >
         {/* Pending Approvals Banner (when any exist) */}
         {(snapshot?.pendingProposals?.length ?? 0) > 0 ? (
-          <section className="border-cd-warn/40 bg-cd-surface/85 rounded-xl border p-3 backdrop-blur-md">
+          <section className="border-cd-warn/40 rounded-xl border bg-cd-surface/85 p-3 backdrop-blur-md">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-cd-warn text-3xs tracking-label font-mono uppercase">
+              <span className="text-cd-warn font-mono text-3xs tracking-label uppercase">
                 Approvals required ({snapshot?.pendingProposals.length})
               </span>
               {(snapshot?.pendingProposals.length ?? 0) > 1 &&
@@ -1099,7 +1099,7 @@ export function TodayHudClient() {
                 <button
                   type="button"
                   onClick={() => void handleBatchApproveAll()}
-                  className="bg-cd-btn-bg text-3xs text-cd-btn-ink rounded-sm px-2 py-0.5 font-mono font-semibold uppercase"
+                  className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
                 >
                   Approve all
                 </button>
@@ -1124,7 +1124,7 @@ export function TodayHudClient() {
                         onClick={() =>
                           void handleDecideProposal(p.id, "approve")
                         }
-                        className="bg-cd-btn-bg text-3xs text-cd-btn-ink rounded-sm px-2 py-0.5 font-mono font-semibold uppercase"
+                        className="rounded-sm bg-cd-btn-bg px-2 py-0.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
                       >
                         <Check className="inline size-3" />
                       </button>
@@ -1134,7 +1134,7 @@ export function TodayHudClient() {
                         onClick={() =>
                           void handleDecideProposal(p.id, "reject")
                         }
-                        className="text-3xs hover:text-cd-bad rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-cd-muted uppercase"
+                        className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
                       >
                         <X className="inline size-3" />
                       </button>
@@ -1147,9 +1147,9 @@ export function TodayHudClient() {
         ) : null}
 
         {/* Gmail Attention Monitor */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-3xs tracking-label inline-flex items-center gap-1.5 font-mono text-cd-muted uppercase">
+            <span className="inline-flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
               <Mail className="size-3" aria-hidden="true" />
               Gmail attention
             </span>
@@ -1157,13 +1157,13 @@ export function TodayHudClient() {
               type="button"
               disabled={gmailSyncing}
               onClick={() => void handleSyncGmail()}
-              className="text-3xs rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
+              className="rounded-sm border border-cd-line px-1.5 py-0.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
             >
               {gmailSyncing ? "Syncing…" : "Sync"}
             </button>
           </div>
           {(snapshot?.gmailAttention?.length ?? 0) === 0 ? (
-            <p className="text-2xs text-cd-faint font-mono">
+            <p className="font-mono text-2xs text-cd-faint">
               No unread emails flagged for attention.
             </p>
           ) : (
@@ -1176,7 +1176,7 @@ export function TodayHudClient() {
                   <div className="truncate font-medium text-cd-text">
                     {gm.subject}
                   </div>
-                  <div className="text-3xs truncate font-mono text-cd-muted">
+                  <div className="truncate font-mono text-3xs text-cd-muted">
                     [{gm.urgency}] {gm.sender}
                   </div>
                 </li>
@@ -1186,14 +1186,14 @@ export function TodayHudClient() {
         </section>
 
         {/* Skills Deck · Tap to Run */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
               Skills deck · tap to run
             </span>
             <Link
               href="/skills"
-              className="text-3xs text-cd-faint font-mono no-underline hover:text-cd-text"
+              className="font-mono text-3xs text-cd-faint no-underline hover:text-cd-text"
             >
               Manage
             </Link>
@@ -1204,7 +1204,7 @@ export function TodayHudClient() {
                 key={sk.slug}
                 type="button"
                 onClick={() => void handleRunSkill(sk.slug)}
-                className="text-3xs rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+                className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
               >
                 ▶ {sk.name}
               </button>
@@ -1212,7 +1212,7 @@ export function TodayHudClient() {
             <button
               type="button"
               onClick={() => void handleTriggerAction("vault_sync")}
-              className="text-3xs inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
             >
               <RefreshCw className="size-2.5" aria-hidden="true" />
               sync-vault
@@ -1220,7 +1220,7 @@ export function TodayHudClient() {
             <button
               type="button"
               onClick={() => void handleTriggerAction("brain_compact")}
-              className="text-3xs inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-cd-text transition-colors hover:border-cd-text"
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
             >
               <Sparkles className="size-2.5" aria-hidden="true" />
               compact-memory
@@ -1229,12 +1229,12 @@ export function TodayHudClient() {
         </section>
 
         {/* Routines · IST */}
-        <section className="bg-cd-surface/80 flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line p-3 backdrop-blur-md">
+        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-2 flex items-center justify-between">
-            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
               Routines · IST
             </span>
-            <span className="text-3xs text-cd-faint font-mono">
+            <span className="font-mono text-3xs text-cd-faint">
               {routinesWithState.length}
             </span>
           </div>
@@ -1296,16 +1296,16 @@ export function TodayHudClient() {
           </ul>
         </section>
         {/* Dynamic Inspector Box */}
-        <section className="bg-cd-surface/80 rounded-xl border border-cd-line p-3 backdrop-blur-md">
+        <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           {inspector.kind === "region" ? (
             <>
-              <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                 Selected region
               </div>
               <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
                 {inspector.region.name}
               </h2>
-              <div className="text-3xs font-mono text-cd-muted uppercase">
+              <div className="font-mono text-3xs text-cd-muted uppercase">
                 {inspector.region.anatomy}
               </div>
               <p className="mt-1.5 text-xs text-cd-muted">
@@ -1315,10 +1315,10 @@ export function TodayHudClient() {
           ) : inspector.kind === "tool" ? (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                   Tool · {inspector.tool.category}
                 </span>
-                <span className="text-3xs font-mono text-cd-text uppercase">
+                <span className="font-mono text-3xs text-cd-text uppercase">
                   {inspector.tool.status}
                 </span>
               </div>
@@ -1332,7 +1332,7 @@ export function TodayHudClient() {
                 {inspector.tool.tools.map((sub) => (
                   <span
                     key={sub.name}
-                    className="text-3xs text-cd-text-soft rounded-sm border border-cd-line bg-cd-bg/60 px-1.5 py-0.5 font-mono"
+                    className="rounded-sm border border-cd-line bg-cd-bg/60 px-1.5 py-0.5 font-mono text-3xs text-cd-text-soft"
                   >
                     {sub.name}
                     {sub.approval ? " · gated" : ""}
@@ -1342,7 +1342,7 @@ export function TodayHudClient() {
               <div className="mt-2 flex gap-1.5">
                 <Link
                   href={inspector.tool.href}
-                  className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase no-underline hover:border-cd-text"
+                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
                 >
                   Open
                 </Link>
@@ -1357,7 +1357,7 @@ export function TodayHudClient() {
                           : "brain_compact",
                       )
                     }
-                    className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase hover:border-cd-text"
+                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
                   >
                     {inspector.tool.id === "obsidian"
                       ? "Sync now"
@@ -1369,7 +1369,7 @@ export function TodayHudClient() {
           ) : inspector.kind === "loom" ? (
             <>
               <div className="flex items-center justify-between">
-                <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+                <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                   Orbit · {inspector.loom.orbitItem.category}
                 </span>
                 <button
@@ -1384,7 +1384,7 @@ export function TodayHudClient() {
               <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
                 {inspector.loom.leafLabel || inspector.loom.orbitItem.title}
               </h2>
-              <div className="text-3xs font-mono text-cd-muted">
+              <div className="font-mono text-3xs text-cd-muted">
                 {inspector.loom.orbitItem.title} › {inspector.loom.groupLabel}
                 {inspector.loom.leafLabel
                   ? ` › ${inspector.loom.leafLabel}`
@@ -1396,7 +1396,7 @@ export function TodayHudClient() {
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Link
                   href={inspector.loom.orbitItem.href}
-                  className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase no-underline hover:border-cd-text"
+                  className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase no-underline hover:border-cd-text"
                 >
                   Open
                 </Link>
@@ -1408,7 +1408,7 @@ export function TodayHudClient() {
                         inspector.loom.orbitItem.actionKind,
                       )
                     }
-                    className="text-3xs rounded-md border border-cd-line px-2 py-1 font-mono text-cd-text uppercase hover:border-cd-text"
+                    className="rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
                   >
                     Re-run
                   </button>
@@ -1417,7 +1417,7 @@ export function TodayHudClient() {
             </>
           ) : (
             <>
-              <div className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              <div className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                 Trace event · {inspector.event.eventType}
               </div>
               <h2 className="mt-0.5 text-sm font-semibold text-cd-text">
@@ -1427,7 +1427,7 @@ export function TodayHudClient() {
                 {inspector.event.summary}
               </p>
               {inspector.event.payload ? (
-                <pre className="text-3xs text-cd-text-soft mt-2 max-h-20 overflow-auto rounded-sm bg-cd-bg/80 p-1.5 font-mono">
+                <pre className="mt-2 max-h-20 overflow-auto rounded-sm bg-cd-bg/80 p-1.5 font-mono text-3xs text-cd-text-soft">
                   {JSON.stringify(inspector.event.payload, null, 2)}
                 </pre>
               ) : null}
@@ -1450,18 +1450,18 @@ export function TodayHudClient() {
 
       <ExecutionConsole onActivity={onActivity}>
         {/* Glass-box Trace · SSE */}
-        <section className="bg-cd-surface/80 flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line p-3 backdrop-blur-md">
+        <section className="flex min-h-0 flex-1 flex-col rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+            <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
               Live activity
             </span>
-            <span className="text-3xs text-cd-faint font-mono">
+            <span className="font-mono text-3xs text-cd-faint">
               {events.length} events
             </span>
           </div>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {events.length === 0 ? (
-              <p className="text-2xs text-cd-faint py-4 text-center font-mono">
+              <p className="py-4 text-center font-mono text-2xs text-cd-faint">
                 Run a prompt, skill, or vault sync to watch live traces.
               </p>
             ) : (
@@ -1485,13 +1485,13 @@ export function TodayHudClient() {
                           : "bg-cd-surface-2/60 hover:bg-cd-surface-2 border-cd-text",
                   )}
                 >
-                  <span className="text-3xs font-mono text-cd-muted">
+                  <span className="font-mono text-3xs text-cd-muted">
                     {ev.latencyMs != null
                       ? `${(ev.latencyMs / 1000).toFixed(1)}s`
                       : formatIstTime(ev.createdAt) || "live"}
                   </span>
                   <span className="min-w-0">
-                    <em className="text-3xs block truncate font-mono text-cd-muted uppercase not-italic">
+                    <em className="block truncate font-mono text-3xs text-cd-muted uppercase not-italic">
                       {ev.eventType}
                       {ev.toolName ? ` · ${ev.toolName}` : ` · ${ev.regionId}`}
                     </em>
@@ -1559,16 +1559,16 @@ export function TodayHudClient() {
             return null;
           }
           return (
-            <div className="bg-cd-surface/90 pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line p-3 text-xs text-cd-text backdrop-blur-md">
+            <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line bg-cd-surface/90 p-3 text-xs text-cd-text backdrop-blur-md">
               <JarvisMarkdown content={liveText} compact />
             </div>
           );
         })()}
 
         {lastReply ? (
-          <div className="border-cd-line-strong bg-cd-surface/90 pointer-events-auto w-full max-w-150 rounded-xl border p-3 text-xs backdrop-blur-md">
+          <div className="pointer-events-auto w-full max-w-150 rounded-xl border border-cd-line-strong bg-cd-surface/90 p-3 text-xs backdrop-blur-md">
             <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-3xs tracking-label font-mono text-cd-muted uppercase">
+              <span className="font-mono text-3xs tracking-label text-cd-muted uppercase">
                 {lastReply.model}
                 {lastReply.agents?.length
                   ? ` · ${lastReply.agents.join("+")}`
@@ -1579,13 +1579,13 @@ export function TodayHudClient() {
                 <button
                   type="button"
                   onClick={() => setSaveDialogOpen(true)}
-                  className="text-3xs font-mono text-cd-muted underline-offset-2 hover:text-cd-text hover:underline"
+                  className="font-mono text-3xs text-cd-muted underline-offset-2 hover:text-cd-text hover:underline"
                 >
                   Save to Obsidian
                 </button>
                 <Link
                   href="/chat"
-                  className="text-3xs font-mono text-cd-text no-underline underline-offset-2 hover:underline"
+                  className="font-mono text-3xs text-cd-text no-underline underline-offset-2 hover:underline"
                 >
                   Open Chat
                 </Link>
@@ -1618,7 +1618,7 @@ export function TodayHudClient() {
                     type="button"
                     disabled={turning}
                     onClick={() => void handleTurn(opt)}
-                    className="border-cd-line-strong text-3xs hover:bg-cd-btn-bg hover:text-cd-btn-ink rounded-full border bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-cd-text transition-colors hover:border-cd-text disabled:opacity-50"
+                    className="rounded-full border border-cd-line-strong bg-cd-bg/80 px-2.5 py-1 text-left font-mono text-3xs text-cd-text transition-colors hover:border-cd-text hover:bg-cd-btn-bg hover:text-cd-btn-ink disabled:opacity-50"
                   >
                     {opt}
                   </button>
@@ -1683,7 +1683,7 @@ export function TodayHudClient() {
               key={q}
               type="button"
               onClick={() => void handleTurn(q)}
-              className="bg-cd-surface/80 text-3xs shrink-0 rounded-full border border-cd-line px-2.5 py-1 font-mono tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
+              className="shrink-0 rounded-full border border-cd-line bg-cd-surface/80 px-2.5 py-1 font-mono text-3xs tracking-wider text-cd-text uppercase backdrop-blur-md transition-colors hover:border-cd-text"
             >
               {q.length > 28 ? `${q.slice(0, 26)}…` : q}
             </button>
@@ -1721,14 +1721,14 @@ export function TodayHudClient() {
             onChange={(e) => setPromptInput(e.target.value)}
             placeholder="Click the Orb to speak, or ask JARVIS…"
             autoComplete="off"
-            className="bg-cd-surface/85 placeholder:text-cd-faint min-w-0 flex-1 rounded-xl border border-cd-line px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none focus:border-cd-text"
+            className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           {turning || activeRuns.length > 0 ? (
             <button
               type="button"
               onClick={stopExecution}
               title="Stop AI execution (Esc)"
-              className="bg-cd-surface hover:bg-cd-btn-bg hover:text-cd-btn-ink inline-flex items-center gap-1.5 rounded-xl border border-cd-text px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
               <Square className="size-3.5 fill-current" aria-hidden="true" />
               <span>Stop</span>
@@ -1737,7 +1737,7 @@ export function TodayHudClient() {
             <button
               type="submit"
               disabled={!promptInput.trim()}
-              className="bg-cd-btn-bg text-cd-btn-ink hover:bg-cd-btn-bg-hover inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 py-2.5 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
             >
               <Send className="size-3.5" aria-hidden="true" />
               <span>Think</span>
