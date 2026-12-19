@@ -6,7 +6,7 @@
  */
 
 "use client";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LiveBrowser } from "@/components/jarvis/live-browser";
 import { RequestActions } from "@/components/jarvis/request-actions";
 
@@ -192,6 +192,7 @@ const WELCOME_MESSAGE: CopilotMessage = {
 
 export default function BrowserPage() {
   const career = usePathname() === "/career";
+  const router = useRouter();
   const [scout, setScout] = useState<{
     enabled: boolean;
     last: string | null;
@@ -1474,7 +1475,7 @@ export default function BrowserPage() {
         return;
       }
       if (career) {
-        window.location.assign(
+        router.push(
           "/browser?session=" + encodeURIComponent(session.sessionId),
         );
         return;
