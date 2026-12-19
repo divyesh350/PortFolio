@@ -375,7 +375,7 @@ async def discover_and_rank_jobs(
             role=role,
             company=company,
             snippet=snippet,
-            location=search_loc or None,
+            location=None,
             work_mode=work_mode,
             readiness=readiness,
         )
@@ -391,7 +391,7 @@ async def discover_and_rank_jobs(
                 jobUrl=canon,
                 canonicalUrl=canon,
                 dedupeHash=dedupe,
-                location=search_loc or None,
+                location=None,
                 workMode=work_mode,
                 matchScore=score,
                 matchReasonsJson=reasons,
@@ -502,6 +502,13 @@ async def prepare_job_application_draft(
     if job_row is None:
         return {"ok": False, "needsInput": True, "reply": "Specify which job or URL to prepare."}
 
+    if job_row.status not in {"discovered", "saved", "drafting"}:
+        return {
+            "ok": False,
+            "needsInput": True,
+            "reply": "Review the tracked application before preparing another draft.",
+        }
+
     verified_answers = {
         "fullName": profile.fullName,
         "email": profile.email,
@@ -537,7 +544,7 @@ async def prepare_job_application_draft(
             if not verified_answers.get(k)
         ],
     }
-    job_row.coverNote = cover_note
+    job_row.coverNote = job_row.coverNote or cover_note
     job_row.resumeVersion = resume_ver
     job_row.status = "drafting"
     _append_history(job_row, "draft_prepared", f"Resume v{resume_ver or 'none'}")
