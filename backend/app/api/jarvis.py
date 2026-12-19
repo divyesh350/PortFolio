@@ -1561,7 +1561,7 @@ async def decide_proposal(
     if not proposal:
         raise HTTPException(status_code=404, detail="Proposal not found")
     if proposal.status != "pending":
-        raise HTTPException(status_code=400, detail=f"Proposal already {proposal.status}")
+        raise HTTPException(status_code=409, detail=f"Proposal already {proposal.status}")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
 

@@ -37,6 +37,7 @@ from app.db.models.jarvis import (
 )
 from app.obsidian import vault_service
 from app.services.b2_storage import resolve_b2_settings, upload_b2_bytes
+from app.services.proposal_lock import lock_proposal
 
 
 def browser_ctrl_channel(session_id: str) -> str:
@@ -181,14 +182,7 @@ async def decide_submission(
     """Serialize approval and cancellation before publishing a single review decision."""
     from fastapi import HTTPException
 
-    prop = (
-        await db.execute(
-            select(JarvisProposal)
-            .where(JarvisProposal.id == proposal_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    prop = await lock_proposal(db, proposal_id)
     if (
         not prop
         or prop.kind != "browser_apply_submit"

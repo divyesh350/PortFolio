@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.auth import get_current_admin
@@ -37,6 +37,13 @@ async def test_approval_reserves_once_and_persists_receipts(
         async with engine.begin() as conn:
             for model in (JarvisProposal, JarvisExecutionRun, JarvisToolCallEvent, FinanceEntry):
                 await conn.run_sync(model.__table__.create)
+            # Match the Prisma column type instead of ORM create_all.
+            await conn.execute(
+                text(
+                    'ALTER TABLE "JarvisProposal" ALTER COLUMN "expiresAt" TYPE TIMESTAMP(3) '
+                    "USING \"expiresAt\" AT TIME ZONE 'UTC'"
+                )
+            )
         async with sessions.begin() as db:
             for name, expiry, fingerprint in (
                 ("current", now + timedelta(hours=1), digest),
@@ -76,13 +83,13 @@ async def test_approval_reserves_once_and_persists_receipts(
 
             responses = await asyncio.gather(approve("current"), approve("current"))
             assert len([response for response in responses if response.status_code == 200]) == 1
-            assert all(response.status_code in (200, 400, 409) for response in responses)
+            assert all(response.status_code in (200, 409) for response in responses)
             assert (await approve("expired")).status_code == 409
             assert (await approve("changed")).status_code == 409
             response = await approve("mail")
             assert response.json()["status"] == "queued"
             assert response.json()["success"] is True
-            assert (await approve("mail")).status_code in (400, 409)
+            assert (await approve("mail")).status_code == 409
             assert send.await_count == 0
         async with sessions() as db:
             assert await gmail_delivery.dispatch_queued_gmail(db, None)

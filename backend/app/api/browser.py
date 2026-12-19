@@ -36,6 +36,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.browser.copilot import run_browser_copilot_turn
@@ -1192,7 +1193,15 @@ async def get_candidate_profile(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    prof = await get_or_create_candidate_profile(db)
+    try:
+        prof = await get_or_create_candidate_profile(db)
+    except ProgrammingError as exc:
+        if getattr(exc.orig, "sqlstate", None) not in {"42703", "42P01"}:
+            raise
+        logger.error(
+            "Candidate profile schema incomplete. Check Prisma migrations on the active database."
+        )
+        raise HTTPException(503, "Candidate profile requires a database migration.") from exc
     return serialize_candidate_profile(prof)
 
 
@@ -1312,7 +1321,19 @@ async def list_jobs_endpoint(
     limit: int = 40,
 ) -> dict[str, Any]:
     """List tracked job applications along with candidate profile/resume readiness."""
-    readiness = await assess_candidate_readiness(db)
+    try:
+        readiness = await assess_candidate_readiness(db)
+    except ProgrammingError as exc:
+        if getattr(exc.orig, "sqlstate", None) not in {"42703", "42P01"}:
+            raise
+        # A missing profile migration must not hide existing tracked jobs.
+        await db.rollback()
+        logger.error("Job readiness schema incomplete. Check migrations on the active database.")
+        return {
+            "jobs": await list_tracked_jobs(db, status=status, limit=limit),
+            "readiness": None,
+            "readinessError": "Profile unavailable. Check database migrations before applying.",
+        }
     jobs = await list_tracked_jobs(db, status=status, limit=limit)
     return {
         "jobs": jobs,
