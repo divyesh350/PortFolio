@@ -1282,6 +1282,28 @@ class JobStatusUpdateRequest(BaseModel):
     coverNote: str | None = None
 
 
+@router.get("/jobs/scout")
+@router.put("/jobs/scout")
+async def job_scout_settings(
+    request: Request,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    enabled: bool | None = None,
+) -> dict[str, Any]:
+    client = getattr(request.app.state, "redis", None)
+    if client is None:
+        raise HTTPException(status_code=503, detail="Scheduling unavailable")
+    key = "jarvis:scout"
+    if request.method == "PUT":
+        if enabled is None:
+            raise HTTPException(status_code=422, detail="Choose enabled or paused")
+        await client.set(key, "1" if enabled else "0")
+    last = await client.get(f"{key}:last")
+    return {
+        "enabled": await client.get(key) in ("1", b"1"),
+        "last": last.decode() if isinstance(last, bytes) else last,
+    }
+
+
 @router.get("/jobs")
 async def list_jobs_endpoint(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],
