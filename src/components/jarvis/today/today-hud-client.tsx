@@ -843,7 +843,7 @@ export function TodayHudClient() {
               className={cn(
                 "size-1.5 rounded-full",
                 activeRuns.length > 0 || turning
-                  ? "bg-cd-ok animate-ping"
+                  ? "animate-ping bg-cd-ok"
                   : connected
                     ? "animate-pulse bg-cd-text"
                     : "bg-cd-warn",
@@ -886,9 +886,9 @@ export function TodayHudClient() {
               type="button"
               onClick={() => setMobilePane(id)}
               className={cn(
-                "text-3xs rounded-full px-3 py-1 font-mono tracking-wider uppercase",
+                "rounded-full px-3 py-1 font-mono text-3xs tracking-wider uppercase",
                 mobilePane === id
-                  ? "bg-cd-btn-bg text-cd-btn-ink font-semibold"
+                  ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
                   : "text-cd-muted",
               )}
             >
@@ -1245,9 +1245,9 @@ export function TodayHudClient() {
                 className={cn(
                   "group flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors",
                   r.state === "next"
-                    ? "bg-cd-btn-bg text-cd-btn-ink font-medium"
+                    ? "bg-cd-btn-bg font-medium text-cd-btn-ink"
                     : r.state === "running"
-                      ? "border-cd-ok/40 bg-cd-ok/15 text-cd-ok border"
+                      ? "border border-cd-ok/40 bg-cd-ok/15 text-cd-ok"
                       : "hover:bg-cd-surface-2/70",
                 )}
               >
@@ -1255,7 +1255,7 @@ export function TodayHudClient() {
                   <div className="truncate">{r.name}</div>
                   <div
                     className={cn(
-                      "text-3xs font-mono",
+                      "font-mono text-3xs",
                       r.state === "next"
                         ? "text-cd-btn-ink/75"
                         : "text-cd-faint",
@@ -1280,11 +1280,11 @@ export function TodayHudClient() {
                   </button>
                   <span
                     className={cn(
-                      "text-3xs font-mono uppercase",
+                      "font-mono text-3xs uppercase",
                       r.state === "next"
                         ? "text-cd-btn-ink"
                         : r.state === "running"
-                          ? "text-cd-ok font-semibold"
+                          ? "font-semibold text-cd-ok"
                           : "text-cd-muted",
                     )}
                   >
@@ -1482,7 +1482,7 @@ export function TodayHudClient() {
                         ? "border-cd-ok bg-cd-ok/10"
                         : ev.status === "pending_approval"
                           ? "border-cd-warn bg-cd-warn/10"
-                          : "bg-cd-surface-2/60 hover:bg-cd-surface-2 border-cd-text",
+                          : "border-cd-text bg-cd-surface-2/60 hover:bg-cd-surface-2",
                   )}
                 >
                   <span className="font-mono text-3xs text-cd-muted">
@@ -1705,8 +1705,8 @@ export function TodayHudClient() {
             className={cn(
               "inline-flex shrink-0 items-center justify-center rounded-xl border px-3 py-2.5 backdrop-blur-md transition-colors",
               voice.voiceState === "listening"
-                ? "bg-cd-btn-bg text-cd-btn-ink border-cd-text"
-                : "bg-cd-surface/85 border-cd-line text-cd-text hover:border-cd-text",
+                ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
+                : "border-cd-line bg-cd-surface/85 text-cd-text hover:border-cd-text",
             )}
           >
             {voice.voiceState === "listening" ? (
