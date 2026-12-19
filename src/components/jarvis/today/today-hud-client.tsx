@@ -192,6 +192,7 @@ function DailyBrief({
 }
 
 export function TodayHudClient() {
+  const [cancelError, setCancelError] = useState("");
   const [apps, setApps] = useState(true);
   const [workers, setWorkers] = useState(0);
   const [signal, setSignal] = useState("");
@@ -669,20 +670,16 @@ export function TodayHudClient() {
   const stopExecution = useCallback(() => {
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
-    skillAbortRef.current?.abort();
-    skillAbortRef.current = null;
     setTurning(false);
-    voice.stopAll();
-    void fetch("/api/jarvis/runs/cancel-active", { method: "POST" })
-      .then(() => fetchToday(false))
-      .catch(() => {});
-  }, [fetchToday, voice]);
+    voice.stopLocal();
+  }, [voice]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key === "Escape" &&
-        (turning || activeRuns.length > 0 || voice.voiceState !== "idle")
+        !document.querySelector(".ja-drawer") &&
+        (turning || voice.voiceState !== "idle")
       ) {
         e.preventDefault();
         stopExecution();
@@ -690,7 +687,7 @@ export function TodayHudClient() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeRuns.length, stopExecution, turning, voice.voiceState]);
+  }, [stopExecution, turning, voice.voiceState]);
 
   const handleTriggerAction = async (kind: string | null) => {
     if (kind === "vault_sync") {
@@ -1459,6 +1456,35 @@ export function TodayHudClient() {
               {events.length} events
             </span>
           </div>
+          {activeRuns.map((run) => (
+            <div
+              key={run.id}
+              className="flex justify-between gap-3 py-2 text-xs"
+            >
+              <span className="truncate">{run.title}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  setCancelError("");
+                  try {
+                    const res = await fetch(
+                      "/api/jarvis/runs/" +
+                        encodeURIComponent(run.id) +
+                        "/cancel",
+                      { method: "POST" },
+                    );
+                    if (!res.ok) throw Error();
+                    await fetchToday(false);
+                  } catch {
+                    setCancelError("Could not confirm cancellation.");
+                  }
+                }}
+              >
+                Stop run
+              </button>
+            </div>
+          ))}
+          {cancelError && <p role="alert">{cancelError}</p>}
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
             {events.length === 0 ? (
               <p className="py-4 text-center font-mono text-2xs text-cd-faint">
@@ -1723,11 +1749,11 @@ export function TodayHudClient() {
             autoComplete="off"
             className="min-w-0 flex-1 rounded-xl border border-cd-line bg-cd-surface/85 px-3.5 py-2.5 font-mono text-xs text-cd-text backdrop-blur-md outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
-          {turning || activeRuns.length > 0 ? (
+          {turning || voice.voiceState === "thinking" ? (
             <button
               type="button"
               onClick={stopExecution}
-              title="Stop AI execution (Esc)"
+              title="Stop this conversation turn (Esc)"
               className="inline-flex items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 py-2.5 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
               <Square className="size-3.5 fill-current" aria-hidden="true" />
