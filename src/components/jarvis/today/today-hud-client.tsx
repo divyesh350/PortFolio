@@ -788,6 +788,8 @@ export function TodayHudClient() {
   const memCount = pulse?.memory.activeMemories ?? 0;
   const memPct = Math.min(100, Math.round((memCount / 100) * 100));
 
+  const toggleVoice =
+    voice.voiceState === "thinking" ? voice.stopLocal : voice.toggleListening;
   const phase = voice.error
     ? "error"
     : voice.voiceState !== "idle"
@@ -813,7 +815,7 @@ export function TodayHudClient() {
         activeOrbitIds={activeOrbitIds}
         subscribeSignals={subscribeSignals}
         onSelectRegion={(region) => setInspector({ kind: "region", region })}
-        onClickCoreOrb={voice.toggleListening}
+        onClickCoreOrb={toggleVoice}
         onSelectOrbitLoom={(loom) => {
           if (loom) {
             setInspector({ kind: "loom", loom });
@@ -1566,10 +1568,10 @@ export function TodayHudClient() {
               lastEndpointReason={voice.lastEndpointReason}
               onToggleSpeak={() => voice.setSpeakEnabled((s) => !s)}
               onToggleLiveMode={() => voice.setLiveMode((m) => !m)}
-              onToggleListening={voice.toggleListening}
+              onToggleListening={toggleVoice}
               onSendNow={voice.stopListeningAndSend}
               onStopPlayback={voice.stopPlayback}
-              onStopAll={voice.stopAll}
+              onStopAll={voice.stopLocal}
               canRetryAudio={voice.canRetryAudio}
               onRetryAudio={voice.retryLastAudio}
               onEditTranscript={voice.editAndResendTranscript}
@@ -1725,7 +1727,7 @@ export function TodayHudClient() {
         >
           <button
             type="button"
-            onClick={voice.toggleListening}
+            onClick={toggleVoice}
             title="Click Orb or Mic to speak with JARVIS"
             aria-label="Speak with JARVIS"
             className={cn(
