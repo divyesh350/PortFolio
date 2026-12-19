@@ -1058,6 +1058,15 @@ async def execute_local_browser_session(
             else:
                 profile = await get_or_create_candidate_profile(db)
                 review_url = page.url
+                requested = urlparse(target_url)
+                landed = urlparse(review_url)
+                if (
+                    requested.scheme != "https"
+                    or landed.scheme != "https"
+                    or landed.netloc != requested.netloc
+                    or landed.path.rstrip("/") != requested.path.rstrip("/")
+                ):
+                    raise ValueError("Posting changed. Open the final link for manual review.")
                 reviewed = await form_digest(page)
                 summary = await prepare_application(page, profile)
                 session_row.fieldSummaryJson = {**(session_row.fieldSummaryJson or {}), **summary}

@@ -21,6 +21,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import httpx
 import psycopg
@@ -61,6 +62,41 @@ from app.services.research_archive import sync_next_research_note
 from app.services.telemetry_bus import start_run
 
 logger = logging.getLogger(__name__)
+
+
+async def _scheduled_job_scout(redis_client: Redis | None = None) -> None:
+    from app.services.job_workflow import assess_candidate_readiness, discover_and_rank_jobs
+
+    if redis_client is None:
+        return
+    key = "jarvis:scout"
+    if await redis_client.get(key) not in ("1", b"1"):
+        return
+    today = datetime.now(UTC).date()
+    if not await redis_client.set(f"{key}:{today}", "1", nx=True, ex=172800):
+        return
+    result = "Search interrupted"
+    try:
+        maker = get_db_manager().get_active_session_maker()
+        async with maker() as db:
+            ready = await assess_candidate_readiness(db)
+            roles = ready["targetRoles"]
+            cities = ready["preferredLocations"]
+            gaps = ready["missingCoreFields"] + ready["missingPreferenceFields"]
+            if gaps or not roles or not cities:
+                result = "Profile incomplete: " + ", ".join(gaps)
+                return
+            slot = today.toordinal()
+            outcome = await discover_and_rank_jobs(
+                db,
+                role_query=roles[slot % len(roles)],
+                location_query=cities[(slot // len(roles)) % len(cities)],
+                limit=5,
+            )
+            count = len(outcome.get("jobs") or [])
+            result = f"{count} matches" if outcome.get("ok") else "Search unavailable"
+    finally:
+        await redis_client.set(f"{key}:last", f"{today} · {result}")
 
 
 async def _scheduled_storage_guard(redis_client: Redis | None = None) -> None:
@@ -226,6 +262,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.http_client = get_http_client()
 
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+    scheduler.add_job(
+        _scheduled_job_scout,
+        CronTrigger(day_of_week="mon-fri", hour=8, minute=30, timezone="Asia/Kolkata"),
+        args=[redis_client],
+        id="weekday_job_scout",
+        misfire_grace_time=900,
+        replace_existing=True,
+    )
     scheduler.add_job(
         _scheduled_storage_guard,
         CronTrigger(hour=2, minute=15, timezone="Asia/Kolkata"),

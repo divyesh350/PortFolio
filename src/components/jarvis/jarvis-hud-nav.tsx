@@ -22,6 +22,7 @@ export const JARVIS_NAV_ITEMS = [
   { href: "/life-os", label: "Life OS" },
   { href: "/obsidian", label: "Obsidian" },
   { href: "/skills", label: "Skills" },
+  { href: "/career", label: "Career" },
   { href: "/browser", label: "Browser" },
   { href: "/artifacts", label: "Artifacts" },
   { href: "/settings", label: "Settings" },

@@ -730,11 +730,14 @@ export function TodayHudClient() {
           ? (inspector.event.regionId as BrainRegionId)
           : null;
 
+  // Never show a scheduled task's output as a conversation reply.
+  const chats = activeRuns.filter((entry) => entry.triggerType === "chat");
+  const liveChat = chats.length === 1 ? chats[0] : undefined;
+
   const statusText = useMemo(() => {
     if (turning) return "Thinking · routing turn";
-    if (activeRuns.length > 0 && activeRuns[0]) {
-      return `Running · ${activeRuns[0].title}`;
-    }
+    if (liveChat) return `Running · ${liveChat.title}`;
+    if (activeRuns.length) return `Active runs · ${activeRuns.length}`;
     const sum = snapshot?.tools.summary;
     if (sum) {
       return `Idle · ${sum.connected}/${sum.total} tools connected · ${
@@ -742,7 +745,14 @@ export function TodayHudClient() {
       }`;
     }
     return loading ? "Connecting Neural Core…" : "Idle · listening";
-  }, [turning, activeRuns, snapshot?.tools.summary, connected, loading]);
+  }, [
+    turning,
+    liveChat,
+    activeRuns.length,
+    snapshot?.tools.summary,
+    connected,
+    loading,
+  ]);
 
   const pulse = snapshot?.pulse;
   const taskPct =
@@ -1441,9 +1451,7 @@ export function TodayHudClient() {
               pausePhase={voice.pausePhase}
               voiceEngineLabel={voice.voiceEngineLabel}
               liveActionLabel={(() => {
-                const run = activeRuns.find(
-                  (entry) => entry.triggerType === "chat",
-                );
+                const run = liveChat;
                 const latest =
                   run &&
                   events
@@ -1473,8 +1481,8 @@ export function TodayHudClient() {
         ) : null}
 
         {(() => {
-          const liveText = activeRuns[0]?.id
-            ? streamingReplies[activeRuns[0].id]
+          const liveText = liveChat?.id
+            ? streamingReplies[liveChat.id]
             : undefined;
           if (!liveText || (!turning && voice.voiceState !== "thinking")) {
             return null;

@@ -19,6 +19,7 @@ const JARVIS_PROTECTED_PREFIXES = [
   "/life-os",
   "/obsidian",
   "/browser",
+  "/career",
   "/recruiter",
   "/settings",
 ];

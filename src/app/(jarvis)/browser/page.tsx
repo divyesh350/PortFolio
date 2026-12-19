@@ -2,10 +2,11 @@
  * @file page.tsx
  * @description JARVIS Browser Automation Control — Live CDP Screencast Dock with
  *              Multi-Chat Copilot threads, user-command Start/Stop sessions, dynamic URL
- *              resolution, Take Over login, Portable Session Cookie Vault, and Job Applier Profile.
+ *              resolution, Take Over login, Connected Sites, and Job Applier Profile.
  */
 
 "use client";
+import { usePathname } from "next/navigation";
 import { LiveBrowser } from "@/components/jarvis/live-browser";
 import { RequestActions } from "@/components/jarvis/request-actions";
 
@@ -14,11 +15,9 @@ import {
   Bot,
   Briefcase,
   Check,
-  Cookie,
   ExternalLink,
   Globe,
   Hand,
-  KeyRound,
   Loader2,
   PanelLeftClose,
   PanelLeftOpen,
@@ -192,6 +191,36 @@ const WELCOME_MESSAGE: CopilotMessage = {
 };
 
 export default function BrowserPage() {
+  const career = usePathname() === "/career";
+  const [scout, setScout] = useState<{
+    enabled: boolean;
+    last: string | null;
+  } | null>(null);
+  const [scoutBusy, setScoutBusy] = useState(false);
+  const [scoutError, setScoutError] = useState(false);
+  const syncScout = useCallback(async (enabled?: boolean) => {
+    setScoutBusy(true);
+    try {
+      const res = await fetch(
+        "/api/browser/jobs/scout" +
+          (enabled === undefined ? "" : "?enabled=" + enabled),
+        { method: enabled === undefined ? "GET" : "PUT", cache: "no-store" },
+      );
+      if (!res.ok) throw new Error();
+      const state = await res.json();
+      if (typeof state.enabled !== "boolean") throw new Error();
+      setScout(state);
+      setScoutError(false);
+    } catch {
+      setScoutError(true);
+      setScout(null);
+    } finally {
+      setScoutBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    void syncScout();
+  }, [syncScout]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
   const [providerConfigs, setProviderConfigs] = useState<ProviderConfig[]>([]);
@@ -204,7 +233,7 @@ export default function BrowserPage() {
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [activeTab, setActiveTab] = useState<
     "live" | "jobs" | "sessions" | "vault" | "profile" | "sites" | "providers"
-  >("live");
+  >(career ? "jobs" : "live");
   const [jobs, setJobs] = useState<JobApplicationDto[]>([]);
   const [jobReadiness, setJobReadiness] = useState<JobReadiness | null>(null);
   const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
@@ -258,12 +287,22 @@ export default function BrowserPage() {
   const copilotEndRef = useRef<HTMLDivElement | null>(null);
   const copilotAbortRef = useRef<AbortController | null>(null);
 
-  // Desktop Cookie Importer
+  // Managed sign-in
   const [signInUrl, setSignInUrl] = useState("");
   const [cookieActionBusy, setCookieActionBusy] = useState(false);
-  const [importSite, setImportSite] = useState("");
-  const [importJson, setImportJson] = useState("");
-  const [importAccount, setImportAccount] = useState("");
+  const [profileMessage, setProfileMessage] =
+    useState<JarvisBannerNotice | null>(null);
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const usable = (v: VaultEntry) =>
+    !v.revokedAt && v.cookieCount > 0 && Date.parse(v.expiresAt) > now;
 
   // Candidate Profile
   const [profileSaving, setProfileSaving] = useState(false);
@@ -352,9 +391,10 @@ export default function BrowserPage() {
         }
       }
     };
+    setProfileLoadError("");
     void loadProfile();
     return () => controller.abort();
-  }, []);
+  }, [profileAttempt]);
 
   const loadChatMessages = useCallback(async (chatId: string) => {
     try {
@@ -1008,6 +1048,25 @@ export default function BrowserPage() {
 
   const openCookieSignIn = async (url: string) => {
     if (!url.trim() || cookieActionBusy) return;
+    try {
+      const target = new URL(
+        url.includes("://") ? url.trim() : "https://" + url.trim(),
+      );
+      if (
+        target.protocol !== "https:" ||
+        target.username ||
+        target.password ||
+        !target.hostname.includes(".")
+      )
+        throw new Error();
+      url = target.href;
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Enter a public HTTPS site without embedded credentials.",
+      });
+      return;
+    }
     setCookieActionBusy(true);
     setNotice(null);
     try {
@@ -1033,7 +1092,7 @@ export default function BrowserPage() {
       setActiveTab("live");
       setNotice({
         tone: "ok",
-        text: "Sign in inside the live browser, then select Save Cookies.",
+        text: "Sign in inside the live browser, then select Save session.",
       });
     } catch (error) {
       setNotice({
@@ -1061,22 +1120,25 @@ export default function BrowserPage() {
         error?: string;
         detail?: string;
       };
-      if (res.ok && data.ok) {
+      if (res.ok && data.ok && data.site && (data.cookieCount ?? 0) > 0) {
         setNotice({
           tone: "ok",
-          text: `Saved ${data.cookieCount ?? 0} cookies for ${data.site} to the encrypted vault.`,
+          text: `Session saved for ${data.site}. Reopen the site to check sign-in.`,
         });
         await fetchData();
       } else {
         setNotice({
           tone: "bad",
-          text: data.error || data.detail || "Cookie capture failed.",
+          text:
+            data.error ||
+            data.detail ||
+            "No session saved. Complete sign-in first and try again.",
         });
       }
     } catch {
       setNotice({
         tone: "bad",
-        text: "Could not reach the browser to save cookies.",
+        text: "Could not reach the browser to save this session.",
       });
     } finally {
       setCookieActionBusy(false);
@@ -1106,51 +1168,23 @@ export default function BrowserPage() {
     }
   };
 
-  const handleImportDesktopCookies = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const parsed = JSON.parse(importJson) as unknown;
-      const cookies = Array.isArray(parsed) ? parsed : [];
-      if (cookies.length === 0 || !importSite.trim()) {
-        setNotice({
-          tone: "bad",
-          text: "Provide a site domain and a valid JSON array of cookies.",
-        });
-        return;
-      }
-      const res = await fetch("/api/browser/vault/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          site: importSite.trim(),
-          domainFilter: importSite.trim(),
-          cookies,
-          accountLabel: importAccount.trim() || null,
-          sourceBrowser: "desktop_chrome",
-        }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          cookieCount: number;
-          site: string;
-        };
-        setImportJson("");
-        setNotice({
-          tone: "ok",
-          text: `Imported ${data.cookieCount} cookies for ${data.site} into Vault.`,
-        });
-        await fetchData();
-      }
-    } catch {
-      setNotice({ tone: "bad", text: "Invalid JSON cookie array." });
-    }
-  };
-
   const handleRevokeVault = async (id: string) => {
-    const res = await fetch(`/api/browser/vault/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      setNotice({ tone: "ok", text: "Vault cookies revoked." });
+    try {
+      const res = await fetch("/api/browser/vault/" + encodeURIComponent(id), {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error();
+      setVaultEntries((rows) => rows.filter((row) => row.id !== id));
+      setNotice({
+        tone: "ok",
+        text: "Saved session disconnected. Close any open tabs separately.",
+      });
       await fetchData();
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not confirm disconnection. Refresh and try again.",
+      });
     }
   };
 
@@ -1158,6 +1192,7 @@ export default function BrowserPage() {
     e.preventDefault();
     if (profileSaving || !savedProfile) return;
     setProfileSaving(true);
+    setProfileMessage(null);
     try {
       const res = await fetch("/api/browser/candidate-profile", {
         method: "PUT",
@@ -1167,12 +1202,63 @@ export default function BrowserPage() {
       });
       if (res.ok) {
         const data = await res.json();
-        setSavedProfile(data);
-        setNotice({
+        const check = await fetch("/api/browser/candidate-profile", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        const actual = check.ok ? await check.json() : null;
+        const normalize = (key: string, value: unknown) => {
+          if (
+            [
+              "targetRoles",
+              "preferredLocations",
+              "skills",
+              "workModes",
+            ].includes(key)
+          ) {
+            return JSON.stringify(
+              Array.isArray(value)
+                ? value
+                : String(value ?? "")
+                    .split(",")
+                    .map((x) => x.trim())
+                    .filter(Boolean),
+            );
+          }
+          if (key === "targetSalaryMin" || key === "yearsExperience") {
+            const raw = String(value ?? "")
+              .trim()
+              .replaceAll(",", "");
+            return raw ? String(Number(raw)) : "";
+          }
+          return String(value ?? "");
+        };
+        if (
+          !actual ||
+          data.version !== savedProfile.version + 1 ||
+          actual.version !== data.version ||
+          Object.entries(profile).some(
+            ([key, val]) => normalize(key, val) !== normalize(key, actual[key]),
+          )
+        ) {
+          setProfileMessage({
+            tone: "bad",
+            text: "Could not verify the saved profile. Your draft is intact. Check your connection and reload before retrying.",
+          });
+          return;
+        }
+        setSavedProfile({ version: actual.version });
+        setDirty(false);
+        setProfileMessage({
           tone: "ok",
           text: "Candidate profile saved.",
         });
-        await fetchJobs();
+        void fetchJobs().catch(() =>
+          setNotice({
+            tone: "bad",
+            text: "Refresh Jobs to see updated readiness.",
+          }),
+        );
       } else {
         const body = (await res.json().catch(() => ({}))) as {
           detail?: string | Array<{ loc?: string[] }>;
@@ -1184,7 +1270,7 @@ export default function BrowserPage() {
           fields.includes("yearsExperience") && "Years of Experience",
           fields.includes("targetSalaryMin") && "Minimum Target Salary",
         ].filter(Boolean);
-        setNotice({
+        setProfileMessage({
           tone: "bad",
           text: invalidNumbers.length
             ? `Enter a non-negative whole number for ${invalidNumbers.join(" and ")}.`
@@ -1196,7 +1282,7 @@ export default function BrowserPage() {
         });
       }
     } catch (error) {
-      setNotice({
+      setProfileMessage({
         tone: "bad",
         text:
           error instanceof DOMException && error.name === "TimeoutError"
@@ -1227,10 +1313,12 @@ export default function BrowserPage() {
         needsInput?: boolean;
         jobs?: JobApplicationDto[];
       };
-      if (data.needsInput) {
+      if (!res.ok || !data.ok || data.needsInput) {
         setNotice({
           tone: "bad",
-          text: data.reply || "Complete Candidate Profile first.",
+          text:
+            data.reply ||
+            "Job search failed. Check your connection and sign-in.",
         });
       } else {
         setNotice({
@@ -1262,33 +1350,125 @@ export default function BrowserPage() {
         reply?: string;
         needsInput?: boolean;
       };
+      if (!res.ok || !data.ok || data.needsInput) {
+        setNotice({
+          tone: "bad",
+          text:
+            data.reply ||
+            "Could not prepare this draft. Check the posting URL and profile.",
+        });
+        return;
+      }
       setNotice({
-        tone: data.needsInput ? "bad" : "ok",
+        tone: "ok",
         text: data.reply || "Application draft prepared.",
       });
-      if (!data.needsInput) setJobDraftUrl("");
+      setJobDraftUrl("");
       await fetchJobs();
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not confirm draft creation. Check the tracker before retrying.",
+      });
     } finally {
       setJobsBusy(false);
     }
   };
 
-  const handlePrepareJobDraft = async (jobId: string) => {
+  const handlePrepareJobDraft = async (jobId: string, launch = false) => {
+    if (jobsBusy) return;
+    if (dirty || profileSaving || !savedProfile) {
+      setNotice({
+        tone: "bad",
+        text: "Load and save your candidate profile before preparing an application.",
+      });
+      setActiveTab("profile");
+      return;
+    }
+    setNotice(null);
     setJobsBusy(true);
     try {
       const res = await fetch(
         `/api/browser/jobs/${encodeURIComponent(jobId)}/draft`,
         { method: "POST" },
       );
-      const data = (await res.json()) as {
-        reply?: string;
-        needsInput?: boolean;
-      };
-      setNotice({
-        tone: data.needsInput ? "bad" : "ok",
-        text: data.reply || "Application draft updated.",
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setNotice({
+          tone: "bad",
+          text: data.reply || "Could not prepare this application.",
+        });
+        return;
+      }
+      void fetchJobs().catch(() => undefined);
+      if (!launch) {
+        setNotice({ tone: "ok", text: data.reply });
+        return;
+      }
+      const url = new URL(data.job.canonicalUrl || data.job.jobUrl);
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        ![
+          "jobs.lever.co",
+          "boards.greenhouse.io",
+          "job-boards.greenhouse.io",
+          "jobs.ashbyhq.com",
+        ].includes(url.host)
+      ) {
+        setNotice({
+          tone: "bad",
+          text: "Draft ready. Open this posting manually to continue.",
+        });
+        return;
+      }
+      if (
+        !window.confirm(
+          "Start assisted fill at " +
+            url.host +
+            " for " +
+            data.job.role +
+            " at " +
+            data.job.company +
+            "? The site may save profile details and resume data before submission. Final submission requires separate approval.",
+        )
+      )
+        return;
+      const response = await fetch("/api/browser/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: url.href,
+          mode: "job_apply",
+          sessionKind: "job_apply",
+        }),
       });
-      await fetchJobs();
+      const session = await response.json();
+      if (!response.ok || !session.sessionId) {
+        setNotice({
+          tone: "bad",
+          text:
+            typeof session.detail === "string"
+              ? session.detail
+              : "Draft ready. Could not start the browser.",
+        });
+        return;
+      }
+      setLiveFrameB64(null);
+      setLiveSteps([]);
+      setLiveStatus("queued");
+      setActiveSessionId(session.sessionId);
+      setActiveTab("live");
+      setNotice({
+        tone: "ok",
+        text: "Assisted fill queued. Review the application before submission.",
+      });
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: "Could not confirm the operation. Check Jobs and Sessions before retrying.",
+      });
     } finally {
       setJobsBusy(false);
     }
@@ -1359,7 +1539,7 @@ export default function BrowserPage() {
   const runningCount = sessions.filter((s) =>
     ["running", "takeover", "paused", "review"].includes(s.status),
   ).length;
-  const activeVaultCount = vaultEntries.filter((v) => !v.revokedAt).length;
+  const activeVaultCount = now ? vaultEntries.filter(usable).length : 0;
 
   const filteredChats = chatSearch.trim()
     ? chats.filter((c) =>
@@ -1383,9 +1563,9 @@ export default function BrowserPage() {
     },
     {
       id: "vault",
-      label: "Saved Cookies",
+      label: "Saved sessions",
       value: activeVaultCount,
-      sublabel: "Cross-browser portable",
+      sublabel: "Within retention period",
       tone: activeVaultCount > 0 ? "ok" : "default",
     },
     {
@@ -1421,8 +1601,12 @@ export default function BrowserPage() {
     <JarvisPageShell>
       <PageHeader
         eyebrow="JARVIS · Execution & Job Applier"
-        title="Multi-Browser Dock & Cookie Vault"
-        description="Start and stop browser sessions with natural-language commands, manage multiple persistent browser chats, take over to log in, and reuse encrypted cookies across runtimes."
+        title={career ? "Career" : "Browser & Career"}
+        description={
+          career
+            ? "Find openings, review your profile and track applications."
+            : "Connect sites, manage live sessions and prepare job applications for review."
+        }
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
@@ -1453,7 +1637,7 @@ export default function BrowserPage() {
             Sessions ({sessions.length})
           </TabsTrigger>
           <TabsTrigger value="vault">
-            Cookie Vault ({activeVaultCount})
+            Connected Sites ({activeVaultCount})
           </TabsTrigger>
           <TabsTrigger value="profile">Job Applier Profile</TabsTrigger>
           <TabsTrigger value="sites">
@@ -1721,8 +1905,8 @@ export default function BrowserPage() {
                       disabled={!livePageSessionId || cookieActionBusy}
                       onClick={() => void handleCaptureCookies()}
                     >
-                      <Cookie className="size-3" aria-hidden="true" />
-                      <span>Save Cookies</span>
+                      <Save className="size-3" aria-hidden="true" />
+                      <span>Save session</span>
                     </Button>
                     <Button
                       variant="outline"
@@ -1948,24 +2132,19 @@ export default function BrowserPage() {
 
                 {activeSessionId ? (
                   <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-cd-line pt-2.5">
-                    {(
-                      [
-                        "Take Over",
-                        "Resume",
-                        "Save Cookies",
-                        "Stop Session",
-                      ] as const
-                    ).map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        disabled={copilotBusy}
-                        onClick={() => void handleCopilotSend(q)}
-                        className="rounded-full border border-cd-line bg-cd-bg/70 px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
-                      >
-                        {q}
-                      </button>
-                    ))}
+                    {(["Take Over", "Resume", "Stop Session"] as const).map(
+                      (q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          disabled={copilotBusy}
+                          onClick={() => void handleCopilotSend(q)}
+                          className="rounded-full border border-cd-line bg-cd-bg/70 px-2.5 py-1 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
+                        >
+                          {q}
+                        </button>
+                      ),
+                    )}
                   </div>
                 ) : null}
 
@@ -2015,6 +2194,43 @@ export default function BrowserPage() {
 
         <TabsContent value="jobs">
           <div className="space-y-4">
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4">
+              <div>
+                <h2 className="text-sm font-medium">
+                  Job Scout ·{" "}
+                  {scoutError
+                    ? "Unavailable"
+                    : scout
+                      ? scout.enabled
+                        ? "Scheduled"
+                        : "Paused"
+                      : "Checking…"}
+                </h2>
+                <p className="mt-1 text-xs text-cd-muted">
+                  Weekdays at 8:30 AM IST · Searches using saved roles and
+                  locations. Applications require review.
+                </p>
+                {scout?.last && (
+                  <p className="mt-2 text-xs text-cd-muted">
+                    Last scheduled search · {scout.last}
+                  </p>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={scoutBusy || (!scout && !scoutError)}
+                onClick={() =>
+                  void syncScout(scout ? !scout.enabled : undefined)
+                }
+              >
+                {scoutError
+                  ? "Retry"
+                  : scout?.enabled
+                    ? "Pause search"
+                    : "Schedule search"}
+              </Button>
+            </section>
             {/* Readiness Banner */}
             {jobReadiness ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md">
@@ -2250,14 +2466,17 @@ export default function BrowserPage() {
                               type="button"
                               variant="primary"
                               size="sm"
-                              onClick={() => {
-                                setActiveTab("live");
-                                setCopilotInput(
-                                  `Apply for this job ${jobTargetUrl}`,
-                                );
-                              }}
+                              disabled={
+                                jobsBusy ||
+                                !["discovered", "saved", "drafting"].includes(
+                                  job.status,
+                                )
+                              }
+                              onClick={() =>
+                                void handlePrepareJobDraft(job.id, true)
+                              }
                             >
-                              Stage in Browser
+                              Start assisted apply
                             </Button>
                           </div>
                         </div>
@@ -2471,7 +2690,7 @@ export default function BrowserPage() {
               Connect a site
             </label>
             <p className="text-xs text-cd-muted">
-              Sign in inside JARVIS, then select Save Cookies in the live
+              Sign in inside JARVIS, then select Save session in the live
               browser.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -2488,7 +2707,7 @@ export default function BrowserPage() {
                 type="submit"
                 disabled={cookieActionBusy || !signInUrl.trim()}
               >
-                Open sign-in
+                Open managed browser
               </Button>
               <Button
                 type="button"
@@ -2502,109 +2721,54 @@ export default function BrowserPage() {
               </Button>
             </div>
           </form>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <form
-              onSubmit={handleImportDesktopCookies}
-              className="space-y-3 rounded-xl border border-cd-line bg-cd-surface/85 p-5 backdrop-blur-md lg:col-span-5"
-            >
-              <div className="flex items-center gap-2 font-mono text-3xs tracking-label text-cd-muted uppercase">
-                <KeyRound className="size-3.5" aria-hidden="true" />
-                Catch Cookies from Desktop Browser
-              </div>
-              <p className="text-xs text-cd-muted">
-                Export cookies JSON from your logged-in desktop Chrome/Arc/Brave
-                (or use Take Over in Live Dock) so any browser runtime (Docker
-                Chromium, Browserless, Anchor, Kernel) reuses your login.
+          <div className="mt-4 divide-y divide-cd-line rounded-xl border border-cd-line">
+            {!vaultEntries.length && (
+              <p className="p-5 text-sm text-cd-muted">
+                No saved sessions. Open a managed browser, sign in, then choose
+                Save session.
               </p>
-              <div>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  Site Domain
-                </label>
-                <input
-                  type="text"
-                  value={importSite}
-                  onChange={(e) => setImportSite(e.target.value)}
-                  placeholder="domain.com"
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  Account Label (optional)
-                </label>
-                <input
-                  type="text"
-                  value={importAccount}
-                  onChange={(e) => setImportAccount(e.target.value)}
-                  placeholder="user@domain.com"
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
-                  Cookies JSON Array
-                </label>
-                <textarea
-                  rows={5}
-                  value={importJson}
-                  onChange={(e) => setImportJson(e.target.value)}
-                  placeholder='[{"name":"session","value":"...","domain":".domain.com","path":"/"}]'
-                  className="w-full rounded-lg border border-cd-line bg-cd-bg p-2.5 font-mono text-xs text-cd-text outline-none"
-                />
-              </div>
-              <Button type="submit" variant="primary">
-                <Cookie className="size-3.5" aria-hidden="true" />
-                <span>Encrypt &amp; Save to Vault</span>
-              </Button>
-            </form>
-
-            <div className="overflow-hidden rounded-xl border border-cd-line bg-cd-surface/85 backdrop-blur-md lg:col-span-7">
-              <div className="border-b border-cd-line px-5 py-3 font-mono text-3xs tracking-label text-cd-muted uppercase">
-                Stored Encrypted Sessions (Portable Across All 4 Runtimes)
-              </div>
-              {vaultEntries.length === 0 ? (
-                <div className="p-6">
-                  <EmptyState
-                    icon={<Cookie className="size-4" aria-hidden="true" />}
-                    title="No cookies captured yet"
-                    description="Log in via Take Over and click Save Cookies, or import cookies on the left."
-                  />
+            )}
+            {vaultEntries.map((v) => (
+              <div
+                key={v.id}
+                className="flex flex-wrap items-center justify-between gap-3 p-4"
+              >
+                <div>
+                  <div className="font-medium">{v.site}</div>
+                  <p className="text-xs text-cd-muted">
+                    {v.revokedAt
+                      ? "Disconnected"
+                      : !now
+                        ? "Checking expiry…"
+                        : usable(v)
+                          ? "Session saved until " +
+                            new Date(v.expiresAt).toLocaleString()
+                          : "Sign in again"}
+                  </p>
                 </div>
-              ) : (
-                <div className="divide-y divide-cd-line">
-                  {vaultEntries.map((v) => (
-                    <div
-                      key={v.id}
-                      className="flex items-center justify-between gap-3 px-5 py-3.5"
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={cookieActionBusy}
+                    onClick={() => void openCookieSignIn(v.site)}
+                  >
+                    {now && usable(v) ? "Open site" : "Reconnect"}
+                  </Button>
+                  {!v.revokedAt && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleRevokeVault(v.id)}
                     >
-                      <div>
-                        <div className="text-sm font-medium text-cd-text">
-                          {v.site}
-                        </div>
-                        <div className="font-mono text-3xs text-cd-muted">
-                          {v.cookieCount} cookies · Domain: {v.domainFilter}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Badge dot tone={v.revokedAt ? "default" : "ok"}>
-                          {v.revokedAt ? "revoked" : "active"}
-                        </Badge>
-                        {!v.revokedAt ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleRevokeVault(v.id)}
-                            className="rounded-md border border-cd-line p-1.5 text-cd-muted hover:border-cd-bad hover:text-cd-bad"
-                            aria-label="Revoke vault cookies"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))}
+                      Disconnect
+                    </Button>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
+            ))}
           </div>
         </TabsContent>
 
@@ -2620,10 +2784,19 @@ export default function BrowserPage() {
             {!savedProfile && (
               <p role="status" className="mb-4 text-sm text-cd-muted">
                 {profileLoadError || "Loading candidate profile…"}
+                {profileLoadError && (
+                  <button
+                    type="button"
+                    className="ml-2 underline"
+                    onClick={() => setProfileAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </button>
+                )}
               </p>
             )}
             <fieldset
-              disabled={!savedProfile}
+              disabled={!savedProfile || profileSaving}
               className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
             >
               {(
@@ -2659,17 +2832,32 @@ export default function BrowserPage() {
                     type="text"
                     aria-label={label}
                     value={profile[key]}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      setDirty(true);
+                      setProfileMessage(null);
                       setProfile((prev) => ({
                         ...prev,
                         [key]: e.target.value,
-                      }))
-                    }
+                      }));
+                    }}
                     className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
                   />
                 </div>
               ))}
             </fieldset>
+            <p className="my-3 text-xs text-cd-muted">
+              Use whole years and annual minimum salary in the selected
+              currency.{" "}
+              {dirty
+                ? "Unsaved edits"
+                : savedProfile
+                  ? "Profile version " + savedProfile.version
+                  : ""}
+            </p>
+            <JarvisStatusBanner
+              notice={profileMessage}
+              onDismiss={() => setProfileMessage(null)}
+            />
             <div className="mt-4 flex justify-end">
               <Button
                 type="submit"
