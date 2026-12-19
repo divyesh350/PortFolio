@@ -355,6 +355,18 @@ async def me(
     )
 
 
+async def workspace_settings(settings: Settings) -> Settings:
+    """Use the same vault-first client for consent, code exchange and refresh."""
+    from app.db.session import get_db_manager
+    from app.services.secrets import resolve_many_secrets
+
+    async with get_db_manager().get_active_session_maker()() as db:
+        values = await resolve_many_secrets(
+            db, ["google_client_id", "google_client_secret", "google_redirect_uri"]
+        )
+    return settings.model_copy(update={k: v for k, v in values.items() if v})
+
+
 # Google OAuth for Portfolio Admin + JARVIS Platform SSO
 @router.get("/google/login")
 async def google_login(
@@ -374,7 +386,17 @@ async def google_login(
             status_code=status.HTTP_302_FOUND,
         )
 
-    if not settings.google_client_id or not settings.google_redirect_uri:
+    if workspace:
+        if not await get_current_admin(request):
+            return JSONResponse(
+                {"error": "Sign in before linking Google Workspace."}, status_code=401
+            )
+        settings = await workspace_settings(settings)
+    if (
+        not settings.google_client_id
+        or not settings.google_redirect_uri
+        or not settings.google_client_secret
+    ):
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"error": "Google OAuth not configured"},
@@ -454,6 +476,8 @@ async def google_callback(
 
     def error_redirect(code_name: str) -> RedirectResponse:
         target = _resolve_login_error_url(request, settings, return_to, code_name)
+        if is_workspace and decoded_return:
+            target = f"https://{settings.jarvis_host}/settings?error={code_name}"
         resp = RedirectResponse(url=target, status_code=status.HTTP_302_FOUND)
         cookie_domain = _resolve_cookie_domain(request, settings)
         resp.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
@@ -469,6 +493,8 @@ async def google_callback(
 
     import httpx
 
+    if is_workspace:
+        settings = await workspace_settings(settings)
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
         "client_id": settings.google_client_id,
@@ -483,6 +509,8 @@ async def google_callback(
         if token_response.status_code != 200:
             return error_redirect("oauth_failed")
         tokens = token_response.json()
+        if not tokens.get("access_token"):
+            return error_redirect("oauth_failed")
 
         userinfo_response = await client.get(
             "https://www.googleapis.com/oauth2/v2/userinfo",
@@ -496,8 +524,14 @@ async def google_callback(
     if not user_email or user_email != settings.admin_email.strip().lower():
         return error_redirect("unauthorized_email")
 
-    if is_workspace or tokens.get("refresh_token"):
+    if is_workspace:
         import logging
+
+        if not any(
+            scope in str(tokens.get("scope") or "")
+            for scope in ("gmail.", "/auth/calendar", "/auth/tasks", "mail.google.com")
+        ):
+            return error_redirect("workspace_scopes_missing")
 
         from app.db.session import get_db_manager
         from app.services.gmail_monitor import save_google_tokens
@@ -516,8 +550,7 @@ async def google_callback(
                 )
         except Exception:
             logging.getLogger(__name__).exception("Failed to save Google Workspace tokens")
-            if is_workspace:
-                return error_redirect("workspace_token_save_failed")
+            return error_redirect("workspace_token_save_failed")
 
     token = create_session_token(
         AdminSessionPayload(

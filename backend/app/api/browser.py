@@ -32,7 +32,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, select
@@ -1186,6 +1186,17 @@ async def revoke_vault_entry(
     entry.revokedAt = datetime.now(UTC)
     await db.commit()
     return {"success": True}
+
+
+@router.post("/candidate-profile/resume")
+async def preview_resume(
+    file: UploadFile,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    from app.services.career_resume import LIMIT, review_resume
+
+    return await review_resume(db, await file.read(LIMIT + 1))
 
 
 @router.get("/candidate-profile")

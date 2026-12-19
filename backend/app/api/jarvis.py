@@ -472,6 +472,42 @@ async def get_agents_and_models(
     }
 
 
+@router.get("/workspace/check")
+async def check_workspace(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Probe granted access without returning mailbox, calendar or task contents."""
+    import httpx
+
+    from app.services.gmail_monitor import get_valid_google_access_token
+
+    try:
+        token, _cred = await get_valid_google_access_token(db)
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(
+            502, "Google token refresh failed. Check your OAuth client and reconnect."
+        ) from None
+    if not token:
+        raise HTTPException(409, "Reconnect Google Workspace in Settings to refresh access.")
+    endpoints = {
+        "Gmail": "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress",
+        "Calendar": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=1&fields=kind",
+        "Tasks": "https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=1&fields=kind",
+    }
+    async with httpx.AsyncClient(timeout=8) as client:
+
+        async def probe(url: str) -> str:
+            try:
+                response = await client.get(url, headers={"Authorization": f"Bearer {token}"})
+                return "OK" if response.is_success else f"HTTP {response.status_code}"
+            except httpx.HTTPError:
+                return "Unavailable"
+
+        values = await asyncio.gather(*(probe(url) for url in endpoints.values()))
+    return {"checks": dict(zip(endpoints, values, strict=True))}
+
+
 @router.get("/gmail/attention")
 async def get_gmail_attention(
     _: Annotated[AdminSessionPayload, Depends(require_admin)],

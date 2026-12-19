@@ -1,37 +1,30 @@
-"""
-File: telegram.py
-Description: Telegram Bot endpoints (single-user, credentials from .env only).
-
-Routes:
-    - POST /api/telegram/webhook            - Telegram webhook handler
-    - POST /api/telegram/send               - Send message to configured chat
-    - GET  /api/telegram/status             - Bot status
-
-Dependencies:
-    - fastapi
-    - httpx
-
-Author: Divyesh
-Created: 2026-12-14
-"""
+"""Single-owner Telegram alerts and authenticated, read-only bot commands."""
 
 from __future__ import annotations
 
-from typing import Any
+import hmac
+import re
+from typing import Annotated, Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import require_admin
 from app.core.config import get_settings
 from app.core.security import AdminSessionPayload
+from app.db.session import get_db_session
+from app.services.secrets import resolve_many_secrets
 
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
+Admin = Annotated[AdminSessionPayload, Depends(require_admin)]
+DB = Annotated[AsyncSession, Depends(get_db_session)]
 
 
 class SendMessageRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=4096)
-    parse_mode: str | None = "Markdown"
+    parse_mode: str | None = None
     disable_web_page_preview: bool = True
 
 
@@ -41,102 +34,135 @@ class SendMessageResponse(BaseModel):
     error: str | None = None
 
 
-async def _send_telegram_message(
-    text: str, parse_mode: str | None = "Markdown"
-) -> SendMessageResponse:
-    """Send a message via Telegram Bot API."""
+async def credentials(db: AsyncSession) -> tuple[str, str, str]:
+    keys = await resolve_many_secrets(db, ["telegram_bot", "telegram_chat", "telegram_webhook"])
     settings = get_settings()
-    bot_token = settings.telegram_bot_token
-    chat_id = settings.telegram_chat_id
+    return (
+        keys["telegram_bot"] or settings.telegram_bot_token,
+        keys["telegram_chat"] or settings.telegram_chat_id or settings.my_telegram_chat_id,
+        keys["telegram_webhook"] or settings.telegram_webhook_secret,
+    )
 
-    if not bot_token or not chat_id:
-        return SendMessageResponse(
-            success=False,
-            error="Telegram not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env",
-        )
 
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "disable_web_page_preview": True,
-    }
-    if parse_mode:
-        payload["parse_mode"] = parse_mode
-
+async def telegram(token: str, method: str, **payload: Any) -> Any:
+    if not token:
+        raise HTTPException(503, "Save the Telegram bot token in Settings.")
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.post(url, json=payload)
-            if response.status_code == 200:
-                data = response.json()
-                return SendMessageResponse(
-                    success=True, message_id=data.get("result", {}).get("message_id")
-                )
-            else:
-                return SendMessageResponse(
-                    success=False,
-                    error=f"Telegram API error: {response.status_code} - {response.text}",
-                )
-    except httpx.TimeoutException:
-        return SendMessageResponse(success=False, error="Telegram request timeout")
-    except Exception as e:
-        return SendMessageResponse(success=False, error=f"Telegram error: {e!s}")
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.post(
+                f"https://api.telegram.org/bot{token}/{method}", json=payload
+            )
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Telegram could not be reached.") from None
+    if not response.is_success or not data.get("ok"):
+        hint = {
+            401: "Check the bot token.",
+            403: "Unblock the bot and send /start.",
+            400: "Check the chat ID and send /start to your bot.",
+        }.get(response.status_code, "Retry later.")
+        raise HTTPException(502, f"Telegram {method} failed ({response.status_code}). {hint}")
+    return data["result"]
 
 
 @router.post("/webhook")
-async def telegram_webhook(request: Request) -> dict[str, str]:
-    """Handle incoming Telegram webhook updates."""
-    settings = get_settings()
-    webhook_secret = settings.telegram_webhook_secret
+async def telegram_webhook(request: Request, db: DB) -> dict[str, Any]:
+    _, chat, secret = await credentials(db)
+    header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not hmac.compare_digest(header.encode(), secret.encode()):
+        raise HTTPException(401, "Invalid webhook secret")
+    update = await request.json()
+    message = update.get("message") or {}
+    origin = message.get("chat") or {}
+    if (
+        not chat
+        or origin.get("type") != "private"
+        or str(origin.get("id")) != chat
+        or str((message.get("from") or {}).get("id")) != chat
+    ):
+        return {"status": "ignored"}
+    command = str(message.get("text", "")).strip().lower()
+    if command == "/tasks":
+        from app.services.background_agents import recent_tasks
 
-    # Verify webhook secret if configured
-    if webhook_secret:
-        secret_header = request.headers.get("X-Telegram-Bot-Api-Secret-Token")
-        if secret_header != webhook_secret:
-            raise HTTPException(status_code=401, detail="Invalid webhook secret")
-
-    try:
-        await request.json()
-        # Process the update (message, callback_query, etc.)
-        # For now, just acknowledge
-        return {"status": "ok"}
-    except Exception:
-        return {"status": "error"}
-
-
-async def _require_admin() -> AdminSessionPayload:
-    """FastAPI dependency for admin authentication."""
-    from app.core.auth import require_admin as _require_admin
-
-    return await _require_admin()
+        rows = await recent_tasks(db)
+        text = (
+            "\n".join(f"{r['title']} — {r['state']}" for r in rows[:5])
+            or "No recent background tasks."
+        )
+    elif command == "/status":
+        text = "JARVIS is online. Your private Telegram connection is working."
+    else:
+        text = "JARVIS commands: /status for connectivity, /tasks for recent background work."
+    return {
+        "method": "sendMessage",
+        "chat_id": chat,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
 
 
 @router.post("/send", response_model=SendMessageResponse)
-async def send_message(
-    payload: SendMessageRequest,
-    _: AdminSessionPayload = Depends(_require_admin),  # noqa: B008
-) -> SendMessageResponse:
-    """Send a message to the configured Telegram chat."""
-    return await _send_telegram_message(payload.text, payload.parse_mode)
+async def send_message(payload: SendMessageRequest, _: Admin, db: DB) -> SendMessageResponse:
+    token, chat, _secret = await credentials(db)
+    if not chat:
+        raise HTTPException(503, "Save your Telegram chat ID in Settings.")
+    result = await telegram(
+        token, "sendMessage", chat_id=chat, **payload.model_dump(exclude_none=True)
+    )
+    return SendMessageResponse(success=True, message_id=result.get("message_id"))
+
+
+async def _send_telegram_message(db: AsyncSession, text: str) -> SendMessageResponse:
+    token, chat, _secret = await credentials(db)
+    if not chat:
+        return SendMessageResponse(success=False, error="Missing Telegram chat ID")
+    try:
+        result = await telegram(
+            token, "sendMessage", chat_id=chat, text=text[:4096], disable_web_page_preview=True
+        )
+    except HTTPException as exc:
+        return SendMessageResponse(success=False, error=str(exc.detail))
+    return SendMessageResponse(success=True, message_id=result.get("message_id"))
 
 
 @router.get("/status")
-async def bot_status(
-    _: AdminSessionPayload = Depends(_require_admin),  # noqa: B008
-) -> dict[str, Any]:
-    """Get Telegram bot status."""
-    settings = get_settings()
-    if not settings.telegram_bot_token:
-        return {"configured": False, "error": "Bot token not set"}
+async def bot_status(_: Admin, db: DB) -> dict[str, Any]:
+    token, chat, secret = await credentials(db)
+    if not token or not chat:
+        return {
+            "configured": False,
+            "error": "Save the Telegram bot token and private chat ID first.",
+        }
+    bot = await telegram(token, "getMe")
+    room = await telegram(token, "getChat", chat_id=chat)
+    hook = await telegram(token, "getWebhookInfo")
+    return {
+        "configured": True,
+        "bot": {"username": bot.get("username")},
+        "private": room.get("type") == "private",
+        "webhook": bool(secret and hook.get("url") == webhook_url()),
+        "pending": hook.get("pending_update_count", 0),
+        "lastError": bool(hook.get("last_error_date")),
+    }
 
-    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/getMe"
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(url)
-            if response.status_code == 200:
-                data = response.json()
-                return {"configured": True, "bot": data.get("result")}
-            else:
-                return {"configured": True, "error": f"API error: {response.status_code}"}
-    except Exception as e:
-        return {"configured": True, "error": f"{e!s}"}
+
+def webhook_url() -> str:
+    return f"https://{get_settings().jarvis_host}/api/telegram/webhook"
+
+
+@router.post("/connect")
+async def connect(_: Admin, db: DB) -> dict[str, bool]:
+    token, chat, secret = await credentials(db)
+    if not re.fullmatch(r"[0-9]+", chat) or not re.fullmatch(r"[A-Za-z0-9_-]{16,256}", secret):
+        raise HTTPException(
+            422,
+            "Use your numeric private chat ID and a 16-256 character webhook secret (letters, digits, - or _).",
+        )
+    room = await telegram(token, "getChat", chat_id=chat)
+    if room.get("type") != "private" or str(room.get("id")) != chat:
+        raise HTTPException(422, "Use your own private bot chat.")
+    await telegram(
+        token, "setWebhook", url=webhook_url(), secret_token=secret, allowed_updates=["message"]
+    )
+    return {"success": True}

@@ -97,7 +97,7 @@ async def save_google_tokens(
         )
         db.add(row)
     else:
-        row.scopes = sorted(set([*(row.scopes or []), *scopes]))
+        row.scopes = sorted(set(scopes))
         row.encryptedAccessToken = acc_enc.ciphertext
         row.accessIv = acc_enc.iv
         row.accessTag = acc_enc.auth_tag
@@ -110,10 +110,12 @@ async def save_google_tokens(
         row.refreshTag = ref_enc.auth_tag
 
     settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
-    if settings_row is not None:
-        settings_row.googleConnectedEmail = email
-        if any("gmail" in s for s in scopes):
-            settings_row.gmailMonitorEnabled = True
+    if settings_row is None:
+        settings_row = JarvisSettings(id="singleton")
+        db.add(settings_row)
+    settings_row.googleConnectedEmail = email
+    if any("gmail" in s for s in scopes):
+        settings_row.gmailMonitorEnabled = True
 
     await db.commit()
     await db.refresh(row)
@@ -134,7 +136,10 @@ async def get_valid_google_access_token(
 
     secret = _auth_secret()
     now = datetime.now(UTC)
-    if cred.expiresAt and cred.expiresAt > now + timedelta(seconds=90):
+    expiry = cred.expiresAt
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    if expiry and expiry > now + timedelta(seconds=90):
         try:
             return (
                 decrypt_secret(
@@ -404,18 +409,15 @@ async def sync_and_triage_gmail(
 
         # Optional Telegram alert for urgent emails
         if flagged_items:
-            bot_token = await resolve_secret(db, "telegram_bot")
-            chat_id = await resolve_secret(db, "telegram_chat")
-            if bot_token and chat_id:
-                lines = [f"Gmail Attention ({len(flagged_items)} new):"]
-                for fi in flagged_items[:4]:
-                    lines.append(f"- [{fi.urgency}] {fi.subject} ({fi.sender})")
-                with contextlib.suppress(httpx.HTTPError):
-                    async with httpx.AsyncClient(timeout=8.0) as client:
-                        await client.post(
-                            f"https://api.telegram.org/bot{bot_token}/sendMessage",
-                            json={"chat_id": chat_id, "text": "\n".join(lines)[:1500]},
-                        )
+            from app.api.telegram import _send_telegram_message
+            from app.core.utils import get_jarvis_settings
+
+            prefs = await get_jarvis_settings(db)
+            if prefs and prefs.proactiveTelegramEnabled:
+                await _send_telegram_message(
+                    db,
+                    f"Gmail: {len(flagged_items)} new messages need attention. Review them in JARVIS.",
+                )
 
         attention_rows = (
             (
