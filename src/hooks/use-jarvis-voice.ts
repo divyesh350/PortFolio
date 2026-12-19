@@ -1834,8 +1834,7 @@ export function useJarvisVoice({
     [executeTextTurn],
   );
 
-  const stopAll = useCallback(() => {
-    const wasThinking = voiceStateRef.current === "thinking";
+  const stopLocal = useCallback(() => {
     cancelledRef.current = true;
     shouldResumeListenRef.current = false;
     autoSendingRef.current = false;
@@ -1857,13 +1856,17 @@ export function useJarvisVoice({
     releaseMic();
     stopPlayback();
     setVState("idle");
+  }, [releaseMic, setVState, stopPlayback]);
 
+  const stopAll = useCallback(() => {
+    const wasThinking = voiceStateRef.current === "thinking";
+    stopLocal();
     if (wasThinking) {
       void fetch("/api/jarvis/runs/cancel-active", { method: "POST" }).catch(
         () => {},
       );
     }
-  }, [releaseMic, setVState, stopPlayback]);
+  }, [stopLocal]);
 
   const toggleListening = useCallback(() => {
     if (voiceStateRef.current === "listening") {
@@ -1905,6 +1908,7 @@ export function useJarvisVoice({
     toggleListening,
     stopPlayback,
     stopAll,
+    stopLocal,
     speakText,
     captionStatus,
     usingServerTranscription,
