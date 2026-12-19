@@ -240,6 +240,7 @@ export default function BrowserPage() {
   const [jobs, setJobs] = useState<JobApplicationDto[]>([]);
   const [jobReadiness, setJobReadiness] = useState<JobReadiness | null>(null);
   const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
+  const [jobSearch, setJobSearch] = useState("");
   const [jobRoleQuery, setJobRoleQuery] = useState("");
   const [jobLocQuery, setJobLocQuery] = useState("");
   const [jobDraftUrl, setJobDraftUrl] = useState("");
@@ -509,9 +510,13 @@ export default function BrowserPage() {
       if (!active) return;
       if (window.location.hash === "#profile") setActiveTab("profile");
       if (window.location.hash === "#jobs") setActiveTab("jobs");
-      if (window.location.hash === "#vault") setActiveTab("vault");
+      if (!career && window.location.hash === "#vault") setActiveTab("vault");
       void fetchJobs();
     });
+    if (career)
+      return () => {
+        active = false;
+      };
     Promise.all([
       fetch("/api/browser/sessions", { cache: "no-store" }),
       fetch("/api/browser/sites", { cache: "no-store" }),
@@ -550,6 +555,11 @@ export default function BrowserPage() {
 
         if (requestedSession) {
           setActiveSessionId(requestedSession);
+          setActiveTab("live");
+          setLiveStatus(
+            sessionList.find((row) => row.id === requestedSession)?.status ??
+              "queued",
+          );
           const matchedChat = chatList.find(
             (c) => c.browserSessionId === requestedSession,
           );
@@ -587,7 +597,7 @@ export default function BrowserPage() {
     return () => {
       active = false;
     };
-  }, [fetchJobs, loadChatMessages]);
+  }, [career, fetchJobs, loadChatMessages]);
 
   // Subscribe to SSE screencast frames + resilient frame polling fallback for activeSessionId
   useEffect(() => {
@@ -1463,6 +1473,12 @@ export default function BrowserPage() {
         });
         return;
       }
+      if (career) {
+        window.location.assign(
+          "/browser?session=" + encodeURIComponent(session.sessionId),
+        );
+        return;
+      }
       setLiveFrameB64(null);
       setLiveSteps([]);
       setLiveStatus("queued");
@@ -1608,7 +1624,9 @@ export default function BrowserPage() {
   return (
     <JarvisPageShell>
       <PageHeader
-        eyebrow="JARVIS · Execution & Job Applier"
+        eyebrow={
+          career ? "JARVIS · Job search" : "JARVIS · Execution & Job Applier"
+        }
         title={career ? "Career" : "Browser & Career"}
         description={
           career
@@ -1620,6 +1638,37 @@ export default function BrowserPage() {
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
       {!career && <StatStrip items={stats} className="mb-6" />}
+      {career && jobsLoaded && (
+        <StatStrip
+          className="mb-6"
+          items={[
+            {
+              id: "tracked",
+              label: "Recent applications",
+              value: jobs.length,
+              sublabel: "Latest 40 records",
+            },
+            {
+              id: "review",
+              label: "Awaiting review",
+              value: jobs.filter((j) => j.status === "awaiting_approval")
+                .length,
+            },
+            {
+              id: "submitted",
+              label: "Submitted",
+              value: jobs.filter((j) => j.status === "submitted").length,
+            },
+            {
+              id: "interviews",
+              label: "Interviews & offers",
+              value: jobs.filter((j) =>
+                ["interview", "offer"].includes(j.status),
+              ).length,
+            },
+          ]}
+        />
+      )}
 
       <Tabs
         value={activeTab}
@@ -1637,22 +1686,26 @@ export default function BrowserPage() {
         }
       >
         <TabsList className="mb-6 h-auto flex-wrap">
-          <TabsTrigger value="live">Live Dock</TabsTrigger>
+          {!career && <TabsTrigger value="live">Live Dock</TabsTrigger>}
           <TabsTrigger value="jobs">
             Jobs &amp; Tracker {jobsLoaded ? `(${jobs.length})` : ""}
           </TabsTrigger>
           <TabsTrigger value="profile">Job Applier Profile</TabsTrigger>
-          <TabsTrigger value="sessions">
-            Sessions ({sessions.length})
-          </TabsTrigger>
-          <TabsTrigger value="vault">
-            Connected Sites ({activeVaultCount})
-          </TabsTrigger>
-
-          <TabsTrigger value="sites">
-            Site Rules ({siteConfigs.length})
-          </TabsTrigger>
-          <TabsTrigger value="providers">Providers</TabsTrigger>
+          {!career && (
+            <>
+              {" "}
+              <TabsTrigger value="sessions">
+                Sessions ({sessions.length})
+              </TabsTrigger>
+              <TabsTrigger value="vault">
+                Connected Sites ({activeVaultCount})
+              </TabsTrigger>
+              <TabsTrigger value="sites">
+                Site Rules ({siteConfigs.length})
+              </TabsTrigger>
+              <TabsTrigger value="providers">Providers</TabsTrigger>
+            </>
+          )}
         </TabsList>
 
         <TabsContent value="live">
@@ -2362,17 +2415,28 @@ export default function BrowserPage() {
               </form>
             </div>
 
+            <input
+              type="search"
+              aria-label="Search tracked jobs"
+              placeholder="Filter by company, role or location"
+              value={jobSearch}
+              onChange={(event) => setJobSearch(event.target.value)}
+              className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 text-sm text-cd-text"
+            />
             {/* Filter Pills */}
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   "all",
                   "discovered",
+                  "saved",
                   "drafting",
                   "awaiting_approval",
                   "submitted",
                   "interview",
+                  "offer",
                   "rejected",
+                  "archived",
                 ] as const
               ).map((st) => (
                 <button
@@ -2386,17 +2450,22 @@ export default function BrowserPage() {
                       : "border-cd-line bg-cd-surface text-cd-muted hover:text-cd-text",
                   )}
                 >
-                  {st}
+                  {st.replaceAll("_", " ")}
                 </button>
               ))}
             </div>
 
             {/* Tracked Jobs List */}
             {(() => {
-              const visibleJobs =
-                jobStatusFilter === "all"
-                  ? jobs
-                  : jobs.filter((j) => j.status === jobStatusFilter);
+              const search = jobSearch.trim().toLowerCase();
+              const visibleJobs = jobs.filter(
+                (j) =>
+                  (jobStatusFilter === "all" || j.status === jobStatusFilter) &&
+                  [j.role, j.company, j.location]
+                    .join(" ")
+                    .toLowerCase()
+                    .includes(search),
+              );
               if (!jobsLoaded && !jobsError)
                 return <p role="status">Loading tracked jobs…</p>;
               if (jobsError && visibleJobs.length === 0) return null;
