@@ -91,7 +91,7 @@ export function AgentInbox() {
           )}
           {tasks.map((t) => (
             <section key={t.id} className="mt-3 border-t border-cd-line pt-3">
-              <p className="text-sm break-words">{t.title}</p>
+              <p className="text-sm wrap-break-word">{t.title}</p>
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-cd-muted">
                 <span>
                   {t.state} ·{" "}
