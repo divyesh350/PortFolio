@@ -384,6 +384,32 @@ async def stream_telemetry_events(
     )
 
 
+@router.get("/background")
+async def background_tasks(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[dict[str, Any]]:
+    from app.services.background_agents import recent_tasks
+
+    return await recent_tasks(db)
+
+
+@router.post("/background/{task_id}/cancel")
+async def stop_background_task(
+    task_id: str,
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, bool]:
+    from app.services.background_agents import ACTIVE, TAG
+
+    row = await db.get(JarvisArtifact, task_id, with_for_update=True)
+    if not row or TAG not in (row.tagsJson or []) or row.summary not in ACTIVE:
+        raise HTTPException(409, "Task no longer active")
+    row.summary = "Cancelled"
+    await db.commit()
+    return {"ok": True}
+
+
 @router.post("/turn")
 async def execute_neural_turn(
     payload: TurnRequest,
