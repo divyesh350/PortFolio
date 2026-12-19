@@ -273,3 +273,38 @@
     bottom: 48px;
   }
 }
+
+@media (max-width: 1023px) and (max-height: 780px) {
+  .ja-hud > header {
+    gap: 3px;
+  }
+  .ja-hud > header > div.text-center > div {
+    display: none;
+  }
+  .ja-hud > aside {
+    top: 132px;
+  }
+  .ja-orbit {
+    width: min(80vw, 48dvh);
+  }
+}
+@media (min-width: 1024px) and (max-height: 850px) {
+  .ja-hud > header {
+    gap: 2px;
+  }
+  .ja-hud h1 {
+    font-size: 16px;
+    line-height: 18px;
+  }
+  .ja-hud h1 + p {
+    display: none;
+  }
+}
+.ja-drawer button {
+  cursor: pointer;
+}
+.ja-drawer button:focus-visible,
+.ja-orbit a:focus-visible {
+  outline: 2px solid var(--phase);
+  outline-offset: 3px;
+}
