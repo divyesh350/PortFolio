@@ -57,6 +57,10 @@ def main() -> None:
             else:
                 route.fulfill(json=profile)
             return
+        if status_override == "lost_write":
+            draft = route.request.post_data_json
+            route.fulfill(json={**draft, "version": draft["version"] + 1})
+            return
         if status_override == "timeout":
             return
         if status_override:
@@ -129,6 +133,12 @@ def main() -> None:
         ).to_be_visible()
         expect(first.get_by_text(save_success)).to_have_count(0)
         salary.fill("5,00,000")
+        status_override = "lost_write"
+        save.click()
+        expect(first.get_by_text("Could not verify the saved profile.", exact=False)).to_be_visible()
+        expect(first.get_by_text(save_success)).to_have_count(0)
+        expect(salary).to_have_value("5,00,000")
+        status_override = None
         save.click()
         expect(first.get_by_text(save_success)).to_be_visible()
         first.reload()
