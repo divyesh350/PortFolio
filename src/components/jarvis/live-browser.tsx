@@ -98,18 +98,20 @@ export function LiveBrowser({
     if (!el) return;
     wantSoundRef.current = true;
     el.muted = false;
-    el.volume = volumeRef.current > 0 ? volumeRef.current : 1;
-    if (el.volume === 0) {
+    if (volumeRef.current === 0) {
       volumeRef.current = 1;
       setVolume(1);
     }
+    el.volume = volumeRef.current;
     setMuted(false);
     setAudioBlocked(false);
     void el.play().catch(() => {
+      if (player.current !== el || !wantSoundRef.current) return;
       // Browser blocked unmuted playback before explicit gesture; keep video playing muted
       el.muted = true;
       setMuted(true);
       setAudioBlocked(true);
+      void el.play().catch(() => setState("Play video"));
     });
   }, []);
 
@@ -131,6 +133,7 @@ export function LiveBrowser({
     const url = source ? URL.createObjectURL(source) : null;
     let last = performance.now();
     let position = -1;
+    let stableSince = 0;
     let timer = 0;
 
     function stop() {
@@ -246,6 +249,7 @@ export function LiveBrowser({
       }
     }
 
+    setAudioBlocked(false);
     video.muted = !wantSoundRef.current;
     video.volume = volumeRef.current;
     setMuted(video.muted);
@@ -256,7 +260,7 @@ export function LiveBrowser({
     video.addEventListener(
       "playing",
       () => {
-        autoRetryCountRef.current = 0;
+        stableSince = performance.now();
         setState("Live");
         onLive(session);
       },
@@ -288,9 +292,12 @@ export function LiveBrowser({
 
     timer = window.setInterval(() => {
       if (video.currentTime !== position) {
+        if (stableSince && performance.now() - stableSince > 5000)
+          autoRetryCountRef.current = 0;
         position = video.currentTime;
         last = performance.now();
       }
+      if (video.paused && video.readyState >= 3) return;
       if (performance.now() - last > 12000) fail("Stream timed out", true);
     }, 1000);
 
@@ -369,6 +376,7 @@ export function LiveBrowser({
             panel.current?.focus();
             if (muted && audioBlocked) {
               tryEnableAudio();
+              return;
             }
             const rect = event.currentTarget.getBoundingClientRect();
             const scale = Math.min(rect.width / 1280, rect.height / 720);
@@ -483,7 +491,7 @@ export function LiveBrowser({
                     if (el) {
                       el.volume = amount;
                       el.muted = false;
-                      void el.play().catch(() => {});
+                      tryEnableAudio();
                     }
                   } else {
                     wantSoundRef.current = false;

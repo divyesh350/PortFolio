@@ -39,13 +39,14 @@ export function ExecutionConsole({
       if (!response.ok) throw Error();
       const rows: Task[] = await response.json();
       if (n !== seq.current || !Array.isArray(rows)) return;
-      const done = rows.find(
+      const done = rows.filter(
         (t) =>
           !active(t) &&
           prior.current.some((old) => old.id === t.id && active(old)),
       );
-      if (done) setNews(done.title + " · " + done.state);
-      onActivity?.(rows.filter(active).length, done?.state ?? "");
+      if (done.length)
+        setNews(done.map((t) => t.title + " · " + t.state).join(", "));
+      onActivity?.(rows.filter(active).length, done[0]?.state ?? "");
       prior.current = rows;
       setTasks(rows);
       setError(false);
@@ -180,8 +181,9 @@ export function ExecutionConsole({
           {tab === "Agents" && (
             <>
               <p className="mt-3 text-xs text-cd-muted">
-                Try “Research Bengaluru startups” or “Run Job Scout”. Keep
-                talking while they work.
+                Try “Research Bengaluru startups and also run job scout” or
+                “Draft a study plan in the background”. Ask “Show my task
+                results” in the same chat.
               </p>
               {!tasks.length && !error && (
                 <p className="mt-4 text-sm">No recent background tasks.</p>
