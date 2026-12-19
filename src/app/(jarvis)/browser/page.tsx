@@ -6,6 +6,7 @@
  */
 
 "use client";
+import { usePathname } from "next/navigation";
 import { LiveBrowser } from "@/components/jarvis/live-browser";
 import { RequestActions } from "@/components/jarvis/request-actions";
 
@@ -190,6 +191,36 @@ const WELCOME_MESSAGE: CopilotMessage = {
 };
 
 export default function BrowserPage() {
+  const career = usePathname() === "/career";
+  const [scout, setScout] = useState<{
+    enabled: boolean;
+    last: string | null;
+  } | null>(null);
+  const [scoutBusy, setScoutBusy] = useState(false);
+  const [scoutError, setScoutError] = useState(false);
+  const syncScout = useCallback(async (enabled?: boolean) => {
+    setScoutBusy(true);
+    try {
+      const res = await fetch(
+        "/api/browser/jobs/scout" +
+          (enabled === undefined ? "" : "?enabled=" + enabled),
+        { method: enabled === undefined ? "GET" : "PUT", cache: "no-store" },
+      );
+      if (!res.ok) throw new Error();
+      const state = await res.json();
+      if (typeof state.enabled !== "boolean") throw new Error();
+      setScout(state);
+      setScoutError(false);
+    } catch {
+      setScoutError(true);
+      setScout(null);
+    } finally {
+      setScoutBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    void syncScout();
+  }, [syncScout]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [siteConfigs, setSiteConfigs] = useState<SiteConfig[]>([]);
   const [providerConfigs, setProviderConfigs] = useState<ProviderConfig[]>([]);
@@ -202,7 +233,7 @@ export default function BrowserPage() {
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [activeTab, setActiveTab] = useState<
     "live" | "jobs" | "sessions" | "vault" | "profile" | "sites" | "providers"
-  >("live");
+  >(career ? "jobs" : "live");
   const [jobs, setJobs] = useState<JobApplicationDto[]>([]);
   const [jobReadiness, setJobReadiness] = useState<JobReadiness | null>(null);
   const [jobStatusFilter, setJobStatusFilter] = useState<string>("all");
@@ -1570,8 +1601,12 @@ export default function BrowserPage() {
     <JarvisPageShell>
       <PageHeader
         eyebrow="JARVIS · Execution & Job Applier"
-        title="Browser & Career"
-        description="Connect sites, manage live sessions and prepare job applications for review."
+        title={career ? "Career" : "Browser & Career"}
+        description={
+          career
+            ? "Find openings, review your profile and track applications."
+            : "Connect sites, manage live sessions and prepare job applications for review."
+        }
       />
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
@@ -2159,6 +2194,43 @@ export default function BrowserPage() {
 
         <TabsContent value="jobs">
           <div className="space-y-4">
+            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4">
+              <div>
+                <h2 className="text-sm font-medium">
+                  Job Scout ·{" "}
+                  {scoutError
+                    ? "Unavailable"
+                    : scout
+                      ? scout.enabled
+                        ? "Scheduled"
+                        : "Paused"
+                      : "Checking…"}
+                </h2>
+                <p className="mt-1 text-xs text-cd-muted">
+                  Weekdays at 8:30 AM IST · Searches using saved roles and
+                  locations. Applications require review.
+                </p>
+                {scout?.last && (
+                  <p className="mt-2 text-xs text-cd-muted">
+                    Last scheduled search · {scout.last}
+                  </p>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={scoutBusy || (!scout && !scoutError)}
+                onClick={() =>
+                  void syncScout(scout ? !scout.enabled : undefined)
+                }
+              >
+                {scoutError
+                  ? "Retry"
+                  : scout?.enabled
+                    ? "Pause search"
+                    : "Schedule search"}
+              </Button>
+            </section>
             {/* Readiness Banner */}
             {jobReadiness ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cd-line bg-cd-surface/85 p-4 backdrop-blur-md">
