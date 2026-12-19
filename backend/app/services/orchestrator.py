@@ -1751,13 +1751,17 @@ async def run_neural_turn(
                         chat_session.title = auto_title or "New Chat"
             await db.commit()
 
-        from app.services.background_agents import queue_task, route_task
+        from app.services.background_agents import STATUS, dispatch_tasks, route_tasks, task_update
 
-        task = None
-        if save_messages and agent_id in ("auto", "research"):
-            task = route_task(clean_prompt)
-        if task:
-            reply = await queue_task(db, task[0], task[1], session_id)
+        delegate = save_messages and agent_id in ("auto", "research")
+        tasks = route_tasks(clean_prompt) if delegate else []
+        if tasks or (delegate and STATUS.fullmatch(clean_prompt)):
+            await _assert_not_cancelled(redis_client, handle, disconnect_check)
+            reply = (
+                await dispatch_tasks(db, tasks, session_id)
+                if tasks
+                else await task_update(db, session_id)
+            )
             db.add(JarvisMessage(sessionId=session_id, role="assistant", content=reply))
             await db.commit()
             await handle.finish("completed", reply)
@@ -1767,7 +1771,7 @@ async def run_neural_turn(
                 "reply": reply,
                 "runId": handle.run.id,
                 "model": "dispatcher",
-                "agents": [task[0]],
+                "agents": [kind for kind, _ in tasks] or ["dispatcher"],
                 "regions": regions,
                 "proposals": [],
             }
