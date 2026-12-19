@@ -59,7 +59,7 @@ export function AgentInbox() {
     }
   }
   return (
-    <div className="fixed right-4 top-20 z-50 flex flex-col items-end gap-2">
+    <div className="fixed top-20 right-4 z-50 flex flex-col items-end gap-2">
       <button
         type="button"
         aria-expanded={open}
@@ -92,7 +92,7 @@ export function AgentInbox() {
           )}
           {tasks.map((t) => (
             <section key={t.id} className="mt-3 border-t border-cd-line pt-3">
-              <p className="break-words text-sm">{t.title}</p>
+              <p className="text-sm break-words">{t.title}</p>
               <div className="mt-2 flex items-center justify-between gap-2 text-xs text-cd-muted">
                 <span>
                   {t.state} ·{" "}
