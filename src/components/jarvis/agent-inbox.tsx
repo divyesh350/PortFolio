@@ -41,7 +41,6 @@ export function AgentInbox() {
     const timer = setInterval(poll, open || count ? 3000 : 12000);
     document.addEventListener("visibilitychange", poll);
     return () => {
-      seq.current++;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", poll);
     };
