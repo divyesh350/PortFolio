@@ -209,7 +209,7 @@ class STTService:
         )
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.5-flash:generateContent?key={api_key}"
+            "gemini-2.5-flash:generateContent"
         )
         body = {
             "contents": [
@@ -223,7 +223,7 @@ class STTService:
             ]
         }
         client = get_http_client()
-        resp = await client.post(url, json=body, timeout=25.0)
+        resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=25.0)
         if not resp.is_success:
             raise VoiceProviderError(
                 f"Gemini audio transcription failed (HTTP {resp.status_code})",
@@ -233,7 +233,8 @@ class STTService:
                 authentication_error=resp.status_code in (401, 403),
                 retryable=resp.status_code >= 500 or resp.status_code == 429,
             )
-        parts = resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        candidates = resp.json().get("candidates") or []
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
         if not text:
             raise VoiceProviderError("Gemini returned empty transcript.", provider="gemini")
@@ -369,12 +370,21 @@ class STTService:
             if norm not in order:
                 order.append(norm)
 
+        order = [prov for prov in order if prov not in merged["excludedProviders"]]
+        # STT uses independent credentials. Keep explicit opt-outs and leave TTS policy alone.
+        policy = raw_prefs.get("fallbackOn") if isinstance(raw_prefs, dict) else None
+        allow_auth_fallback = not (
+            isinstance(policy, dict) and policy.get("authenticationError") is False
+        )
+        auth_failures: list[str] = []
         last_err: VoiceProviderError | None = None
         hinglish_fallback: STTResponse | None = None
         attempted = 0
         for idx, prov in enumerate(order):
             if not self._is_provider_configured(prov, secrets):
                 continue
+            if attempted and (not merged["enabled"] or attempted > merged["maxFallbacks"]):
+                break
             try:
                 attempted += 1
                 res = await self._run_provider(
@@ -418,10 +428,10 @@ class STTService:
                 last_err = exc
                 await self._record_usage(prov, False)
                 logger.warning("STT provider '%s' failed: %s", prov, exc)
-                if exc.authentication_error and not merged["fallbackOn"].get(
-                    "authenticationError", False
-                ):
-                    raise
+                if exc.authentication_error:
+                    auth_failures.append(prov)
+                    if not allow_auth_fallback:
+                        break
             except (httpx.HTTPError, OSError) as exc:
                 last_err = VoiceProviderError(
                     f"STT {prov} network error: {exc}",
@@ -435,6 +445,16 @@ class STTService:
         if hinglish_fallback is not None:
             await self._record_usage(hinglish_fallback.provider, True)
             return hinglish_fallback
+        if auth_failures and last_err and last_err.authentication_error:
+            names = ", ".join(auth_failures)
+            raise VoiceProviderError(
+                f"Speech recognition unavailable. Check the API key and access for {names} "
+                "in Settings. Saved keys take priority over environment variables.",
+                provider=last_err.provider,
+                status_code=last_err.status_code,
+                authentication_error=True,
+                retryable=False,
+            ) from last_err
         if last_err is not None:
             raise last_err
         raise VoiceProviderError(
