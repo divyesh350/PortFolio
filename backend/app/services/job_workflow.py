@@ -154,7 +154,17 @@ async def get_active_resume_context(db: AsyncSession) -> dict[str, Any]:
         return {"hasResume": False, "version": None, "skills": [], "summary": ""}
 
     parsed = resume.parsedJson if isinstance(resume.parsedJson, dict) else {}
-    raw_skills = parsed.get("skills") if isinstance(parsed.get("skills"), list) else []
+    groups = parsed.get("skills") if isinstance(parsed.get("skills"), list) else []
+    raw_skills = [
+        skill
+        for group in groups
+        for skill in (
+            group["items"]
+            if isinstance(group, dict) and isinstance(group.get("items"), list)
+            else [group]
+        )
+        if isinstance(skill, str)
+    ]
     skills = [str(s).strip() for s in raw_skills if str(s).strip()]
     return {
         "hasResume": True,
@@ -177,8 +187,7 @@ async def assess_candidate_readiness(db: AsyncSession) -> dict[str, Any]:
     skills = list(getattr(profile, "skills", None) or []) or list(resume_ctx["skills"])
     if not skills:
         missing_prefs.append("Key Skills")
-    if not resume_ctx["hasResume"]:
-        missing_prefs.append("Active Resume PDF")
+    # Profile-based drafts do not require publishing a portfolio PDF.
     # Check for missing preference fields
     preferred_locations = list(getattr(profile, "preferredLocations", None) or [])
     if not preferred_locations and not (profile.location or "").strip():
@@ -198,7 +207,7 @@ async def assess_candidate_readiness(db: AsyncSession) -> dict[str, Any]:
         "missingCoreFields": missing_core,
         "missingPreferenceFields": missing_prefs,
         "readyForDiscovery": not missing_core,
-        "readyForDrafting": not missing_core and resume_ctx["hasResume"] and not missing_prefs,
+        "readyForDrafting": not missing_core and not missing_prefs,
     }
 
 

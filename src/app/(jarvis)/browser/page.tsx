@@ -103,6 +103,30 @@ interface VaultEntry {
   revokedAt: string | null;
 }
 
+type ResumeReview = {
+  fields: Partial<CandidateProfile>;
+  roles: { title: string; reason: string; gap: string }[];
+  summary: string;
+};
+
+function localSite(raw: string) {
+  const value = raw.trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value.includes("://") ? value : "https://" + value);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      !url.hostname.includes(".")
+    )
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 interface CandidateProfile {
   fullName: string;
   email: string;
@@ -1207,6 +1231,75 @@ export default function BrowserPage() {
     }
   };
 
+  const [resumeReview, setResumeReview] = useState<ResumeReview | null>(null);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeError, setResumeError] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
+  const required = {
+    fullName: "What name should applications use?",
+    email: "Which email should employers use?",
+    phone: "Which phone number should employers use?",
+    location: "What city are you based in?",
+    currentTitle: "What is your current or most recent role?",
+    skills: "Which skills should I match?",
+    workModes: "Which work modes do you prefer?",
+  };
+  const gaps = (Object.keys(required) as (keyof typeof required)[]).filter(
+    (key) => {
+      const value = profile[key].trim();
+      if (key === "email") return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+      if (key === "phone")
+        return (
+          !/^\+?[0-9 ()-]+$/.test(value) ||
+          !/^[0-9]{7,15}$/.test(value.replace(/\D/g, ""))
+        );
+      return !value;
+    },
+  );
+  const siteHref = localSite(signInUrl);
+  async function analyzeResume(file: File) {
+    setResumeError("");
+    setResumeReview(null);
+    if (file.size > 8 * 1024 * 1024) {
+      setResumeError("Choose a PDF up to 8 MB.");
+      return;
+    }
+    setResumeBusy(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch("/api/browser/candidate-profile/resume", {
+        method: "POST",
+        body,
+        signal: AbortSignal.timeout(90000),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.fields || !Array.isArray(data.roles))
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : "Could not read this resume.",
+        );
+      setResumeReview(data);
+      setProfile((prev) => {
+        const next = { ...prev };
+        for (const key of Object.keys(prev) as (keyof CandidateProfile)[]) {
+          if (!prev[key].trim() && typeof data.fields[key] === "string")
+            next[key] = data.fields[key];
+        }
+        return next;
+      });
+      setDirty(true);
+      setProfileMessage(null);
+    } catch (error) {
+      setResumeError(
+        error instanceof Error ? error.message : "Could not analyze this PDF.",
+      );
+    } finally {
+      setResumeBusy(false);
+    }
+  }
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (profileSaving || !savedProfile) return;
@@ -1267,6 +1360,7 @@ export default function BrowserPage() {
           return;
         }
         setSavedProfile({ version: actual.version });
+        if (resumeReview) setJobRoleQuery(actual.targetRoles?.[0] ?? "");
         setDirty(false);
         setProfileMessage({
           tone: "ok",
@@ -1315,6 +1409,14 @@ export default function BrowserPage() {
 
   const handleDiscoverJobs = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (dirty || profileSaving || resumeBusy) {
+      setNotice({
+        tone: "bad",
+        text: "Review and save your profile before searching with the new details.",
+      });
+      setActiveTab("profile");
+      return;
+    }
     setJobsBusy(true);
     try {
       const res = await fetch("/api/browser/jobs/discover", {
@@ -2324,7 +2426,7 @@ export default function BrowserPage() {
                     {jobReadiness.resumeVersion ? (
                       <Badge>Resume v{jobReadiness.resumeVersion}</Badge>
                     ) : (
-                      <Badge tone="bad">No Active Resume</Badge>
+                      <Badge>Attach PDF when applying</Badge>
                     )}
                   </div>
                   {jobReadiness.missingCoreFields.length > 0 ||
@@ -2350,7 +2452,7 @@ export default function BrowserPage() {
                   size="sm"
                   onClick={() => setActiveTab("profile")}
                 >
-                  Edit Career Profile
+                  Upload résumé or edit profile
                 </Button>
               </div>
             ) : null}
@@ -2370,7 +2472,9 @@ export default function BrowserPage() {
                     value={jobRoleQuery}
                     onChange={(e) => setJobRoleQuery(e.target.value)}
                     placeholder={
-                      profile.currentTitle || "Full Stack / AI Engineer"
+                      profile.targetRoles.split(",")[0]?.trim() ||
+                      profile.currentTitle ||
+                      "Full Stack / AI Engineer"
                     }
                     className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none focus:border-cd-text"
                   />
@@ -2525,7 +2629,7 @@ export default function BrowserPage() {
                               rel="noreferrer"
                               className="inline-flex items-center gap-1 rounded-lg border border-cd-line px-2.5 py-1.5 font-mono text-3xs text-cd-text no-underline hover:border-cd-text"
                             >
-                              <span>Posting</span>
+                              <span>Open on this device</span>
                               <ExternalLink
                                 className="size-3"
                                 aria-hidden="true"
@@ -2784,8 +2888,11 @@ export default function BrowserPage() {
               Connect a site
             </label>
             <p className="text-xs text-cd-muted">
-              Sign in inside JARVIS, then select Save session in the live
-              browser.
+              Already signed in on your Mac? Open the site in this browser
+              profile to use that session locally. JARVIS cannot read another
+              site’s cookies. For automation, open the managed browser, sign in
+              with a supported passkey, OTP or account, then choose Save session
+              in Live Dock.
             </p>
             <div className="flex flex-wrap gap-2">
               <input
@@ -2803,6 +2910,22 @@ export default function BrowserPage() {
               >
                 Open managed browser
               </Button>
+              {siteHref && (
+                <a
+                  href={siteHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="self-center text-sm underline"
+                >
+                  Open {new URL(siteHref).hostname} on this device
+                </a>
+              )}
+              <a
+                href="/api/auth/google/connect-workspace?next=/settings"
+                className="self-center text-sm underline"
+              >
+                Connect Google with this browser
+              </a>
               <Button
                 type="button"
                 variant="outline"
@@ -2889,8 +3012,113 @@ export default function BrowserPage() {
                 )}
               </p>
             )}
+            {savedProfile && (
+              <section className="mb-5 space-y-3 border-b border-cd-line pb-5">
+                <h2 className="text-base font-semibold">
+                  Find roles from your résumé
+                </h2>
+                <p className="text-sm text-cd-muted">
+                  Choose a searchable PDF up to 8 MB and 12 pages. Your
+                  configured AI providers receive extracted text for review. The
+                  PDF stays off your public portfolio. Only reviewed profile
+                  fields are saved when you select Save.
+                </p>
+                <input
+                  aria-label="Upload résumé"
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  disabled={resumeBusy || profileSaving}
+                  className="w-full text-sm file:mr-3 file:cursor-pointer file:rounded-lg file:bg-cd-btn-bg file:px-3 file:py-2 file:text-cd-btn-ink"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
+                    if (file) void analyzeResume(file);
+                  }}
+                />
+                {resumeBusy && (
+                  <p role="status">Reading experience and matching roles…</p>
+                )}
+                {resumeError && (
+                  <p role="alert" className="text-sm text-cd-bad">
+                    {resumeError}
+                  </p>
+                )}
+                {resumeReview && (
+                  <>
+                    <p className="text-sm">{resumeReview.summary}</p>
+                    <p className="text-xs text-cd-muted">
+                      Choose a suggested role to make it your first search
+                      preference. Your other roles stay saved.
+                    </p>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      {resumeReview.roles.map((role, index) => (
+                        <button
+                          key={index}
+                          type="button"
+                          disabled={profileSaving}
+                          aria-pressed={
+                            profile.targetRoles.split(",")[0]?.trim() ===
+                            role.title
+                          }
+                          className="rounded-lg border border-cd-line p-3 text-left text-sm aria-pressed:border-cd-text"
+                          onClick={() => {
+                            setProfile((prev) => ({
+                              ...prev,
+                              targetRoles: [
+                                role.title,
+                                ...prev.targetRoles
+                                  .split(",")
+                                  .map((v) => v.trim())
+                                  .filter((v) => v && v !== role.title),
+                              ].join(", "),
+                            }));
+                            setDirty(true);
+                            setProfileMessage(null);
+                          }}
+                        >
+                          <strong>
+                            {index + 1}. {role.title}
+                          </strong>
+                          <span className="mt-1 block text-cd-muted">
+                            {role.reason}
+                          </span>
+                          {role.gap && (
+                            <span className="mt-2 block text-xs">
+                              Check · {role.gap}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-cd-muted">
+                      Filled empty fields only. Review your details before
+                      saving.
+                    </p>
+                    {gaps.map((key) => (
+                      <p key={key} className="text-sm">
+                        {required[key]}
+                      </p>
+                    ))}
+                    {!gaps.length && (
+                      <p className="text-sm">
+                        All essential details are present.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      className="text-sm underline"
+                      onClick={() => setShowDetails(!showDetails)}
+                    >
+                      {showDetails
+                        ? "Show essentials"
+                        : "Review all fields and optional preferences"}
+                    </button>
+                  </>
+                )}
+              </section>
+            )}
             <fieldset
-              disabled={!savedProfile || profileSaving}
+              disabled={!savedProfile || profileSaving || resumeBusy}
               className={
                 profileLoadError
                   ? "hidden"
@@ -2922,7 +3150,16 @@ export default function BrowserPage() {
                   ["targetSalaryCurrency", "Salary Currency (INR / USD)"],
                 ] as const
               ).map(([key, label]) => (
-                <div key={key}>
+                <div
+                  key={key}
+                  hidden={
+                    !!resumeReview &&
+                    !showDetails &&
+                    !(key in required) &&
+                    key !== "targetRoles" &&
+                    !profile[key]
+                  }
+                >
                   <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
                     {label}
                   </label>
@@ -2965,7 +3202,7 @@ export default function BrowserPage() {
               <Button
                 type="submit"
                 variant="primary"
-                disabled={profileSaving || !savedProfile}
+                disabled={profileSaving || resumeBusy || !savedProfile}
               >
                 <Save className="size-3.5" aria-hidden="true" />
                 <span>

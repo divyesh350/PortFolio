@@ -208,6 +208,8 @@ export default function SettingsPage() {
       oauth_failed:
         "Google OAuth failed — verify GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.",
       unauthorized_email: "Google account email does not match ADMIN_EMAIL.",
+      workspace_scopes_missing:
+        "Google did not grant Workspace access. Reconnect and select the services you need.",
       workspace_token_save_failed:
         "Google OAuth succeeded, but saving Workspace tokens failed.",
     };
@@ -548,6 +550,85 @@ export default function SettingsPage() {
       setSaving(false);
     }
   };
+
+  const [channelBusy, setChannelBusy] = useState(false);
+  const [connectionResult, setConnectionResult] = useState("");
+  async function checkConnection(
+    action: "status" | "connect" | "send" | "workspace",
+  ) {
+    if (
+      action === "connect" &&
+      !window.confirm(
+        "Replace this Telegram bot’s existing webhook with JARVIS?",
+      )
+    )
+      return;
+    setChannelBusy(true);
+    setConnectionResult("");
+    try {
+      const response = await fetch(
+        action === "workspace"
+          ? "/api/jarvis/workspace/check"
+          : "/api/telegram/" + action,
+        {
+          method:
+            action === "workspace" || action === "status" ? "GET" : "POST",
+          cache: "no-store",
+          ...(action === "send"
+            ? {
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  text: "JARVIS test message. Telegram delivery is working.",
+                }),
+              }
+            : {}),
+        },
+      );
+      const data = await response.json();
+      if (!response.ok || data.error)
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : data.error || "Connection check failed.",
+        );
+      if (action === "workspace") {
+        setConnectionResult(
+          Object.entries(data.checks)
+            .map(([name, status]) => name + " · " + status)
+            .join(" / ") +
+            (Object.values(data.checks).some((value) => value !== "OK")
+              ? " — Enable the affected API and reconnect to grant access."
+              : ""),
+        );
+      } else if (action === "status") {
+        setConnectionResult(
+          "@" +
+            data.bot.username +
+            " · " +
+            (data.private ? "Private chat" : "Use a private chat") +
+            " · " +
+            (data.webhook ? "Webhook registered" : "Webhook not connected") +
+            " · " +
+            data.pending +
+            " pending" +
+            (data.lastError
+              ? " · Telegram recorded a delivery error. Check webhook access."
+              : ""),
+        );
+      } else
+        setConnectionResult(
+          action === "send"
+            ? "Test message sent."
+            : "Webhook registered. Send /status to your bot to check delivery.",
+        );
+    } catch (error) {
+      setConnectionResult(
+        error instanceof Error ? error.message : "Connection unavailable.",
+      );
+    } finally {
+      setChannelBusy(false);
+    }
+  }
 
   const filteredSecrets =
     secretCategory === "all"
@@ -916,6 +997,42 @@ export default function SettingsPage() {
               />
             </div>
           </div>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-cd-line bg-cd-surface/85 p-5">
+          <h2 className="text-sm font-medium">
+            Google and Telegram connection checks
+          </h2>
+          <p className="text-xs text-cd-muted">
+            Save Telegram credentials in the vault, then send /start to your
+            bot. Use your private chat ID. For incoming /status and /tasks
+            commands, add a webhook secret and connect the bot.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {(["workspace", "status", "send", "connect"] as const).map(
+              (action) => (
+                <button
+                  key={action}
+                  type="button"
+                  className="rounded-lg border border-cd-line px-3 py-2 text-xs disabled:opacity-50"
+                  disabled={channelBusy}
+                  onClick={() => void checkConnection(action)}
+                >
+                  {
+                    {
+                      workspace: "Check Workspace",
+                      status: "Check Telegram",
+                      send: "Send test message",
+                      connect: "Connect webhook",
+                    }[action]
+                  }
+                </button>
+              ),
+            )}
+          </div>
+          <p role="status" className="text-sm">
+            {channelBusy ? "Checking…" : connectionResult}
+          </p>
         </section>
 
         {/* Live Connectors Health */}

@@ -358,7 +358,7 @@ async def _upsert_notification(
         with contextlib.suppress(Exception):
             from app.api.telegram import _send_telegram_message
 
-            res = await _send_telegram_message(f"*{title}*\n{body}")
+            res = await _send_telegram_message(db, f"{title}\n{body}")
             if res.success:
                 row.telegramSentAt = datetime.now(UTC)
             else:
