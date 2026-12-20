@@ -62,7 +62,15 @@ def browser_lock_key(session_id: str) -> str:
 
 def validate_safe_target_url(raw_url: str) -> str:
     """Validate target URL is strictly public http(s) and non-empty."""
-    cleaned = (raw_url or "").strip()
+    import re
+
+    # Chat clients can append a word joiner and a replacement character.
+    cleaned = re.sub(
+        r"(?:[\u2060\ufffd]|%e2%81%a0|%ef%bf%bd)+\Z",
+        "",
+        (raw_url or "").strip(),
+        flags=re.IGNORECASE,
+    ).rstrip()
     if not cleaned:
         raise ValueError("Empty URL")
     if not cleaned.startswith(("http://", "https://")):

@@ -1013,11 +1013,20 @@ async def execute_local_browser_session(
 
             ctrl_task = asyncio.create_task(_control_listener())
             idle_task = asyncio.create_task(_idle_watchdog())
+            blocked = False
             try:
-                await page.goto(target_url, wait_until="domcontentloaded", timeout=12000)
+                response = await page.goto(target_url, wait_until="domcontentloaded", timeout=12000)
                 session_row.sourceUrl = str(page.url)
                 session_row.targetUrl = str(page.url)
-                append_step_log(session_row, "Opened site")
+                blocked = response is not None and response.status in (403, 429)
+                with contextlib.suppress(Exception):
+                    blocked = blocked or (await page.title()).strip().lower() == "access denied"
+                if blocked:
+                    append_step_log(
+                        session_row, "Site refused access. Open the link in your device browser."
+                    )
+                else:
+                    append_step_log(session_row, "Opened site")
             except Exception:
                 # Fallback to commit-level navigation so slow/bot-protected SPAs still render a live viewport
                 with contextlib.suppress(Exception):
@@ -1043,7 +1052,7 @@ async def execute_local_browser_session(
             session_kind = getattr(session_row, "sessionKind", None) or "general"
             is_job_apply = session_row.mode == "job_apply" or session_kind == "job_apply"
 
-            if session_kind == "cookie_capture":
+            if blocked or session_kind == "cookie_capture":
                 session_row.status = "takeover"
                 session_row.stage = "user_takeover"
                 await db.commit()
