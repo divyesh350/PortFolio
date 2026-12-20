@@ -7,11 +7,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PERSONAL_INFO } from "@/config/personal-info";
-import { FALLBACK_PORTFOLIO } from "@/config/fallback-portfolio";
-import {
-  getPortfolioContent,
-  hasActiveResumePublished,
-} from "@/server/services/portfolio.service";
+import { getPublicPortfolio } from "@/server/services/portfolio.service";
 
 const RESERVED_SLUGS = new Set([
   "admin",
@@ -44,19 +40,7 @@ async function PublicUserProfileContent({
     notFound();
   }
 
-  const [content, hasResume] = await Promise.all([
-    getPortfolioContent(),
-    hasActiveResumePublished(),
-  ]);
-
-  const projects =
-    content.projects.length > 0
-      ? content.projects
-      : FALLBACK_PORTFOLIO.projects;
-  const experiences =
-    content.experiences.length > 0
-      ? content.experiences
-      : FALLBACK_PORTFOLIO.experiences;
+  const { projects, experiences, hasResume } = await getPublicPortfolio();
 
   return (
     <main className="min-h-screen bg-gray-950 px-6 py-16 text-gray-100">

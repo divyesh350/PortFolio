@@ -1,73 +1,42 @@
 import { unstable_cache } from "next/cache";
-
-import type { PortfolioContent, SkillMarqueeToken } from "@/types/portfolio";
+import { FALLBACK_PORTFOLIO } from "@/config/fallback-portfolio";
 import { fetchFastApiJson, getFastApiBaseUrl } from "@/lib/fastapi-bridge";
+import type { PortfolioContent } from "@/types/portfolio";
 
-function _parseMarqueeItems(value: unknown): SkillMarqueeToken[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
+type PortfolioSnapshot = PortfolioContent & { hasActiveResume?: boolean };
 
-  return value
-    .filter((item) => {
-      if (!item || typeof item !== "object") {
-        return false;
-      }
-
-      const record = item as Record<string, unknown>;
-      return (
-        typeof record.label === "string" && typeof record.outlined === "boolean"
-      );
-    })
-    .map((item) => {
-      const record = item as { label: string; outlined: boolean };
-      return { label: record.label, outlined: record.outlined };
-    });
-}
-
-async function fetchPortfolioContent(): Promise<PortfolioContent> {
-  const empty: PortfolioContent = {
-    projects: [],
-    experiences: [],
-    skillGroups: [],
-    marqueeRows: [],
-  };
-
+async function loadPublicPortfolio() {
+  let data: PortfolioSnapshot | undefined;
   try {
     if (getFastApiBaseUrl()) {
-      return await fetchFastApiJson<PortfolioContent>("/api/portfolio");
+      data = await fetchFastApiJson<PortfolioSnapshot>("/api/portfolio");
     }
-
-    // If no FastAPI URL, return empty (will use fallback in page)
-    return empty;
   } catch (error) {
     console.warn("[portfolio] Failed to fetch from FastAPI:", error);
-    return empty;
   }
+  return {
+    projects: data?.projects?.length
+      ? data.projects
+      : FALLBACK_PORTFOLIO.projects,
+    experiences: data?.experiences?.length
+      ? data.experiences
+      : FALLBACK_PORTFOLIO.experiences,
+    skillGroups: data?.skillGroups?.length
+      ? data.skillGroups
+      : FALLBACK_PORTFOLIO.skillGroups,
+    marqueeRows: data?.marqueeRows?.length
+      ? data.marqueeRows
+      : FALLBACK_PORTFOLIO.marqueeRows,
+    hasResume: Boolean(data?.hasActiveResume),
+  };
 }
 
-export const getPortfolioContent = unstable_cache(
-  fetchPortfolioContent,
-  ["portfolio-content"],
-  { tags: ["projects", "skills", "experience"], revalidate: 300 },
-);
-
-async function fetchHasActiveResume(): Promise<boolean> {
-  try {
-    if (getFastApiBaseUrl()) {
-      const payload = await fetchFastApiJson<{ hasActiveResume?: boolean }>(
-        "/api/portfolio",
-      );
-      return Boolean(payload.hasActiveResume);
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-export const hasActiveResumePublished = unstable_cache(
-  fetchHasActiveResume,
-  ["active-resume-meta"],
-  { tags: ["resume"], revalidate: 300 },
+// Resume visibility and published sections come from the same backend snapshot.
+export const getPublicPortfolio = unstable_cache(
+  loadPublicPortfolio,
+  ["public-portfolio-v2"],
+  {
+    tags: ["projects", "skills", "experience", "resume"],
+    revalidate: 300,
+  },
 );
