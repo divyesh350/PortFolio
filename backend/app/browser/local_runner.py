@@ -1022,7 +1022,9 @@ async def execute_local_browser_session(
                 with contextlib.suppress(Exception):
                     blocked = blocked or (await page.title()).strip().lower() == "access denied"
                 if blocked:
-                    append_step_log(session_row, "Site refused access. Open the link in your device browser.")
+                    append_step_log(
+                        session_row, "Site refused access. Open the link in your device browser."
+                    )
                 else:
                     append_step_log(session_row, "Opened site")
             except Exception:
