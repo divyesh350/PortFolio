@@ -1,15 +1,4 @@
-"""
-File: orchestrator.py
-Description: Multi-Agent JARVIS Neural Core orchestrator & skill runner.
-             Routes turns through the Master Orchestrator (`auto`) or specialist
-             sub-agents (`life_os`, `research`, `obsidian`, `browser`, `gmail`,
-             `skills`, `strategy`) using free-first rotating LLMs, approval-gated
-             CRUD across all Life OS/Finance entities, deep research & Obsidian
-             project linking, self-creating skill suggestions, and live SSE telemetry.
-
-Author: Divyesh
-Created: 2026-12-15
-"""
+"""Coordinate neural turns and tool execution."""
 
 from __future__ import annotations
 
@@ -42,7 +31,6 @@ from app.core.utils import (
     enqueue_arq_job,
     redis_get_str,
     redis_set_str,
-    tenant_redis_key,
 )
 from app.db.models.jarvis import (
     JarvisChatSession,
@@ -58,11 +46,10 @@ from app.obsidian.wiki_compiler import compile_wiki_incremental
 from app.rag.hybrid_retriever import hybrid_retrieve, retrieve_context_for_turn
 from app.services.agent_registry import (
     AGENT_MAP,
-    get_tool_names_for_agents,
     route_prompt_to_agents,
 )
-from app.services.assistant_requests import browser_request, detail_request, task_reply
-from app.services.datetime_parser import parse_natural_datetime, resolve_settings_timezone
+from app.services.assistant_requests import browser_request, detail_request
+from app.services.datetime_parser import resolve_settings_timezone
 from app.services.gmail_monitor import (
     queue_gmail_send_proposal,
     sync_and_triage_gmail,
@@ -80,6 +67,32 @@ from app.services.life_os_crud import (
 )
 from app.services.llm_router import call_llm
 from app.services.media_controller import handle_media_intent
+from app.services.neural.cancellation import _KEYWORDS as _KEYWORDS
+from app.services.neural.cancellation import RunCancelledError as RunCancelledError
+from app.services.neural.cancellation import _assert_not_cancelled as _assert_not_cancelled
+from app.services.neural.intent import _COMPOUND_CLAUSE_RE as _COMPOUND_CLAUSE_RE
+from app.services.neural.intent import _HABIT_LOG_RE as _HABIT_LOG_RE
+from app.services.neural.intent import _READ_LIST_RE as _READ_LIST_RE
+from app.services.neural.intent import _REMINDER_CREATE_RE as _REMINDER_CREATE_RE
+from app.services.neural.intent import _RESEARCH_DIRECT_RE as _RESEARCH_DIRECT_RE
+from app.services.neural.intent import _TASK_CREATE_RE as _TASK_CREATE_RE
+from app.services.neural.intent import (
+    _match_high_confidence_intent as _match_high_confidence_intent,
+)
+from app.services.neural.projection import _compact_outputs_for_jobs as _compact_outputs_for_jobs
+from app.services.neural.projection import _project_tool_result as _project_tool_result
+from app.services.neural.projection import _research_cache_key as _research_cache_key
+from app.services.neural.replies import _build_deterministic_reply as _build_deterministic_reply
+from app.services.neural.routing import _DOMAIN_RE as _DOMAIN_RE
+from app.services.neural.routing import _GREETING_RE as _GREETING_RE
+from app.services.neural.routing import _TOOL_DECLARATIONS as _TOOL_DECLARATIONS
+from app.services.neural.routing import _TOOL_DECLARATIONS_BY_NAME as _TOOL_DECLARATIONS_BY_NAME
+from app.services.neural.routing import _URL_RE as _URL_RE
+from app.services.neural.routing import _extract_url_from_prompt as _extract_url_from_prompt
+from app.services.neural.routing import _infer_pinned_tool as _infer_pinned_tool
+from app.services.neural.routing import _should_skip_rag as _should_skip_rag
+from app.services.neural.routing import classify_regions as classify_regions
+from app.services.neural.routing import select_tools_for_agents as select_tools_for_agents
 from app.services.obsidian_tools import (
     create_obsidian_canvas,
     link_note_to_project,
@@ -108,277 +121,10 @@ from app.services.session_context import (
 )
 from app.services.skill_architect import materialize_skill_from_proposal
 from app.services.task_context import read_tasks, task_move
-from app.services.telemetry_bus import TelemetryRunHandle, is_run_cancelled, start_run
+from app.services.telemetry_bus import TelemetryRunHandle, start_run
 
 logger = logging.getLogger(__name__)
 
-
-class RunCancelledError(Exception):
-    """Raised when an active execution run is cancelled by the user or client disconnect."""
-
-
-async def _assert_not_cancelled(
-    redis_client: Redis | None,
-    handle: TelemetryRunHandle,
-    disconnect_check: Callable[[], Awaitable[bool]] | None = None,
-) -> None:
-    """Raise `RunCancelledError` if the run was cancelled in Redis or the client disconnected."""
-    if await handle.cancellation_requested() or await is_run_cancelled(
-        redis_client, handle.run.id, handle.started_epoch
-    ):
-        raise RunCancelledError("Execution cancelled by user")
-    if disconnect_check is not None:
-        try:
-            if await disconnect_check():
-                raise RunCancelledError("Client disconnected")
-        except RunCancelledError:
-            raise
-        except Exception:
-            pass
-
-
-_KEYWORDS: dict[str, re.Pattern[str]] = {
-    "finance": re.compile(
-        r"(₹|\$|\brs\b|rupee|expense|loan|spent|lunch|dinner|coffee|money|emi|budget|paid|income)",
-        re.IGNORECASE,
-    ),
-    "ops": re.compile(
-        r"(task|project|remind|gym|habit|goal|schedule|calendar|todo|routine|check-?in)",
-        re.IGNORECASE,
-    ),
-    "research": re.compile(
-        r"(research|search|find|web|website|business|lead|compan|brainstorm|analyze|latest|news|headline|breaking|trending|current events|what happened|happening|update|updates|look up)",
-        re.IGNORECASE,
-    ),
-    "rag": re.compile(
-        r"(remember|resume|memory|memories|notes|vault|dossier|who am i|my profile|obsidian|wiki|canvas)",
-        re.IGNORECASE,
-    ),
-    "tools": re.compile(
-        r"(browser|open url|open site|open linkedin|apply|job|cookie|chromium|browserless|anchor|kernel)",
-        re.IGNORECASE,
-    ),
-    "voice": re.compile(r"(gmail|email|inbox|mail|unread)", re.IGNORECASE),
-    "strategy": re.compile(
-        r"(plan|strategy|should i|career|roadmap|decide|prep|priorit)",
-        re.IGNORECASE,
-    ),
-}
-
-_GREETING_RE = re.compile(r"^\s*(hi|hey|hello|thanks|thank you|good\s+\w+|yo)\b", re.IGNORECASE)
-_URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
-_DOMAIN_RE = re.compile(r"\b([a-z0-9-]+\.(?:com|io|ai|co|in|org|net|dev|app))\b", re.IGNORECASE)
-
-
-def classify_regions(prompt: str) -> list[str]:
-    """Deterministically select 1..4 Neural Core regions for a user prompt."""
-    hits = [key for key, pat in _KEYWORDS.items() if pat.search(prompt)]
-    if not hits:
-        return ["voice"] if _GREETING_RE.match(prompt) and len(prompt) < 48 else ["ops"]
-    return hits[:4]
-
-
-_TOOL_DECLARATIONS: list[dict[str, Any]] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "life_os_read",
-            "description": (
-                "Read current Projects, Tasks (with subtasks), Habits, Goals, Schedules, "
-                "Finance Budgets/Entries/Commitments, and Reminders. Supports optional filtering and pagination."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "entity": {
-                        "type": "string",
-                        "enum": [
-                            "all",
-                            "tasks",
-                            "projects",
-                            "habits",
-                            "goals",
-                            "reminders",
-                            "schedules",
-                            "finance",
-                            "budgets",
-                        ],
-                    },
-                    "search": {"type": "string"},
-                    "status": {"type": "string"},
-                    "due": {
-                        "type": "string",
-                        "enum": ["overdue", "today", "tomorrow", "upcoming"],
-                    },
-                    "limit": {"type": "integer"},
-                    "offset": {"type": "integer"},
-                },
-                "required": [],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "propose_crud",
-            "description": "Queue an approval-gated Create, Update, or Delete proposal for ANY Life OS or Finance entity (project, task, subtask, habit, habit_log, goal, area, finance_entry, finance_budget, recurring_commitment, reminder, schedule). NEVER executes directly without user UI approval.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "entity": {
-                        "type": "string",
-                        "enum": [
-                            "project",
-                            "task",
-                            "subtask",
-                            "habit",
-                            "habit_log",
-                            "goal",
-                            "area",
-                            "finance_entry",
-                            "finance_budget",
-                            "recurring_commitment",
-                            "reminder",
-                            "schedule",
-                        ],
-                    },
-                    "operation": {"type": "string", "enum": ["create", "update", "delete"]},
-                    "targetId": {"type": "string"},
-                    "matchTitle": {"type": "string"},
-                    "summary": {"type": "string"},
-                    "data": {"type": "object"},
-                },
-                "required": ["entity", "operation", "data"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "research",
-            "description": "Unified research tool — automatically routes to the best source. Use for ANY research question: local businesses, news, deep research, academic papers, code, laws, competitor analysis, market research. Just describe what you need.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "Natural language research question or topic",
-                    },
-                    "context": {
-                        "type": "object",
-                        "properties": {
-                            "projectRef": {"type": "string"},
-                            "saveToObsidian": {"type": "boolean"},
-                        },
-                    },
-                },
-                "required": ["query"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "obsidian_save_note",
-            "description": "Save a research report, brainstorm, or note into Obsidian vault and optionally link it bidirectionally to a WorkspaceProject.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "content": {"type": "string"},
-                    "folder": {"type": "string"},
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "projectRef": {"type": "string"},
-                },
-                "required": ["title", "content"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "obsidian_create_canvas",
-            "description": "Create an Obsidian visual .canvas board for brainstorming or architecture mapping.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "cards": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "heading": {"type": "string"},
-                                "body": {"type": "string"},
-                            },
-                        },
-                    },
-                },
-                "required": ["title", "cards"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "obsidian_link_project",
-            "description": "Link an existing Obsidian note to a Life OS WorkspaceProject hub note.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "noteRelPath": {"type": "string"},
-                    "projectRef": {"type": "string"},
-                },
-                "required": ["noteRelPath", "projectRef"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "gmail_check_attention",
-            "description": "Sync Gmail inbox and check if any unread emails require attention.",
-            "parameters": {"type": "object", "properties": {}, "required": []},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "gmail_propose_send",
-            "description": "Queue an approval-gated email draft/send proposal via Gmail.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "to": {"type": "string"},
-                    "subject": {"type": "string"},
-                    "body": {"type": "string"},
-                },
-                "required": ["to", "subject", "body"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "browser_open_or_apply",
-            "description": "Delegate opening a website, logging in, or job application to BrowserAgent. Presents provider options (docker_chromium, browserless, anchor, kernel) or launches directly when provider is specified.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "url": {"type": "string"},
-                    "provider": {"type": "string"},
-                    "sessionKind": {"type": "string", "enum": ["general", "job_apply"]},
-                    "goalPrompt": {"type": "string"},
-                },
-                "required": ["url"],
-            },
-        },
-    },
-]
-
-_TOOL_DECLARATIONS_BY_NAME: dict[str, dict[str, Any]] = {
-    t["function"]["name"]: t for t in _TOOL_DECLARATIONS
-}
 
 _READ_ONLY_TOOLS = frozenset(
     {
@@ -391,8 +137,14 @@ _READ_ONLY_TOOLS = frozenset(
         "find_businesses_without_website",
     }
 )
+
+
 _NO_SYNTHESIS_TOOLS = frozenset({"propose_crud", "gmail_check_attention"})
+
+
 _RESEARCH_CACHE_TTL_SEC = 600
+
+
 _STATIC_SYSTEM_RULES = (
     "Rules:\n"
     "1. ALL Life OS & Finance mutations (create/update/delete of projects, tasks, subtasks, habits, goals, budgets, expenses, commitments, reminders, schedules) MUST use `propose_crud` so the user approves from the UI. NEVER claim a write is finalized until approved.\n"
@@ -401,6 +153,7 @@ _STATIC_SYSTEM_RULES = (
     "4. For Gmail inbox attention checks, call `gmail_check_attention`; for sending emails, ALWAYS use `gmail_propose_send`.\n"
     "5. Language rule: ALWAYS reply in English by default (or match Hindi/Hinglish ONLY if the user explicitly speaks or writes in Hindi/Hinglish). NEVER respond in Spanish, Portuguese, French, or other languages unless the user explicitly asks in or requests that language—even if earlier conversation history accidentally contains another language."
 )
+
 
 _FOREIGN_CONTAMINATION_RE = re.compile(
     r"[¿¡]|\b(?:hola(?:\s+de\s+nuevo)?|buenos\s+d[ií]as|buenas\s+tardes|"
@@ -413,520 +166,6 @@ _FOREIGN_CONTAMINATION_RE = re.compile(
 def _is_foreign_contamination(text: str) -> bool:
     """Detect accidental Spanish/Portuguese/French STT or LLM contamination in history."""
     return bool(_FOREIGN_CONTAMINATION_RE.search(text or ""))
-
-
-def select_tools_for_agents(agents: list[str], *, max_tools: int = 6) -> list[dict[str, Any]]:
-    """Return tool declarations sliced to the routed specialist agents (capped around 6)."""
-    names = get_tool_names_for_agents(agents, max_tools=max_tools)
-    return [_TOOL_DECLARATIONS_BY_NAME[n] for n in names if n in _TOOL_DECLARATIONS_BY_NAME]
-
-
-def _research_cache_key(tool_name: str, query: str) -> str:
-    norm = " ".join(query.lower().split())
-    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
-    return tenant_redis_key(None, f"jarvis:cache:research:{tool_name}:{digest}")
-
-
-def _project_tool_result(tool_name: str, result: Any) -> Any:
-    """Project raw tool output to compact fields before sending to the next LLM hop."""
-    if not isinstance(result, dict):
-        return result
-
-    if tool_name in ("propose_crud", "gmail_propose_send"):
-        return {
-            "id": result.get("proposalId"),
-            "status": result.get("status"),
-            "title": result.get("entity") or result.get("kind"),
-            "summary": result.get("summary"),
-        }
-
-    if tool_name == "life_os_read":
-        return {
-            "timezone": result.get("timezone"),
-            "counts": result.get("counts"),
-            "filters": result.get("filters"),
-            "projects": [
-                {
-                    "id": p.get("id"),
-                    "status": p.get("status"),
-                    "title": p.get("title"),
-                    "priority": p.get("priority"),
-                    "targetDate": p.get("targetDate"),
-                }
-                for p in (result.get("projects") or [])[:25]
-                if isinstance(p, dict)
-            ],
-            "tasks": [
-                {
-                    k: t.get(k)
-                    for k in (
-                        "id",
-                        "status",
-                        "title",
-                        "description",
-                        "dueDate",
-                        "priority",
-                        "workspaceProjectId",
-                        "subtasks",
-                    )
-                }
-                for t in (result.get("tasks") or [])[:30]
-                if isinstance(t, dict)
-            ],
-            "habits": [
-                {
-                    "id": h.get("id"),
-                    "title": h.get("name"),
-                    "cadence": h.get("cadence"),
-                    "status": "active" if h.get("isActive") else "paused",
-                }
-                for h in (result.get("habits") or [])[:20]
-                if isinstance(h, dict)
-            ],
-            "goals": [
-                {
-                    "id": g.get("id"),
-                    "title": g.get("title"),
-                    "horizon": g.get("horizon"),
-                    "current": g.get("current"),
-                    "target": g.get("target"),
-                    "unit": g.get("unit"),
-                    "status": g.get("status"),
-                }
-                for g in (result.get("goals") or [])[:20]
-                if isinstance(g, dict)
-            ],
-            "reminders": [
-                {
-                    "id": r.get("id"),
-                    "title": r.get("title"),
-                    "dueAt": r.get("dueAt"),
-                    "dueDisplay": r.get("dueDisplay"),
-                }
-                for r in (result.get("reminders") or [])[:20]
-                if isinstance(r, dict)
-            ],
-            "schedules": [
-                {
-                    "id": s.get("id"),
-                    "name": s.get("name"),
-                    "startTime": s.get("startTime"),
-                    "weekdays": s.get("weekdays"),
-                    "isActive": s.get("isActive"),
-                }
-                for s in (result.get("schedules") or [])[:20]
-                if isinstance(s, dict)
-            ],
-            "budgets": [
-                {
-                    "id": b.get("id"),
-                    "title": b.get("category"),
-                    "limitRupees": b.get("monthlyLimitRupees"),
-                }
-                for b in (result.get("budgets") or [])[:20]
-                if isinstance(b, dict)
-            ],
-        }
-
-    if tool_name in (
-        "research",
-        "web_search",
-        "search_news",
-        "scrape_website",
-        "find_businesses_without_website",
-    ):
-        data = result.get("data") if isinstance(result.get("data"), dict) else result
-        projected: dict[str, Any] = {
-            "provider": result.get("provider") or data.get("source"),
-            "query": result.get("query") or data.get("query"),
-            "status": "error" if result.get("error") else "ok",
-        }
-        if result.get("error"):
-            projected["summary"] = str(result["error"])[:200]
-            return projected
-
-        raw_items = (
-            data.get("results")
-            or data.get("webLeads")
-            or data.get("leadsWithoutWebsite")
-            or data.get("papers")
-            or data.get("tools")
-        )
-        if isinstance(raw_items, list):
-            projected["items"] = [
-                {
-                    "id": item.get("id") or item.get("paperId") or item.get("primaryId"),
-                    "status": "ok",
-                    "title": str(
-                        item.get("title") or item.get("name") or item.get("capability") or ""
-                    )[:120],
-                    "summary": str(
-                        item.get("snippet")
-                        or item.get("description")
-                        or item.get("address")
-                        or item.get("abstract")
-                        or ""
-                    )[:220],
-                    "url": item.get("url") or item.get("mapsUrl") or item.get("websiteUri") or "",
-                }
-                for item in raw_items[:8]
-                if isinstance(item, dict)
-            ]
-        elif isinstance(data.get("pages"), list):
-            pages = data["pages"]
-            first_excerpt = ""
-            if pages and isinstance(pages[0], dict):
-                first_excerpt = str(pages[0].get("content") or "")[:240]
-            projected["url"] = data.get("url") or result.get("url")
-            projected["summary"] = first_excerpt
-            projected["pageCount"] = len(pages)
-        elif isinstance(data.get("data"), dict) and data["data"].get("markdown"):
-            projected["url"] = data.get("url") or result.get("url")
-            projected["summary"] = str(data["data"]["markdown"])[:240]
-        elif data.get("data"):
-            projected["summary"] = str(data.get("data"))[:240]
-        return projected
-
-    if tool_name == "gmail_check_attention":
-        return {
-            "status": "ok" if result.get("ok") else "error",
-            "summary": f"{result.get('attentionCount', 0)} unread email(s) requiring attention",
-            "items": [
-                {
-                    "id": it.get("id"),
-                    "title": it.get("subject"),
-                    "summary": f"{it.get('sender', '')} [{it.get('urgency', '')}]",
-                }
-                for it in (result.get("items") or [])[:6]
-                if isinstance(it, dict)
-            ],
-        }
-
-    if tool_name == "browser_open_or_apply":
-        if isinstance(result.get("browserLaunch"), dict):
-            bl = result["browserLaunch"]
-            return {
-                "id": bl.get("sessionId"),
-                "status": bl.get("status") or "queued",
-                "title": bl.get("provider"),
-                "url": bl.get("url"),
-            }
-        if isinstance(result.get("browserLaunchChoice"), dict):
-            ch = result["browserLaunchChoice"]
-            return {
-                "status": "awaiting_provider",
-                "title": ch.get("site"),
-                "summary": f"recommended={ch.get('recommended')}",
-                "url": ch.get("url"),
-            }
-
-    if tool_name.startswith("obsidian_"):
-        return {
-            "status": "ok",
-            "title": result.get("title") or result.get("relativePath"),
-            "summary": result.get("relativePath") or result.get("message"),
-        }
-
-    return {
-        k: v for k, v in result.items() if k in ("id", "status", "title", "summary", "url", "error")
-    } or {"status": "ok"}
-
-
-_COMPOUND_CLAUSE_RE = re.compile(
-    r"\b(?:and\s+(?:then\s+)?(?:log|create|add|update|delete|send|open|save|search|research|remind|check)|"
-    r"save\s+(?:it\s+)?to\s+obsidian|link\s+(?:to\s+)?project)\b",
-    re.IGNORECASE,
-)
-_READ_LIST_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:(?:what(?:'s|\s+is)|whats)\s+on\s+my\s+plate|"
-    r"(?:list|show|get|view|check|what\s+are|what(?:'s|s))\s+(?:all\s+)?(?:my\s+)?"
-    r"(?:open\s+|active\s+|pending\s+|today(?:'s)?\s+)?"
-    r"(?:tasks?|habits?|reminders?|projects?|goals?|budgets?|schedule|life\s*os)"
-    r"(?:\s+status|\s+today|\s+summary|\s+for\s+today)?)\s*[?!.]*\s*$",
-    re.IGNORECASE,
-)
-_HABIT_LOG_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:log|mark|complete(?:d)?|finish(?:ed)?|did|track|check[- ]?in)\s+"
-    r"(?:my\s+)?(?:the\s+)?(?:habit\s+)?(.+?)(?:\s+habit)?(?:\s+(?:as\s+)?(?:done|completed|today))?\s*[.!]?\s*$",
-    re.IGNORECASE,
-)
-_TASK_CREATE_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:add|create|make|new)\s+(?:a\s+)?(?:new\s+)?task(?:\s+to|\s+for|\s*[:\-])?\s+(.+?)\s*[.!]?\s*$",
-    re.IGNORECASE,
-)
-_REMINDER_CREATE_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:set\s+(?:a\s+)?|add\s+(?:a\s+)?|create\s+(?:a\s+)?)?"
-    r"remind(?:er)?(?:\s+me)?(?:\s+to)?\s+(.+?)\s*[.!]?\s*$",
-    re.IGNORECASE,
-)
-_RESEARCH_DIRECT_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:research|search(?:\s+for|\s+the\s+web\s+for)?|look\s+up|find(?:\s+me)?|"
-    r"latest\s+news\s+(?:on|about)|news\s+(?:on|about))\s+(.+?)\s*[.?!]*\s*$",
-    re.IGNORECASE,
-)
-
-
-def _match_high_confidence_intent(
-    prompt: str,
-    *,
-    requested_agent: str,
-    active_agents: list[str],
-) -> dict[str, Any] | None:
-    """Return a single deterministic tool action for unambiguous high-confidence prompts."""
-    clean = prompt.strip()
-    low = clean.lower()
-    if not clean or len(clean) > 220:
-        return None
-    if requested_agent not in ("auto", "life_os", "research", "gmail"):
-        return None
-    if _COMPOUND_CLAUSE_RE.search(low) or "&" in clean or ";" in clean:
-        return None
-    if any(
-        w in low for w in ("obsidian", "canvas", "browser", "linkedin", "naukri", "indeed", "apply")
-    ):
-        return None
-
-    # 1. Status-style Life OS read
-    if (
-        requested_agent in ("auto", "life_os")
-        and _READ_LIST_RE.match(clean)
-        and not any(
-            w in low
-            for w in (
-                "add",
-                "create",
-                "update",
-                "delete",
-                "remove",
-                "log",
-                "spent",
-                "paid",
-                "should",
-            )
-        )
-    ):
-        return {"tool": "life_os_read", "output_key": "life_os", "args": {}}
-
-    # 2. Gmail attention check (read-only)
-    if (
-        requested_agent in ("auto", "gmail")
-        and re.search(r"\b(?:gmail|inbox|emails?|mails?)\b", low)
-        and re.search(r"\b(?:check|any|unread|attention|triage|status|show|sync)\b", low)
-        and not any(w in low for w in ("send", "reply", "compose", "draft", "write"))
-        and len(clean) <= 120
-    ):
-        return {"tool": "gmail_check_attention", "output_key": "gmail", "args": {}}
-
-    # 3. Single expense log -> propose_crud(finance_entry, create)
-    if requested_agent in ("auto", "life_os"):
-        amt_m = re.search(r"(?:₹|rs\.?|inr|\$)?\s*(\d+(?:\.\d{1,2})?)", clean, re.IGNORECASE)
-        if (
-            amt_m
-            and any(
-                k in low for k in ("log", "spent", "paid", "expense", "lunch", "dinner", "coffee")
-            )
-            and not any(
-                w in low
-                for w in (
-                    "project",
-                    "task",
-                    "budget",
-                    "remind",
-                    "habit",
-                    "goal",
-                    "schedule",
-                    "research",
-                    "search",
-                    "gmail",
-                    "email",
-                )
-            )
-        ):
-            rupees = float(amt_m.group(1))
-            return {
-                "tool": "propose_crud",
-                "output_key": "life_os_proposal",
-                "args": {
-                    "entity": "finance_entry",
-                    "operation": "create",
-                    "summary": f"Log ₹{rupees:.0f} expense",
-                    "data": {
-                        "amount": rupees,
-                        "amountPaise": max(1, round(rupees * 100)),
-                        "type": "expense",
-                        "category": "food"
-                        if any(k in low for k in ("lunch", "dinner", "coffee"))
-                        else "general",
-                        "description": clean[:200],
-                    },
-                },
-            }
-
-        # 4. Single reminder create -> propose_crud(reminder, create)
-        if "remind" in low and not any(w in low for w in ("list", "show", "what", "which")):
-            rem_m = _REMINDER_CREATE_RE.match(clean)
-            if rem_m:
-                title = rem_m.group(1).strip(" .,!\"'")[:120]
-                if len(title) >= 2 and not any(
-                    w in title.lower() for w in (" and ", "task", "expense", "project")
-                ):
-                    parsed_rem = parse_natural_datetime(clean)
-                    rem_data: dict[str, Any] = {"title": title}
-                    if parsed_rem is not None:
-                        rem_data["dueAt"] = parsed_rem.dt_utc.isoformat()
-                    return {
-                        "tool": "propose_crud",
-                        "output_key": "life_os_proposal",
-                        "args": {
-                            "entity": "reminder",
-                            "operation": "create",
-                            "summary": f"Create reminder: {title}"
-                            + (f" ({parsed_rem.display_local})" if parsed_rem else ""),
-                            "data": rem_data,
-                        },
-                    }
-
-        # 5. Single habit log -> propose_crud(habit_log, create)
-        if "habit" in low and not any(
-            w in low
-            for w in (
-                "list",
-                "show",
-                "what",
-                "which",
-                "create a",
-                "new habit",
-                "add habit",
-                "delete",
-            )
-        ):
-            hab_m = _HABIT_LOG_RE.match(clean)
-            if hab_m:
-                raw_name = hab_m.group(1).strip(" .,:!\"'")
-                habit_name = re.sub(
-                    r"^(?:my|the|habit|for)\s+|\s+(?:habit|done|completed|today)$",
-                    "",
-                    raw_name,
-                    flags=re.IGNORECASE,
-                ).strip()
-                if (
-                    2 <= len(habit_name) <= 80
-                    and len(habit_name.split()) <= 6
-                    and " and " not in habit_name.lower()
-                ):
-                    return {
-                        "tool": "propose_crud",
-                        "output_key": "life_os_proposal",
-                        "args": {
-                            "entity": "habit_log",
-                            "operation": "create",
-                            "summary": f"Log habit: {habit_name}",
-                            "data": {"habitName": habit_name, "completed": True},
-                        },
-                    }
-
-        # 6. Single task create -> propose_crud(task, create)
-        if "task" in low and not any(
-            w in low
-            for w in (
-                "project",
-                "subtask",
-                "budget",
-                "habit",
-                "goal",
-                "remind",
-                "expense",
-                "list",
-                "show",
-                "what",
-                "delete",
-                "remove",
-                "update",
-            )
-        ):
-            task_m = _TASK_CREATE_RE.match(clean)
-            if task_m:
-                title = task_m.group(1).strip(" .,!\"'")[:140]
-                if 2 <= len(title) <= 140 and not re.search(r"\bwith\s+\d+\s+tasks\b", low):
-                    return {
-                        "tool": "propose_crud",
-                        "output_key": "life_os_proposal",
-                        "args": {
-                            "entity": "task",
-                            "operation": "create",
-                            "summary": f"Create task: {title}",
-                            "data": {"title": title, "status": "pending", "priority": "medium"},
-                        },
-                    }
-
-    # 7. Single research query -> research
-    if (
-        requested_agent in ("auto", "research")
-        and (_RESEARCH_DIRECT_RE.match(clean) or active_agents == ["research"])
-        and not any(
-            w in low
-            for w in ("task", "project", "habit", "goal", "budget", "expense", "remind", "gmail")
-        )
-    ):
-        clarification = check_research_clarification(clean)
-        if clarification:
-            return {"clarification": clarification}
-        return {
-            "tool": "research",
-            "output_key": "research",
-            "args": {"query": clean},
-        }
-
-    return None
-
-
-def _should_skip_rag(prompt: str, active_agents: list[str]) -> bool:
-    """Gate RAG embeddings out on short greetings and single-entity mutations."""
-    clean = prompt.strip()
-    low = clean.lower()
-    if any(
-        k in low
-        for k in (
-            "remember",
-            "memory",
-            "memories",
-            "vault",
-            "obsidian",
-            "notes",
-            "resume",
-            "dossier",
-        )
-    ):
-        return False
-    if _GREETING_RE.match(clean) and len(clean) < 48:
-        return True
-    return (
-        active_agents == ["life_os"]
-        and len(clean) < 120
-        and any(
-            v in low
-            for v in ("create", "add", "log", "mark", "update", "delete", "remind", "spent", "paid")
-        )
-    )
-
-
-def _infer_pinned_tool(prompt: str, sliced_tools: list[dict[str, Any]]) -> str | None:
-    """Conservatively pin `tool_choice` when a non-pre-routed prompt clearly targets one function."""
-    names = {t["function"]["name"] for t in sliced_tools}
-    low = prompt.lower()
-    if "propose_crud" in names and re.search(
-        r"\b(?:update|mark|complete|delete|remove)\s+(?:my\s+)?(?:task|project|habit|goal|budget|reminder)\b",
-        low,
-    ):
-        return "propose_crud"
-    if "gmail_propose_send" in names and re.search(
-        r"\b(?:send|draft|compose|reply)\b.*\b(?:email|gmail|mail)\b",
-        low,
-    ):
-        return "gmail_propose_send"
-    if "browser_open_or_apply" in names and len(sliced_tools) == 1:
-        return "browser_open_or_apply"
-    return None
 
 
 async def _stream_reply_tokens(
@@ -976,16 +215,6 @@ async def _stream_reply_tokens(
             index=idx,
             is_final=True,
         )
-
-
-def _extract_url_from_prompt(prompt: str) -> str | None:
-    m = _URL_RE.search(prompt)
-    if m:
-        return m.group(0).rstrip(".,);")
-    dm = _DOMAIN_RE.search(prompt)
-    if dm:
-        return f"https://{dm.group(1)}"
-    return None
 
 
 async def _execute_tool_call(
@@ -1535,44 +764,6 @@ async def _execute_tool_batch(
             results.append((tname, targs, tres))
             idx += 1
     return results
-
-
-def _compact_outputs_for_jobs(
-    tool_outputs: dict[str, Any],
-    queued_proposals: list[dict[str, Any]],
-    notes_saved: list[dict[str, Any]],
-    browser_launched_card: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """Build a compact JSON-serializable summary of tool outputs for background ARQ jobs."""
-    compact: dict[str, Any] = {}
-    if "clarification" in tool_outputs:
-        compact["clarification"] = tool_outputs["clarification"]
-    if "life_os_proposal" in tool_outputs and isinstance(tool_outputs["life_os_proposal"], dict):
-        compact["life_os_proposal"] = _project_tool_result(
-            "propose_crud", tool_outputs["life_os_proposal"]
-        )
-    elif queued_proposals:
-        compact["life_os_proposal"] = _project_tool_result("propose_crud", queued_proposals[0])
-        compact["proposals"] = [
-            _project_tool_result("propose_crud", p) for p in queued_proposals[:4]
-        ]
-    for key, val in tool_outputs.items():
-        if key == "research" or key.startswith("research_"):
-            compact["research"] = _project_tool_result("research", val)
-            if isinstance(val, dict) and isinstance(val.get("data"), dict):
-                data = val["data"]
-                if data.get("leadsWithoutWebsite"):
-                    compact["research"]["leadsWithoutWebsite"] = True
-                if data.get("results"):
-                    compact["research"]["webResults"] = True
-                if data.get("pages"):
-                    compact["research"]["pages"] = True
-            break
-    if notes_saved:
-        compact["notes"] = {"noteSaved": True, "count": len(notes_saved)}
-    if browser_launched_card:
-        compact["browser"] = {"browserLaunch": True}
-    return compact
 
 
 async def _run_deterministic_fallback(
@@ -2542,195 +1733,6 @@ async def run_neural_turn(
             await handle.emit("error", "tools", f"Turn error: {exc}", status="error")
             await handle.finish("failed", str(exc))
         raise
-
-
-def _build_deterministic_reply(
-    assistant_name: str,
-    prompt: str,
-    regions: list[str],
-    tool_outputs: dict[str, Any],
-) -> str:
-    has_non_rag_output = any(k != "rag" for k in tool_outputs)
-    if regions == ["voice"] and not has_non_rag_output:
-        return f"{assistant_name} online. All multi-agent tools and voice pipelines are ready."
-
-    lines: list[str] = []
-    if "clarification" in tool_outputs:
-        return str(tool_outputs["clarification"]["question"])
-    if "browser" in tool_outputs:
-        b = tool_outputs["browser"]
-        if b.get("browserLaunchChoice"):
-            ch = b["browserLaunchChoice"]
-            lines.append(
-                f"BrowserAgent is ready to open **{ch['url']}** (recommended: **{ch['recommended']}**). Choose a browser configuration below to launch."
-            )
-        elif b.get("browserLaunch"):
-            bl = b["browserLaunch"]
-            lines.append(
-                f"Launched browser session `{bl['sessionId']}` on **{bl['provider']}** for {bl['url']}."
-            )
-
-    gmail_results = [
-        v
-        for k, v in tool_outputs.items()
-        if (k == "gmail" or k.startswith("gmail_check_attention_")) and isinstance(v, dict)
-    ]
-    for gm in gmail_results:
-        if gm.get("ok"):
-            lines.append(
-                f"Gmail checked ({gm.get('email')}): **{gm.get('attentionCount', 0)}** unread email(s) require attention."
-            )
-            for item in gm.get("items", [])[:4]:
-                lines.append(f"- [{item['urgency']}] **{item['subject']}** from {item['sender']}")
-        else:
-            lines.append(gm.get("error") or "Gmail check unavailable.")
-
-    proposal_results = [
-        v
-        for k, v in tool_outputs.items()
-        if (k == "life_os_proposal" or k.startswith("propose_crud_")) and isinstance(v, dict)
-    ]
-    for p in proposal_results:
-        lines.append(
-            f"Queued approval proposal: **{p['summary']}** (approve or reject from the UI)."
-        )
-
-    life_os_results = [
-        v
-        for k, v in tool_outputs.items()
-        if (k == "life_os" or k.startswith("life_os_read_")) and isinstance(v, dict)
-    ]
-    for snap in life_os_results:
-        if "task" in prompt.lower():
-            lines.append(task_reply(snap, prompt, detailed=True))
-            continue
-        open_tasks = [t for t in (snap.get("tasks") or []) if t.get("status") != "completed"]
-        active_habits = [h for h in (snap.get("habits") or []) if h.get("isActive", True)]
-        reminders = snap.get("reminders") or []
-        projects = [p for p in (snap.get("projects") or []) if p.get("status") == "active"]
-        lines.append(
-            f"Life OS snapshot: **{len(open_tasks)}** open task(s), **{len(active_habits)}** active habit(s), "
-            f"**{len(reminders)}** pending reminder(s), **{len(projects)}** active project(s)."
-        )
-        for t in open_tasks[:5]:
-            lines.append(
-                f"- Task: **{t.get('title', 'Untitled')}** ({t.get('priority', 'medium')})"
-            )
-        for h in active_habits[:4]:
-            lines.append(f"- Habit: **{h.get('name', 'Habit')}** ({h.get('cadence', 'daily')})")
-        for r in reminders[:4]:
-            lines.append(f"- Reminder: **{r.get('title', 'Reminder')}**")
-
-    if "research" in tool_outputs:
-        r = tool_outputs["research"]
-        # Handle unified research result format
-        if r.get("error"):
-            lines.append(f"Research error: {r['error']}")
-        else:
-            provider = r.get("provider", "unknown")
-            data = r.get("data", {})
-            lines.append(f"Research complete via **{provider}**:")
-
-            # Handle different data shapes from various providers
-            if isinstance(data, dict):
-                # Local business leads (Google Places or web directory fallback)
-                if "leadsWithoutWebsite" in data or "webLeads" in data:
-                    q_label = data.get("query") or "your search"
-                    leads_no_site = data.get("leadsWithoutWebsite") or []
-                    sample_with_site = data.get("sampleWithWebsite") or []
-                    web_leads = data.get("webLeads") or []
-
-                    if leads_no_site:
-                        lines.append(
-                            f"Found **{len(leads_no_site)}** businesses without a website for **{q_label}**:"
-                        )
-                        lines.append("")
-                        lines.append("| Business | Address | Phone | Rating |")
-                        lines.append("|---|---|---|---|")
-                        for biz in leads_no_site[:10]:
-                            name = str(biz.get("name") or "Unknown").replace("|", "/")
-                            addr = str(biz.get("address") or "—").replace("|", "/")
-                            phone = str(biz.get("phone") or "—").replace("|", "/")
-                            rating = biz.get("rating")
-                            rating_str = f"{rating}" if rating is not None else "—"
-                            lines.append(f"| **{name}** | {addr} | {phone} | {rating_str} |")
-                    elif sample_with_site:
-                        with_count = data.get("withWebsiteCount", len(sample_with_site))
-                        lines.append(
-                            f"Found **0** businesses without a website for **{q_label}** "
-                            f"({with_count} businesses had websites listed):"
-                        )
-                        for biz in sample_with_site[:5]:
-                            site = biz.get("websiteUri") or "website listed"
-                            lines.append(
-                                f"- **{biz.get('name', 'Unknown')}** — {biz.get('address', '')} ({site})"
-                            )
-                    elif web_leads:
-                        lines.append(f"Directory results for **{q_label}**:")
-                        for item in web_leads[:5]:
-                            lines.append(
-                                f"- [{item.get('title', 'Result')}]({item.get('url', '')})"
-                            )
-                        if data.get("note"):
-                            lines.append(f"\n> {data['note']}")
-                    else:
-                        lines.append(
-                            f"No matching businesses were found for **{q_label}**. "
-                            "Try specifying a clearer business category and city/neighborhood."
-                        )
-                # Web search results
-                elif data.get("results"):
-                    lines.append("Results:")
-                    for item in data["results"][:4]:
-                        lines.append(f"- [{item['title']}]({item['url']})")
-                # Scraped website pages (Firecrawl v2 scrape)
-                elif isinstance(data.get("pages"), list) and data["pages"]:
-                    for page in data["pages"][:2]:
-                        if isinstance(page, dict):
-                            p_title = page.get("title") or page.get("url") or "Scraped page"
-                            p_url = page.get("url") or data.get("url") or ""
-                            p_content = str(page.get("content") or "")[:600]
-                            lines.append(f"### [{p_title}]({p_url})\n{p_content}")
-                # Academic papers
-                elif data.get("papers"):
-                    lines.append(f"Found {len(data['papers'])} papers:")
-                    for paper in data["papers"][:3]:
-                        title = paper.get("title", "Untitled")
-                        paper_id = paper.get("primaryId") or paper.get("paperId", "")
-                        lines.append(f"- {title} [{paper_id}]")
-                # Alexandria tools
-                elif data.get("tools"):
-                    lines.append(f"Found {len(data['tools'])} data tools:")
-                    for tool in data["tools"][:3]:
-                        lines.append(
-                            f"- {tool.get('provider')}/{tool.get('capability')}: {tool.get('description', '')[:80]}"
-                        )
-                # Agent results
-                elif data.get("data"):
-                    # Firecrawl Agent returns {data: {...}, status: ..., creditsUsed: ...}
-                    agent_data = data.get("data", {})
-                    if isinstance(agent_data, dict) and agent_data.get("founders"):
-                        lines.append("Founders:")
-                        for f in agent_data["founders"][:3]:
-                            lines.append(f"- {f.get('name')} ({f.get('role', '')})")
-                    elif isinstance(agent_data, dict):
-                        for k, v in list(agent_data.items())[:5]:
-                            lines.append(f"- **{k}**: {str(v)[:160]}")
-                    else:
-                        lines.append(f"Result: {str(agent_data)[:200]}")
-                else:
-                    summary_items = [
-                        f"- **{k}**: {str(v)[:140]}"
-                        for k, v in data.items()
-                        if v not in (None, "", [], {})
-                    ][:5]
-                    if summary_items:
-                        lines.extend(summary_items)
-                    else:
-                        lines.append("No results were returned for that query.")
-    if not lines:
-        lines.append(f"Processed '{prompt[:80]}' across regions: {', '.join(regions)}.")
-    return "\n".join(lines)
 
 
 async def execute_skill_run(
