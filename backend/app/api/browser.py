@@ -39,6 +39,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.personal_chrome import DesktopRequest, desktop_request, personal_turn
 from app.browser.copilot import run_browser_copilot_turn
 from app.browser.live_media import receive_video
 from app.browser.providers import list_browser_provider_options
@@ -1071,11 +1072,25 @@ class CopilotTurnRequest(BaseModel):
     history: list[dict[str, str]] = []
 
 
+@router.post("/personal-chrome")
+async def desktop_bridge(
+    payload: DesktopRequest,
+    request: Request,
+    user: Annotated[AdminSessionPayload, Depends(require_admin)],
+) -> dict[str, Any]:
+    if (
+        request.headers.get("x-jarvis-desktop") != "1"
+        or request.headers.get("sec-fetch-site") != "same-origin"
+    ):
+        raise HTTPException(403, "Use the extension from your JARVIS tab.")
+    return await desktop_request(getattr(request.app.state, "redis", None), user, payload)
+
+
 @router.post("/copilot")
 async def browser_copilot_turn(
     payload: CopilotTurnRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    user: Annotated[AdminSessionPayload, Depends(require_admin)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Execute natural-language browser instructions or ask for missing details."""
@@ -1097,16 +1112,18 @@ async def browser_copilot_turn(
             raise HTTPException(status_code=404, detail="Browser chat not found")
 
     try:
-        result = await run_browser_copilot_turn(
-            db,
-            redis_client,
-            message=payload.message,
-            session_id=payload.sessionId,
-            provider=payload.provider,
-            pending_url=payload.pendingUrl,
-            pending_instruction=payload.pendingInstruction,
-            history=payload.history,
-        )
+        result = await personal_turn(redis_client, user, payload.message)
+        if result is None:
+            result = await run_browser_copilot_turn(
+                db,
+                redis_client,
+                message=payload.message,
+                session_id=payload.sessionId,
+                provider=payload.provider,
+                pending_url=payload.pendingUrl,
+                pending_instruction=payload.pendingInstruction,
+                history=payload.history,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:

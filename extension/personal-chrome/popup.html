@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Personal Chrome</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header><strong>JARVIS</strong><span id="state">Checking</span></header>
+    <h1>Personal Chrome</h1>
+    <p id="hint">Checking this tab…</p>
+    <button id="open" hidden>Open JARVIS Browser ↗</button>
+    <button id="connect" hidden>Connect this Mac</button>
+    <section id="commands" hidden>
+      <h2>From Browser Copilot</h2>
+      <blockquote>
+        Search Naukri for Node.js jobs in Bangalore on my Mac
+      </blockquote>
+      <button id="poll">Check for requests</button>
+    </section>
+    <section id="listing" hidden>
+      <button id="review">Review with my job profile</button>
+      <div id="details" hidden>
+        <h2>Skills mentioned on this page</h2>
+        <p id="skills"></p>
+        <h2>Empty fields</h2>
+        <div id="fields"></div>
+        <button id="fill" disabled>Fill selected fields</button>
+        <p>Check your answers and submit on Naukri yourself.</p>
+      </div>
+      <button class="secondary" id="draft">
+        Save job URL to Jobs &amp; Tracker
+      </button>
+    </section>
+    <p id="notice" aria-live="polite"></p>
+    <footer>
+      <span>Manual submission only</span
+      ><button id="stop" hidden>Disconnect</button>
+    </footer>
+    <script type="module" src="popup.mjs"></script>
+  </body>
+</html>

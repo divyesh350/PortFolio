@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "JARVIS Personal Chrome",
+  "description": "Receive Naukri searches from JARVIS and review job details in a tab you choose.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "120",
+  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "JARVIS Personal Chrome"
+  },
+  "background": { "service_worker": "worker.mjs", "type": "module" }
+}
