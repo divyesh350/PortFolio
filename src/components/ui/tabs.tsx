@@ -80,7 +80,7 @@ export function TabsTrigger({
     <TabsPrimitive.Trigger
       value={value}
       className={cn(
-        "min-h-8 shrink-0 cursor-pointer rounded-md px-3 py-1 text-compact font-medium whitespace-nowrap text-cd-muted transition-colors hover:text-cd-text data-[state=active]:bg-cd-surface data-[state=active]:text-cd-text sm:flex-none",
+        "min-h-11 shrink-0 cursor-pointer rounded-md px-3 py-1 text-compact font-medium whitespace-nowrap text-cd-muted transition-colors hover:text-cd-text focus-visible:outline-2 focus-visible:-outline-offset-2 data-[state=active]:bg-cd-surface data-[state=active]:text-cd-text sm:min-h-9 sm:flex-none",
         className,
       )}
     >
@@ -100,5 +100,20 @@ export function TabsContent({
     <TabsPrimitive.Content value={value} className="space-y-4">
       {children}
     </TabsPrimitive.Content>
+  );
+}
+
+export function PanelLoading() {
+  return (
+    <div
+      className="flex items-center gap-3 rounded-xl border border-cd-line p-5 text-sm text-cd-muted"
+      role="status"
+    >
+      <span
+        aria-hidden
+        className="size-4 rounded-full border-2 border-cd-line border-t-cd-text motion-safe:animate-spin"
+      />
+      Loading…
+    </div>
   );
 }

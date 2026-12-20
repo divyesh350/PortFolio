@@ -11,7 +11,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { X } from "lucide-react";
+import { useRef } from "react";
+import { Menu, X } from "lucide-react";
 import { LogoutButton } from "@/components/admin/logout-button";
 import { cn } from "@/lib/cn";
 
@@ -75,10 +76,66 @@ export function JarvisHudNav({
   );
 }
 
+function MobileNavigation() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pathname = usePathname();
+  const current = JARVIS_NAV_ITEMS.find(
+    (item) => pathname === item.href || pathname.startsWith(item.href + "/"),
+  );
+  return (
+    <>
+      <button
+        type="button"
+        className="flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium hover:bg-cd-surface-2 lg:hidden"
+        aria-haspopup="dialog"
+        aria-label="Open navigation"
+        onClick={() => dialog.current?.showModal()}
+      >
+        {current?.label ?? "Menu"} <Menu className="size-5" aria-hidden />
+      </button>
+      <dialog
+        ref={dialog}
+        aria-labelledby="workspace-nav-title"
+        className="fixed inset-x-0 top-2 mx-auto mb-auto w-[calc(100%-1rem)] max-w-md rounded-2xl border border-cd-line-strong bg-cd-surface p-4 text-cd-text backdrop:bg-black/70"
+      >
+        <div className="flex items-center justify-between pb-3">
+          <h2 id="workspace-nav-title" className="text-base font-semibold">
+            Workspaces
+          </h2>
+          <button
+            type="button"
+            aria-label="Close navigation"
+            onClick={() => dialog.current?.close()}
+            className="grid size-11 place-items-center rounded-full hover:bg-cd-surface-2"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+        <nav
+          aria-label="Mobile workspaces"
+          className="mb-3 grid grid-cols-2 gap-2"
+        >
+          {JARVIS_NAV_ITEMS.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={() => dialog.current?.close()}
+              aria-current={current === item ? "page" : undefined}
+              className="flex min-h-12 items-center rounded-lg bg-cd-surface-2 px-4 text-sm font-medium no-underline aria-[current=page]:bg-cd-btn-bg aria-[current=page]:text-cd-btn-ink"
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <LogoutButton redirectTo="/login" />
+      </dialog>
+    </>
+  );
+}
 export function JarvisPageHeader({ title = "JARVIS" }: { title?: string }) {
   return (
     <header className="sticky top-0 z-20 border-b border-cd-line bg-cd-surface/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-16 lg:px-8">
         <Link
           href="/today"
           className="shrink-0 font-mono text-sm font-semibold tracking-[0.16em] text-cd-text uppercase no-underline"
@@ -86,7 +143,8 @@ export function JarvisPageHeader({ title = "JARVIS" }: { title?: string }) {
           {title}
         </Link>
         <div className="flex min-w-0 flex-1 justify-end">
-          <JarvisHudNav />
+          <MobileNavigation />
+          <JarvisHudNav className="hidden lg:inline-flex" />
         </div>
       </div>
     </header>
@@ -116,7 +174,7 @@ export function JarvisPageShell({
       <JarvisPageHeader title={title} />
       <main
         className={cn(
-          "relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 lg:px-8",
+          "relative z-10 mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-8 lg:px-8",
           className,
         )}
       >
@@ -141,7 +199,7 @@ export function JarvisStatusBanner({
   if (!notice) return null;
   return (
     <div
-      role="status"
+      role={notice.tone === "bad" ? "alert" : "status"}
       className={cn(
         "mb-6 flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 font-mono text-xs backdrop-blur-md",
         notice.tone === "ok"
@@ -154,7 +212,7 @@ export function JarvisStatusBanner({
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss notice"
-        className="rounded-sm p-0.5 opacity-80 hover:opacity-100"
+        className="grid size-10 shrink-0 place-items-center rounded-md opacity-80 hover:opacity-100"
       >
         <X className="size-3.5" aria-hidden="true" />
       </button>
