@@ -8,7 +8,35 @@ from typing import Any
 from app.services.agent_registry import (
     get_tool_names_for_agents,
 )
-from app.services.neural.cancellation import _KEYWORDS
+
+_KEYWORDS: dict[str, re.Pattern[str]] = {
+    "finance": re.compile(
+        r"(₹|\$|\brs\b|rupee|expense|loan|spent|lunch|dinner|coffee|money|emi|budget|paid|income)",
+        re.IGNORECASE,
+    ),
+    "ops": re.compile(
+        r"(task|project|remind|gym|habit|goal|schedule|calendar|todo|routine|check-?in)",
+        re.IGNORECASE,
+    ),
+    "research": re.compile(
+        r"(research|search|find|web|website|business|lead|compan|brainstorm|analyze|latest|news|headline|breaking|trending|current events|what happened|happening|update|updates|look up)",
+        re.IGNORECASE,
+    ),
+    "rag": re.compile(
+        r"(remember|resume|memory|memories|notes|vault|dossier|who am i|my profile|obsidian|wiki|canvas)",
+        re.IGNORECASE,
+    ),
+    "tools": re.compile(
+        r"(browser|open url|open site|open linkedin|apply|job|cookie|chromium|browserless|anchor|kernel)",
+        re.IGNORECASE,
+    ),
+    "voice": re.compile(r"(gmail|email|inbox|mail|unread)", re.IGNORECASE),
+    "strategy": re.compile(
+        r"(plan|strategy|should i|career|roadmap|decide|prep|priorit)",
+        re.IGNORECASE,
+    ),
+}
+
 
 _GREETING_RE = re.compile(r"^\s*(hi|hey|hello|thanks|thank you|good\s+\w+|yo)\b", re.IGNORECASE)
 

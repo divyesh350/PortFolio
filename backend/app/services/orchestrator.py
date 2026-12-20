@@ -67,7 +67,6 @@ from app.services.life_os_crud import (
 )
 from app.services.llm_router import call_llm
 from app.services.media_controller import handle_media_intent
-from app.services.neural.cancellation import _KEYWORDS as _KEYWORDS
 from app.services.neural.cancellation import RunCancelledError as RunCancelledError
 from app.services.neural.cancellation import _assert_not_cancelled as _assert_not_cancelled
 from app.services.neural.intent import _COMPOUND_CLAUSE_RE as _COMPOUND_CLAUSE_RE
@@ -85,6 +84,7 @@ from app.services.neural.projection import _research_cache_key as _research_cach
 from app.services.neural.replies import _build_deterministic_reply as _build_deterministic_reply
 from app.services.neural.routing import _DOMAIN_RE as _DOMAIN_RE
 from app.services.neural.routing import _GREETING_RE as _GREETING_RE
+from app.services.neural.routing import _KEYWORDS as _KEYWORDS
 from app.services.neural.routing import _TOOL_DECLARATIONS as _TOOL_DECLARATIONS
 from app.services.neural.routing import _TOOL_DECLARATIONS_BY_NAME as _TOOL_DECLARATIONS_BY_NAME
 from app.services.neural.routing import _URL_RE as _URL_RE
