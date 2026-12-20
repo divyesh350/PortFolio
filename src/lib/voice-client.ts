@@ -26,17 +26,10 @@ import { VoiceProviderError } from "@/lib/voice-provider";
 import { BrowserSpeechProvider } from "@/lib/voice-providers/browser-speech-provider";
 import { KokoroClientProvider } from "@/lib/voice-providers/kokoro-client-provider";
 
+import { decodeBase64Bytes } from "./voice-codec";
+
 const kokoroProvider = new KokoroClientProvider();
 const browserSpeechProvider = new BrowserSpeechProvider();
-
-function decodeBase64Bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    out[i] = bin.charCodeAt(i);
-  }
-  return out;
-}
 
 export const voiceClient = {
   async synthesize(request: TTSRequest): Promise<TTSResponse> {
