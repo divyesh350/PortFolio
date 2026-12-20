@@ -14,24 +14,19 @@ from app.db.models.jarvis import (
     GmailTriageItem,
     JarvisProposal,
     JarvisSettings,
-    KnowledgeEmbedding,
 )
 from app.db.models.life_os import (
-    FinanceBudget,
-    FinanceEntry,
-    HabitDefinition,
-    HabitLog,
     JarvisTask,
     Reminder,
     ScheduleWindow,
 )
-from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
 from app.services.gmail_monitor import serialize_triage_item
 from app.services.telemetry_bus import (
     load_recent_snapshot,
 )
+from app.services.today_metrics import today_metrics
 from app.services.tool_registry import build_connected_tools_snapshot
 
 router = APIRouter()
@@ -74,53 +69,17 @@ async def get_today_overview(
     )
     tasks_total, tasks_done, overdue, due_today, upcoming, reminders = counts.one()
 
-    habits_active = (
-        (await db.execute(select(HabitDefinition).where(HabitDefinition.isActive.is_(True))))
-        .scalars()
-        .all()
-    )
-    habit_logs_today = (
-        (
-            await db.execute(
-                select(HabitLog).where(HabitLog.logDate == today_date, HabitLog.completed.is_(True))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    metrics = (await db.execute(today_metrics(today_date, month_start))).one()
+    (
+        habits_total,
+        habits_done,
+        budget_count,
+        budget_limit_paise,
+        month_spent_paise,
+        active_memories,
+        indexed_notes,
+    ) = map(int, metrics)
 
-    active_names = {habit.name for habit in habits_active}
-    habit_logs_today = [log for log in habit_logs_today if log.habitName in active_names]
-    budgets = (
-        (await db.execute(select(FinanceBudget).where(FinanceBudget.isActive.is_(True))))
-        .scalars()
-        .all()
-    )
-    budget_limit_paise = sum(b.monthlyLimitPaise for b in budgets)
-    month_spent_paise = int(
-        (
-            await db.execute(
-                select(func.coalesce(func.sum(FinanceEntry.amountPaise), 0)).where(
-                    FinanceEntry.voidedAt.is_(None),
-                    FinanceEntry.type == "expense",
-                    FinanceEntry.date >= month_start,
-                )
-            )
-        ).scalar()
-        or 0
-    )
-
-    active_memories = int(
-        (
-            await db.execute(
-                select(func.count(KnowledgeEmbedding.id)).where(
-                    KnowledgeEmbedding.isActive.is_(True)
-                )
-            )
-        ).scalar()
-        or 0
-    )
-    indexed_notes = int((await db.execute(select(func.count(ObsidianNoteIndex.id)))).scalar() or 0)
     pending_proposals_rows = (
         (
             await db.execute(
@@ -258,7 +217,7 @@ async def get_today_overview(
             "label": "Tasks",
             "title": "Life OS & Routines",
             "category": "Operations",
-            "description": f"{tasks_done}/{tasks_total} tasks complete · {len(habit_logs_today)}/{len(habits_active)} habits today.",
+            "description": f"{tasks_done}/{tasks_total} tasks complete · {habits_done}/{habits_total} habits today.",
             "href": "/life-os",
             "toolId": "life_os",
             "actionKind": None,
@@ -267,7 +226,7 @@ async def get_today_overview(
                     "label": "Today",
                     "items": [
                         f"{tasks_total - tasks_done} open tasks",
-                        f"{len(habits_active)} habits",
+                        f"{habits_total} habits",
                     ],
                 },
                 {"label": "Routines", "items": [f"{len(routines)} scheduled IST"]},
@@ -286,7 +245,7 @@ async def get_today_overview(
             "branches": [
                 {
                     "label": "Month",
-                    "items": [f"₹{month_spent_paise / 100:,.0f} spent", f"{len(budgets)} budgets"],
+                    "items": [f"₹{month_spent_paise / 100:,.0f} spent", f"{budget_count} budgets"],
                 },
                 {
                     "label": "Guard",
@@ -441,7 +400,7 @@ async def get_today_overview(
         },
         "pulse": {
             "tasks": {"completed": tasks_done, "total": tasks_total},
-            "habits": {"completed": len(habit_logs_today), "total": len(habits_active)},
+            "habits": {"completed": habits_done, "total": habits_total},
             "budget": {
                 "spentPaise": month_spent_paise,
                 "limitPaise": budget_limit_paise,
