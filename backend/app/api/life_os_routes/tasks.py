@@ -1,23 +1,20 @@
-"""Life_os tasks."""
+"""Life OS tasks."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.life_os import (
     JarvisTask,
     TaskSubtask,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -88,8 +85,8 @@ def serialize_task(t: JarvisTask) -> dict[str, Any]:
 
 @router.get("/tasks")
 async def list_tasks(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     project_id: str | None = None,
     goal_id: str | None = None,
     status: str | None = None,
@@ -121,8 +118,8 @@ async def list_tasks(
 @router.post("/tasks", status_code=201)
 async def create_task(
     payload: TaskCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     task = JarvisTask(
         title=payload.title,
@@ -145,8 +142,8 @@ async def create_task(
 async def update_task(
     task_id: str,
     payload: TaskUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     task = (
         await db.execute(
@@ -167,8 +164,8 @@ async def update_task(
 @router.delete("/tasks/{task_id}")
 async def delete_task(
     task_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     task = (
         await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
@@ -184,8 +181,8 @@ async def delete_task(
 async def create_subtask(
     task_id: str,
     payload: SubtaskCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     task = (
         await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
@@ -218,8 +215,8 @@ async def create_subtask(
 async def update_subtask(
     subtask_id: str,
     payload: SubtaskUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     subtask = (
         await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))
@@ -241,8 +238,8 @@ async def update_subtask(
 @router.delete("/subtasks/{subtask_id}")
 async def delete_subtask(
     subtask_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     subtask = (
         await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))

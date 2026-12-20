@@ -6,26 +6,24 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.browser_routes.sessions import serialize_session
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.live_media import receive_video
 from app.browser.session_manager import (
     browser_frames_channel,
     browser_latest_frame_key,
 )
-from app.core.auth import get_current_admin, require_admin
-from app.core.security import AdminSessionPayload
-from app.core.utils import redis_get_str
+from app.core.auth import get_current_admin
+from app.core.utils import get_redis, redis_get_str
 from app.db.models.jarvis import (
     BrowserSession,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -34,8 +32,8 @@ router = APIRouter()
 async def watch_browser_video(
     session_id: str,
     request: Request,
-    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    admin: SignedInAdmin,
+    db: DatabaseSession,
 ) -> StreamingResponse:
     row = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
@@ -49,7 +47,7 @@ async def watch_browser_video(
         "local_indian_ip",
     }:
         raise HTTPException(409, "Provider supports preview only")
-    redis = getattr(request.app.state, "redis", None)
+    redis = get_redis(request)
     if redis is None:
         raise HTTPException(503, "Media transport offline")
     await db.close()
@@ -81,8 +79,8 @@ async def watch_browser_video(
 async def stream_browser_session(
     session_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> StreamingResponse:
     """Stream live CDP screencast JPEG frames & step logs over SSE."""
     session_row = (
@@ -93,7 +91,7 @@ async def stream_browser_session(
 
     if await request.is_disconnected():
         return StreamingResponse(iter(()), media_type="text/event-stream")
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     latest_b64 = await redis_get_str(redis_client, browser_latest_frame_key(session_id))
 
     async def gen() -> AsyncIterator[str]:
@@ -139,8 +137,8 @@ async def stream_browser_session(
 async def get_browser_session_frame(
     session_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return latest JPEG frame + status/steps for polling fallback when SSE is idle."""
     session_row = (
@@ -151,7 +149,7 @@ async def get_browser_session_frame(
 
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     query_params = getattr(request, "query_params", None)
     metadata_only = query_params.get("metadata") == "1" if query_params is not None else False
     latest_b64 = (

@@ -1,16 +1,14 @@
-"""Jarvis today."""
+"""JARVIS today."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     GmailTriageItem,
@@ -29,7 +27,6 @@ from app.db.models.life_os import (
 )
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
-from app.db.session import get_db_session
 from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
 from app.services.gmail_monitor import serialize_triage_item
 from app.services.telemetry_bus import (
@@ -42,8 +39,8 @@ router = APIRouter()
 
 @router.get("/today")
 async def get_today_overview(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return unified Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
     settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()

@@ -1,4 +1,4 @@
-"""Jarvis runs."""
+"""JARVIS runs."""
 
 from __future__ import annotations
 
@@ -6,25 +6,21 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.jarvis_routes.shared import _get_redis
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
-from app.core.utils import redis_get_str, redis_set_str
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis, redis_get_str, redis_set_str
 from app.db.models.jarvis import (
     JarvisExecutionRun,
     JarvisSettings,
     JarvisToolCallEvent,
 )
 from app.db.models.skills_artifacts import JarvisArtifact
-from app.db.session import get_db_session
 from app.services.agent_registry import serialize_agents
 from app.services.llm_router import list_available_models
 from app.services.orchestrator import (
@@ -55,8 +51,8 @@ class TurnRequest(BaseModel):
 
 @router.get("/tools")
 async def get_connected_tools(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return live status and 24h run telemetry for every connected JARVIS tool."""
     return await build_connected_tools_snapshot(db)
@@ -64,8 +60,8 @@ async def get_connected_tools(
 
 @router.get("/runs")
 async def list_execution_runs(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[dict[str, Any]]:
     """List recent Neural Core execution runs with nested events."""
@@ -95,8 +91,8 @@ async def list_execution_runs(
 @router.get("/runs/{run_id}/events")
 async def replay_run_events(
     run_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     after_sequence: int = Query(default=0, alias="afterSequence", ge=0),
     limit: int = Query(default=100, ge=1, le=500),
 ) -> dict[str, Any]:
@@ -127,11 +123,11 @@ async def replay_run_events(
 @router.post("/runs/cancel-active")
 async def cancel_active_runs(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Cancel all currently running JARVIS execution runs."""
-    cancelled = await request_run_cancel(db, _get_redis(request), run_id=None)
+    cancelled = await request_run_cancel(db, get_redis(request), run_id=None)
     return {"ok": True, "cancelledCount": len(cancelled), "runs": cancelled}
 
 
@@ -139,22 +135,22 @@ async def cancel_active_runs(
 async def cancel_run_by_id(
     run_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Cancel a specific active JARVIS execution run by ID."""
-    cancelled = await request_run_cancel(db, _get_redis(request), run_id=run_id)
+    cancelled = await request_run_cancel(db, get_redis(request), run_id=run_id)
     return {"ok": True, "runId": run_id, "cancelled": len(cancelled) > 0, "runs": cancelled}
 
 
 @router.get("/events/stream")
 async def stream_telemetry_events(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> StreamingResponse:
     """Stream live Neural Core tool & execution events via SSE."""
-    redis_client = _get_redis(request)
+    redis_client = get_redis(request)
 
     async def snapshot_frame() -> str:
         snapshot = await load_recent_snapshot(db, limit_events=40)
@@ -210,8 +206,8 @@ async def stream_telemetry_events(
 
 @router.get("/background")
 async def background_tasks(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     from app.services.background_agents import recent_tasks
 
@@ -221,8 +217,8 @@ async def background_tasks(
 @router.post("/background/{task_id}/cancel")
 async def stop_background_task(
     task_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     from app.services.background_agents import ACTIVE, TAG
 
@@ -238,11 +234,11 @@ async def stop_background_task(
 async def execute_neural_turn(
     payload: TurnRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Run one Neural Core turn through routing, tools, and live telemetry with optional idempotency."""
-    redis_client = _get_redis(request)
+    redis_client = get_redis(request)
     hdrs = getattr(request, "headers", None)
     idemp_key = (
         payload.turnId
@@ -282,8 +278,8 @@ async def execute_neural_turn(
 
 @router.get("/agents-and-models")
 async def get_agents_and_models(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return specialist agent roster and dynamically unlocked LLM providers/models."""
     models_data = await list_available_models(db)

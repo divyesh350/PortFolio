@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.jarvis import (
     BrowserSession,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -75,8 +72,8 @@ def serialize_session(s: BrowserSession) -> dict[str, Any]:
 
 @router.get("/sessions")
 async def list_sessions(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     site: str | None = None,
     status: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -93,8 +90,8 @@ async def list_sessions(
 @router.post("/sessions", status_code=201)
 async def create_session(
     payload: SessionCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     session = BrowserSession(
         provider=payload.provider,
@@ -116,8 +113,8 @@ async def create_session(
 @router.get("/sessions/{session_id}")
 async def get_session(
     session_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     session = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
@@ -131,8 +128,8 @@ async def get_session(
 async def update_session(
     session_id: str,
     payload: SessionUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     session = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
@@ -149,8 +146,8 @@ async def update_session(
 @router.delete("/sessions/{session_id}")
 async def delete_session(
     session_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     session = (
         await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))

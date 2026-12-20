@@ -1,23 +1,20 @@
-"""Life_os finance."""
+"""Life OS finance."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.life_os import (
     FinanceBudget,
     FinanceEntry,
     RecurringCommitment,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -112,8 +109,8 @@ def serialize_commitment(c: RecurringCommitment) -> dict[str, Any]:
 
 @router.get("/finance/budgets")
 async def list_budgets(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
         (await db.execute(select(FinanceBudget).order_by(FinanceBudget.category.asc())))
@@ -126,8 +123,8 @@ async def list_budgets(
 @router.post("/finance/budgets", status_code=201)
 async def create_budget(
     payload: FinanceBudgetCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(select(FinanceBudget).where(FinanceBudget.category == payload.category))
@@ -147,8 +144,8 @@ async def create_budget(
 async def update_budget(
     budget_id: str,
     payload: FinanceBudgetUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     budget = (
         await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
@@ -165,8 +162,8 @@ async def update_budget(
 @router.delete("/finance/budgets/{budget_id}")
 async def delete_budget(
     budget_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     budget = (
         await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
@@ -180,8 +177,8 @@ async def delete_budget(
 
 @router.get("/finance/entries")
 async def list_finance_entries(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     type: str | None = None,
     category: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
@@ -198,8 +195,8 @@ async def list_finance_entries(
 @router.post("/finance/entries", status_code=201)
 async def create_finance_entry(
     payload: FinanceEntryCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     entry = FinanceEntry(
         amount=payload.amount,
@@ -219,8 +216,8 @@ async def create_finance_entry(
 async def update_finance_entry(
     entry_id: str,
     payload: FinanceEntryUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     entry = (
         await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
@@ -237,8 +234,8 @@ async def update_finance_entry(
 @router.delete("/finance/entries/{entry_id}")
 async def delete_finance_entry(
     entry_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     entry = (
         await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
@@ -252,8 +249,8 @@ async def delete_finance_entry(
 
 @router.get("/finance/commitments")
 async def list_commitments(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     active_only: bool = True,
 ) -> list[dict[str, Any]]:
     query = select(RecurringCommitment)
@@ -267,8 +264,8 @@ async def list_commitments(
 @router.post("/finance/commitments", status_code=201)
 async def create_commitment(
     payload: CommitmentCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     commitment = RecurringCommitment(
         title=payload.title,
@@ -287,8 +284,8 @@ async def create_commitment(
 async def update_commitment(
     commitment_id: str,
     payload: CommitmentUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     commitment = (
         await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
@@ -305,8 +302,8 @@ async def update_commitment(
 @router.delete("/finance/commitments/{commitment_id}")
 async def delete_commitment(
     commitment_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     commitment = (
         await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))

@@ -1,4 +1,4 @@
-"""Cms resume."""
+"""CMS resume."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from typing import Annotated, Any
 
 from fastapi import (
     APIRouter,
-    Depends,
     File,
     Form,
     HTTPException,
@@ -17,12 +16,10 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cms_routes.shared import logger
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.cms import (
     ResumeDocument,
 )
-from app.db.session import get_db_session
 from app.services.b2_storage import (
     build_resume_b2_key,
     resolve_b2_settings,
@@ -56,8 +53,8 @@ def _serialize_resume_meta(r: ResumeDocument) -> dict[str, Any]:
 
 @router.get("/resume")
 async def admin_list_resumes(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     resumeId: str | None = Query(default=None),
 ) -> dict[str, Any]:
     versions = (
@@ -153,8 +150,8 @@ async def _persist_uploaded_resume(
 
 @router.post("/resume/upload")
 async def admin_upload_resume(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     file: Annotated[UploadFile, File()],
     setActive: Annotated[str, Form()] = "false",
 ) -> dict[str, Any]:
@@ -171,8 +168,8 @@ async def admin_upload_resume(
 @router.post("/resume/{resume_id}/activate")
 async def admin_activate_resume(
     resume_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     target = (
         await db.execute(select(ResumeDocument).where(ResumeDocument.id == resume_id))
@@ -193,8 +190,8 @@ async def admin_activate_resume(
 @router.post("/resume/{resume_id}/sync")
 async def admin_sync_resume(
     resume_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     body: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     target = (
@@ -209,8 +206,8 @@ async def admin_sync_resume(
 @router.delete("/resume/{resume_id}")
 async def admin_delete_resume(
     resume_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     target = (
         await db.execute(select(ResumeDocument).where(ResumeDocument.id == resume_id))

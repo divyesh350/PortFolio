@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.browser_routes.chats import BrowserChatCreateRequest as BrowserChatCreateRequest
 from app.api.browser_routes.chats import BrowserChatUpdateRequest as BrowserChatUpdateRequest
@@ -28,15 +27,14 @@ from app.api.browser_routes.sessions import router as sessions_router
 from app.api.browser_routes.shared import BROWSER_COPILOT_AGENT_ID, logger
 from app.api.browser_routes.stream import get_browser_session_frame as get_browser_session_frame
 from app.api.browser_routes.stream import router as stream_router
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.api.personal_chrome import DesktopRequest, desktop_request, personal_turn
 from app.browser.copilot import run_browser_copilot_turn
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.core.utils import get_redis
 from app.db.models.jarvis import (
     JarvisChatSession,
     JarvisMessage,
 )
-from app.db.session import get_db_session
 
 router = APIRouter(prefix="/api/browser", tags=["browser"])
 router.include_router(sessions_router)
@@ -63,27 +61,27 @@ class CopilotTurnRequest(BaseModel):
 async def desktop_bridge(
     payload: DesktopRequest,
     request: Request,
-    user: Annotated[AdminSessionPayload, Depends(require_admin)],
+    user: SignedInAdmin,
 ) -> dict[str, Any]:
     if (
         request.headers.get("x-jarvis-desktop") != "1"
         or request.headers.get("sec-fetch-site") != "same-origin"
     ):
         raise HTTPException(403, "Use the extension from your JARVIS tab.")
-    return await desktop_request(getattr(request.app.state, "redis", None), user, payload)
+    return await desktop_request(get_redis(request), user, payload)
 
 
 @router.post("/copilot")
 async def browser_copilot_turn(
     payload: CopilotTurnRequest,
     request: Request,
-    user: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    user: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Execute natural-language browser instructions or ask for missing details."""
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
 
     chat: JarvisChatSession | None = None
     if payload.chatId:

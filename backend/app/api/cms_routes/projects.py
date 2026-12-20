@@ -1,27 +1,23 @@
-"""Cms projects."""
+"""CMS projects."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import (
     APIRouter,
-    Depends,
     HTTPException,
     Response,
 )
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cms_routes.shared import ReorderPayload
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.cms import (
     Project,
 )
-from app.db.session import get_db_session
 from app.services.resume_service import (
     compute_content_hash,
     slugify,
@@ -76,8 +72,8 @@ class ProjectUpdatePayload(BaseModel):
 
 @router.get("/projects")
 async def admin_list_projects(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (await db.execute(select(Project).order_by(Project.sortOrder.asc()))).scalars().all()
     return [_serialize_project(r) for r in rows]
@@ -86,8 +82,8 @@ async def admin_list_projects(
 @router.post("/projects", status_code=201)
 async def admin_create_project(
     payload: ProjectCreatePayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> Response:
     if not payload.confirmDuplicate:
         existing = (await db.execute(select(Project))).scalars().all()
@@ -135,8 +131,8 @@ async def admin_create_project(
 async def admin_update_project(
     project_id: str,
     payload: ProjectUpdatePayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     project = (
         await db.execute(select(Project).where(Project.id == project_id))
@@ -153,8 +149,8 @@ async def admin_update_project(
 @router.delete("/projects/{project_id}")
 async def admin_delete_project(
     project_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     await db.execute(delete(Project).where(Project.id == project_id))
     await db.commit()
@@ -164,8 +160,8 @@ async def admin_delete_project(
 @router.post("/projects/reorder")
 async def admin_reorder_projects(
     payload: ReorderPayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     for idx, pid in enumerate(payload.orderedIds):
         await db.execute(update(Project).where(Project.id == pid).values(sortOrder=idx))

@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSiteConfig,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -85,8 +82,8 @@ def serialize_provider_config(p: BrowserProviderConfig) -> dict[str, Any]:
 
 @router.get("/sites")
 async def list_site_configs(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
         (await db.execute(select(BrowserSiteConfig).order_by(BrowserSiteConfig.site.asc())))
@@ -99,8 +96,8 @@ async def list_site_configs(
 @router.post("/sites")
 async def upsert_site_config(
     payload: SiteConfigCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     config = (
         await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == payload.site))
@@ -120,8 +117,8 @@ async def upsert_site_config(
 async def update_site_config(
     site: str,
     payload: SiteConfigUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     config = (
         await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == site))
@@ -138,8 +135,8 @@ async def update_site_config(
 @router.delete("/sites/{site}")
 async def delete_site_config(
     site: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     config = (
         await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == site))
@@ -153,8 +150,8 @@ async def delete_site_config(
 
 @router.get("/providers")
 async def list_provider_configs(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
         (
@@ -171,8 +168,8 @@ async def list_provider_configs(
 @router.post("/providers")
 async def upsert_provider_config(
     payload: ProviderConfigCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     config = (
         await db.execute(
@@ -194,8 +191,8 @@ async def upsert_provider_config(
 async def update_provider_config(
     provider: str,
     payload: ProviderConfigUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     config = (
         await db.execute(
@@ -214,8 +211,8 @@ async def update_provider_config(
 @router.delete("/providers/{provider}")
 async def delete_provider_config(
     provider: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     config = (
         await db.execute(

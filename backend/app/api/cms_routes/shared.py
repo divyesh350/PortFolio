@@ -1,4 +1,4 @@
-"""Cms shared."""
+"""CMS shared."""
 
 from __future__ import annotations
 

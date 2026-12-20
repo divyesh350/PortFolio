@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.db.models.jarvis import KnowledgeEmbedding
-from app.db.session import get_db_session
 from app.rag.hybrid_retriever import hybrid_retrieve
 from app.rag.memory_compactor import run_memory_compactor
 from app.services.resume_service import (
@@ -51,8 +49,8 @@ class BrainRetrieveRequest(BaseModel):
 @router.post("/retrieve")
 async def retrieve_brain_memories(
     payload: BrainRetrieveRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Run hybrid pgvector + FTS RRF retrieval and return matching Brain graph node IDs."""
     chunks = await hybrid_retrieve(
@@ -91,8 +89,8 @@ async def retrieve_brain_memories(
 @router.post("/memories", status_code=201)
 async def create_manual_memory(
     payload: MemoryCreateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Create and embed a manual memory node in `KnowledgeEmbedding`."""
     embedding = await generate_gemini_embedding(db, payload.content)
@@ -121,8 +119,8 @@ async def create_manual_memory(
 async def update_memory_node(
     memory_id: str,
     payload: MemoryUpdateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     raw_id = memory_id.removeprefix("mem:")
     mem = (
@@ -140,8 +138,8 @@ async def update_memory_node(
 @router.delete("/memories/{memory_id}")
 async def deactivate_memory_node(
     memory_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     raw_id = memory_id.removeprefix("mem:")
     mem = (
@@ -157,11 +155,11 @@ async def deactivate_memory_node(
 @router.post("/compact")
 async def trigger_memory_compaction(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Run Layer 2 memory compactor manually with live Neural Core telemetry."""
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     handle = await start_run(
         db,
         redis_client,

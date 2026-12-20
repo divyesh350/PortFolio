@@ -1,22 +1,19 @@
-"""Life_os habits."""
+"""Life OS habits."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.life_os import (
     HabitDefinition,
     HabitLog,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -84,8 +81,8 @@ def serialize_habit_log(habit_log: HabitLog) -> dict[str, Any]:
 
 @router.get("/habits")
 async def list_habits(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     area_id: str | None = None,
     goal_id: str | None = None,
     active_only: bool = True,
@@ -104,8 +101,8 @@ async def list_habits(
 @router.post("/habits", status_code=201)
 async def create_habit(
     payload: HabitCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.name == payload.name))
@@ -132,8 +129,8 @@ async def create_habit(
 async def update_habit(
     habit_id: str,
     payload: HabitUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     habit = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
@@ -150,8 +147,8 @@ async def update_habit(
 @router.delete("/habits/{habit_id}")
 async def delete_habit(
     habit_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     habit = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
@@ -167,8 +164,8 @@ async def delete_habit(
 async def log_habit(
     habit_id: str,
     payload: HabitLogCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     habit = (
         await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
@@ -219,8 +216,8 @@ async def log_habit(
 @router.get("/habits/{habit_id}/logs")
 async def get_habit_logs(
     habit_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     limit: int = Query(default=30, ge=1, le=100),
 ) -> list[dict[str, Any]]:
     habit = (

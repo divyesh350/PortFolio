@@ -1,21 +1,18 @@
-"""Jarvis proposals."""
+"""JARVIS proposals."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.jarvis_routes.shared import _get_redis
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.db.models.jarvis import (
     JarvisProposal,
 )
-from app.db.session import get_db_session
 from app.services.orchestrator import (
     decide_proposal_with_side_effect,
 )
@@ -35,8 +32,8 @@ class BatchProposalDecision(BaseModel):
 
 @router.get("/proposals")
 async def list_proposals(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
     query = select(JarvisProposal).order_by(desc(JarvisProposal.createdAt))
@@ -66,8 +63,8 @@ async def decide_proposal(
     proposal_id: str,
     payload: ProposalDecision,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     proposal = (
         await db.execute(select(JarvisProposal).where(JarvisProposal.id == proposal_id))
@@ -81,7 +78,7 @@ async def decide_proposal(
 
     return await decide_proposal_with_side_effect(
         db,
-        _get_redis(request),
+        get_redis(request),
         proposal=proposal,
         action=payload.action,
     )
@@ -91,8 +88,8 @@ async def decide_proposal(
 async def batch_decide_proposals(
     payload: BatchProposalDecision,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Approve or reject multiple pending proposals in sequence."""
     if payload.action not in ("approve", "reject"):
@@ -118,7 +115,7 @@ async def batch_decide_proposals(
         ).scalar_one_or_none()
         if prop and prop.status == "pending":
             res = await decide_proposal_with_side_effect(
-                db, _get_redis(request), proposal=prop, action=payload.action
+                db, get_redis(request), proposal=prop, action=payload.action
             )
             results.append(res)
     return {"success": True, "count": len(results), "results": results}

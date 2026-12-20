@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.session_manager import (
     store_cookies_in_vault,
 )
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
 from app.db.models.jarvis import (
     SessionVaultEntry,
     SiteConnection,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -56,8 +53,8 @@ def serialize_vault_entry(v: SessionVaultEntry) -> dict[str, Any]:
 
 @router.get("/connections")
 async def list_connections(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
         (await db.execute(select(SiteConnection).order_by(SiteConnection.site.asc())))
@@ -70,8 +67,8 @@ async def list_connections(
 @router.get("/connections/{site}")
 async def get_connection(
     site: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     conn = (
         await db.execute(select(SiteConnection).where(SiteConnection.site == site))
@@ -83,8 +80,8 @@ async def get_connection(
 
 @router.get("/vault")
 async def list_vault_entries(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     site: str | None = None,
 ) -> list[dict[str, Any]]:
     query = select(SessionVaultEntry).order_by(desc(SessionVaultEntry.createdAt))
@@ -105,8 +102,8 @@ class CookieImportRequest(BaseModel):
 @router.post("/vault/import", status_code=201)
 async def import_vault_cookies(
     payload: CookieImportRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Import cookies captured from user's own desktop browser into the portable Session Vault."""
     return await store_cookies_in_vault(
@@ -122,8 +119,8 @@ async def import_vault_cookies(
 @router.delete("/vault/{entry_id}")
 async def revoke_vault_entry(
     entry_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     entry = (
         await db.execute(select(SessionVaultEntry).where(SessionVaultEntry.id == entry_id))

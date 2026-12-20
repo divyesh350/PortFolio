@@ -1,23 +1,20 @@
-"""Jarvis chats."""
+"""JARVIS chats."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.jarvis import (
     JarvisChatSession,
     JarvisMessage,
     JarvisProposal,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -42,8 +39,8 @@ class ChatSessionUpdateRequest(BaseModel):
 
 @router.get("/chat/sessions")
 async def list_chat_sessions(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     include_archived: bool = Query(default=False, alias="includeArchived"),
 ) -> list[dict[str, Any]]:
     """List JARVIS chat sessions ordered by pinned status and recent activity."""
@@ -88,8 +85,8 @@ async def list_chat_sessions(
 @router.post("/chat/sessions", status_code=201)
 async def create_chat_session(
     payload: ChatSessionCreateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Create a new JARVIS chat session."""
     session = JarvisChatSession(title=payload.title.strip(), agentId=payload.agentId)
@@ -112,8 +109,8 @@ async def create_chat_session(
 async def update_chat_session(
     session_id: str,
     payload: ChatSessionUpdateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Rename, pin, archive, or update default agent on a chat session."""
     session = await db.get(JarvisChatSession, session_id)
@@ -143,8 +140,8 @@ async def update_chat_session(
 @router.delete("/chat/sessions/{session_id}")
 async def delete_chat_session(
     session_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Delete a chat session and all of its messages."""
     session = await db.get(JarvisChatSession, session_id)
@@ -157,8 +154,8 @@ async def delete_chat_session(
 
 @router.get("/messages")
 async def list_messages(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     limit: int = Query(default=50, ge=1, le=200),
     before: datetime | None = None,
     session_id: str | None = Query(default=None, alias="sessionId"),
@@ -221,8 +218,8 @@ async def list_messages(
 @router.post("/messages")
 async def create_message(
     payload: MessageCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     msg = JarvisMessage(
         role=payload.role,

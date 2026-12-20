@@ -1,23 +1,21 @@
-"""Life_os schedules."""
+"""Life OS schedules."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.db.models.life_os import (
     JarvisNotification,
     Reminder,
     ScheduleWindow,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -147,8 +145,8 @@ def serialize_notification(n: JarvisNotification) -> dict[str, Any]:
 
 @router.get("/schedules")
 async def list_schedules(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     active_only: bool = True,
 ) -> list[dict[str, Any]]:
     query = select(ScheduleWindow)
@@ -162,8 +160,8 @@ async def list_schedules(
 @router.post("/schedules", status_code=201)
 async def create_schedule(
     payload: ScheduleCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(select(ScheduleWindow).where(ScheduleWindow.name == payload.name))
@@ -193,8 +191,8 @@ async def create_schedule(
 async def update_schedule(
     schedule_id: str,
     payload: ScheduleUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     schedule = (
         await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
@@ -211,8 +209,8 @@ async def update_schedule(
 @router.delete("/schedules/{schedule_id}")
 async def delete_schedule(
     schedule_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     schedule = (
         await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
@@ -228,8 +226,8 @@ async def delete_schedule(
 async def trigger_schedule_now(
     schedule_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Trigger a `ScheduleWindow` immediately with live Neural Core telemetry."""
     from app.services.orchestrator import run_schedule_window
@@ -239,13 +237,13 @@ async def trigger_schedule_now(
     ).scalar_one_or_none()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
-    return await run_schedule_window(db, getattr(request.app.state, "redis", None), schedule)
+    return await run_schedule_window(db, get_redis(request), schedule)
 
 
 @router.get("/reminders")
 async def list_reminders(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     completed: bool | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
@@ -259,8 +257,8 @@ async def list_reminders(
 @router.post("/reminders", status_code=201)
 async def create_reminder(
     payload: ReminderCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     reminder = Reminder(
         title=payload.title,
@@ -282,8 +280,8 @@ async def create_reminder(
 async def update_reminder(
     reminder_id: str,
     payload: ReminderUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     reminder = (
         await db.execute(select(Reminder).where(Reminder.id == reminder_id))
@@ -300,8 +298,8 @@ async def update_reminder(
 @router.delete("/reminders/{reminder_id}")
 async def delete_reminder(
     reminder_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     reminder = (
         await db.execute(select(Reminder).where(Reminder.id == reminder_id))
@@ -315,8 +313,8 @@ async def delete_reminder(
 
 @router.get("/notifications")
 async def list_notifications(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
     rows = (
@@ -334,8 +332,8 @@ async def list_notifications(
 @router.post("/notifications", status_code=201)
 async def create_notification(
     payload: NotificationCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(
@@ -366,8 +364,8 @@ async def create_notification(
 @router.post("/notifications/{notification_id}/dismiss")
 async def dismiss_notification(
     notification_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     notification = (
         await db.execute(select(JarvisNotification).where(JarvisNotification.id == notification_id))

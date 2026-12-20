@@ -1,25 +1,21 @@
-"""Cms content."""
+"""CMS content."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
-    Depends,
     HTTPException,
 )
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.cms import (
     Experience,
     Project,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -33,8 +29,8 @@ class MergeContentPayload(BaseModel):
 @router.post("/content/merge")
 async def admin_merge_content(
     payload: MergeContentPayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     if payload.keepId == payload.removeId:
         raise HTTPException(status_code=400, detail="keepId and removeId must differ.")

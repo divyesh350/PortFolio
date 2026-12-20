@@ -1,25 +1,21 @@
-"""Cms experience."""
+"""CMS experience."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import (
     APIRouter,
-    Depends,
     HTTPException,
 )
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.cms_routes.shared import ReorderPayload
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.cms import (
     Experience,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -78,8 +74,8 @@ class ExperienceUpdatePayload(BaseModel):
 
 @router.get("/experience")
 async def admin_list_experience(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
         (await db.execute(select(Experience).order_by(Experience.sortOrder.asc()))).scalars().all()
@@ -90,8 +86,8 @@ async def admin_list_experience(
 @router.post("/experience", status_code=201)
 async def admin_create_experience(
     payload: ExperienceCreatePayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     max_order = (await db.execute(select(func.max(Experience.sortOrder)))).scalar_one() or 0
     exp = Experience(
@@ -118,8 +114,8 @@ async def admin_create_experience(
 async def admin_update_experience(
     exp_id: str,
     payload: ExperienceUpdatePayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     exp = (await db.execute(select(Experience).where(Experience.id == exp_id))).scalar_one_or_none()
     if exp is None:
@@ -134,8 +130,8 @@ async def admin_update_experience(
 @router.delete("/experience/{exp_id}")
 async def admin_delete_experience(
     exp_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     await db.execute(delete(Experience).where(Experience.id == exp_id))
     await db.commit()
@@ -145,8 +141,8 @@ async def admin_delete_experience(
 @router.post("/experience/reorder")
 async def admin_reorder_experience(
     payload: ReorderPayload,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     for idx, eid in enumerate(payload.orderedIds):
         await db.execute(update(Experience).where(Experience.id == eid).values(sortOrder=idx))

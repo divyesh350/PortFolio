@@ -3,21 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.config import get_settings
-from app.core.security import AdminSessionPayload
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import JarvisMessage, KnowledgeEmbedding, PersonaConfig
 from app.db.models.life_os import LifeArea, LifeGoal, WorkspaceProject
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact
-from app.db.session import get_db_session
 from app.obsidian.vault_service import resolve_safe_vault_path
 from app.rag.memory_compactor import cosine_similarity
 
@@ -513,8 +511,8 @@ async def _build_graph_payload(
 
 @router.get("/graph")
 async def get_brain_graph(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     include_history: bool = Query(default=False),
     include_hubs: bool = Query(default=True),
     public_only: bool = Query(default=False),
@@ -531,8 +529,8 @@ async def get_brain_graph(
 @router.get("/nodes/{node_id:path}")
 async def get_brain_node_detail(
     node_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return deep inspection for a node: full content, memory references, and linked neighbors."""
     graph = await _build_graph_payload(db, include_history=True, include_hubs=True)

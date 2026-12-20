@@ -1,17 +1,14 @@
-"""Jarvis media."""
+"""JARVIS media."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.jarvis_routes.shared import _get_redis
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
-from app.db.session import get_db_session
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.services.media_controller import (
     get_media_state,
     handle_media_intent,
@@ -41,23 +38,23 @@ class MediaCommandRequest(BaseModel):
 @router.get("/media")
 async def get_shared_media_state(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     sessionId: str | None = None,
 ) -> dict[str, Any]:
     """Return shared media player state across chat, voice, and UI bar."""
-    return await get_media_state(db, _get_redis(request), session_id=sessionId)
+    return await get_media_state(db, get_redis(request), session_id=sessionId)
 
 
 @router.post("/media/state")
 async def update_shared_media_state(
     payload: MediaStatePatchRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Sync real frontend player events (play/pause/progress/volume/autoplay) back into Redis."""
-    redis_client = _get_redis(request)
+    redis_client = get_redis(request)
     cur = await get_media_state(db, redis_client, session_id=payload.sessionId)
     patch = payload.model_dump(exclude_none=True, exclude={"sessionId"})
     if "currentIndex" in patch and isinstance(cur.get("queue"), list):
@@ -74,13 +71,13 @@ async def update_shared_media_state(
 async def run_media_command(
     payload: MediaCommandRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Execute a natural-language or control media command and return updated state."""
     res = await handle_media_intent(
         db,
-        _get_redis(request),
+        get_redis(request),
         prompt=payload.command,
         session_id=payload.sessionId,
     )

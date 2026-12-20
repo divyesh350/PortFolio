@@ -2,25 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.browser_routes.shared import _ACTIVE_BROWSER_STATUSES, BROWSER_COPILOT_AGENT_ID
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.session_manager import (
     send_session_command,
 )
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.core.utils import get_redis
 from app.db.models.jarvis import (
     BrowserSession,
     JarvisChatSession,
     JarvisMessage,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -58,8 +56,8 @@ def _serialize_browser_chat(
 
 @router.get("/chats")
 async def list_browser_chats(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     """List Browser Copilot multi-chat threads with linked browser session status."""
     rows = (
@@ -139,8 +137,8 @@ async def list_browser_chats(
 @router.post("/chats", status_code=201)
 async def create_browser_chat(
     payload: BrowserChatCreateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Create a new Browser Copilot chat thread."""
     clean_title = (payload.title or "").strip() or "New Browser Chat"
@@ -155,8 +153,8 @@ async def create_browser_chat(
 async def update_browser_chat(
     chat_id: str,
     payload: BrowserChatUpdateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Rename, pin, or archive a Browser Copilot chat thread."""
     chat = (
@@ -184,8 +182,8 @@ async def update_browser_chat(
 async def delete_browser_chat(
     chat_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Delete a Browser Copilot chat thread, its messages, and any exclusive active browser session."""
     chat = (
@@ -229,7 +227,7 @@ async def delete_browser_chat(
             )
         ).scalar_one_or_none()
         if bs_row is not None:
-            redis_client = getattr(request.app.state, "redis", None)
+            redis_client = get_redis(request)
             await send_session_command(db, redis_client, bs_row.id, "kill")
 
     return {"ok": True, "deletedId": chat_id, "stoppedSessionId": linked_bsid}
@@ -238,8 +236,8 @@ async def delete_browser_chat(
 @router.get("/chats/{chat_id}/messages")
 async def list_browser_chat_messages(
     chat_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     """Return chronological messages for one Browser Copilot chat thread."""
     chat = (

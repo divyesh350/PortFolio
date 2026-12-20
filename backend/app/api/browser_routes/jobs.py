@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.browser_routes.shared import logger
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
-from app.db.session import get_db_session
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.services.job_workflow import (
     assess_candidate_readiness,
     discover_and_rank_jobs,
@@ -46,10 +44,10 @@ class JobStatusUpdateRequest(BaseModel):
 @router.put("/jobs/scout")
 async def job_scout_settings(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    _: SignedInAdmin,
     enabled: bool | None = None,
 ) -> dict[str, Any]:
-    client = getattr(request.app.state, "redis", None)
+    client = get_redis(request)
     if client is None:
         raise HTTPException(status_code=503, detail="Scheduling unavailable")
     key = "jarvis:scout"
@@ -66,8 +64,8 @@ async def job_scout_settings(
 
 @router.get("/jobs")
 async def list_jobs_endpoint(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     status: str | None = None,
     limit: int = 40,
 ) -> dict[str, Any]:
@@ -102,8 +100,8 @@ async def list_jobs_endpoint(
 @router.post("/jobs/discover")
 async def discover_jobs_endpoint(
     payload: JobDiscoverRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Discover and explainably rank matching jobs using verified profile and resume."""
     return await discover_and_rank_jobs(
@@ -117,8 +115,8 @@ async def discover_jobs_endpoint(
 @router.post("/jobs/{job_id}/draft")
 async def draft_job_endpoint(
     job_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Prepare a verified application draft without external submission."""
     return await prepare_job_application_draft(db, job_id=job_id)
@@ -127,8 +125,8 @@ async def draft_job_endpoint(
 @router.post("/jobs/draft-url")
 async def draft_job_by_url_endpoint(
     payload: JobDraftRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Prepare an application draft directly from a job URL."""
     return await prepare_job_application_draft(db, job_url=payload.jobUrl)
@@ -138,8 +136,8 @@ async def draft_job_by_url_endpoint(
 async def update_job_endpoint(
     job_id: str,
     payload: JobStatusUpdateRequest,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Update job status, notes, cover note, or follow-up reminder."""
     row = await update_job_status(

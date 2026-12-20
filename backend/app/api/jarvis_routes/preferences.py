@@ -1,21 +1,18 @@
-"""Jarvis preferences."""
+"""JARVIS preferences."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.jarvis import (
     JarvisSettings,
     PersonaConfig,
 )
 from app.db.models.settings import AppSettings
-from app.db.session import get_db_session
 from app.services.voice.types import merge_voice_fallback_config
 
 router = APIRouter()
@@ -23,8 +20,8 @@ router = APIRouter()
 
 @router.get("/settings")
 async def get_settings(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
     if not settings:
@@ -80,8 +77,8 @@ async def get_settings(
 @router.patch("/settings")
 async def update_settings(
     payload: dict[str, Any],
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
     if not settings:
@@ -156,8 +153,8 @@ async def update_settings(
 
 @router.get("/persona")
 async def get_persona(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     persona = (
         await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)))
@@ -177,8 +174,8 @@ async def get_persona(
 @router.post("/persona", status_code=201)
 async def create_persona(
     payload: dict[str, Any],
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     latest = (
         await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)))

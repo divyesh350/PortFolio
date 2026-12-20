@@ -1,19 +1,16 @@
-"""Jarvis skills."""
+"""JARVIS skills."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.jarvis_routes.shared import _get_redis
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.db.models.skills_artifacts import JarvisSkill
-from app.db.session import get_db_session
 from app.services.orchestrator import (
     execute_skill_run,
 )
@@ -58,8 +55,8 @@ class SkillRunRequest(BaseModel):
 
 @router.get("/skills")
 async def list_skills(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     pinned_only: bool = False,
 ) -> list[dict[str, Any]]:
     query = select(JarvisSkill).order_by(JarvisSkill.createdAt.desc())
@@ -95,8 +92,8 @@ async def list_skills(
 @router.post("/skills", status_code=201)
 async def create_skill(
     payload: SkillCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(select(JarvisSkill).where(JarvisSkill.slug == payload.slug))
@@ -128,8 +125,8 @@ async def create_skill(
 @router.get("/skills/{slug}")
 async def get_skill(
     slug: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
         await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
@@ -163,8 +160,8 @@ async def get_skill(
 async def update_skill(
     slug: str,
     payload: SkillUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
         await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
@@ -181,8 +178,8 @@ async def update_skill(
 @router.delete("/skills/{slug}")
 async def delete_skill(
     slug: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     skill = (
         await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
@@ -199,8 +196,8 @@ async def run_skill(
     slug: str,
     payload: SkillRunRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
         await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
@@ -210,7 +207,7 @@ async def run_skill(
 
     return await execute_skill_run(
         db,
-        _get_redis(request),
+        get_redis(request),
         skill=skill,
         model_requested=payload.model,
         effort=payload.effort,

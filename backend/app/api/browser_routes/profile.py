@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.browser_routes.shared import logger
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
-from app.db.session import get_db_session
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
     serialize_candidate_profile,
@@ -25,8 +22,8 @@ router = APIRouter()
 @router.post("/candidate-profile/resume")
 async def preview_resume(
     file: UploadFile,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     from app.services.career_resume import LIMIT, review_resume
 
@@ -35,8 +32,8 @@ async def preview_resume(
 
 @router.get("/candidate-profile")
 async def get_candidate_profile(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     try:
         prof = await get_or_create_candidate_profile(db)
@@ -102,8 +99,8 @@ class CandidateProfileUpdate(BaseModel):
 @router.put("/candidate-profile")
 async def update_candidate_profile(
     payload: CandidateProfileUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     prof = await get_or_create_candidate_profile(db, for_update=True)
     if prof.version != payload.version:

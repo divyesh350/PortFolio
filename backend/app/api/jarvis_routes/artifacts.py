@@ -1,18 +1,15 @@
-"""Jarvis artifacts."""
+"""JARVIS artifacts."""
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.skills_artifacts import JarvisArtifact
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -43,8 +40,8 @@ class ArtifactUpdate(BaseModel):
 
 @router.get("/artifacts")
 async def list_artifacts(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     archived: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
@@ -79,8 +76,8 @@ async def list_artifacts(
 @router.post("/artifacts", status_code=201)
 async def create_artifact(
     payload: ArtifactCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     artifact = JarvisArtifact(
         title=payload.title,
@@ -104,8 +101,8 @@ async def create_artifact(
 @router.get("/artifacts/{artifact_id}")
 async def get_artifact(
     artifact_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     artifact = (
         await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))
@@ -134,8 +131,8 @@ async def get_artifact(
 async def update_artifact(
     artifact_id: str,
     payload: ArtifactUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     artifact = (
         await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))
@@ -152,8 +149,8 @@ async def update_artifact(
 @router.delete("/artifacts/{artifact_id}")
 async def delete_artifact(
     artifact_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     artifact = (
         await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))

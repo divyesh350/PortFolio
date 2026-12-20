@@ -1,23 +1,20 @@
-"""Life_os planning."""
+"""Life OS planning."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.db.models.life_os import (
     LifeArea,
     LifeGoal,
     WorkspaceProject,
 )
-from app.db.session import get_db_session
 
 router = APIRouter()
 
@@ -142,8 +139,8 @@ def serialize_project(p: WorkspaceProject) -> dict[str, Any]:
 
 @router.get("/areas")
 async def list_areas(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     include_archived: bool = False,
 ) -> list[dict[str, Any]]:
     query = select(LifeArea)
@@ -157,8 +154,8 @@ async def list_areas(
 @router.post("/areas", status_code=201)
 async def create_area(
     payload: AreaCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
         await db.execute(select(LifeArea).where(LifeArea.slug == payload.slug))
@@ -185,8 +182,8 @@ async def create_area(
 async def update_area(
     area_id: str,
     payload: AreaUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
     if not area:
@@ -201,8 +198,8 @@ async def update_area(
 @router.delete("/areas/{area_id}")
 async def delete_area(
     area_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
     if not area:
@@ -214,8 +211,8 @@ async def delete_area(
 
 @router.get("/goals/tree")
 async def get_goals_tree(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     horizon: str | None = None,
     area_id: str | None = None,
 ) -> dict[str, Any]:
@@ -227,8 +224,8 @@ async def get_goals_tree(
 
 @router.get("/goals")
 async def list_goals(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     area_id: str | None = None,
     status: str | None = None,
     horizon: str | None = None,
@@ -247,8 +244,8 @@ async def list_goals(
 @router.post("/goals", status_code=201)
 async def create_goal(
     payload: GoalCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     goal = LifeGoal(
         title=payload.title,
@@ -274,8 +271,8 @@ async def create_goal(
 async def update_goal(
     goal_id: str,
     payload: GoalUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
     if not goal:
@@ -290,8 +287,8 @@ async def update_goal(
 @router.delete("/goals/{goal_id}")
 async def delete_goal(
     goal_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
     if not goal:
@@ -303,8 +300,8 @@ async def delete_goal(
 
 @router.get("/projects")
 async def list_projects(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     area_id: str | None = None,
     goal_id: str | None = None,
     status: str | None = None,
@@ -323,8 +320,8 @@ async def list_projects(
 @router.post("/projects", status_code=201)
 async def create_project(
     payload: ProjectCreate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     project = WorkspaceProject(
         title=payload.title,
@@ -345,8 +342,8 @@ async def create_project(
 async def update_project(
     project_id: str,
     payload: ProjectUpdate,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     project = (
         await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))
@@ -363,8 +360,8 @@ async def update_project(
 @router.delete("/projects/{project_id}")
 async def delete_project(
     project_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     project = (
         await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))

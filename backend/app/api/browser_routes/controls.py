@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.providers import list_browser_provider_options
 from app.browser.session_manager import (
     create_browser_session,
     send_session_command,
 )
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
-from app.db.session import get_db_session
+from app.core.utils import get_redis
 
 router = APIRouter()
 
@@ -40,8 +38,8 @@ class ControlBrowserRequest(BaseModel):
 
 @router.get("/providers/available")
 async def get_available_providers(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
     site: str = "",
     sessionKind: str = "general",
 ) -> dict[str, Any]:
@@ -53,13 +51,13 @@ async def get_available_providers(
 async def launch_browser(
     payload: LaunchBrowserRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Create and enqueue a live browser session on the chosen provider."""
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     try:
         return await create_browser_session(
             db,
@@ -79,13 +77,13 @@ async def control_browser_session(
     session_id: str,
     payload: ControlBrowserRequest,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Send Take Over, Resume, Pause, Stop, input relay, or browser_act commands."""
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     extra: dict[str, Any] = {}
     if payload.action.strip().lower() in ("submit", "approve_submit"):
         raise HTTPException(status_code=400, detail="Use the application approval card.")
@@ -114,13 +112,13 @@ async def control_browser_session(
 async def capture_session_cookies(
     session_id: str,
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Capture cookies from an active browser session into the portable encrypted Vault."""
     if await request.is_disconnected():
         return {"cancelled": True, "reply": ""}
-    redis_client = getattr(request.app.state, "redis", None)
+    redis_client = get_redis(request)
     return await send_session_command(
         db,
         redis_client,

@@ -1,22 +1,19 @@
-"""Jarvis workspace."""
+"""JARVIS workspace."""
 
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.jarvis_routes.shared import _get_redis
-from app.core.auth import require_admin
-from app.core.security import AdminSessionPayload
+from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis
 from app.db.models.jarvis import (
     GmailTriageItem,
     GoogleOAuthCredential,
 )
-from app.db.session import get_db_session
 from app.services.gmail_monitor import serialize_triage_item, sync_and_triage_gmail
 
 router = APIRouter()
@@ -24,8 +21,8 @@ router = APIRouter()
 
 @router.get("/workspace/check")
 async def check_workspace(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Probe granted access without returning mailbox, calendar or task contents."""
     import httpx
@@ -60,8 +57,8 @@ async def check_workspace(
 
 @router.get("/gmail/attention")
 async def get_gmail_attention(
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return unread Gmail triage items requiring attention & connection status."""
     cred = (
@@ -106,18 +103,18 @@ async def get_gmail_attention(
 @router.post("/gmail/sync")
 async def trigger_gmail_sync(
     request: Request,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, Any]:
     """Trigger immediate Gmail inbox sync & AI urgency triage."""
-    return await sync_and_triage_gmail(db, _get_redis(request), max_messages=15)
+    return await sync_and_triage_gmail(db, get_redis(request), max_messages=15)
 
 
 @router.post("/gmail/items/{item_id}/dismiss")
 async def dismiss_gmail_item(
     item_id: str,
-    _: Annotated[AdminSessionPayload, Depends(require_admin)],
-    db: Annotated[AsyncSession, Depends(get_db_session)],
+    _: SignedInAdmin,
+    db: DatabaseSession,
 ) -> dict[str, bool]:
     row = (
         await db.execute(select(GmailTriageItem).where(GmailTriageItem.id == item_id))
