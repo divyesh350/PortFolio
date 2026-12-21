@@ -21,24 +21,41 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
-    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, new_id, utc_now
 
+_SCOPED_NON_QUARANTINED = text(
+    '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL AND "quarantineReason" IS NULL'
+)
+
 
 class LifeArea(Base):
     """LifeArea table (`LifeArea`)."""
 
     __tablename__ = "LifeArea"
-    __table_args__ = (UniqueConstraint("slug", name="LifeArea_slug_key"),)
+    __table_args__ = (
+        Index(
+            "LifeArea_tenant_owner_slug_key",
+            "tenantId",
+            "ownerId",
+            "slug",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     slug: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     icon: Mapped[str] = mapped_column(String, default="compass", nullable=False)
@@ -58,8 +75,12 @@ class LifeGoal(Base):
     """LifeGoal table (`LifeGoal`)."""
 
     __tablename__ = "LifeGoal"
+    __table_args__ = (Index("LifeGoal_tenant_owner_status_idx", "tenantId", "ownerId", "status"),)
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     target: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -90,8 +111,14 @@ class WorkspaceProject(Base):
     """WorkspaceProject table (`WorkspaceProject`)."""
 
     __tablename__ = "WorkspaceProject"
+    __table_args__ = (
+        Index("WorkspaceProject_tenant_owner_status_idx", "tenantId", "ownerId", "status"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, default="active", nullable=False)
@@ -118,9 +145,21 @@ class HabitDefinition(Base):
     """HabitDefinition table (`HabitDefinition`)."""
 
     __tablename__ = "HabitDefinition"
-    __table_args__ = (UniqueConstraint("name", name="HabitDefinition_name_key"),)
+    __table_args__ = (
+        Index(
+            "HabitDefinition_tenant_owner_name_key",
+            "tenantId",
+            "ownerId",
+            "name",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     targetDays: Mapped[int] = mapped_column("targetDays", Integer, default=7, nullable=False)
@@ -149,9 +188,21 @@ class ScheduleWindow(Base):
     """ScheduleWindow table (`ScheduleWindow`)."""
 
     __tablename__ = "ScheduleWindow"
-    __table_args__ = (UniqueConstraint("name", name="ScheduleWindow_name_key"),)
+    __table_args__ = (
+        Index(
+            "ScheduleWindow_tenant_owner_name_key",
+            "tenantId",
+            "ownerId",
+            "name",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     weekdays: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
@@ -181,8 +232,31 @@ class JarvisTask(Base):
     """JarvisTask table (`JarvisTask`)."""
 
     __tablename__ = "JarvisTask"
+    __table_args__ = (
+        Index(
+            "JarvisTask_tenant_owner_google_task_id_key",
+            "tenantId",
+            "ownerId",
+            "google_task_id",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL '
+                'AND "google_task_id" IS NOT NULL AND "quarantineReason" IS NULL'
+            ),
+        ),
+        Index(
+            "JarvisTask_tenant_owner_status_idx",
+            "tenantId",
+            "ownerId",
+            "status",
+            "priority",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
@@ -204,9 +278,7 @@ class JarvisTask(Base):
         "goalId", String, ForeignKey("LifeGoal.id", ondelete="SET NULL"), nullable=True
     )
     # v11 Google Tasks two-way sync fields
-    googleTaskId: Mapped[str | None] = mapped_column(
-        "google_task_id", String, unique=True, nullable=True
-    )
+    googleTaskId: Mapped[str | None] = mapped_column("google_task_id", String, nullable=True)
     googleTaskListId: Mapped[str | None] = mapped_column(
         "google_task_list_id", String, nullable=True
     )
@@ -248,9 +320,21 @@ class FinanceBudget(Base):
     """FinanceBudget table (`FinanceBudget`)."""
 
     __tablename__ = "FinanceBudget"
-    __table_args__ = (UniqueConstraint("category", name="FinanceBudget_category_key"),)
+    __table_args__ = (
+        Index(
+            "FinanceBudget_tenant_owner_category_key",
+            "tenantId",
+            "ownerId",
+            "category",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     category: Mapped[str] = mapped_column(String, nullable=False)
     monthlyLimitPaise: Mapped[int] = mapped_column("monthlyLimitPaise", Integer, nullable=False)
     isActive: Mapped[bool] = mapped_column("isActive", Boolean, default=True, nullable=False)
@@ -266,8 +350,20 @@ class RecurringCommitment(Base):
     """RecurringCommitment table (`RecurringCommitment`)."""
 
     __tablename__ = "RecurringCommitment"
+    __table_args__ = (
+        Index(
+            "RecurringCommitment_tenant_owner_active_idx",
+            "tenantId",
+            "ownerId",
+            "isActive",
+            "dayOfMonth",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     category: Mapped[str] = mapped_column(String, nullable=False)
     amountPaise: Mapped[int] = mapped_column("amountPaise", Integer, nullable=False)
@@ -287,10 +383,21 @@ class HabitLog(Base):
 
     __tablename__ = "HabitLog"
     __table_args__ = (
-        UniqueConstraint("habitName", "logDate", name="HabitLog_habitName_logDate_key"),
+        Index(
+            "HabitLog_tenant_owner_habitName_logDate_key",
+            "tenantId",
+            "ownerId",
+            "habitName",
+            "logDate",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     habitName: Mapped[str] = mapped_column("habitName", String, nullable=False)
     logDate: Mapped[date] = mapped_column("logDate", Date, nullable=False)
     date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -308,8 +415,20 @@ class FinanceEntry(Base):
     """FinanceEntry table (`FinanceEntry`)."""
 
     __tablename__ = "FinanceEntry"
+    __table_args__ = (
+        Index(
+            "FinanceEntry_tenant_owner_type_date_idx",
+            "tenantId",
+            "ownerId",
+            "type",
+            "date",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     amountPaise: Mapped[int] = mapped_column("amountPaise", Integer, default=0, nullable=False)
     type: Mapped[str] = mapped_column(String, nullable=False)
@@ -332,8 +451,20 @@ class Reminder(Base):
     """Reminder table (`Reminder`)."""
 
     __tablename__ = "Reminder"
+    __table_args__ = (
+        Index(
+            "Reminder_tenant_owner_dueAt_idx",
+            "tenantId",
+            "ownerId",
+            "dueAt",
+            "isCompleted",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     dueAt: Mapped[datetime] = mapped_column("dueAt", DateTime(timezone=True), nullable=False)
@@ -361,9 +492,21 @@ class JarvisNotification(Base):
     """JarvisNotification table (`JarvisNotification`)."""
 
     __tablename__ = "JarvisNotification"
-    __table_args__ = (UniqueConstraint("dedupeKey", name="JarvisNotification_dedupeKey_key"),)
+    __table_args__ = (
+        Index(
+            "JarvisNotification_tenant_owner_dedupeKey_key",
+            "tenantId",
+            "ownerId",
+            "dedupeKey",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     dedupeKey: Mapped[str] = mapped_column("dedupeKey", String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)

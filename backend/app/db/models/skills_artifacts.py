@@ -9,10 +9,11 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
-    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -22,9 +23,24 @@ from app.db.models.base import Base, new_id, utc_now
 
 class JarvisSkill(Base):
     __tablename__ = "JarvisSkill"
-    __table_args__ = (UniqueConstraint("slug", name="JarvisSkill_slug_key"),)
+    __table_args__ = (
+        Index("JarvisSkill_isPinnedToDeck_idx", "isPinnedToDeck"),
+        Index(
+            "JarvisSkill_tenant_owner_slug_key",
+            "tenantId",
+            "ownerId",
+            "slug",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL AND "quarantineReason" IS NULL'
+            ),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     slug: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)

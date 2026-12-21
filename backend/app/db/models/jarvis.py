@@ -22,24 +22,42 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
-    UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.models.base import Base, VectorType, new_id, utc_now
 
+_SCOPED_NON_QUARANTINED = text(
+    '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL AND "quarantineReason" IS NULL'
+)
+
 
 class PersonaConfig(Base):
     """PersonaConfig table (`PersonaConfig`)."""
 
     __tablename__ = "PersonaConfig"
-    __table_args__ = (UniqueConstraint("version", name="PersonaConfig_version_key"),)
+    __table_args__ = (
+        Index("PersonaConfig_isActive_idx", "isActive"),
+        Index(
+            "PersonaConfig_tenant_owner_version_key",
+            "tenantId",
+            "ownerId",
+            "version",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     systemPrompt: Mapped[str] = mapped_column("systemPrompt", Text, nullable=False)
     changeSummary: Mapped[str] = mapped_column("changeSummary", Text, nullable=False)
@@ -141,6 +159,15 @@ class JarvisChatSession(Base):
         "summaryUpToCreatedAt", DateTime(timezone=True), nullable=True
     )
     contextJson: Mapped[dict[str, Any] | None] = mapped_column("contextJson", JSONB, nullable=True)
+    listeningStateJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "listeningStateJson", JSONB, nullable=True
+    )
+    activeTaskRunId: Mapped[str | None] = mapped_column(
+        "activeTaskRunId",
+        String,
+        ForeignKey("DurableTaskRun.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     lastMessageAt: Mapped[datetime] = mapped_column(
         "lastMessageAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -235,10 +262,38 @@ class JarvisProposal(Base):
     """JarvisProposal table (`JarvisProposal`)."""
 
     __tablename__ = "JarvisProposal"
+    __table_args__ = (
+        Index(
+            "JarvisProposal_tenant_owner_operationKey_key",
+            "tenantId",
+            "ownerId",
+            "operationKey",
+            unique=True,
+            postgresql_where=text('"operationKey" IS NOT NULL'),
+        ),
+        Index(
+            "JarvisProposal_destinationKey_idx",
+            "tenantId",
+            "ownerId",
+            "destinationKey",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
     ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
     tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
+    actorId: Mapped[str | None] = mapped_column("actorId", String, nullable=True)
+    destinationKey: Mapped[str | None] = mapped_column("destinationKey", String, nullable=True)
+    operationKey: Mapped[str | None] = mapped_column("operationKey", String, nullable=True)
+    resourceVersion: Mapped[str | None] = mapped_column("resourceVersion", String, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    invalidatedReason: Mapped[str | None] = mapped_column(
+        "invalidatedReason", String, nullable=True
+    )
+    approvedAt: Mapped[datetime | None] = mapped_column(
+        "approvedAt", DateTime(timezone=True), nullable=True
+    )
+    decidedBy: Mapped[str | None] = mapped_column("decidedBy", String, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
@@ -261,11 +316,23 @@ class JarvisProposal(Base):
 
 
 class JarvisSettings(Base):
-    """Singleton JarvisSettings table (`JarvisSettings`)."""
+    """Per-account JarvisSettings table (retains legacy `id='singleton'` compatibility)."""
 
     __tablename__ = "JarvisSettings"
+    __table_args__ = (
+        Index(
+            "JarvisSettings_tenant_owner_key",
+            "tenantId",
+            "ownerId",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default="singleton")
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     activeVoiceProvider: Mapped[str] = mapped_column(
         "activeVoiceProvider", String, default="edge", nullable=False
     )
@@ -435,8 +502,20 @@ class BrowserSession(Base):
     """BrowserSession table (`BrowserSession`)."""
 
     __tablename__ = "BrowserSession"
+    __table_args__ = (
+        Index(
+            "BrowserSession_tenant_owner_status_idx",
+            "tenantId",
+            "ownerId",
+            "status",
+            "startedAt",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     provider: Mapped[str] = mapped_column(String, nullable=False)
     providerUsed: Mapped[str | None] = mapped_column("provider_used", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
@@ -480,12 +559,25 @@ class BrowserSession(Base):
 
 
 class BrowserSiteConfig(Base):
-    """BrowserSiteConfig table (`BrowserSiteConfig`)."""
+    """Account-scoped BrowserSiteConfig table (surrogate `id` PK replaces `site` PK)."""
 
     __tablename__ = "BrowserSiteConfig"
-    __table_args__ = (UniqueConstraint("site", name="BrowserSiteConfig_site_key"),)
+    __table_args__ = (
+        Index(
+            "BrowserSiteConfig_tenant_owner_site_key",
+            "tenantId",
+            "ownerId",
+            "site",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
-    site: Mapped[str] = mapped_column(String, primary_key=True)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
+    site: Mapped[str] = mapped_column(String, nullable=False)
     mode: Mapped[str] = mapped_column(String, default="off", nullable=False)
     dailyCap: Mapped[int] = mapped_column("dailyCap", Integer, default=5, nullable=False)
     provider: Mapped[str] = mapped_column(String, default="browserless", nullable=False)
@@ -506,9 +598,22 @@ class BrowserProviderConfig(Base):
     """BrowserProviderConfig table (`BrowserProviderConfig`)."""
 
     __tablename__ = "BrowserProviderConfig"
-    __table_args__ = (UniqueConstraint("provider", name="BrowserProviderConfig_provider_key"),)
+    __table_args__ = (
+        Index("BrowserProviderConfig_provider_idx", "provider"),
+        Index(
+            "BrowserProviderConfig_tenant_owner_provider_key",
+            "tenantId",
+            "ownerId",
+            "provider",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     provider: Mapped[str] = mapped_column(String, nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     priority: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
@@ -535,9 +640,22 @@ class SiteConnection(Base):
     """SiteConnection table (`SiteConnection`)."""
 
     __tablename__ = "SiteConnection"
-    __table_args__ = (UniqueConstraint("site", name="SiteConnection_site_key"),)
+    __table_args__ = (
+        Index("SiteConnection_site_idx", "site"),
+        Index(
+            "SiteConnection_tenant_owner_site_key",
+            "tenantId",
+            "ownerId",
+            "site",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
     loginState: Mapped[str] = mapped_column(
         "loginState", String, default="unconfigured", nullable=False
@@ -568,8 +686,21 @@ class SessionVaultEntry(Base):
     """SessionVaultEntry table (`SessionVaultEntry`)."""
 
     __tablename__ = "SessionVaultEntry"
+    __table_args__ = (
+        Index(
+            "SessionVaultEntry_tenant_owner_site_idx",
+            "tenantId",
+            "ownerId",
+            "site",
+            "revokedAt",
+            "expiresAt",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     site: Mapped[str] = mapped_column(String, nullable=False)
     siteConnectionId: Mapped[str | None] = mapped_column("siteConnectionId", String, nullable=True)
     domainFilter: Mapped[str] = mapped_column("domainFilter", String, nullable=False)
@@ -596,12 +727,43 @@ class SessionVaultEntry(Base):
 
 
 class ProviderSecret(Base):
-    """AES-256-GCM encrypted API key vault managed from Settings."""
+    """AES-256-GCM encrypted API key vault managed from Settings.
+
+    Ownership invariant:
+    - Account-scoped keys carry non-null `(tenantId, ownerId)` and `isGlobalFallback=False`.
+    - Explicit operator global fallbacks carry `ownerId IS NULL` and `isGlobalFallback=True`.
+    - Quarantined legacy rows carry `ownerId IS NULL`, `isGlobalFallback=False`, and
+      a non-null `quarantineReason`.
+    """
 
     __tablename__ = "ProviderSecret"
-    __table_args__ = (UniqueConstraint("keyName", name="ProviderSecret_keyName_key"),)
+    __table_args__ = (
+        Index("ProviderSecret_category_idx", "category"),
+        Index(
+            "ProviderSecret_tenant_owner_keyName_key",
+            "tenantId",
+            "ownerId",
+            "keyName",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+        Index(
+            "ProviderSecret_global_fallback_keyName_key",
+            "keyName",
+            unique=True,
+            postgresql_where=text(
+                '"ownerId" IS NULL AND "isGlobalFallback" = true AND "quarantineReason" IS NULL'
+            ),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    isGlobalFallback: Mapped[bool] = mapped_column(
+        "isGlobalFallback", Boolean, default=False, nullable=False
+    )
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     keyName: Mapped[str] = mapped_column("keyName", String, nullable=False)
     category: Mapped[str] = mapped_column(String, nullable=False)
     label: Mapped[str] = mapped_column(String, nullable=False)
@@ -623,12 +785,54 @@ class ProviderSecret(Base):
 
 
 class GoogleOAuthCredential(Base):
-    """Encrypted Google Workspace OAuth tokens for Gmail, Calendar & Tasks."""
+    """Encrypted Google Workspace OAuth tokens scoped per account & Google `sub`."""
 
     __tablename__ = "GoogleOAuthCredential"
-    __table_args__ = (UniqueConstraint("email", name="GoogleOAuthCredential_email_key"),)
+    __table_args__ = (
+        Index(
+            "GoogleOAuthCredential_tenant_owner_status_idx",
+            "tenantId",
+            "ownerId",
+            "accountStatus",
+        ),
+        Index(
+            "GoogleOAuthCredential_tenant_owner_provider_key",
+            "tenantId",
+            "ownerId",
+            "providerAccountId",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL '
+                'AND "providerAccountId" IS NOT NULL AND "quarantineReason" IS NULL'
+            ),
+        ),
+        Index(
+            "GoogleOAuthCredential_tenant_owner_email_key",
+            "tenantId",
+            "ownerId",
+            text('lower("email")'),
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    providerAccountId: Mapped[str | None] = mapped_column(
+        "providerAccountId", String, nullable=True
+    )
+    accountStatus: Mapped[str] = mapped_column(
+        "accountStatus", String, default="active", nullable=False
+    )
+    lastCapabilityCheckAt: Mapped[datetime | None] = mapped_column(
+        "lastCapabilityCheckAt", DateTime(timezone=True), nullable=True
+    )
+    capabilitySnapshotJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "capabilitySnapshotJson", JSONB, nullable=True
+    )
+    reconnectReason: Mapped[str | None] = mapped_column("reconnectReason", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     email: Mapped[str] = mapped_column(String, nullable=False)
     scopes: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, nullable=False)
     encryptedAccessToken: Mapped[str] = mapped_column("encryptedAccessToken", Text, nullable=False)
@@ -655,14 +859,52 @@ class GoogleOAuthCredential(Base):
 
 
 class GmailTriageItem(Base):
-    """Metadata-only Gmail triage item flagged by GmailMonitorAgent."""
+    """Metadata-only Gmail triage item scoped to an account & Google credential."""
 
     __tablename__ = "GmailTriageItem"
     __table_args__ = (
-        UniqueConstraint("gmailMessageId", name="GmailTriageItem_gmailMessageId_key"),
+        Index(
+            "GmailTriageItem_tenant_owner_cred_idx",
+            "tenantId",
+            "ownerId",
+            "googleCredentialId",
+            "receivedAt",
+        ),
+        Index(
+            "GmailTriageItem_scope_cred_msg_key",
+            "tenantId",
+            "ownerId",
+            "googleCredentialId",
+            "gmailMessageId",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL '
+                'AND "googleCredentialId" IS NOT NULL AND "quarantineReason" IS NULL'
+            ),
+        ),
+        Index(
+            "GmailTriageItem_scope_msg_nocred_key",
+            "tenantId",
+            "ownerId",
+            "gmailMessageId",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL '
+                'AND "googleCredentialId" IS NULL AND "quarantineReason" IS NULL'
+            ),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    googleCredentialId: Mapped[str | None] = mapped_column(
+        "googleCredentialId",
+        String,
+        ForeignKey("GoogleOAuthCredential.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     gmailMessageId: Mapped[str] = mapped_column("gmailMessageId", String, nullable=False)
     threadId: Mapped[str | None] = mapped_column("threadId", String, nullable=True)
     sender: Mapped[str] = mapped_column(String, nullable=False)
@@ -688,11 +930,23 @@ class GmailTriageItem(Base):
 
 
 class CandidateApplyProfile(Base):
-    """Structured candidate profile used by Job Applier browser automation."""
+    """Account-scoped candidate profile used by Job Applier browser automation."""
 
     __tablename__ = "CandidateApplyProfile"
+    __table_args__ = (
+        Index(
+            "CandidateApplyProfile_tenant_owner_key",
+            "tenantId",
+            "ownerId",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+    )
 
-    id: Mapped[str] = mapped_column(String, primary_key=True, default="singleton")
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     fullName: Mapped[str] = mapped_column("fullName", String, default="", nullable=False)
     email: Mapped[str] = mapped_column(String, default="", nullable=False)
     phone: Mapped[str] = mapped_column(String, default="", nullable=False)
@@ -738,9 +992,28 @@ class JobApplication(Base):
     """Tracked job discovery, draft answers, approval, and follow-up pipeline."""
 
     __tablename__ = "JobApplication"
-    __table_args__ = (UniqueConstraint("dedupeHash", name="JobApplication_dedupeHash_key"),)
+    __table_args__ = (
+        Index(
+            "JobApplication_tenant_owner_dedupeHash_key",
+            "tenantId",
+            "ownerId",
+            "dedupeHash",
+            unique=True,
+            postgresql_where=_SCOPED_NON_QUARANTINED,
+        ),
+        Index(
+            "JobApplication_tenant_owner_status_idx",
+            "tenantId",
+            "ownerId",
+            "status",
+            "updatedAt",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     company: Mapped[str] = mapped_column(String, nullable=False)
     role: Mapped[str] = mapped_column(String, nullable=False)
     source: Mapped[str] = mapped_column(String, default="discovery", nullable=False)
@@ -750,6 +1023,15 @@ class JobApplication(Base):
     location: Mapped[str | None] = mapped_column(String, nullable=True)
     workMode: Mapped[str | None] = mapped_column("workMode", String, nullable=True)
     salaryRange: Mapped[str | None] = mapped_column("salaryRange", String, nullable=True)
+    postingDate: Mapped[datetime | None] = mapped_column(
+        "postingDate", DateTime(timezone=True), nullable=True
+    )
+    lastCheckedAt: Mapped[datetime | None] = mapped_column(
+        "lastCheckedAt", DateTime(timezone=True), nullable=True
+    )
+    salaryStatus: Mapped[str | None] = mapped_column("salaryStatus", String, nullable=True)
+    monthlyMinInr: Mapped[int | None] = mapped_column("monthlyMinInr", Integer, nullable=True)
+    annualMinInr: Mapped[int | None] = mapped_column("annualMinInr", Integer, nullable=True)
     matchScore: Mapped[int] = mapped_column("matchScore", Integer, default=0, nullable=False)
     matchReasonsJson: Mapped[Any] = mapped_column(
         "matchReasonsJson", JSONB, default=list, nullable=False

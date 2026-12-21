@@ -1,0 +1,279 @@
+"""
+File: workflow.py
+Description: SQLAlchemy ORM models for v16 Wave 1 transactional external-action ledger,
+             durable background task runs/steps, and prompt-free LLM usage telemetry.
+
+Responsibilities:
+    - Provide `ActionOperation` idempotency and reconciliation state for external writes.
+    - Provide `DurableTaskRun` and `DurableTaskStep` DAG truth with fencing leases.
+    - Provide prompt-free `LlmUsageEvent` telemetry comparing estimated vs reported tokens.
+
+Dependencies:
+    - sqlalchemy
+
+Used by:
+    - app.db.models.__init__
+    - app.services.action_approval (w1-isolation)
+    - app.services.usage_telemetry (w1-isolation)
+    - app.services.durable_tasks (w1-durable)
+
+Author: Divyesh
+Created: 2026-12-21
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.models.base import Base, new_id, utc_now
+
+
+class ActionOperation(Base):
+    """Single transactional idempotency & reconciliation ledger for external writes."""
+
+    __tablename__ = "ActionOperation"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenantId",
+            "ownerId",
+            "operationKey",
+            name="ActionOperation_tenant_owner_operationKey_key",
+        ),
+        CheckConstraint(
+            "status IN ('reserved','dispatching','succeeded','failed','unknown','cancelled')",
+            name="ActionOperation_status_check",
+        ),
+        Index("ActionOperation_status_updatedAt_idx", "status", "updatedAt"),
+        Index("ActionOperation_proposalId_idx", "proposalId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    operationKey: Mapped[str] = mapped_column("operationKey", String, nullable=False)
+    proposalId: Mapped[str | None] = mapped_column("proposalId", String, nullable=True)
+    actorId: Mapped[str] = mapped_column("actorId", String, nullable=False)
+    channel: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    destinationKey: Mapped[str] = mapped_column("destinationKey", String, nullable=False)
+    payloadHash: Mapped[str] = mapped_column("payloadHash", String, nullable=False)
+    resourceVersion: Mapped[str | None] = mapped_column("resourceVersion", String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="reserved", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    providerReceiptId: Mapped[str | None] = mapped_column(
+        "providerReceiptId", String, nullable=True
+    )
+    providerReceiptJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "providerReceiptJson", JSONB, nullable=True
+    )
+    reconcileCursor: Mapped[str | None] = mapped_column("reconcileCursor", String, nullable=True)
+    errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
+    expiresAt: Mapped[datetime | None] = mapped_column(
+        "expiresAt", DateTime(timezone=True), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+    completedAt: Mapped[datetime | None] = mapped_column(
+        "completedAt", DateTime(timezone=True), nullable=True
+    )
+
+
+class DurableTaskRun(Base):
+    """PostgreSQL source of truth for resumable, fenced background workflows."""
+
+    __tablename__ = "DurableTaskRun"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','running','paused','completed','failed',"
+            "'cancelled','partial','superseded')",
+            name="DurableTaskRun_status_check",
+        ),
+        Index(
+            "DurableTaskRun_tenant_owner_session_created_idx",
+            "tenantId",
+            "ownerId",
+            "sessionId",
+            "createdAt",
+        ),
+        Index(
+            "DurableTaskRun_status_enqueue_lease_idx",
+            "status",
+            "enqueueConfirmedAt",
+            "leaseExpiresAt",
+        ),
+        Index("DurableTaskRun_parentRunId_idx", "parentRunId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    sessionId: Mapped[str | None] = mapped_column("sessionId", String, nullable=True)
+    parentRunId: Mapped[str | None] = mapped_column(
+        "parentRunId",
+        String,
+        ForeignKey("DurableTaskRun.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    originRevision: Mapped[int | None] = mapped_column("originRevision", Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, default="queued", nullable=False)
+    phase: Mapped[str | None] = mapped_column(String, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    fenceToken: Mapped[int] = mapped_column("fenceToken", BigInteger, default=0, nullable=False)
+    leaseOwner: Mapped[str | None] = mapped_column("leaseOwner", String, nullable=True)
+    leaseExpiresAt: Mapped[datetime | None] = mapped_column(
+        "leaseExpiresAt", DateTime(timezone=True), nullable=True
+    )
+    filtersJson: Mapped[dict[str, Any] | None] = mapped_column("filtersJson", JSONB, nullable=True)
+    prohibitionsJson: Mapped[Any | None] = mapped_column("prohibitionsJson", JSONB, nullable=True)
+    countersJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "countersJson", JSONB, nullable=True
+    )
+    lastVerifiedArtifactId: Mapped[str | None] = mapped_column(
+        "lastVerifiedArtifactId", String, nullable=True
+    )
+    lastVerifiedAt: Mapped[datetime | None] = mapped_column(
+        "lastVerifiedAt", DateTime(timezone=True), nullable=True
+    )
+    lastCheckpointJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "lastCheckpointJson", JSONB, nullable=True
+    )
+    errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
+    errorMessage: Mapped[str | None] = mapped_column("errorMessage", Text, nullable=True)
+    enqueueConfirmedAt: Mapped[datetime | None] = mapped_column(
+        "enqueueConfirmedAt", DateTime(timezone=True), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    steps: Mapped[list[DurableTaskStep]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class DurableTaskStep(Base):
+    """DAG step node belonging to a `DurableTaskRun` with monotonic fencing."""
+
+    __tablename__ = "DurableTaskStep"
+    __table_args__ = (
+        UniqueConstraint("runId", "stepKey", name="DurableTaskStep_runId_stepKey_key"),
+        CheckConstraint(
+            "status IN ('pending','queued','running','completed','failed',"
+            "'skipped','cancelled','unknown')",
+            name="DurableTaskStep_status_check",
+        ),
+        Index("DurableTaskStep_runId_status_idx", "runId", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    runId: Mapped[str] = mapped_column(
+        "runId",
+        String,
+        ForeignKey("DurableTaskRun.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stepKey: Mapped[str] = mapped_column("stepKey", String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    dependsOnJson: Mapped[list[str]] = mapped_column(
+        "dependsOnJson", JSONB, default=list, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    maxAttempts: Mapped[int] = mapped_column("maxAttempts", Integer, default=3, nullable=False)
+    fenceToken: Mapped[int] = mapped_column("fenceToken", BigInteger, default=0, nullable=False)
+    leaseOwner: Mapped[str | None] = mapped_column("leaseOwner", String, nullable=True)
+    leaseExpiresAt: Mapped[datetime | None] = mapped_column(
+        "leaseExpiresAt", DateTime(timezone=True), nullable=True
+    )
+    idempotencyKey: Mapped[str | None] = mapped_column("idempotencyKey", String, nullable=True)
+    isSideEffect: Mapped[bool] = mapped_column(
+        "isSideEffect", Boolean, default=False, nullable=False
+    )
+    inputJson: Mapped[dict[str, Any] | None] = mapped_column("inputJson", JSONB, nullable=True)
+    outputJson: Mapped[dict[str, Any] | None] = mapped_column("outputJson", JSONB, nullable=True)
+    checkpointJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "checkpointJson", JSONB, nullable=True
+    )
+    errorCode: Mapped[str | None] = mapped_column("errorCode", String, nullable=True)
+    startedAt: Mapped[datetime | None] = mapped_column(
+        "startedAt", DateTime(timezone=True), nullable=True
+    )
+    completedAt: Mapped[datetime | None] = mapped_column(
+        "completedAt", DateTime(timezone=True), nullable=True
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+    run: Mapped[DurableTaskRun] = relationship(back_populates="steps")
+
+
+class LlmUsageEvent(Base):
+    """Prompt-free per-call LLM telemetry comparing estimated vs reported usage.
+
+    Security invariant: MUST NEVER include prompt, message, or completion text columns.
+    """
+
+    __tablename__ = "LlmUsageEvent"
+    __table_args__ = (
+        Index("LlmUsageEvent_tenant_owner_created_idx", "tenantId", "ownerId", "createdAt"),
+        Index("LlmUsageEvent_taskRunId_idx", "taskRunId"),
+        Index("LlmUsageEvent_runId_idx", "runId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    taskRunId: Mapped[str | None] = mapped_column("taskRunId", String, nullable=True)
+    runId: Mapped[str | None] = mapped_column("runId", String, nullable=True)
+    surface: Mapped[str] = mapped_column(String, default="chat", nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    promptTokensEst: Mapped[int | None] = mapped_column("promptTokensEst", Integer, nullable=True)
+    promptTokensActual: Mapped[int | None] = mapped_column(
+        "promptTokensActual", Integer, nullable=True
+    )
+    completionTokensActual: Mapped[int | None] = mapped_column(
+        "completionTokensActual", Integer, nullable=True
+    )
+    costMicrosEst: Mapped[int | None] = mapped_column("costMicrosEst", Integer, nullable=True)
+    costMicrosActual: Mapped[int | None] = mapped_column("costMicrosActual", Integer, nullable=True)
+    costUsdEstimate: Mapped[float | None] = mapped_column("costUsdEstimate", Float, nullable=True)
+    droppedHistoryCount: Mapped[int] = mapped_column(
+        "droppedHistoryCount", Integer, default=0, nullable=False
+    )
+    droppedToolCount: Mapped[int] = mapped_column(
+        "droppedToolCount", Integer, default=0, nullable=False
+    )
+    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
+    rateLimitReason: Mapped[str | None] = mapped_column("rateLimitReason", String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="ok", nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
