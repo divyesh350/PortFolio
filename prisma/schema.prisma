@@ -92,26 +92,36 @@ model PersonaConfig {
 }
 
 model KnowledgeEmbedding {
-  id             String                      @id @default(cuid())
-  title          String?
-  autoTitle      String?
-  content        String
-  category       String
-  kind           MemoryKind                  @default(fact)
-  expiresAt      DateTime?
-  entityKey      String?
-  sourceType     String                      @default("chat")
-  sourceRef      String?
-  b2ObjectKey    String?
-  ingestStatus   String                      @default("ready")
-  isPublic       Boolean                     @default(false)
-  embeddingModel String                      @default("gemini-embedding-2")
-  dimensions     Int                         @default(768)
-  isActive       Boolean                     @default(true)
-  supersededById String?
-  embedding      Unsupported("vector(768)")?
-  createdAt      DateTime                    @default(now())
-  updatedAt      DateTime                    @updatedAt
+  id              String                      @id @default(cuid())
+  ownerId         String                      @default("default")
+  tenantId        String                      @default("default")
+  title           String?
+  autoTitle       String?
+  content         String
+  category        String
+  kind            MemoryKind                  @default(fact)
+  factType        String                      @default("fact")
+  status          String                      @default("confirmed")
+  subjectKey      String?
+  confidence      Float?
+  effectiveDate   DateTime?
+  sourceMessageId String?
+  sourceSeq       BigInt?
+  evidenceQuote   String?
+  expiresAt       DateTime?
+  entityKey       String?
+  sourceType      String                      @default("chat")
+  sourceRef       String?
+  b2ObjectKey     String?
+  ingestStatus    String                      @default("ready")
+  isPublic        Boolean                     @default(false)
+  embeddingModel  String                      @default("gemini-embedding-2")
+  dimensions      Int                         @default(768)
+  isActive        Boolean                     @default(true)
+  supersededById  String?
+  embedding       Unsupported("vector(768)")?
+  createdAt       DateTime                    @default(now())
+  updatedAt       DateTime                    @updatedAt
 
   @@index([isActive, category])
   @@index([isActive, kind, expiresAt])
@@ -119,38 +129,67 @@ model KnowledgeEmbedding {
   @@index([isPublic, isActive])
   @@index([embeddingModel])
   @@index([supersededById])
+  @@index([tenantId, ownerId, isActive, status])
+  @@index([tenantId, ownerId, subjectKey])
+  @@index([tenantId, ownerId, sourceMessageId])
+}
+
+model MemoryTombstone {
+  id            String   @id @default(cuid())
+  ownerId       String   @default("default")
+  tenantId      String   @default("default")
+  scope         String
+  targetKey     String
+  deletedBefore DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  @@index([tenantId, ownerId, scope, targetKey])
 }
 
 model JarvisChatSession {
-  id            String          @id @default(cuid())
-  title         String          @default("New Chat")
-  agentId       String          @default("auto")
-  pinned        Boolean         @default(false)
-  archived      Boolean         @default(false)
-  contextJson   Json?
-  lastMessageAt DateTime        @default(now())
-  createdAt     DateTime        @default(now())
-  updatedAt     DateTime        @updatedAt
-  messages      JarvisMessage[]
+  id                   String          @id @default(cuid())
+  ownerId              String          @default("default")
+  tenantId             String          @default("default")
+  title                String          @default("New Chat")
+  agentId              String          @default("auto")
+  pinned               Boolean         @default(false)
+  archived             Boolean         @default(false)
+  isTemporary          Boolean         @default(false)
+  memoryEnabled        Boolean         @default(true)
+  summaryText          String?
+  summaryUpToCreatedAt DateTime?
+  contextJson          Json?
+  lastMessageAt        DateTime        @default(now())
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  messages             JarvisMessage[]
 
   @@index([archived, pinned, lastMessageAt])
+  @@index([tenantId, ownerId, archived, pinned, lastMessageAt])
 }
 
 model JarvisMessage {
-  id        String             @id @default(cuid())
-  sessionId String?
-  role      String
-  content   String
-  metadata  Json?
-  createdAt DateTime           @default(now())
-  session   JarvisChatSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  id                String             @id @default(cuid())
+  sessionId         String?
+  role              String
+  content           String
+  metadata          Json?
+  clientTurnId      String?
+  memoryStatus      String?
+  memoryReceiptJson Json?
+  createdAt         DateTime           @default(now())
+  session           JarvisChatSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([createdAt])
   @@index([sessionId, createdAt])
+  @@index([sessionId, clientTurnId])
 }
 
 model JarvisExecutionRun {
   id           String                @id @default(cuid())
+  ownerId      String                @default("default")
+  tenantId     String                @default("default")
+  sessionId    String?
   triggerType  String
   triggerRefId String?
   title        String
@@ -164,6 +203,7 @@ model JarvisExecutionRun {
 
   @@index([status, startedAt(sort: Desc)])
   @@index([triggerType, startedAt(sort: Desc)])
+  @@index([tenantId, ownerId, sessionId, startedAt(sort: Desc)])
 }
 
 model JarvisToolCallEvent {
@@ -188,21 +228,24 @@ model JarvisToolCallEvent {
 }
 
 model JarvisProposal {
-  id          String    @id @default(cuid())
-  source      String
-  kind        String
-  summary     String
-  payload     Json
-  payloadHash String
+  id               String    @id @default(cuid())
+  ownerId          String    @default("default")
+  tenantId         String    @default("default")
+  source           String
+  kind             String
+  summary          String
+  payload          Json
+  payloadHash      String
   executionReceipt Json?
-  status      String    @default("pending")
-  expiresAt   DateTime
-  resolvedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  status           String    @default("pending")
+  expiresAt        DateTime
+  resolvedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([status, expiresAt])
   @@index([kind, payloadHash, status])
+  @@index([tenantId, ownerId, status, expiresAt])
 }
 
 model LifeArea {
@@ -575,6 +618,8 @@ model JarvisSkillRun {
 
 model JarvisArtifact {
   id           String   @id @default(cuid())
+  ownerId      String   @default("default")
+  tenantId     String   @default("default")
   title        String
   kind         String
   sourceType   String
@@ -592,6 +637,7 @@ model JarvisArtifact {
 
   @@index([isArchived, createdAt(sort: Desc)])
   @@index([isPinnedApp])
+  @@index([tenantId, ownerId, isArchived, createdAt(sort: Desc)])
 }
 
 model BrowserSession {

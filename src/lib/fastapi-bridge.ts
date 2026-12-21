@@ -78,6 +78,9 @@ export async function proxyRequestToFastApi(
     "referer",
     "x-forwarded-host",
     "x-forwarded-proto",
+    "x-idempotency-key",
+    "idempotency-key",
+    "x-client-turn-id",
     "host",
   ]) {
     const value = request.headers.get(name);

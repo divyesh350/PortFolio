@@ -15,7 +15,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -44,6 +55,8 @@ class KnowledgeEmbedding(Base):
     __tablename__ = "KnowledgeEmbedding"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
     title: Mapped[str | None] = mapped_column(String, nullable=True)
     autoTitle: Mapped[str | None] = mapped_column("autoTitle", String, nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -53,6 +66,16 @@ class KnowledgeEmbedding(Base):
         default="fact",
         nullable=False,
     )
+    factType: Mapped[str] = mapped_column("factType", String, default="fact", nullable=False)
+    status: Mapped[str] = mapped_column("status", String, default="confirmed", nullable=False)
+    subjectKey: Mapped[str | None] = mapped_column("subjectKey", String, nullable=True)
+    confidence: Mapped[float | None] = mapped_column("confidence", Float, nullable=True)
+    effectiveDate: Mapped[datetime | None] = mapped_column(
+        "effectiveDate", DateTime(timezone=True), nullable=True
+    )
+    sourceMessageId: Mapped[str | None] = mapped_column("sourceMessageId", String, nullable=True)
+    sourceSeq: Mapped[int | None] = mapped_column("sourceSeq", BigInteger, nullable=True)
+    evidenceQuote: Mapped[str | None] = mapped_column("evidenceQuote", Text, nullable=True)
     expiresAt: Mapped[datetime | None] = mapped_column(
         "expiresAt", DateTime(timezone=True), nullable=True
     )
@@ -79,16 +102,44 @@ class KnowledgeEmbedding(Base):
     )
 
 
+class MemoryTombstone(Base):
+    """Durable deletion tombstones preventing late workers from resurrecting forgotten facts."""
+
+    __tablename__ = "MemoryTombstone"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
+    scope: Mapped[str] = mapped_column(String, nullable=False)
+    targetKey: Mapped[str] = mapped_column("targetKey", String, nullable=False)
+    deletedBefore: Mapped[datetime] = mapped_column(
+        "deletedBefore", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class JarvisChatSession(Base):
     """JarvisChatSession table (`JarvisChatSession`)."""
 
     __tablename__ = "JarvisChatSession"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
     title: Mapped[str] = mapped_column(String, default="New Chat", nullable=False)
     agentId: Mapped[str] = mapped_column("agentId", String, default="auto", nullable=False)
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    isTemporary: Mapped[bool] = mapped_column("isTemporary", Boolean, default=False, nullable=False)
+    memoryEnabled: Mapped[bool] = mapped_column(
+        "memoryEnabled", Boolean, default=True, nullable=False
+    )
+    summaryText: Mapped[str | None] = mapped_column("summaryText", Text, nullable=True)
+    summaryUpToCreatedAt: Mapped[datetime | None] = mapped_column(
+        "summaryUpToCreatedAt", DateTime(timezone=True), nullable=True
+    )
     contextJson: Mapped[dict[str, Any] | None] = mapped_column("contextJson", JSONB, nullable=True)
     lastMessageAt: Mapped[datetime] = mapped_column(
         "lastMessageAt", DateTime(timezone=True), default=utc_now, nullable=False
@@ -116,6 +167,11 @@ class JarvisMessage(Base):
     role: Mapped[str] = mapped_column(String, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     metadataJson: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSONB, nullable=True)
+    clientTurnId: Mapped[str | None] = mapped_column("clientTurnId", String, nullable=True)
+    memoryStatus: Mapped[str | None] = mapped_column("memoryStatus", String, nullable=True)
+    memoryReceiptJson: Mapped[dict[str, Any] | None] = mapped_column(
+        "memoryReceiptJson", JSONB, nullable=True
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -127,6 +183,9 @@ class JarvisExecutionRun(Base):
     __tablename__ = "JarvisExecutionRun"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
+    sessionId: Mapped[str | None] = mapped_column("sessionId", String, nullable=True)
     triggerType: Mapped[str] = mapped_column("triggerType", String, nullable=False)
     triggerRefId: Mapped[str | None] = mapped_column("triggerRefId", String, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False)
@@ -178,6 +237,8 @@ class JarvisProposal(Base):
     __tablename__ = "JarvisProposal"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)

@@ -38,7 +38,11 @@ from app.core.security import (
     verify_session_token,
     verify_tenant_token,
 )
-from app.core.utils import set_current_tenant_id
+from app.core.utils import (
+    resolve_account_scope,
+    set_current_owner_id,
+    set_current_tenant_id,
+)
 from app.db.session import get_db_session
 from app.services.secrets import resolve_secret
 
@@ -123,7 +127,9 @@ async def get_current_admin(request: Request) -> AdminSessionPayload | None:
         if tenant_key:
             session = verify_tenant_token(tenant_token, tenant_key)
             if session is not None and not await _is_sid_revoked(request, session.sid):
-                set_current_tenant_id(session.tenant_id)
+                scope = resolve_account_scope(session)
+                set_current_tenant_id(scope.tenant_id)
+                set_current_owner_id(scope.owner_id)
                 return session
 
     token = request.cookies.get(SESSION_COOKIE_NAME)
@@ -132,7 +138,9 @@ async def get_current_admin(request: Request) -> AdminSessionPayload | None:
     secret = settings.auth_secret or None
     session = verify_session_token(token, secret_override=secret)
     if session is not None and not await _is_sid_revoked(request, session.sid):
-        set_current_tenant_id(session.tenant_id)
+        scope = resolve_account_scope(session)
+        set_current_tenant_id(scope.tenant_id)
+        set_current_owner_id(scope.owner_id)
         return session
     return None
 

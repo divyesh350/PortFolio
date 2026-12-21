@@ -25,6 +25,7 @@ import asyncio
 import contextlib
 import re
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -42,12 +43,81 @@ from app.db.models.jarvis import JarvisSettings
 _ARQ_POOLS: dict[int, ArqRedis] = {}
 _HTTP_CLIENTS: dict[int, httpx.AsyncClient] = {}
 CURRENT_TENANT_ID: ContextVar[str] = ContextVar("current_tenant_id", default="default")
+CURRENT_OWNER_ID: ContextVar[str] = ContextVar("current_owner_id", default="default")
 DEFAULT_ASSISTANT_NAME = "JARVIS"
 ASSISTANT_NAME_MIN_LENGTH = 1
 ASSISTANT_NAME_MAX_LENGTH = 24
+MAX_TURN_CHARS = 24_000
+MAX_TURN_UTF8_BYTES = 120_000
+WARN_PASTE_CHARS = 12_000
+IMPORT_CHUNK_CHARS = 8_000
+MAX_IMPORT_BYTES = 500_000
+MAX_IMPORT_CHUNKS = 40
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _HTML_TAG_RE = re.compile(r"<[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
+
+
+@dataclass(frozen=True, slots=True)
+class AccountScope:
+    """Isolated owner + workspace scope attached to every DB read, write, cache key, and stream."""
+
+    tenant_id: str = "default"
+    owner_id: str = "default"
+
+
+def resolve_account_scope(admin: Any | None = None) -> AccountScope:
+    """Derive strict `(tenant_id, owner_id)` scope from an authenticated session payload.
+
+    Legacy single-owner password logins (`sub="admin"`, `role="owner"`, `tenant_id="default"`)
+    map to `owner_id="default"` so pre-upgrade rows stay accessible without leaking across
+    distinct accounts (`sub` values).
+    """
+    if admin is None:
+        return AccountScope(
+            tenant_id=get_current_tenant_id(),
+            owner_id=get_current_owner_id(),
+        )
+    raw_tid = getattr(admin, "tenant_id", None) or "default"
+    tid = str(raw_tid).strip() or "default"
+    raw_sub = getattr(admin, "sub", None)
+    role = str(getattr(admin, "role", "") or "").strip().lower()
+    if raw_sub == "admin" and tid == "default" and role == "owner":
+        oid = "default"
+    elif isinstance(raw_sub, str) and raw_sub.strip():
+        oid = raw_sub.strip()
+    else:
+        oid = "default"
+    return AccountScope(tenant_id=tid, owner_id=oid)
+
+
+def get_current_owner_id() -> str:
+    """Return the active owner ID from contextvars (defaults to 'default')."""
+    oid = CURRENT_OWNER_ID.get()
+    return oid.strip() if isinstance(oid, str) and oid.strip() else "default"
+
+
+def set_current_owner_id(owner_id: str | None) -> Any:
+    """Bind owner_id into CURRENT_OWNER_ID and return the ContextVar reset token."""
+    oid = (owner_id or "default").strip() or "default"
+    return CURRENT_OWNER_ID.set(oid)
+
+
+def scope_redis_key(scope: AccountScope | None, suffix: str) -> str:
+    """Prefix any Redis key with `t:{tenantId}:u:{ownerId}:` for strict account isolation."""
+    active = (
+        scope
+        if scope is not None
+        else AccountScope(
+            tenant_id=get_current_tenant_id(),
+            owner_id=get_current_owner_id(),
+        )
+    )
+    clean_suffix = suffix.lstrip(":")
+    prefix = f"t:{active.tenant_id}:u:{active.owner_id}:"
+    if clean_suffix.startswith(prefix):
+        return clean_suffix
+    return f"{prefix}{clean_suffix}"
 
 
 def get_current_tenant_id() -> str:
