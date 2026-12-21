@@ -2,11 +2,15 @@
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState, useCallback, useRef } from "react";
-type Task = { id: string; title: string; state: string; created: string };
+import {
+  AgentActivityCard,
+  type AgentTaskItem,
+} from "@/components/jarvis/shared/agent-activity-card";
+type Task = AgentTaskItem;
 const active = (t: Task) => ["Running", "Queued"].includes(t.state);
 export function AgentInbox() {
   const path = usePathname();
-  return path === "/today" ? null : <ExecutionConsole />;
+  return path === "/today" || path === "/chat" ? null : <ExecutionConsole />;
 }
 export function ExecutionConsole({
   children,
@@ -197,38 +201,14 @@ export function ExecutionConsole({
                   Connection interrupted · Retry
                 </button>
               )}
-              {tasks.map((t) => (
-                <section
-                  key={t.id}
-                  className="mt-3 border-t border-cd-line pt-3"
-                >
-                  <p className="text-sm wrap-break-word">{t.title}</p>
-                  <div className="mt-2 flex items-center justify-between gap-2 text-xs text-cd-muted">
-                    <span>
-                      {t.state} ·{" "}
-                      {new Date(t.created).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                    {active(t) ? (
-                      <button type="button" onClick={() => void stop(t.id)}>
-                        Cancel result
-                      </button>
-                    ) : t.state === "Ready" ? (
-                      <Link
-                        className="underline"
-                        href={"/artifacts?id=" + encodeURIComponent(t.id)}
-                        onClick={() => setOpen(false)}
-                      >
-                        Open result
-                      </Link>
-                    ) : t.state === "Needs profile" ? (
-                      <Link href="/career#profile">Edit profile</Link>
-                    ) : null}
-                  </div>
-                </section>
-              ))}
+              {tasks.length > 0 ? (
+                <AgentActivityCard
+                  className="mt-3"
+                  tasks={tasks}
+                  onCancel={(id) => void stop(id)}
+                  compact
+                />
+              ) : null}
             </>
           )}
           {tab === "Outputs" && (

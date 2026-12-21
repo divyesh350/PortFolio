@@ -187,6 +187,7 @@ export function useJarvisVoice({
   const speechRestartTimerRef = useRef<number | null>(null);
   const lastAudioBlobRef = useRef<Blob | null>(null);
   const lastAudioTurnIdRef = useRef<string | null>(null);
+  const lastSpokenRef = useRef<{ text: string; at: number } | null>(null);
 
   const buildPauseDetectorOptions = useCallback(() => {
     const lc = liveCallRef.current;
@@ -753,6 +754,13 @@ export function useJarvisVoice({
     async (text: string) => {
       const clean = stripMarkdownForSpeech(text);
       if (!clean) return;
+      const now = Date.now();
+      const prev = lastSpokenRef.current;
+      // Avoid double-speaking identical replies triggered by duplicate stream events or rerenders.
+      if (prev && prev.text === clean && now - prev.at < 3500) {
+        return;
+      }
+      lastSpokenRef.current = { text: clean, at: now };
       cancelledRef.current = false;
       turnAbortRef.current?.abort();
       const ctrl = new AbortController();
