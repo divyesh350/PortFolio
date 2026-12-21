@@ -64,6 +64,75 @@ def _task_due_utc(task: JarvisTask) -> datetime | None:
     return task.dueDate if task.dueDate.tzinfo is not None else task.dueDate.replace(tzinfo=UTC)
 
 
+def _focus_window(
+    now: datetime,
+    tasks: list[JarvisTask],
+    schedules: list[ScheduleWindow],
+    reminders: list[Reminder],
+    settings: JarvisSettings | None,
+) -> dict[str, Any] | None:
+    """Suggest one bounded block using known Life OS windows. Never book time."""
+    if not tasks or is_within_quiet_hours(settings, now_utc=now):
+        return None
+    start = now.replace(second=0, microsecond=0)
+    if start < now:
+        start += timedelta(minutes=1)
+    start = max(start, now.replace(hour=8, minute=0, second=0, microsecond=0))
+    deadline = now.replace(hour=21, minute=0, second=0, microsecond=0)
+    if getattr(settings, "quietHoursEnabled", False):
+        hour, minute = parse_hhmm(settings.quietHoursStart, "22:00")
+        quiet = deadline.replace(hour=hour, minute=minute)
+        if quiet > now:
+            deadline = min(deadline, quiet)
+    busy = []
+    for schedule in schedules:
+        try:
+            begin = datetime.strptime(schedule.startTime, "%H:%M").time()
+            end = datetime.strptime(schedule.endTime, "%H:%M").time() if schedule.endTime else None
+        except (ValueError, TypeError):
+            continue
+        left = datetime.combine(now.date(), begin, now.tzinfo)
+        right = (
+            datetime.combine(now.date(), end, now.tzinfo) if end else left + timedelta(minutes=1)
+        )
+        if right <= left:
+            right += timedelta(days=1)
+        days = {str(w).lower()[:3] for w in schedule.weekdays or []}
+        for offset in (timedelta(days=-1), timedelta()):
+            day = left + offset
+            if not days or day.strftime("%a").lower() in days:
+                busy.append((day, right + offset))
+    for reminder in reminders:
+        if reminder.dueAt:
+            point = reminder.dueAt.astimezone(now.tzinfo)
+            busy.append((point, point + timedelta(minutes=1)))
+    priority = {"urgent": 0, "high": 1, "medium": 2, "low": 3}
+    ordered = sorted(
+        tasks, key=lambda task: (priority.get(task.priority, 2), _task_due_utc(task) or deadline)
+    )
+    for left, right in [*sorted(busy), (deadline, deadline)]:
+        if start >= deadline:
+            return None
+        available = int((min(left, deadline) - start).total_seconds() // 60)
+        for task in ordered:
+            due = _task_due_utc(task)
+            minutes = min(45, max(1, task.estimatedMinutes or 25))
+            if minutes > available or (
+                due and due > now and start + timedelta(minutes=minutes) > due
+            ):
+                continue
+            return {
+                "title": task.title,
+                "start": start.strftime("%H:%M"),
+                "end": (start + timedelta(minutes=minutes)).strftime("%H:%M"),
+                "minutes": minutes,
+                "availableMinutes": available,
+                "reason": "Overdue" if due and due < now else "Due today",
+            }
+        start = max(start, right)
+    return None
+
+
 async def build_daily_briefing_payload(
     db: AsyncSession,
     *,
@@ -80,7 +149,7 @@ async def build_daily_briefing_payload(
         (
             await db.execute(
                 select(JarvisTask)
-                .where(JarvisTask.status != "completed")
+                .where(JarvisTask.status.not_in(("done", "completed", "cancelled", "canceled")))
                 .order_by(JarvisTask.dueDate.asc().nulls_last(), JarvisTask.createdAt.desc())
                 .limit(200)
             )
@@ -197,8 +266,28 @@ async def build_daily_briefing_payload(
         .all()
     )
 
+    dismissed = set(
+        (
+            await db.execute(
+                select(JarvisNotification.dedupeKey).where(
+                    JarvisNotification.webDismissedAt.is_not(None),
+                    JarvisNotification.webDismissedAt >= day_start_utc,
+                    JarvisNotification.webDismissedAt < day_end_utc,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    hide_overdue = f"proactive:overdue_nudge:{local_date_str}" in dismissed
+    hide_briefing = f"proactive:daily_briefing:{local_date_str}" in dismissed
+    visible_followups = [
+        job
+        for job in due_followups
+        if f"proactive:job_followup:{job.id}:{local_date_str}" not in dismissed
+    ]
     suggestions: list[dict[str, Any]] = []
-    if overdue_tasks:
+    if overdue_tasks and not hide_overdue:
         suggestions.append(
             {
                 "kind": "overdue_tasks",
@@ -216,12 +305,12 @@ async def build_daily_briefing_payload(
                 "actionHref": "/chat",
             }
         )
-    if due_followups:
+    if visible_followups:
         suggestions.append(
             {
                 "kind": "job_followup",
-                "title": f"{len(due_followups)} job application follow-up(s) due",
-                "detail": ", ".join(f"{j.role} @ {j.company}" for j in due_followups[:3]),
+                "title": f"{len(visible_followups)} job application follow-up(s) due",
+                "detail": ", ".join(f"{j.role} @ {j.company}" for j in visible_followups[:3]),
                 "actionHref": "/browser",
             }
         )
@@ -253,6 +342,17 @@ async def build_daily_briefing_payload(
 
     return {
         "date": local_date_str,
+        "dismissed": hide_briefing,
+        "localMinutes": now_local.hour * 60 + now_local.minute,
+        "focusWindow": None
+        if hide_briefing
+        else _focus_window(
+            now_local,
+            (overdue_tasks if not hide_overdue else []) + due_today_tasks,
+            all_schedules,
+            due_reminders,
+            settings_row,
+        ),
         "timezone": tz_name,
         "quietHoursActive": is_within_quiet_hours(settings_row, now_utc=ref_utc),
         "greeting": greeting,
@@ -315,7 +415,7 @@ async def build_daily_briefing_payload(
             }
             for j in due_followups[:10]
         ],
-        "suggestions": suggestions,
+        "suggestions": [] if hide_briefing else suggestions,
     }
 
 

@@ -309,6 +309,7 @@ async def discover_and_rank_jobs(
     role_query: str | None = None,
     location_query: str | None = None,
     limit: int = 8,
+    compare_resume: bool = False,
 ) -> dict[str, Any]:
     """
     Check candidate readiness, search ATS sources, deduplicate into `JobApplication`,
@@ -329,6 +330,12 @@ async def discover_and_rank_jobs(
         }
 
     profile: CandidateApplyProfile = readiness["profile"]
+    if compare_resume:
+        resume_skills = readiness["resume"].get("skills") or []
+        readiness = {
+            **readiness,
+            "skills": list(dict.fromkeys([*readiness["skills"], *resume_skills])),
+        }
     search_role = (role_query or "").strip() or (
         readiness["targetRoles"][0]
         if readiness["targetRoles"]
@@ -361,7 +368,8 @@ async def discover_and_rank_jobs(
         return {
             "ok": False,
             "needsInput": True,
-            "reply": f"Job search provider is currently unavailable ({exc}). You can paste a direct job URL instead.",
+            "providerUnavailable": True,
+            "reply": f"Job search provider is currently unavailable ({type(exc).__name__}). You can paste a direct job URL instead.",
             "jobs": [],
         }
 
@@ -379,15 +387,35 @@ async def discover_and_rank_jobs(
             continue
         seen_hashes.add(dedupe)
 
-        work_mode = "remote" if "remote" in f"{role} {snippet}".lower() else None
+        evidence = f"{role} {snippet}"
+        work_mode = str(item.get("workMode") or "").lower() or None
+        if not work_mode and re.search(r"\bremote\b", evidence, re.I):
+            work_mode = "remote"
+        location = str(item.get("location") or "").strip() or None
+        salary = str(item.get("salaryRange") or item.get("salary") or "").strip() or None
         score, reasons = score_job_match(
             role=role,
             company=company,
             snippet=snippet,
-            location=None,
+            location=location,
             work_mode=work_mode,
             readiness=readiness,
         )
+
+        if compare_resume:
+            hits = [
+                skill
+                for skill in resume_skills
+                if re.search(rf"(?<!\w){re.escape(skill)}(?!\w)", evidence, re.I)
+            ]
+            reasons.insert(
+                0,
+                "Résumé skills in listing: " + ", ".join(hits[:6])
+                if hits
+                else "No matching skills found in this excerpt"
+                if resume_skills
+                else "Résumé skills unavailable. Profile match only.",
+            )
 
         existing = (
             await db.execute(select(JobApplication).where(JobApplication.dedupeHash == dedupe))
@@ -400,8 +428,9 @@ async def discover_and_rank_jobs(
                 jobUrl=canon,
                 canonicalUrl=canon,
                 dedupeHash=dedupe,
-                location=None,
+                location=location,
                 workMode=work_mode,
+                salaryRange=salary,
                 matchScore=score,
                 matchReasonsJson=reasons,
                 descriptionSnippet=snippet or None,
@@ -414,7 +443,10 @@ async def discover_and_rank_jobs(
         else:
             existing.matchScore = score
             existing.matchReasonsJson = reasons
-            if snippet and not existing.descriptionSnippet:
+            existing.salaryRange = salary or existing.salaryRange
+            existing.location = location or existing.location
+            existing.workMode = work_mode or existing.workMode
+            if snippet:
                 existing.descriptionSnippet = snippet
             ranked_rows.append(existing)
 

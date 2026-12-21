@@ -92,6 +92,7 @@ from app.services.neural.intent import (
 from app.services.neural.intent import (
     classify_turn_intent,
     detect_language_preference,
+    extract_prohibitions,
     is_ack_only_request,
     is_done_signal,
     is_non_action_finance_statement,
@@ -111,6 +112,10 @@ from app.services.neural.routing import _infer_pinned_tool as _infer_pinned_tool
 from app.services.neural.routing import _should_skip_rag as _should_skip_rag
 from app.services.neural.routing import classify_regions as classify_regions
 from app.services.neural.routing import select_tools_for_agents as select_tools_for_agents
+from app.services.neural.turn_decision import (
+    analyze_turn_request,
+    resolve_ordinal_items,
+)
 from app.services.obsidian_tools import (
     create_obsidian_canvas,
     link_note_to_project,
@@ -951,7 +956,8 @@ async def run_neural_turn(
     source_seq = time.time_ns() // 1_000_000
     active_agents = route_prompt_to_agents(clean_prompt, agent_id)
     regions = classify_regions(clean_prompt)
-    primary_region = AGENT_MAP.get(active_agents[0], AGENT_MAP["auto"]).region_id
+    primary_agent = active_agents[0] if active_agents else "auto"
+    primary_region = AGENT_MAP.get(primary_agent, AGENT_MAP["auto"]).region_id
 
     handle = await start_run(
         db,
@@ -1000,7 +1006,8 @@ async def run_neural_turn(
 
         from app.services.background_agents import (
             STATUS,
-            dispatch_tasks,
+            dispatch_batch,
+            revise_background_job_search,
             split_background_and_lead,
             task_update,
         )
@@ -1021,12 +1028,129 @@ async def run_neural_turn(
             session_ctx = {**session_ctx, "ackOnlyMode": False}
             if session_id:
                 await save_session_context(db, redis_client, session_id, session_ctx)
+
+        prev_lang_early = session_ctx.get("languagePref") if isinstance(session_ctx, dict) else None
+        active_job_constraints = (
+            session_ctx.get("activeJobConstraints") if isinstance(session_ctx, dict) else None
+        )
+        turn_decision = analyze_turn_request(
+            clean_prompt,
+            requested_agent=agent_id,
+            previous_language=prev_lang_early,
+            active_job_constraints=active_job_constraints
+            if isinstance(active_job_constraints, dict)
+            else None,
+            ack_active=ack_active,
+        )
+        # Listening mode can accept profile sections. An explicit opt-out always wins.
+        no_write = "no_write" in extract_prohibitions(prompt)
+        no_browser_action = no_write or "no_apply" in turn_decision.prohibitions
+
+        def allowed_tool(name: str) -> bool:
+            if no_write and name not in _READ_ONLY_TOOLS:
+                return False
+            if name == "browser_open_or_apply" and no_browser_action:
+                return False
+            return not (
+                name == "gmail_propose_send" and "no_send_email" in turn_decision.prohibitions
+            )
+
+        if turn_decision.prohibitions:
+            active_constraints.append(
+                "Explicit user prohibitions for this turn: "
+                + ", ".join(turn_decision.prohibitions)
+                + ". Strictly honor them."
+            )
+
         bg_notice_prefix = ""
-        delegate = not ack_active and save_messages and agent_id in ("auto", "research")
+        delegate = (
+            not ack_active
+            and not no_write
+            and save_messages
+            and agent_id in ("auto", "research", "browser")
+        )
         tasks, lead_prompt = split_background_and_lead(clean_prompt) if delegate else ([], None)
-        if tasks and not lead_prompt:
+        queued_count = 0
+        if delegate and turn_decision.is_constraint_update and turn_decision.constraints:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            reply = await dispatch_tasks(db, tasks, session_id, scope=active_scope)
+            rev_out = await revise_background_job_search(
+                db,
+                session_id,
+                constraints=turn_decision.constraints,
+                scope=active_scope,
+                originating_turn_id=user_msg_id,
+            )
+            accepted = bool(rev_out["taskId"])
+            if accepted:
+                session_ctx = {
+                    **session_ctx,
+                    "activeJobConstraints": dict(turn_decision.constraints),
+                    "activeJobRevision": rev_out["revision"],
+                    "activeResearchArtifactId": rev_out["taskId"],
+                }
+                if session_id:
+                    await save_session_context(db, redis_client, session_id, session_ctx)
+                reply = f"Updated search. {rev_out['query']} {rev_out['notice']}"
+            else:
+                reply = f"{rev_out['notice']} I couldn't start the updated search. The previous search is unchanged."
+            effective_revision = session_ctx.get("activeJobRevision")
+            effective_constraints = session_ctx.get("activeJobConstraints") or {}
+            db.add(
+                JarvisMessage(
+                    sessionId=session_id,
+                    role="assistant",
+                    content=reply,
+                    metadataJson={
+                        "inReplyTo": user_msg_id,
+                        "runId": handle.run.id,
+                        "jobRevision": effective_revision,
+                        "supersededIds": rev_out["supersededIds"],
+                        "constraints": effective_constraints,
+                    },
+                )
+            )
+            await db.commit()
+            await handle.finish("completed" if accepted else "failed", reply)
+            if on_reply_ready:
+                await on_reply_ready(reply)
+            return {
+                "reply": reply,
+                "sessionId": session_id,
+                "runId": handle.run.id,
+                "model": "dispatcher",
+                "agents": ["Job Scout"],
+                "regions": regions,
+                "proposals": [],
+                "streamed": False,
+                "backgroundQueued": int(accepted),
+                "jobRevision": effective_revision,
+                "constraints": effective_constraints,
+            }
+        if tasks:
+            await _assert_not_cancelled(redis_client, handle, disconnect_check)
+            batch = await dispatch_batch(
+                db,
+                tasks,
+                session_id,
+                scope=active_scope,
+                originating_turn_id=user_msg_id,
+                constraints_by_kind={"Job Scout": turn_decision.constraints}
+                if turn_decision.constraints and len(tasks) == 1
+                else None,
+            )
+            queued_count = len(batch.accepted)
+            bg_notice_prefix = batch.notice
+            task_id = batch.task_id("Job Scout")
+            if task_id and session_id:
+                session_ctx = {
+                    **session_ctx,
+                    "activeResearchArtifactId": task_id,
+                    "activeJobRevision": 1,
+                    "activeJobConstraints": dict(turn_decision.constraints) or {"noApply": True},
+                }
+                await save_session_context(db, redis_client, session_id, session_ctx)
+        if tasks and not lead_prompt:
+            reply = bg_notice_prefix
             db.add(
                 JarvisMessage(
                     sessionId=session_id,
@@ -1036,7 +1160,7 @@ async def run_neural_turn(
                 )
             )
             await db.commit()
-            await handle.finish("completed", reply)
+            await handle.finish("completed" if queued_count else "failed", reply)
             if on_reply_ready:
                 await on_reply_ready(reply)
             return {
@@ -1048,7 +1172,7 @@ async def run_neural_turn(
                 "regions": regions,
                 "proposals": [],
                 "streamed": False,
-                "backgroundQueued": len(tasks),
+                "backgroundQueued": queued_count,
             }
         if not tasks and delegate and STATUS.fullmatch(clean_prompt):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
@@ -1077,7 +1201,6 @@ async def run_neural_turn(
             }
         if tasks and lead_prompt:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            bg_notice_prefix = await dispatch_tasks(db, tasks, session_id, scope=active_scope)
             # Keep the conversational lead responsive to the inline request.
             clean_prompt = lead_prompt
             active_agents = route_prompt_to_agents(clean_prompt, agent_id)
@@ -1146,21 +1269,116 @@ async def run_neural_turn(
                 f"{identity_line}\n\nYou are {assistant_name}, a personal multi-agent AI assistant."
             )
         saved_research = None
+        research_text = None
+        comparing = turn_decision.routing_reason == "result_list_comparison"
+        preferred_artifact_id = None
         if session_id and not is_temporary and memory_enabled:
-            saved_research = (
-                await db.execute(
-                    select(JarvisArtifact)
-                    .where(
-                        JarvisArtifact.tenantId == active_scope.tenant_id,
-                        JarvisArtifact.ownerId == active_scope.owner_id,
-                        JarvisArtifact.sourceType == "chat_research",
-                        JarvisArtifact.sourceRefId == session_id,
-                        JarvisArtifact.isArchived.is_(False),
+            # User focus wins over publication order. Never substitute an unrelated list
+            # when an explicitly selected result is pending, inaccessible or obsolete.
+            preferred_artifact_id = (
+                session_ctx.get("activeResearchArtifactId") if comparing else None
+            )
+            if not preferred_artifact_id:
+                for pm in reversed(prior_msgs):
+                    pm_meta = getattr(pm, "metadataJson", None) or {}
+                    if isinstance(pm_meta, dict) and pm_meta.get("researchArtifactId"):
+                        preferred_artifact_id = str(pm_meta["researchArtifactId"])
+                        break
+            if preferred_artifact_id:
+                cand_art = await db.get(JarvisArtifact, preferred_artifact_id)
+                if (
+                    cand_art is not None
+                    and cand_art.tenantId == active_scope.tenant_id
+                    and cand_art.ownerId == active_scope.owner_id
+                    and cand_art.sourceRefId == session_id
+                    and not cand_art.isArchived
+                    and cand_art.summary != "Superseded"
+                    and (
+                        cand_art.sourceType == "chat_research"
+                        or (
+                            cand_art.sourceType == "agent_task"
+                            and cand_art.summary in ("Ready", "Partial")
+                        )
                     )
-                    .order_by(desc(JarvisArtifact.createdAt))
-                    .limit(1)
+                ):
+                    saved_research = cand_art
+            else:
+                saved_research = (
+                    await db.execute(
+                        select(JarvisArtifact)
+                        .where(
+                            JarvisArtifact.tenantId == active_scope.tenant_id,
+                            JarvisArtifact.ownerId == active_scope.owner_id,
+                            JarvisArtifact.sourceType == "chat_research",
+                            JarvisArtifact.sourceRefId == session_id,
+                            JarvisArtifact.isArchived.is_(False),
+                            JarvisArtifact.summary.is_distinct_from("Superseded"),
+                        )
+                        .order_by(desc(JarvisArtifact.createdAt))
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+            if saved_research:
+                research_text = saved_research.contentText
+
+        # Deterministic ordinal comparison against persisted result display order (never fabricates absent items).
+        if comparing and (preferred_artifact_id or saved_research):
+            active_agents = []
+            try:
+                parsed_list = json.loads(research_text or "[]")
+            except ValueError:
+                parsed_list = None
+            if isinstance(parsed_list, list) and all(isinstance(i, dict) for i in parsed_list):
+                resolved, missing_ords = resolve_ordinal_items(
+                    parsed_list, turn_decision.referenced_ordinals
                 )
-            ).scalar_one_or_none()
+                research_text = json.dumps(resolved, ensure_ascii=False, default=str)
+                active_constraints.append(
+                    "Compare only the selected items by _displayPosition. Use the provided evidence and identify any missing résumé data."
+                )
+                if missing_ords:
+                    miss_str = ", ".join(f"#{m}" for m in missing_ords)
+                    comp_reply = (
+                        f"I only found **{len(parsed_list)}** item(s) in the referenced list, "
+                        f"so position(s) {miss_str} do not exist. I will not invent missing entries."
+                    )
+                    if not saved_research:
+                        comp_reply = "The selected results aren't available to compare yet. Check their status in Tasks."
+                    if resolved:
+                        labels = [
+                            f"#{it['_displayPosition']}: **{it.get('role') or it.get('title') or it.get('id')}**"
+                            for it in resolved
+                        ]
+                        comp_reply += " Available requested item(s): " + "; ".join(labels) + "."
+                    db.add(
+                        JarvisMessage(
+                            sessionId=session_id,
+                            role="assistant",
+                            content=comp_reply,
+                            metadataJson={
+                                "inReplyTo": user_msg_id,
+                                "runId": handle.run.id,
+                                "researchArtifactId": preferred_artifact_id or saved_research.id,
+                                "missingOrdinals": missing_ords,
+                            },
+                        )
+                    )
+                    await db.commit()
+                    await handle.finish("completed", comp_reply)
+                    if on_reply_ready:
+                        await on_reply_ready(comp_reply)
+                    return {
+                        "reply": comp_reply,
+                        "sessionId": session_id,
+                        "runId": handle.run.id,
+                        "model": "deterministic",
+                        "agents": [],
+                        "regions": regions,
+                        "proposals": [],
+                        "streamed": False,
+                        "researchArtifactId": preferred_artifact_id or saved_research.id,
+                        "missingOrdinals": missing_ords,
+                    }
         browser_context_line = (
             f"Active browser session running: site={active_browser.site}, "
             f"provider={active_browser.providerUsed or active_browser.provider}, status={active_browser.status}.\n"
@@ -1190,9 +1408,9 @@ async def run_neural_turn(
             session_ctx = {**session_ctx, "languagePref": lang_code}
             await save_session_context(db, redis_client, session_id, session_ctx)
 
-        # Always load approved/saved structured facts directly in SQL (works even if embeddings fail!).
+        # Always load approved/saved structured facts directly in SQL with query-first relevance ranking.
         structured_facts = (
-            await query_structured_facts(db, scope=active_scope, limit=40)
+            await query_structured_facts(db, scope=active_scope, query=clean_prompt, limit=40)
             if not is_temporary and memory_enabled
             else []
         )
@@ -1236,13 +1454,16 @@ async def run_neural_turn(
                 session_id=session_id,
                 history=history,
             )
-            if not ack_active and not cashflow_plan and agent_id in ("auto", "browser", "skills")
+            if not no_write
+            and not ack_active
+            and not cashflow_plan
+            and agent_id in ("auto", "browser", "skills")
             else None
         )
 
         # Job search, ranking, drafts, and application tracker intent
         jobs_action: dict[str, Any] | None = None
-        if not ack_active and not media_res and agent_id in ("auto", "browser"):
+        if not no_write and not ack_active and not media_res and agent_id in ("auto", "browser"):
             if re.match(
                 r"^(?:(?:show|list|what are|check)\s+)?(?:my\s+)?(?:tracked\s+|saved\s+|applied\s+)?job\s*(?:applications?|tracker|history|drafts?)\b",
                 clean_prompt,
@@ -1263,11 +1484,15 @@ async def run_neural_turn(
                         "jobs": [],
                         "needsInput": True,
                     }
-            elif re.match(
-                r"^(?:(?:please|can you|could you|jarvis)[, ]+)*(?:prepare|draft)\s+(?:an?\s+)?(?:job\s+)?application\b",
-                clean_prompt,
-                re.I,
-            ) and not _extract_url_from_prompt(clean_prompt):
+            elif (
+                re.match(
+                    r"^(?:(?:please|can you|could you|jarvis)[, ]+)*(?:prepare|draft)\s+(?:an?\s+)?(?:job\s+)?application\b",
+                    clean_prompt,
+                    re.I,
+                )
+                and not no_browser_action
+                and not _extract_url_from_prompt(clean_prompt)
+            ):
                 job_ref = resolve_referenced_entity(
                     clean_prompt, session_ctx, preferred_kind="jobs"
                 )
@@ -1305,6 +1530,10 @@ async def run_neural_turn(
         ):
             briefing = await build_daily_briefing_payload(db)
             b_lines = [briefing["headline"]]
+            if focus := briefing.get("focusWindow"):
+                b_lines.append(
+                    f"Suggested focus from your Life OS schedule ({briefing['timezone']}): {focus['start']} - {focus['end']} · {focus['title']} ({focus['reason']})."
+                )
             if briefing["overdue"]:
                 b_lines.append("\nOverdue tasks:")
                 for i, t in enumerate(briefing["overdue"][:5], 1):
@@ -1341,6 +1570,7 @@ async def run_neural_turn(
             and not media_res
             and not jobs_action
             and not briefing_hit
+            and not no_browser_action
             and agent_id in ("auto", "browser")
             else None
         )
@@ -1381,6 +1611,8 @@ async def run_neural_turn(
                     },
                 }
 
+        if pre_hit and pre_hit.get("tool") and not allowed_tool(pre_hit["tool"]):
+            pre_hit = None
         task_context = {}
         task_result = (
             await read_tasks(
@@ -1475,8 +1707,10 @@ async def run_neural_turn(
                             session_ctx, kind="tasks", item=focused_match
                         )
                 await save_session_context(db, redis_client, session_id, session_ctx)
-        elif re.match(r"^(?:please )?apply\b", clean_prompt, re.I) and _extract_url_from_prompt(
-            clean_prompt
+        elif (
+            not no_browser_action
+            and re.match(r"^(?:please )?apply\b", clean_prompt, re.I)
+            and _extract_url_from_prompt(clean_prompt)
         ):
             browser = await _execute_tool_call(
                 db,
@@ -1579,11 +1813,24 @@ async def run_neural_turn(
                 }
                 for c in [*session_chunks, *rag_chunks]
             ]
-            # Avoid passing action tools on purely conversational / informational / planning turns.
-            is_info_or_plan = turn_intent in ("advice", "memory_input") and not bg_notice_prefix
-            sliced_tools = (
-                None if is_info_or_plan else select_tools_for_agents(active_agents, max_tools=6)
+            # Avoid passing action tools on purely tutoring / informational / planning turns
+            # or when no specialist agents matched.
+            is_info_or_plan = (
+                turn_intent in ("tutoring", "advice", "memory_input")
+                and not bg_notice_prefix
+                and agent_id == "auto"
             )
+            sliced_tools = (
+                None
+                if (is_info_or_plan or not active_agents)
+                else select_tools_for_agents(active_agents, max_tools=6)
+            )
+            if sliced_tools is not None and not sliced_tools:
+                sliced_tools = None
+            if sliced_tools:
+                sliced_tools = [
+                    t for t in sliced_tools if allowed_tool(t["function"]["name"])
+                ] or None
             pinned_tool = _infer_pinned_tool(clean_prompt, sliced_tools) if sliced_tools else None
             routing_note = (
                 f"Active routing mode: {agent_id}. Specialists: {', '.join(active_agents)}.\n"
@@ -1613,7 +1860,7 @@ async def run_neural_turn(
                 rag_chunks=rag_for_ctx,
                 vault_hits=vault_hits,
                 saved_research_id=saved_research.id if saved_research else None,
-                saved_research_text=saved_research.contentText if saved_research else None,
+                saved_research_text=research_text,
                 is_follow_up=False,
                 is_foreign_prompt=prompt_is_foreign,
                 foreign_filter=_is_foreign_contamination,
@@ -1657,7 +1904,9 @@ async def run_neural_turn(
                 tools=sliced_tools,
                 tool_choice=pinned_tool,
                 agent_id=(
-                    "voice" if voice_mode and active_agents[0] == "auto" else active_agents[0]
+                    "voice"
+                    if voice_mode and (not active_agents or active_agents[0] == "auto")
+                    else (active_agents[0] if active_agents else "auto")
                 ),
                 provider_override=provider_override,
                 model_override=model_override,
@@ -1684,9 +1933,13 @@ async def run_neural_turn(
                     redis_client,
                     handle,
                     prompt=clean_prompt,
-                    agents=active_agents
-                    if not is_temporary and memory_enabled
-                    else [a for a in active_agents if a != "obsidian"],
+                    agents=[
+                        a
+                        for a in active_agents
+                        if not (a == "obsidian" and (is_temporary or not memory_enabled))
+                        and not (no_write and a in {"life_os", "obsidian"})
+                        and not (no_browser_action and a == "browser")
+                    ],
                     browser_provider_choice=browser_provider,
                     scope=active_scope,
                 )
@@ -1712,7 +1965,11 @@ async def run_neural_turn(
 
                 for step_idx in range(max_rounds):
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)
-                    calls = llm_res.get("tool_calls") or []
+                    calls = [
+                        call
+                        for call in (llm_res.get("tool_calls") or [])
+                        if allowed_tool(str(call.get("name") or ""))
+                    ]
                     if not calls:
                         break
                     batch_results = await _execute_tool_batch(
@@ -1781,7 +2038,7 @@ async def run_neural_turn(
                         rag_chunks=rag_for_ctx,
                         vault_hits=vault_hits,
                         saved_research_id=saved_research.id if saved_research else None,
-                        saved_research_text=saved_research.contentText if saved_research else None,
+                        saved_research_text=research_text,
                         tool_transcript=tool_transcript,
                         follow_up_instructions=follow_instructions,
                         is_follow_up=True,
@@ -1813,8 +2070,8 @@ async def run_neural_turn(
                         tools=next_tools,
                         agent_id=(
                             "voice"
-                            if voice_mode and active_agents[0] == "auto"
-                            else active_agents[0]
+                            if voice_mode and (not active_agents or active_agents[0] == "auto")
+                            else (active_agents[0] if active_agents else "auto")
                         ),
                         provider_override=provider_override,
                         model_override=model_override,
@@ -1887,7 +2144,9 @@ async def run_neural_turn(
             "workerQueue": "skipped",
             "items": [],
         }
-        if save_messages and "clarification" not in tool_outputs:
+        if no_write:
+            memory_receipt["reason"] = "user_opt_out"
+        elif save_messages and "clarification" not in tool_outputs:
             memory_receipt = await persist_turn_facts(
                 db,
                 scope=active_scope,
@@ -1909,6 +2168,7 @@ async def run_neural_turn(
             not ack_active
             and not is_temporary
             and memory_enabled
+            and not no_write
             and len(clean_prompt) >= 18
             and (len(active_agents) >= 2 or has_substantial)
         ):
@@ -1966,7 +2226,7 @@ async def run_neural_turn(
             "mediaState": media_state_payload,
             "jobListings": job_listings_payload,
             "skillSuggestion": skill_suggestion,
-            "backgroundQueued": len(tasks) if tasks else 0,
+            "backgroundQueued": queued_count,
         }
 
         await _assert_not_cancelled(redis_client, handle, disconnect_check)
@@ -1974,6 +2234,8 @@ async def run_neural_turn(
         if handle.run.status == "cancelled":
             raise RunCancelledError("Execution cancelled before publication")
         assistant_msg_id: str | None = None
+        if comparing and saved_research:
+            metadata_payload["researchArtifactId"] = saved_research.id
         if save_messages:
             research = [
                 value
@@ -1983,7 +2245,7 @@ async def run_neural_turn(
                 and value.get("data")
                 and not value.get("error")
             ]
-            if session_id and research:
+            if session_id and research and not no_write:
                 content = json.dumps(research, ensure_ascii=False, default=str, indent=2)
                 artifact = JarvisArtifact(
                     ownerId=active_scope.owner_id,
@@ -2000,6 +2262,12 @@ async def run_neural_turn(
                 db.add(artifact)
                 await db.flush()
                 metadata_payload["researchArtifactId"] = artifact.id
+                await save_session_context(
+                    db,
+                    redis_client,
+                    session_id,
+                    {**session_ctx, "activeResearchArtifactId": artifact.id},
+                )
             assistant_msg = JarvisMessage(
                 sessionId=session_id,
                 role="assistant",
@@ -2017,7 +2285,7 @@ async def run_neural_turn(
             assistant_msg_id = assistant_msg.id
 
         finished = await handle.finish("completed", reply_text[:240])
-        if save_messages and not is_temporary and memory_enabled:
+        if save_messages and not is_temporary and memory_enabled and not no_write:
             queued_ok = await enqueue_arq_job(
                 "distill_turn_memory_job",
                 session_id,
@@ -2064,7 +2332,7 @@ async def run_neural_turn(
             "providerUnavailable": provider_unavailable,
             "contextBudget": context_budget,
             "memoryReceipt": memory_receipt,
-            "backgroundQueued": len(tasks) if tasks else 0,
+            "backgroundQueued": queued_count,
             "proposals": queued_proposals,
             "browserChoice": browser_choice_card,
             "browserLaunched": browser_launched_card,

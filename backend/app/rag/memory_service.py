@@ -172,7 +172,31 @@ _PROFILE_AMOUNTS = {
 _SCENARIO_RE = re.compile(
     r"\b(?:if|suppose|assuming|imagine|hypothetical(?:ly)?|example|what about|"
     r"might|could|would|hope to|want to|aim to|goal|target|wish to|expect to|"
-    r"plan to earn|will earn|trying to|next year|don['\u2019]t earn|do not earn)\b",
+    r"plan to earn|will earn|trying to|next year|don['\u2019]t earn|do not earn|"
+    r"find\s+jobs?|search\s+jobs?|job\s+(?:with|above|over)|roles?\s+(?:with|above|over))\b",
+    re.I,
+)
+_MULTILINGUAL_NAME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # Gujarati script: મારું નામ રિયા છે.
+    re.compile(r"મારું\s+નામ\s+([\u0A80-\u0AFFA-Za-z][^\s,.!?;।]{0,40})\s*(?:છે|ચે)?"),
+    # Roman Gujarati: Maru naam Riya che.
+    re.compile(
+        r"\bmaru\s+naam\s+([A-Za-z][A-Za-z .'-]{1,40}?)(?:\s+chhe|\s+che)?[.,!?]?\s*$", re.I
+    ),
+    # Devanagari Hindi: मेरा नाम रिया है।
+    re.compile(r"मेरा\s+नाम\s+([\u0900-\u097FA-Za-z][^\s,.!?;।]{0,40})\s*(?:है|हैं)?"),
+    # Roman Hinglish: Mera naam Riya hai.
+    re.compile(r"\bmera\s+naam\s+([A-Za-z][A-Za-z .'-]{1,40}?)(?:\s+hai)?[.,!?]?\s*$", re.I),
+)
+_SCOPED_PREF_RE = re.compile(
+    r"\b(?:i\s+prefer|prefer)\s+([^.\n;]{3,120}?)\s+(?:during|while|when|for|in)\s+([a-z][a-z0-9 _-]{2,40})",
+    re.I,
+)
+_ANNUAL_UNIT_RE = re.compile(
+    r"\b(?:lpa|ctc|per\s+annum|per\s+year|p\.?a\.?|annually|annual|/yr|/year|yearly)\b", re.I
+)
+_PROJECT_OWNER_RE = re.compile(
+    r"\b(project\s+[A-Za-z0-9_-]{1,40})\s+(?:is\s+owned\s+by|owner\s*(?:is|:))\s+([A-Za-z][A-Za-z .'-]{1,50})",
     re.I,
 )
 
@@ -274,13 +298,114 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
                 )
             continue
 
+        # 0. Multilingual self-introductions (Gujarati script/Roman, Hindi Devanagari/Hinglish)
+        for name_pat in _MULTILINGUAL_NAME_PATTERNS:
+            nm = name_pat.search(unit)
+            if nm:
+                name_val = nm.group(1).strip(" .,:!\"'।")
+                if len(name_val) >= 2:
+                    add(
+                        ExtractedFact(
+                            fact_type="fact",
+                            subject_key="profile.name",
+                            title="Name",
+                            content=f"Name: {name_val}",
+                            category="personal",
+                            evidence_quote=unit[:200],
+                            confidence=0.95,
+                            is_correction=is_corr,
+                            effective_date=now,
+                        )
+                    )
+                break
+
+        # 0b. Project ownership facts kept separate per project
+        for pm in _PROJECT_OWNER_RE.finditer(unit):
+            proj_name = pm.group(1).strip()
+            owner_name = pm.group(2).strip(" .,:;!")
+            if len(owner_name) >= 2:
+                add(
+                    ExtractedFact(
+                        fact_type="historical" if is_hist else "fact",
+                        subject_key=f"project.{_norm_key(proj_name)}.owner",
+                        title=f"{proj_name} owner",
+                        content=f"{proj_name} owner: {owner_name}",
+                        category="projects",
+                        evidence_quote=pm.group(0)[:200],
+                        confidence=0.92,
+                        is_correction=is_corr,
+                        effective_date=now,
+                    )
+                )
+
+        # 0c. Context-scoped preferences ("brief replies during meetings and detailed examples while studying")
+        if re.search(r"\b(?:i\s+prefer|prefer)\b", unit, re.I) and re.search(
+            r"\b(?:during|while|when|for)\b", unit, re.I
+        ):
+            scoped_parts = re.split(r"\s+\band\b\s+", unit, flags=re.I)
+            matched_scoped = False
+            for part in scoped_parts:
+                candidate = part if re.search(r"\bprefer\b", part, re.I) else f"prefer {part}"
+                sm = _SCOPED_PREF_RE.search(candidate)
+                if sm:
+                    pref_val = sm.group(1).strip(" .,:;")
+                    ctx_raw = re.sub(r"\s+", " ", sm.group(2).strip(" .,:;")).lower()
+                    if len(pref_val) >= 2 and len(ctx_raw) >= 2:
+                        ctx_key = _norm_key(ctx_raw[:32])
+                        add(
+                            ExtractedFact(
+                                fact_type="preference",
+                                subject_key=f"preference.{ctx_key}",
+                                title=f"Preference ({ctx_raw[:40]})",
+                                content=f"During/for {ctx_raw}: prefer {pref_val}",
+                                category="preference",
+                                evidence_quote=part.strip()[:220],
+                                confidence=0.92,
+                                is_correction=is_corr,
+                                effective_date=now,
+                            )
+                        )
+                        matched_scoped = True
+            if matched_scoped:
+                continue
+
         # 1. Finance structured facts (income, repayment, transfer home, expected rent)
+        lpa_inc_m = re.search(
+            r"\b(?:earn|income(?:\s+is|\s+of|\s+to|\s+now)?|salary(?:\s+is|\s+of|\s+to|\s+now)?|ctc(?:\s+is|\s+of)?)\s+"
+            r"(?:is\s+now\s+|now\s+|about\s+|around\s+|to\s+)?(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?\s*(?:per\s+annum|p\.?a\.?))\b",
+            unit,
+            re.IGNORECASE,
+        )
         inc_m = re.search(
             rf"\b(?:earn|income(?:\s+is|\s+of|\s+to|\s+now)?|salary(?:\s+is|\s+of|\s+to|\s+now)?|bring\s+home)\s+(?:is\s+now\s+|now\s+|about\s+|around\s+|to\s+)?{_AMOUNT_PART}",
             unit,
             re.IGNORECASE,
         )
         if (
+            lpa_inc_m
+            and not scenario
+            and re.search(
+                r"\b(?:i\s+(?:now\s+)?earn|my\s+(?:(?:monthly|annual|current)\s+)*(?:income|salary|ctc)|"
+                r"(?:update|correct)\s+my\s+(?:salary|income|ctc))\b",
+                unit,
+                re.I,
+            )
+        ):
+            amt_annual = round(float(lpa_inc_m.group(1)) * 100_000)
+            add(
+                ExtractedFact(
+                    fact_type="historical" if is_hist else "fact",
+                    subject_key="finance.annual_income",
+                    title="Annual income / CTC",
+                    content=f"Annual income/CTC is {format_inr(amt_annual)}.",
+                    category="finance",
+                    evidence_quote=lpa_inc_m.group(0)[:200],
+                    confidence=0.95,
+                    is_correction=is_corr,
+                    effective_date=now,
+                )
+            )
+        elif (
             inc_m
             and not scenario
             and re.search(
@@ -290,13 +415,17 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
                 re.I,
             )
         ):
+            is_annual = bool(_ANNUAL_UNIT_RE.search(unit))
             amt = _to_rupees(inc_m.group(1), inc_m.group(2))
+            subj_key = "finance.annual_income" if is_annual else "finance.monthly_income"
+            title_lbl = "Annual income / CTC" if is_annual else "Monthly income"
+            period_lbl = "Annual income/CTC" if is_annual else "Monthly income"
             add(
                 ExtractedFact(
                     fact_type="historical" if is_hist else "fact",
-                    subject_key="finance.monthly_income",
-                    title="Monthly income",
-                    content=f"Monthly income is {format_inr(amt)}.",
+                    subject_key=subj_key,
+                    title=title_lbl,
+                    content=f"{period_lbl} is {format_inr(amt)}.",
                     category="finance",
                     evidence_quote=inc_m.group(0)[:200],
                     confidence=0.95,
@@ -708,10 +837,14 @@ async def persist_turn_facts(
             "messageId": message_id,
             "sessionId": session_id,
         }
-    if not memory_enabled:
+    # Jobs already in the broker must honor the same opt-out as new chat turns.
+    from app.services.neural.intent import extract_prohibitions
+
+    opted_out = source_type == "private_fact" and "no_write" in extract_prohibitions(user_prompt)
+    if not memory_enabled or opted_out:
         return {
             "status": "skipped",
-            "reason": "memory_disabled",
+            "reason": "user_opt_out" if opted_out else "memory_disabled",
             "savedCount": 0,
             "needsReviewCount": 0,
             "skippedCount": 0,
@@ -1059,6 +1192,98 @@ async def persist_turn_facts(
     return receipt
 
 
+_QUERY_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+        "what",
+        "when",
+        "where",
+        "who",
+        "how",
+        "why",
+        "are",
+        "was",
+        "were",
+        "have",
+        "has",
+        "had",
+        "you",
+        "your",
+        "about",
+        "from",
+        "into",
+        "does",
+        "did",
+        "can",
+        "could",
+        "should",
+        "would",
+        "tell",
+        "show",
+        "give",
+        "please",
+    }
+)
+_FINANCE_QUERY_HINT_RE = re.compile(
+    r"\b(?:earn|salary|income|ctc|rent|emi|repay|loan|savings|budget|money|rupee|₹|expense|cashflow|cash flow|transfer|home)\b",
+    re.I,
+)
+
+
+def _score_fact_relevance(row: KnowledgeEmbedding, query_tokens: set[str], raw_query: str) -> float:
+    """Blend exact subject, token overlap, scope, confidence, and recency."""
+    title = (row.title or "").lower()
+    subject = (getattr(row, "subjectKey", None) or row.entityKey or "").lower()
+    content = (row.content or "").lower()
+    category = (row.category or "").lower()
+    if category == "security" or subject.startswith("security."):
+        return -1.0
+
+    # Don't leak unrelated finance facts when the query is clearly not about finance.
+    is_finance_query = bool(_FINANCE_QUERY_HINT_RE.search(raw_query))
+    score = 0.0
+    if query_tokens:
+        subject_tokens = set(re.findall(r"[a-z0-9]+", f"{subject} {title}"))
+        content_tokens = set(re.findall(r"[a-z0-9]+", content))
+        subj_hits = len(query_tokens & subject_tokens)
+        body_hits = len(query_tokens & content_tokens)
+        score += subj_hits * 6.0 + body_hits * 2.5
+        # Synonyms for common personal queries ("what do i earn" -> income/salary)
+        if is_finance_query and (category == "finance" or subject.startswith("finance.")):
+            score += 4.0
+        if re.search(r"\b(?:earn|salary|income|pay)\b", raw_query, re.I) and "income" in subject:
+            score += 10.0
+        if (
+            re.search(r"\b(?:name|call\s+me|who\s+am\s+i)\b", raw_query, re.I)
+            and subject == "profile.name"
+        ):
+            score += 10.0
+        if (
+            re.search(r"\b(?:meeting|study|studying|brief|detail|style|prefer)\b", raw_query, re.I)
+            and category == "preference"
+        ):
+            score += 6.0
+        if category == "finance" and not is_finance_query and subj_hits == 0 and body_hits == 0:
+            score -= 2.0
+    else:
+        score += 1.0
+
+    conf = float(getattr(row, "confidence", None) or 0.8)
+    score += conf * 1.2
+    if getattr(row, "status", "") == "confirmed":
+        score += 0.6
+    # Mild recency tie-breaker so older relevant verified facts ALWAYS outrank newer unrelated ones.
+    seq = float(getattr(row, "sourceSeq", 0) or 0)
+    if seq > 0:
+        score += min(0.5, (seq % 1_000_000_000) / 2_000_000_000)
+    return score
+
+
 async def query_structured_facts(
     db: AsyncSession,
     *,
@@ -1068,7 +1293,11 @@ async def query_structured_facts(
     include_inactive: bool = False,
     limit: int = 40,
 ) -> list[dict[str, Any]]:
-    """Query structured private facts directly in SQL — works immediately without embeddings."""
+    """Query structured private facts directly in SQL with relevance-first ranking.
+
+    Scans a broader active candidate pool before capping so older relevant verified
+    facts survive recency pressure even after 60+ unrelated newer facts are added.
+    """
     stmt = select(KnowledgeEmbedding).where(
         KnowledgeEmbedding.tenantId == scope.tenant_id,
         KnowledgeEmbedding.ownerId == scope.owner_id,
@@ -1080,29 +1309,96 @@ async def query_structured_facts(
         stmt = stmt.where(KnowledgeEmbedding.isActive.is_(True))
     if statuses:
         stmt = stmt.where(KnowledgeEmbedding.status.in_(statuses))
+    pool_limit = max(250, min(limit * 8, 500))
     rows = (
         (
             await db.execute(
                 stmt.order_by(
                     desc(KnowledgeEmbedding.sourceSeq), desc(KnowledgeEmbedding.createdAt)
-                ).limit(max(1, min(limit, 100)))
+                ).limit(pool_limit)
             )
         )
         .scalars()
         .all()
     )
-    clean_q = (query or "").strip().lower()
-    out: list[dict[str, Any]] = []
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return [serialize_fact(r) for r in rows[: max(1, min(limit, 100))]]
+
+    query_tokens = {
+        t
+        for t in re.findall(r"[a-z0-9]+", clean_q.lower())
+        if len(t) >= 3 and t not in _QUERY_STOPWORDS
+    }
+    scored: list[tuple[float, KnowledgeEmbedding]] = []
     for r in rows:
-        item = serialize_fact(r)
-        if clean_q:
-            hay = f"{r.title or ''} {r.subjectKey or ''} {r.content} {r.category}".lower()
-            # Keep matching facts plus core profile/finance facts for grounding.
-            tokens = [t for t in re.findall(r"[a-z0-9]+", clean_q) if len(t) >= 3]
-            if tokens and not any(tok in hay for tok in tokens):
-                continue
-        out.append(item)
-    return out
+        rel = _score_fact_relevance(r, query_tokens, clean_q)
+        if rel < 0:
+            continue
+        scored.append((rel, r))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    # When a query specifies meaningful terms, drop completely unrelated rows (no overlap)
+    # so unrelated sensitive facts are not leaked to the LLM provider.
+    matched = [r for rel, r in scored if rel >= 3.0]
+    if matched:
+        return [serialize_fact(r) for r in matched[: max(1, min(limit, 100))]]
+    # Otherwise return only non-finance, non-security core profile/preference rows.
+    is_finance_query = bool(_FINANCE_QUERY_HINT_RE.search(clean_q))
+    filtered = [
+        r
+        for _, r in scored
+        if is_finance_query or (r.category or "").lower() not in ("finance", "security")
+    ]
+    return [serialize_fact(r) for r in filtered[: max(1, min(limit, 100))]]
+
+
+async def preview_forget_scope(
+    db: AsyncSession,
+    *,
+    scope: AccountScope,
+    memory_id: str | None = None,
+    subject_key: str | None = None,
+    session_id: str | None = None,
+    topic_query: str | None = None,
+) -> dict[str, Any]:
+    """Return exact count and plain-English preview of facts that would be forgotten."""
+    stmt = select(KnowledgeEmbedding).where(
+        KnowledgeEmbedding.tenantId == scope.tenant_id,
+        KnowledgeEmbedding.ownerId == scope.owner_id,
+        KnowledgeEmbedding.isActive.is_(True),
+    )
+    filters = []
+    if memory_id:
+        filters.append(KnowledgeEmbedding.id == memory_id.removeprefix("mem:"))
+    if subject_key:
+        filters.append(KnowledgeEmbedding.subjectKey == subject_key)
+    if session_id:
+        filters.append(KnowledgeEmbedding.sourceRef == session_id)
+    if topic_query and topic_query.strip():
+        like = f"%{topic_query.strip()[:120]}%"
+        filters.append(
+            or_(
+                KnowledgeEmbedding.content.ilike(like),
+                KnowledgeEmbedding.title.ilike(like),
+                KnowledgeEmbedding.subjectKey.ilike(like),
+            )
+        )
+    if not filters:
+        return {"count": 0, "items": []}
+    rows = (await db.execute(stmt.where(or_(*filters)).limit(50))).scalars().all()
+    return {
+        "count": len(rows),
+        "items": [
+            {
+                "id": r.id,
+                "title": r.title or r.category,
+                "category": r.category,
+                "preview": (r.content or "")[:120],
+            }
+            for r in rows
+        ],
+    }
 
 
 def serialize_fact(row: KnowledgeEmbedding) -> dict[str, Any]:

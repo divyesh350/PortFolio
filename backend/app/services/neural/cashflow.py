@@ -34,11 +34,11 @@ _SEND_HOME_RE = re.compile(
     re.IGNORECASE,
 )
 _RENT_RANGE_RE = re.compile(
-    rf"\brent\b[^.\n]{{0,24}}?{_RANGE_PART}",
+    rf"(?:\brent\b[^.\n]{{0,24}}?{_RANGE_PART}|{_RANGE_PART}\s+(?:on|for)\s+rent\b)",
     re.IGNORECASE,
 )
 _RENT_SINGLE_RE = re.compile(
-    rf"\brent\b[^.\n]{{0,24}}?{_AMOUNT_PART}",
+    rf"(?:\brent\b[^.\n]{{0,24}}?{_AMOUNT_PART}|{_AMOUNT_PART}\s+(?:on|for)\s+rent\b)",
     re.IGNORECASE,
 )
 _PLAN_NOT_PAID_RE = re.compile(
@@ -129,14 +129,18 @@ def parse_cashflow_plan(
 
     rr_m = _RENT_RANGE_RE.search(text)
     if rr_m and any(ch in rr_m.group(0) for ch in ("-", "\u2013", "\u2014", "to")):
-        a = _to_rupees(rr_m.group(1), rr_m.group(2))
-        b = _to_rupees(rr_m.group(3), rr_m.group(4))
+        groups = rr_m.groups()
+        g = groups[0:4] if groups[0] is not None else groups[4:8]
+        a = _to_rupees(g[0], g[1])
+        b = _to_rupees(g[2], g[3])
         rent_low, rent_high = min(a, b), max(a, b)
         found_any = True
     else:
         rs_m = _RENT_SINGLE_RE.search(text)
         if rs_m:
-            r = _to_rupees(rs_m.group(1), rs_m.group(2))
+            groups = rs_m.groups()
+            g = groups[0:2] if groups[0] is not None else groups[2:4]
+            r = _to_rupees(g[0], g[1])
             rent_low = rent_high = r
             found_any = True
 

@@ -35,7 +35,6 @@ from app.db.models.jarvis import (
     JarvisSettings,
     JarvisToolCallEvent,
 )
-from app.db.models.skills_artifacts import JarvisArtifact
 from app.rag.memory_service import persist_turn_facts, split_into_sections
 from app.services.agent_registry import serialize_agents
 from app.services.llm_router import list_available_models
@@ -271,23 +270,29 @@ async def stop_background_task(
     task_id: str,
     admin: SignedInAdmin,
     db: DatabaseSession,
-) -> dict[str, bool]:
-    from app.services.background_agents import ACTIVE, TAG
+) -> dict[str, Any]:
+    from app.services.background_agents import cancel_background_task
 
-    scope = resolve_account_scope(admin)
-    row = await db.get(JarvisArtifact, task_id, with_for_update=True)
-    if (
-        not row
-        or getattr(row, "tenantId", "default") != scope.tenant_id
-        or getattr(row, "ownerId", "default") != scope.owner_id
-        or TAG not in (row.tagsJson or [])
-    ):
+    result = await cancel_background_task(db, task_id, scope=resolve_account_scope(admin))
+    if not result["ok"]:
         raise HTTPException(404, "Task not found")
-    if row.summary not in ACTIVE:
+    if not result["cancelledIds"]:
         raise HTTPException(409, "Task no longer active")
-    row.summary = "Cancelled"
-    await db.commit()
-    return {"ok": True}
+    return result
+
+
+@router.post("/background/{task_id}/retry")
+async def retry_task(task_id: str, admin: SignedInAdmin, db: DatabaseSession) -> dict[str, Any]:
+    from app.services.background_agents import retry_background_task
+
+    result = await retry_background_task(db, task_id, scope=resolve_account_scope(admin))
+    if result["ok"]:
+        return result
+    if result["state"] == "not_found":
+        raise HTTPException(404, "Task not found")
+    if result["state"] == "Queue unavailable":
+        raise HTTPException(503, "Queue unavailable")
+    raise HTTPException(409, "Task cannot be retried in its current state")
 
 
 @router.post("/imports")

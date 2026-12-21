@@ -329,23 +329,34 @@ export const NeuralCoreCanvas = forwardRef<
 
     const resize = () => {
       DPR = Math.min(window.devicePixelRatio || 1, 2);
-      W = cv.clientWidth;
-      H = cv.clientHeight;
-      cv.width = W * DPR;
-      cv.height = H * DPR;
+      const nextW = Math.round(cv.clientWidth);
+      const nextH = Math.round(cv.clientHeight);
+      if (nextW <= 0 || nextH <= 0) return;
+      W = nextW;
+      H = nextH;
+      cv.width = Math.round(W * DPR);
+      cv.height = Math.round(H * DPR);
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       const mobile = W < 1024;
       const leftPad = mobile ? 0 : 284;
       const rightPad = mobile ? 0 : 332;
-      const midW = Math.max(260, W - leftPad - rightPad);
+      const midW = Math.max(220, W - leftPad - rightPad);
+      const portrait = H > W * 1.15;
       cx0 = leftPad + midW / 2;
-      cy0 = mobile ? H * 0.43 : H * 0.455;
-      sc = Math.min(midW / 3.9, mobile ? H * 0.17 : H * 0.19);
+      cy0 = mobile ? H * (portrait ? 0.36 : 0.43) : H * 0.455;
+      // Keep sphere scale strictly isotropic so portrait/narrow panes never distort it.
+      const maxDim = Math.min(midW / 3.9, mobile ? H * 0.165 : H * 0.19);
+      sc = Math.max(52, Math.min(maxDim, Math.min(W, H) * 0.25));
       readColors();
     };
 
     resize();
     window.addEventListener("resize", resize);
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => resize())
+        : null;
+    ro?.observe(cv);
 
     // Deterministic point-cloud sphere (1,300 nodes)
     let seed = 7;
@@ -1150,6 +1161,7 @@ export const NeuralCoreCanvas = forwardRef<
     return () => {
       cancelAnimationFrame(rafId);
       unsub();
+      ro?.disconnect();
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onEsc);
       cv.removeEventListener("pointerdown", onDown);

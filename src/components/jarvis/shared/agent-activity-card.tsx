@@ -8,19 +8,27 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Loader2, Square } from "lucide-react";
+import { ArrowUpRight, Loader2, RotateCcw, Square } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 export interface AgentTaskItem {
   id: string;
   title: string;
   state: string;
+  summaryLine?: string | null;
   sessionId?: string | null;
   hasResult?: boolean;
   created: string;
 }
 
 const ACTIVE_STATES = new Set(["Queued", "Running"]);
+const RETRYABLE_STATES = new Set([
+  "Failed",
+  "Queue unavailable",
+  "Timed out",
+  "Interrupted",
+  "Expired",
+]);
 
 export function isAgentTaskActive(state: string): boolean {
   return ACTIVE_STATES.has(state);
@@ -30,6 +38,7 @@ export function AgentActivityCard({
   tasks,
   emptyText = "No background tasks yet.",
   onCancel,
+  onRetry,
   onAskFollowUp,
   compact = false,
   className,
@@ -37,6 +46,7 @@ export function AgentActivityCard({
   tasks: AgentTaskItem[];
   emptyText?: string;
   onCancel?: (taskId: string) => void;
+  onRetry?: (taskId: string) => void;
   onAskFollowUp?: (task: AgentTaskItem) => void;
   compact?: boolean;
   className?: string;
@@ -53,11 +63,7 @@ export function AgentActivityCard({
     <div className={cn("space-y-2", className)}>
       {tasks.map((task) => {
         const active = isAgentTaskActive(task.state);
-        const failed =
-          task.state === "Failed" ||
-          task.state === "Queue unavailable" ||
-          task.state === "Timed out" ||
-          task.state === "Interrupted";
+        const failed = RETRYABLE_STATES.has(task.state);
         return (
           <div
             key={task.id}
@@ -89,6 +95,7 @@ export function AgentActivityCard({
                     )}
                   >
                     {task.state}
+                    {task.summaryLine ? ` · ${task.summaryLine}` : ""}
                   </p>
                 </div>
               </div>
@@ -102,6 +109,17 @@ export function AgentActivityCard({
                   >
                     <Square className="size-2.5 fill-current" />
                     <span>Cancel</span>
+                  </button>
+                ) : null}
+                {failed && onRetry ? (
+                  <button
+                    type="button"
+                    onClick={() => onRetry(task.id)}
+                    aria-label={`Retry ${task.title}`}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-md border border-cd-line bg-cd-bg px-2 py-1 font-mono text-3xs text-cd-text hover:border-cd-text"
+                  >
+                    <RotateCcw className="size-2.5" aria-hidden="true" />
+                    <span>Retry</span>
                   </button>
                 ) : null}
                 {task.state === "Ready" ? (

@@ -99,12 +99,19 @@ async def distill_turn_memory(
 ) -> dict[str, Any]:
     """Persist isolated session context, structured facts, and real write receipts."""
     active_scope = scope or AccountScope()
-    if is_temporary or not memory_enabled:
+    from app.services.neural.intent import extract_prohibitions
+
+    opted_out = "no_write" in extract_prohibitions(user_prompt)
+    if is_temporary or not memory_enabled or opted_out:
         return {
             "sessionContextSaved": False,
             "majorMemorySaved": False,
             "status": "skipped",
-            "reason": "temporary_chat" if is_temporary else "memory_disabled",
+            "reason": "user_opt_out"
+            if opted_out
+            else "temporary_chat"
+            if is_temporary
+            else "memory_disabled",
         }
     if await _is_tombstoned(
         db,
