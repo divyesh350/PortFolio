@@ -15,7 +15,7 @@ def test_metrics_filter_inactive_void_and_out_of_period_records():
             "HabitLog(habitName, logDate, completed)",
             "FinanceBudget(id, isActive, monthlyLimitPaise)",
             "FinanceEntry(date, type, amountPaise, voidedAt)",
-            "KnowledgeEmbedding(id, isActive)",
+            "KnowledgeEmbedding(id, isActive, tenantId, ownerId, status)",
             "ObsidianNoteIndex(id)",
         ]:
             db.exec_driver_sql("CREATE TABLE " + schema)
@@ -27,6 +27,10 @@ def test_metrics_filter_inactive_void_and_out_of_period_records():
         db.exec_driver_sql("""INSERT INTO FinanceEntry VALUES
           ('2026-12-05','expense',50,NULL),('2026-12-07','expense',25,'void'),
           ('2026-11-03','expense',120,NULL),('2026-12-06','income',300,NULL)""")
-        db.exec_driver_sql("INSERT INTO KnowledgeEmbedding VALUES (1,1),(2,0)")
+        db.exec_driver_sql("""INSERT INTO KnowledgeEmbedding VALUES
+          (1,1,'default','default','saved'),
+          (2,0,'default','default','saved'),
+          (3,1,'default','other-user','saved'),
+          (4,1,'default','default','needs_review')""")
         db.exec_driver_sql("INSERT INTO ObsidianNoteIndex VALUES (1),(2)")
         assert tuple(db.execute(stmt).one()) == (1, 1, 1, 500, 50, 1, 2)

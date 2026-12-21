@@ -71,7 +71,7 @@ async def get_today_overview(
     )
     tasks_total, tasks_done, overdue, due_today, upcoming, reminders = counts.one()
 
-    metrics = (await db.execute(today_metrics(today_date, month_start))).one()
+    metrics = (await db.execute(today_metrics(today_date, month_start, scope=scope))).one()
     (
         habits_total,
         habits_done,

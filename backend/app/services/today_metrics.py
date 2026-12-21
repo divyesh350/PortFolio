@@ -4,12 +4,14 @@ from datetime import date, datetime
 
 from sqlalchemy import func, select
 
+from app.core.utils import AccountScope, resolve_account_scope
 from app.db.models.jarvis import KnowledgeEmbedding
 from app.db.models.life_os import FinanceBudget, FinanceEntry, HabitDefinition, HabitLog
 from app.db.models.obsidian import ObsidianNoteIndex
 
 
-def today_metrics(day: date, month_start: datetime):
+def today_metrics(day: date, month_start: datetime, *, scope: AccountScope | None = None):
+    active_scope = scope or resolve_account_scope()
     active = HabitDefinition.isActive.is_(True)
     active_names = select(HabitDefinition.name).where(active)
     completed = (
@@ -27,7 +29,10 @@ def today_metrics(day: date, month_start: datetime):
         FinanceEntry.date >= month_start,
     )
     memories = select(func.count(KnowledgeEmbedding.id)).where(
-        KnowledgeEmbedding.isActive.is_(True)
+        KnowledgeEmbedding.isActive.is_(True),
+        KnowledgeEmbedding.tenantId == active_scope.tenant_id,
+        KnowledgeEmbedding.ownerId == active_scope.owner_id,
+        KnowledgeEmbedding.status.in_(("saved", "confirmed", "ready")),
     )
     return select(
         select(func.count())

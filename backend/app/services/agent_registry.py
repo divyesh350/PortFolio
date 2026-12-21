@@ -235,7 +235,11 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
     ):
         matched.insert(0, "browser")
 
-    return matched[:4] if matched else ["obsidian", "life_os"]
+    return (
+        matched[:4]
+        if matched
+        else (["obsidian"] if suppress_finance_only else ["obsidian", "life_os"])
+    )
 
 
 AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {

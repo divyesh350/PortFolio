@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.utils import resolve_account_scope
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.skills_artifacts import JarvisSkill
 from app.obsidian import vault_service
@@ -151,7 +152,10 @@ async def maybe_suggest_skill_from_turn(
         :24
     ]
 
+    scope = resolve_account_scope()
     prop = JarvisProposal(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
         source="skill_architect",
         kind="skill_create",
         summary=f"Create reusable skill: {payload['name']} ({slug})",

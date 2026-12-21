@@ -369,7 +369,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
         for pat, ftype, subject, title, cat, conf in (
             (
                 re.compile(
-                    r"\b(?:i\s+prefer|my\s+preference\s+is|please\s+always|always\s+reply\s+in)\s+([^.\n;]{3,200})",
+                    r"\b(?:i\s+prefer|please\s+prefer|my\s+preference\s+is|please\s+always|always\s+reply\s+in)\s+([^.\n;]{3,200})",
                     re.I,
                 ),
                 "preference",

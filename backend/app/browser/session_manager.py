@@ -28,7 +28,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import encrypt_secret
-from app.core.utils import enqueue_arq_job, redis_delete, redis_get_str, redis_set_str
+from app.core.utils import (
+    enqueue_arq_job,
+    redis_delete,
+    redis_get_str,
+    redis_set_str,
+    resolve_account_scope,
+)
 from app.db.models.jarvis import (
     BrowserSession,
     JarvisProposal,
@@ -293,7 +299,10 @@ async def ensure_submit_proposal(
     ph = hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:24]
+    scope = resolve_account_scope()
     prop = JarvisProposal(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
         source="browser_agent",
         kind="browser_apply_submit",
         summary=action_description[:240],

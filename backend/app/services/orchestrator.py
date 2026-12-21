@@ -1993,6 +1993,14 @@ async def run_neural_turn(
             if not queued_ok:
                 memory_receipt["embeddingStatus"] = "pending"
             metadata_payload["memoryReceipt"] = memory_receipt
+            if assistant_msg_id:
+                persisted_msg = await db.get(JarvisMessage, assistant_msg_id)
+                if persisted_msg is not None:
+                    persisted_msg.memoryReceiptJson = dict(memory_receipt)
+                    persisted_meta = dict(persisted_msg.metadataJson or {})
+                    persisted_meta["memoryReceipt"] = dict(memory_receipt)
+                    persisted_msg.metadataJson = persisted_meta
+                    await db.commit()
 
         await handle.emit(
             "done",
