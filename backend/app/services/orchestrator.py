@@ -940,6 +940,13 @@ async def run_neural_turn(
 ) -> dict[str, Any]:
     """Execute one full multi-agent Neural Core turn with context budgeting, receipts & SSE."""
     active_scope = scope or AccountScope()
+    # Legacy sessionless history belongs only to the original single-owner account.
+    # Give other accounts an owned thread before any messages or run events are written.
+    if not session_id and save_messages and active_scope != AccountScope():
+        thread = JarvisChatSession(ownerId=active_scope.owner_id, tenantId=active_scope.tenant_id)
+        db.add(thread)
+        await db.flush()
+        session_id = thread.id
     clean_prompt = prompt.strip()
     source_seq = time.time_ns() // 1_000_000
     active_agents = route_prompt_to_agents(clean_prompt, agent_id)
@@ -1094,7 +1101,7 @@ async def run_neural_turn(
         ) or "JARVIS"
         active_browser = await get_active_browser_session(db)
 
-        # Unthreaded requests have no session owner join. Never mix their histories.
+        # Only the legacy owner may read messages without a thread.
         msg_stmt = select(JarvisMessage).where(JarvisMessage.sessionId == session_id)
         recent_msgs = (
             list(
@@ -1104,7 +1111,7 @@ async def run_neural_turn(
                     .all()
                 )
             )
-            if session_id
+            if session_id or active_scope == AccountScope()
             else []
         )
         # Filter out the current user message strictly by ID (never by content equality!).
