@@ -257,3 +257,71 @@ async def test_retry_idempotence_and_scope(flow):
     assert (await agents.cancel_background_task(flow.db, task.id))["cancelledIds"] == [task.id]
     await agents.run_specialist({}, task.id)
     assert task.summary == "Cancelled"
+
+
+async def test_briefing_finds_gap_after_overlapping_windows_and_honors_dismissal():
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.models.life_os import JarvisNotification, JarvisTask, ScheduleWindow
+    from app.services.proactive_assistant import build_daily_briefing_payload
+
+    now = datetime(2026, 12, 21, 4, 30, tzinfo=UTC)
+    settings = JarvisSettings(primaryTimezone="Asia/Kolkata")
+    task = JarvisTask(
+        title="Fix report",
+        status="pending",
+        dueDate=now - timedelta(days=1),
+        estimatedMinutes=30,
+        priority="high",
+    )
+    windows = [
+        ScheduleWindow(name="Work", startTime="09:00", endTime="10:20", weekdays=["Mon"]),
+        ScheduleWindow(name="Call", startTime="10:15", endTime="10:45", weekdays=["Mon"]),
+    ]
+    dismissed = []
+
+    class BriefDb:
+        async def execute(self, stmt):
+            model = stmt.column_descriptions[0]["entity"]
+            if model is JarvisSettings:
+                return FakeResult(scalar=settings)
+            if model is JarvisTask:
+                assert {"done", "cancelled", "completed"} <= set(
+                    next(iter(stmt.compile().params.values()))
+                )
+                return FakeResult(scalars_list=[task])
+            if model is ScheduleWindow:
+                return FakeResult(scalars_list=windows)
+            if model is JarvisNotification:
+                return FakeResult(scalars_list=dismissed)
+            return FakeResult()
+
+    db = BriefDb()
+    plan = await build_daily_briefing_payload(db, now_utc=now)
+    focus = plan["focusWindow"]
+    assert (focus["start"], focus["end"], focus["title"]) == ("10:45", "11:15", "Fix report")
+    settings.quietHoursEnabled = True
+    settings.quietHoursStart = "09:30"
+    settings.quietHoursEnd = "12:00"
+    assert (await build_daily_briefing_payload(db, now_utc=now))["focusWindow"] is None
+    settings.quietHoursEnabled = False
+    dismissed.append("proactive:overdue_nudge:2026-12-21")
+    after = await build_daily_briefing_payload(db, now_utc=now)
+    assert after["focusWindow"] is None and not after["suggestions"]
+    assert after["counts"]["overdueTasks"] == 1
+
+
+async def test_late_worker_respects_explicit_memory_opt_out():
+    from app.rag.memory_service import persist_turn_facts
+    from app.rag.session_memory import distill_turn_memory
+
+    db = WorkflowDb()
+    prompt = "I live in Mysuru. Do not save this to memory."
+    saved = await persist_turn_facts(
+        db, scope=AccountScope(), session_id="a", message_id="m", user_prompt=prompt
+    )
+    distilled = await distill_turn_memory(
+        db, session_id="a", user_prompt=prompt, assistant_reply="OK", tool_outputs={}
+    )
+    assert saved["reason"] == distilled["reason"] == "user_opt_out"
+    assert not db.added and db.committed == 0

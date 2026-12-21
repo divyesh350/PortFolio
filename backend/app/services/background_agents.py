@@ -62,7 +62,11 @@ def route_task(prompt: str) -> TaskSpec | None:
     if (
         is_job_search_request(text)
         and re.match(r"^(?:find|search|look for|show|list|discover|scout|get)\b", text, re.I)
-        and not re.search(r"\b(?:tracked|saved|applied)\b", text, re.I)
+        and not re.search(
+            r"\b(?:tracked|saved|applied|job (?:applications?|tracker|history|drafts?))\b",
+            text,
+            re.I,
+        )
         and not ACTION.search(_strip_prohibition_clauses(text))
     ):
         return "Job Scout", text
@@ -604,8 +608,37 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
                         remote_only=remote,
                     )
                     summary_badge = partitioned["summaryLine"]
+                    public_fields = {
+                        "id",
+                        "company",
+                        "role",
+                        "source",
+                        "url",
+                        "canonicalUrl",
+                        "jobUrl",
+                        "location",
+                        "workMode",
+                        "salaryRange",
+                        "salaryStatus",
+                        "monthlySalaryInr",
+                        "annualSalaryInr",
+                        "displayPosition",
+                        "matchReasons",
+                        "matchScore",
+                        "descriptionSnippet",
+                        "retrievedAt",
+                        "meetsConstraints",
+                        "resumeVersion",
+                    }
+                    # Keep application answers, notes and history out of the model's comparison context.
                     result = json.dumps(
-                        partitioned["displayOrder"], ensure_ascii=False, default=str, indent=2
+                        [
+                            {k: v for k, v in row.items() if k in public_fields}
+                            for row in partitioned["displayOrder"]
+                        ],
+                        ensure_ascii=False,
+                        default=str,
+                        indent=2,
                     )
                 elif data.get("needsInput") and not data.get("providerUnavailable"):
                     state = "Needs profile"

@@ -44,12 +44,27 @@ export function formatClock(timeZone: string, withSeconds: boolean): string {
     return "--:--";
   }
 }
+export type DailyPlan = {
+  date: string;
+  timezone: string;
+  quietHoursActive: boolean;
+  localMinutes: number;
+  dismissed: boolean;
+  focusWindow: {
+    title: string;
+    reason: string;
+    start: string;
+    end: string;
+    minutes: number;
+  } | null;
+};
+
 export function DailyBrief({
   snapshot,
-  minutes,
+  plan,
 }: {
   snapshot: TodaySnapshotDto;
-  minutes: number;
+  plan: DailyPlan | null;
 }) {
   const info = snapshot.briefing;
   const [enabled, setEnabled] = useState(false);
@@ -69,6 +84,7 @@ export function DailyBrief({
   }, []);
   if (!info) return null;
   const habits = snapshot.pulse.habits;
+  const focus = plan?.focusWindow;
   return (
     <div className="mt-3 border-t border-cd-line text-sm text-cd-text">
       <label className="flex min-h-11 items-center gap-2">
@@ -81,19 +97,32 @@ export function DailyBrief({
             setEnabled(checked);
           }}
         />
-        Daily briefing · 8 am–9 pm IST
+        Daily briefing · 8 am–9 pm {plan?.timezone}
       </label>
       {enabled &&
-        minutes >= 480 &&
-        minutes < 1260 &&
+        plan &&
+        plan.date === info.day &&
+        !plan.quietHoursActive &&
+        !plan.dismissed &&
+        plan.localMinutes >= 480 &&
+        plan.localMinutes < 1260 &&
         hidden !== info.day &&
         now >= snooze && (
           <div className="space-y-2">
-            <p>
-              {info.overdue
-                ? "Review missed deadlines first."
-                : "Check today’s commitments before taking on more work."}
-            </p>
+            {focus ? (
+              <div className="space-y-1 rounded-lg border border-cd-line bg-cd-bg p-3">
+                <p className="font-mono text-2xs text-cd-muted">
+                  Suggested focus · {focus.minutes} min
+                </p>
+                <p className="font-medium wrap-break-word">{focus.title}</p>
+                <p className="text-xs text-cd-muted">
+                  {focus.start}–{focus.end} · {focus.reason}
+                </p>
+                <p className="text-xs text-cd-muted">
+                  Based on Life OS routines and reminders
+                </p>
+              </div>
+            ) : null}
             <Link className="block underline" href="/life-os">
               {info.overdue} overdue · {info.dueToday} due today ·{" "}
               {info.upcoming} due in the next two days

@@ -17,7 +17,12 @@ import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEFAULT_REGION, formatClock, InspectorState } from "./today-model";
+import {
+  DEFAULT_REGION,
+  formatClock,
+  InspectorState,
+  type DailyPlan,
+} from "./today-model";
 
 export function useTodayWorkspace() {
   const [cancelError, setCancelError] = useState("");
@@ -113,6 +118,43 @@ export function useTodayWorkspace() {
     seedSnapshot,
   } = useJarvisLiveStream();
 
+  const [dailyPlan, setDailyPlan] = useState<DailyPlan | null>(null);
+  const briefingSeq = useRef(0);
+  const refreshBriefing = useCallback(async (signal?: AbortSignal) => {
+    const seq = ++briefingSeq.current;
+    try {
+      const res = await fetch("/api/jarvis/proactive/notifications?limit=5", {
+        cache: "no-store",
+        signal,
+      });
+      if (!res.ok) throw Error();
+      const data = (await res.json()) as {
+        notifications?: ProactiveNotificationDto[];
+        briefing?: DailyPlan;
+      };
+      if (seq !== briefingSeq.current) return;
+      setDailyPlan(data.briefing ?? null);
+      if (Array.isArray(data.notifications))
+        setProactiveItems(data.notifications);
+    } catch {
+      if (!signal?.aborted && seq === briefingSeq.current) setDailyPlan(null);
+    }
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => {
+      if (!document.hidden) void refreshBriefing(controller.signal);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [refreshBriefing]);
+
   const fetchToday = useCallback(
     async (seedTelemetry = false) => {
       try {
@@ -120,19 +162,7 @@ export function useTodayWorkspace() {
         if (!res.ok) return;
         const data = (await res.json()) as TodaySnapshotDto;
         setSnapshot(data);
-        void fetch("/api/jarvis/proactive/notifications?limit=5", {
-          cache: "no-store",
-        })
-          .then(async (pRes) => {
-            if (!pRes.ok) return;
-            const pData = (await pRes.json()) as {
-              notifications?: ProactiveNotificationDto[];
-            };
-            if (Array.isArray(pData.notifications)) {
-              setProactiveItems(pData.notifications);
-            }
-          })
-          .catch(() => {});
+        void refreshBriefing();
         if (data.pendingProposals.length < 15) {
           const pendingSet = new Set(data.pendingProposals.map((p) => p.id));
           setLastReply((prev) => {
@@ -164,7 +194,7 @@ export function useTodayWorkspace() {
         setLoading(false);
       }
     },
-    [seedSnapshot],
+    [seedSnapshot, refreshBriefing],
   );
 
   useEffect(() => {
@@ -693,6 +723,7 @@ export function useTodayWorkspace() {
     setApps,
     setMobilePane,
     pulse,
+    dailyPlan,
     proactiveItems,
     clocks,
     taskPct,

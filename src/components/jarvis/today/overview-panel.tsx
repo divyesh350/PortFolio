@@ -14,7 +14,7 @@ export default function OverviewPanel({
   memPct,
   memCount,
   snapshot,
-  currentIstMinutes,
+  dailyPlan,
 }: TodayWorkspace) {
   return (
     <>
@@ -189,9 +189,7 @@ export default function OverviewPanel({
               spent
             </p>
           )}
-          {snapshot && (
-            <DailyBrief snapshot={snapshot} minutes={currentIstMinutes} />
-          )}
+          {snapshot && <DailyBrief snapshot={snapshot} plan={dailyPlan} />}
         </section>
       </aside>
     </>

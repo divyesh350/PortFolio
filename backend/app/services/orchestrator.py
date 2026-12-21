@@ -1530,6 +1530,10 @@ async def run_neural_turn(
         ):
             briefing = await build_daily_briefing_payload(db)
             b_lines = [briefing["headline"]]
+            if focus := briefing.get("focusWindow"):
+                b_lines.append(
+                    f"Suggested focus from your Life OS schedule ({briefing['timezone']}): {focus['start']} - {focus['end']} · {focus['title']} ({focus['reason']})."
+                )
             if briefing["overdue"]:
                 b_lines.append("\nOverdue tasks:")
                 for i, t in enumerate(briefing["overdue"][:5], 1):

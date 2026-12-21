@@ -837,10 +837,14 @@ async def persist_turn_facts(
             "messageId": message_id,
             "sessionId": session_id,
         }
-    if not memory_enabled:
+    # Jobs already in the broker must honor the same opt-out as new chat turns.
+    from app.services.neural.intent import extract_prohibitions
+
+    opted_out = source_type == "private_fact" and "no_write" in extract_prohibitions(user_prompt)
+    if not memory_enabled or opted_out:
         return {
             "status": "skipped",
-            "reason": "memory_disabled",
+            "reason": "user_opt_out" if opted_out else "memory_disabled",
             "savedCount": 0,
             "needsReviewCount": 0,
             "skippedCount": 0,
