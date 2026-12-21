@@ -16,7 +16,7 @@
   --cd-text: #e9e9e7;
   --cd-text-soft: #d6d6d2;
   --cd-muted: #9b9ba3;
-  --cd-faint: #7d7d86;
+  --cd-faint: #8a8a94;
 
   /* Semantic Colors */
   --cd-btn-bg: #ececea;
@@ -24,9 +24,26 @@
   --cd-btn-bg-hover: #d4d4d4;
 
   --cd-signal: #e9e9e7;
+  --cd-review: #d4d4d8;
   --cd-ok: #4ade80;
   --cd-bad: #f87171;
-  --cd-warn: #fbbf24;
+  --cd-warn: var(--cd-review);
+
+  /* JARVIS v16 Monochrome Stamp, Border, Hatch & Spacing Tokens */
+  --cd-border-hairline: 1px solid var(--cd-line);
+  --cd-border-strong: 1px solid var(--cd-line-strong);
+  --cd-border-approval: 3px double var(--cd-line-strong);
+  --cd-border-stale: 1px dashed var(--cd-line-strong);
+  --cd-border-unknown: 1px dashed var(--cd-text);
+  --cd-hatch-unknown: repeating-linear-gradient(
+    -45deg,
+    rgba(233, 233, 231, 0.04) 0 1px,
+    transparent 1px 7px
+  );
+  --cd-space-compact: 0.5rem;
+  --cd-space-panel: 0.75rem;
+  --cd-space-section: 1rem;
+  --cd-bar-listening-h: 2.125rem;
 
   /* Map shared semantic variables to monochrome Command Deck tokens inside admin */
   --color-bg: var(--cd-bg);
@@ -94,6 +111,7 @@
   --cd-font-mono:
     var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
   --cd-font-serif: var(--font-instrument-serif), Georgia, serif;
+  --cd-font-numeral: var(--font-big-shoulders), var(--cd-font-sans);
   --font-display: var(--cd-font-sans);
   --font-body: var(--cd-font-sans);
 
@@ -121,6 +139,24 @@
 
 .admin-command-deck .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* v16 Monochrome State Stamp Grammar (replaces amber/warning color fills) */
+.admin-command-deck .cd-stamp-approval {
+  border: var(--cd-border-approval);
+  border-inline-start: 2px solid var(--cd-text);
+  background-color: var(--cd-surface-2);
+}
+
+.admin-command-deck .cd-stamp-stale {
+  border: var(--cd-border-stale);
+  background-color: var(--cd-surface);
+}
+
+.admin-command-deck .cd-stamp-unknown {
+  border: var(--cd-border-unknown);
+  background-color: var(--cd-surface-3);
+  background-image: var(--cd-hatch-unknown);
 }
 
 .kg-canvas-shell {

@@ -662,13 +662,15 @@ export const NeuralCoreCanvas = forwardRef<
     let breath = 0;
     let previousState = "";
     let since = 0;
-    const colors: Record<string, string> = {
-      listening: "65,221,228",
-      thinking: "174,144,255",
-      speaking: "95,172,255",
-      approval: "243,176,88",
-      error: "255,109,112",
-      completed: "93,227,165",
+    const badRgb = "248,113,113";
+    // Monochrome luminance ramp for all phases; non-decorative error X tick uses --cd-bad.
+    const phaseAlpha: Record<string, number> = {
+      listening: 0.11,
+      thinking: 0.085,
+      speaking: 0.1,
+      approval: 0.09,
+      error: 0.06,
+      completed: 0.12,
     };
     let rafId = 0;
     let lastTime = performance.now();
@@ -690,38 +692,109 @@ export const NeuralCoreCanvas = forwardRef<
         previousState = state;
         since = now;
       }
-      const tone = colors[state] ?? fgRgb;
       const cycle = reducedMotion
         ? 0.5
         : (1 + Math.sin(now / (state === "idle" ? 1450 : 370))) / 2;
       breath = reducedMotion ? 0 : cycle * (state === "idle" ? 0.035 : 0.055);
+      const haloBase = phaseAlpha[state] ?? 0.047;
       const halo = ctx.createRadialGradient(cx0, cy0, 0, cx0, cy0, sc * 1.35);
-      halo.addColorStop(
-        0,
-        `rgba(${tone},${(state === "idle" ? 0.047 : 0.13) + 0.034 * cycle})`,
-      );
-      halo.addColorStop(1, `rgba(${tone},0)`);
+      halo.addColorStop(0, `rgba(${fgRgb},${haloBase + 0.03 * cycle})`);
+      halo.addColorStop(1, `rgba(${fgRgb},0)`);
       ctx.fillStyle = halo;
       ctx.fillRect(cx0 - sc * 1.35, cy0 - sc * 1.35, sc * 2.7, sc * 2.7);
-      if (
-        state === "completed" ||
-        state === "listening" ||
-        state === "thinking"
-      ) {
-        const t = reducedMotion ? 0.45 : ((now - since) % 1700) / 1700;
+
+      // Phase geometry (monochrome Bone Signal shapes + hairline error X tick).
+      const phaseT = reducedMotion ? 0.35 : ((now - since) % 1700) / 1700;
+      if (state === "idle") {
         ctx.beginPath();
-        const start = state === "thinking" ? t * 2 * Math.PI : 0;
-        ctx.arc(
-          cx0,
-          cy0,
-          sc * (state === "thinking" ? 1.18 : 1 + t * 0.5),
-          start,
-          start + (state === "thinking" ? 4 : Math.PI * 2),
-        );
-        ctx.strokeStyle = `rgba(${tone},${0.65 * (1 - t)})`;
+        ctx.arc(cx0, cy0, sc * 1.12, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${fgRgb},0.4)`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else if (state === "listening") {
+        for (const offset of [0, 0.5]) {
+          const rt = reducedMotion
+            ? 0.25 + offset * 0.5
+            : (phaseT + offset) % 1;
+          ctx.beginPath();
+          ctx.arc(cx0, cy0, sc * (1.02 + rt * 0.46), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${fgRgb},${0.72 * (1 - rt * 0.78)})`;
+          ctx.lineWidth = offset === 0 ? 1.5 : 1;
+          ctx.stroke();
+        }
+      } else if (state === "thinking") {
+        const start = reducedMotion ? -Math.PI / 2 : phaseT * Math.PI * 2;
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.arc(cx0, cy0, sc * 1.18, start, start + Math.PI * 1.45);
+        ctx.strokeStyle = `rgba(${fgRgb},0.72)`;
         ctx.lineWidth = 1.4;
         ctx.stroke();
+        ctx.restore();
+      } else if (state === "speaking") {
+        const tickCount = 24;
+        const innerR = sc * 1.1;
+        const energyBoost = reducedMotion ? 0.35 : audioEnergyRef.current;
+        ctx.strokeStyle = `rgba(${fgRgb},0.7)`;
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < tickCount; i++) {
+          const a = (i / tickCount) * Math.PI * 2;
+          const wave = reducedMotion
+            ? 0.5
+            : (1 + Math.sin(now / 140 + i * 0.9)) / 2;
+          const len = 4 + (energyBoost * 10 + 4) * wave;
+          ctx.beginPath();
+          ctx.moveTo(cx0 + Math.cos(a) * innerR, cy0 + Math.sin(a) * innerR);
+          ctx.lineTo(
+            cx0 + Math.cos(a) * (innerR + len),
+            cy0 + Math.sin(a) * (innerR + len),
+          );
+          ctx.stroke();
+        }
+      } else if (state === "approval") {
+        // Static notched diamond frame mirroring the Approval Seam brand mark.
+        const d = sc * 1.24;
+        const gap = d * 0.18;
+        ctx.strokeStyle = `rgba(${fgRgb},0.72)`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx0 + gap, cy0 - d + gap);
+        ctx.lineTo(cx0 + d, cy0);
+        ctx.lineTo(cx0, cy0 + d);
+        ctx.lineTo(cx0 - d, cy0);
+        ctx.lineTo(cx0, cy0 - d);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(${fgRgb},0.9)`;
+        ctx.fillRect(cx0 + gap * 0.4 - 2, cy0 - d + gap * 0.25 - 2, 4, 4);
+      } else if (state === "completed") {
+        ctx.beginPath();
+        ctx.arc(cx0, cy0, sc * (1.02 + phaseT * 0.42), 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${fgRgb},${0.78 * (1 - phaseT)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else if (state === "error") {
+        const er = sc * 1.16;
+        const tick = 7;
+        ctx.strokeStyle = `rgba(${badRgb},0.82)`;
+        ctx.lineWidth = 1.5;
+        for (const [sx, sy] of [
+          [1, -1],
+          [-1, -1],
+          [1, 1],
+          [-1, 1],
+        ] as const) {
+          const px = cx0 + sx * er * 0.707;
+          const py = cy0 + sy * er * 0.707;
+          ctx.beginPath();
+          ctx.moveTo(px - tick, py - tick);
+          ctx.lineTo(px + tick, py + tick);
+          ctx.moveTo(px + tick, py - tick);
+          ctx.lineTo(px - tick, py + tick);
+          ctx.stroke();
+        }
       }
+
       const count = Math.min(
         12,
         Number(cv.parentElement?.dataset.workers) || 0,
@@ -738,7 +811,7 @@ export const NeuralCoreCanvas = forwardRef<
           0,
           2 * Math.PI,
         );
-        ctx.fillStyle = "rgb(98,214,231)";
+        ctx.fillStyle = `rgba(${fgRgb},0.85)`;
         ctx.fill();
       }
       // Outer Orbital Ring
@@ -826,7 +899,7 @@ export const NeuralCoreCanvas = forwardRef<
         const ringRadius = sc * (1.06 + e * 0.16);
         ctx.beginPath();
         ctx.arc(cx0, cy0, ringRadius, 0, 6.283);
-        ctx.strokeStyle = `rgba(${tone},${0.25 + e * 0.55})`;
+        ctx.strokeStyle = `rgba(${fgRgb},${0.25 + e * 0.55})`;
         ctx.lineWidth = voiceModeRef.current === "listening" ? 1.8 : 1.2;
         ctx.stroke();
       }
@@ -926,7 +999,7 @@ export const NeuralCoreCanvas = forwardRef<
         const v = g[i] ?? 0;
         ctx.beginPath();
         ctx.arc(p.x, p.y, (0.7 + 1.1 * dp) * p.f + v * 2.6, 0, 6.283);
-        ctx.fillStyle = `rgba(${tone},${0.14 + 0.42 * dp + 0.7 * v})`;
+        ctx.fillStyle = `rgba(${fgRgb},${0.14 + 0.42 * dp + 0.7 * v})`;
         ctx.fill();
       }
 

@@ -33,6 +33,72 @@ import type {
 } from "./chat-model";
 import { useChatUiStore } from "./chat-ui-store";
 
+export interface ListeningPendingQuestionDto {
+  id: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ListeningStateDto {
+  active: boolean;
+  pendingCount: number;
+  pendingQuestions: ListeningPendingQuestionDto[];
+  constraints: string[];
+}
+
+type SessionWithListeningDto = ChatSessionDto & {
+  listeningState?: ListeningStateDto | null;
+};
+
+/**
+ * Validates and normalizes a `listeningState` payload returned from session or
+ * turn responses, returning null when inactive or malformed.
+ */
+function normalizeListeningState(raw: unknown): ListeningStateDto | null {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.active !== true) return null;
+  const rawQuestions = Array.isArray(candidate.pendingQuestions)
+    ? candidate.pendingQuestions
+    : [];
+  const pendingQuestions: ListeningPendingQuestionDto[] = [];
+  for (const item of rawQuestions) {
+    if (!item || typeof item !== "object") continue;
+    const q = item as Record<string, unknown>;
+    const text = typeof q.text === "string" ? q.text.trim() : "";
+    if (!text) continue;
+    pendingQuestions.push({
+      id:
+        typeof q.id === "string" && q.id.trim()
+          ? q.id
+          : `q-${pendingQuestions.length + 1}`,
+      text,
+      createdAt: typeof q.createdAt === "string" ? q.createdAt : "",
+    });
+  }
+  const constraints = Array.isArray(candidate.constraints)
+    ? candidate.constraints.filter(
+        (c): c is string => typeof c === "string" && c.trim().length > 0,
+      )
+    : [];
+  const pendingCount =
+    typeof candidate.pendingCount === "number" &&
+    Number.isFinite(candidate.pendingCount) &&
+    candidate.pendingCount >= 0
+      ? Math.max(Math.floor(candidate.pendingCount), pendingQuestions.length)
+      : pendingQuestions.length;
+  return {
+    active: true,
+    pendingCount,
+    pendingQuestions,
+    constraints,
+  };
+}
+
+function hasListeningField(obj: unknown): obj is { listeningState?: unknown } {
+  return Boolean(obj && typeof obj === "object" && "listeningState" in obj);
+}
+
 export function useChatWorkspace() {
   const [sessions, setSessions] = useState<ChatSessionDto[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -65,6 +131,8 @@ export function useChatWorkspace() {
   const [facts, setFacts] = useState<MemoryFactDto[]>([]);
   const [factsLoading, setFactsLoading] = useState(false);
   const [backgroundTasks, setBackgroundTasks] = useState<AgentTaskItem[]>([]);
+  const [listeningState, setListeningState] =
+    useState<ListeningStateDto | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -74,6 +142,16 @@ export function useChatWorkspace() {
   const failedDraftsRef = useRef<Map<string, Message>>(new Map());
   const draftTurnIdRef = useRef<string | null>(null);
   const activeSessionRef = useRef<string | null>(null);
+  const sendPromptRef = useRef<
+    (
+      rawPrompt: string,
+      opts?: {
+        retryMessageId?: string;
+        turnId?: string;
+        fromComposer?: boolean;
+      },
+    ) => Promise<void>
+  >(async () => {});
 
   useEffect(() => {
     activeSessionRef.current = activeSessionId;
@@ -133,12 +211,23 @@ export function useChatWorkspace() {
         cache: "no-store",
       });
       if (!res.ok) return null;
-      const list = (await res.json()) as ChatSessionDto[];
+      const list = (await res.json()) as SessionWithListeningDto[];
       setSessions(list);
       const targetId =
         preferredId && list.some((s) => s.id === preferredId)
           ? preferredId
           : (list[0]?.id ?? null);
+      const resolvedId = activeSessionRef.current;
+      const effectiveId =
+        resolvedId && list.some((s) => s.id === resolvedId)
+          ? resolvedId
+          : targetId;
+      const effectiveSession = list.find((s) => s.id === effectiveId);
+      if (effectiveSession && hasListeningField(effectiveSession)) {
+        setListeningState(
+          normalizeListeningState(effectiveSession.listeningState),
+        );
+      }
       setActiveSessionId((prev) =>
         prev && list.some((s) => s.id === prev) ? prev : targetId,
       );
@@ -203,11 +292,14 @@ export function useChatWorkspace() {
           });
         }
         if (sessRes.ok) {
-          const list = (await sessRes.json()) as ChatSessionDto[];
+          const list = (await sessRes.json()) as SessionWithListeningDto[];
           setSessions(list);
           const first = list[0];
           if (first) {
             setActiveSessionId(first.id);
+            if (hasListeningField(first)) {
+              setListeningState(normalizeListeningState(first.listeningState));
+            }
             const msgRes = await fetch(
               `/api/jarvis/messages?limit=500&sessionId=${encodeURIComponent(first.id)}`,
               { cache: "no-store" },
@@ -264,7 +356,7 @@ export function useChatWorkspace() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [setPinnedToBottom]);
 
-  const selectSession = async (session: ChatSessionDto) => {
+  const selectSession = async (session: SessionWithListeningDto) => {
     failedDraftsRef.current.clear();
     draftTurnIdRef.current = null;
     resetVisibleCount();
@@ -272,6 +364,11 @@ export function useChatWorkspace() {
     setActiveSessionId(session.id);
     setAgentId(session.agentId || "auto");
     setMobileDrawerOpen(false);
+    setListeningState(
+      hasListeningField(session)
+        ? normalizeListeningState(session.listeningState)
+        : null,
+    );
     await loadMessages(session.id);
     void refreshBackgroundTasks(session.id);
   };
@@ -301,11 +398,12 @@ export function useChatWorkspace() {
         });
         return null;
       }
-      const created = (await res.json()) as ChatSessionDto;
+      const created = (await res.json()) as SessionWithListeningDto;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
       setMessages([]);
       setBackgroundTasks([]);
+      setListeningState(null);
       resetVisibleCount();
       return created.id;
     } catch {
@@ -409,8 +507,14 @@ export function useChatWorkspace() {
         const remaining = sessions.filter((s) => s.id !== sessionId);
         setSessions(remaining);
         if (activeSessionId === sessionId) {
-          const next = remaining[0] ?? null;
+          const next =
+            (remaining[0] as SessionWithListeningDto | undefined) ?? null;
           setActiveSessionId(next?.id ?? null);
+          setListeningState(
+            next && hasListeningField(next)
+              ? normalizeListeningState(next.listeningState)
+              : null,
+          );
           if (next) {
             await loadMessages(next.id);
           } else {
@@ -508,6 +612,9 @@ export function useChatWorkspace() {
             },
           }),
         );
+      }
+      if (hasListeningField(res)) {
+        setListeningState(normalizeListeningState(res.listeningState));
       }
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);
@@ -679,10 +786,14 @@ export function useChatWorkspace() {
           jobListings?: JobApplicationDto[];
           mediaAction?: MediaActionDto | null;
           mediaState?: MediaStateDto | null;
+          listeningState?: ListeningStateDto | null;
         };
         if (data.runId) activeRunIdRef.current = data.runId;
         if (data.cancelled || ctrl.signal.aborted) {
           return;
+        }
+        if (hasListeningField(data)) {
+          setListeningState(normalizeListeningState(data.listeningState));
         }
         draftTurnIdRef.current = null;
         failedDraftsRef.current.delete(tempId);
@@ -789,6 +900,66 @@ export function useChatWorkspace() {
     setInput(msg.content);
   };
 
+  useEffect(() => {
+    sendPromptRef.current = sendPrompt;
+  });
+
+  const finishListening = useCallback(() => {
+    if (isLoading) return;
+    void sendPromptRef.current("done", { fromComposer: false });
+  }, [isLoading]);
+
+  const cancelListening = useCallback(async () => {
+    if (isLoading) return;
+    const sid = activeSessionRef.current;
+    if (sid) {
+      try {
+        const res = await fetch(
+          `/api/jarvis/chat/sessions/${encodeURIComponent(sid)}/listening/cancel`,
+          { method: "POST" },
+        );
+        if (res.ok) {
+          const payload = (await res.json().catch(() => null)) as unknown;
+          setListeningState(
+            hasListeningField(payload)
+              ? normalizeListeningState(payload.listeningState)
+              : null,
+          );
+          setNotice({ tone: "ok", text: "Listening cancelled." });
+          void loadSessions(sid);
+          return;
+        }
+        if (res.status !== 404 && res.status !== 405) {
+          const errPayload = await res.json().catch(() => null);
+          setNotice({
+            tone: "bad",
+            text: sanitizeErrorMessage(
+              res.status,
+              errPayload,
+              "Could not cancel listening mode.",
+            ),
+          });
+          return;
+        }
+      } catch {
+        // Fall through to turn-based cancel if the endpoint is unreachable.
+      }
+    }
+    await sendPromptRef.current("cancel", { fromComposer: false });
+  }, [isLoading, loadSessions]);
+
+  const answerPendingNow = useCallback(
+    (questionText?: string) => {
+      if (isLoading) return;
+      const clean = questionText?.trim();
+      void sendPromptRef.current(
+        clean ? `Answer that now: ${clean}` : "Answer that now",
+        { fromComposer: false },
+      );
+    },
+    [isLoading],
+  );
+
   const filteredSessions = sessionSearch.trim()
     ? sessions.filter((s) =>
         s.title.toLowerCase().includes(sessionSearch.trim().toLowerCase()),
@@ -886,6 +1057,10 @@ export function useChatWorkspace() {
     backgroundTasks,
     refreshBackgroundTasks,
     cancelBackgroundTask,
+    listeningState,
+    finishListening,
+    cancelListening,
+    answerPendingNow,
   };
 }
 export type ChatWorkspace = ReturnType<typeof useChatWorkspace>;

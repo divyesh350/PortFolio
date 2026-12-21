@@ -8,6 +8,7 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 export const SESSION_COOKIE = "portfolio_admin_session";
+export const TENANT_SESSION_COOKIE = "__Host-jv_t";
 
 export function getFastApiBaseUrl(): string | null {
   const raw = process.env.FASTAPI_INTERNAL_URL?.trim();
@@ -28,9 +29,17 @@ export async function fetchFastApiJson<T>(
   if (!headers.has("cookie")) {
     try {
       const store = await cookies();
+      const cookieParts: string[] = [];
+      const tenantToken = store.get(TENANT_SESSION_COOKIE)?.value;
+      if (tenantToken) {
+        cookieParts.push(`${TENANT_SESSION_COOKIE}=${tenantToken}`);
+      }
       const token = store.get(SESSION_COOKIE)?.value;
       if (token) {
-        headers.set("cookie", `${SESSION_COOKIE}=${token}`);
+        cookieParts.push(`${SESSION_COOKIE}=${token}`);
+      }
+      if (cookieParts.length > 0) {
+        headers.set("cookie", cookieParts.join("; "));
       }
     } catch {
       // Outside request context (e.g. build-time static render)
