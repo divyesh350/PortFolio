@@ -7,34 +7,11 @@ import { SiteFooter } from "@/components/sections/site-footer";
 import { SiteHeader } from "@/components/sections/site-header";
 import { SkillsSection } from "@/components/sections/skills-section";
 import { WorkSection } from "@/components/sections/work-section";
-import { FALLBACK_PORTFOLIO } from "@/config/fallback-portfolio";
-import {
-  getPortfolioContent,
-  hasActiveResumePublished,
-} from "@/server/services/portfolio.service";
+import { getPublicPortfolio } from "@/server/services/portfolio.service";
 
 export default async function PortfolioPage() {
-  const [content, hasResume] = await Promise.all([
-    getPortfolioContent(),
-    hasActiveResumePublished(),
-  ]);
-
-  const projects =
-    content.projects.length > 0
-      ? content.projects
-      : FALLBACK_PORTFOLIO.projects;
-  const skillGroups =
-    content.skillGroups.length > 0
-      ? content.skillGroups
-      : FALLBACK_PORTFOLIO.skillGroups;
-  const marqueeRows =
-    content.marqueeRows.length > 0
-      ? content.marqueeRows
-      : FALLBACK_PORTFOLIO.marqueeRows;
-  const experiences =
-    content.experiences.length > 0
-      ? content.experiences
-      : FALLBACK_PORTFOLIO.experiences;
+  const { projects, experiences, hasResume, skillGroups, marqueeRows } =
+    await getPublicPortfolio();
 
   return (
     <PortfolioMotion>

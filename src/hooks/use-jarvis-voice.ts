@@ -20,6 +20,12 @@ import {
   type EndpointReason,
   type PausePhase,
 } from "@/lib/audio-dsp";
+import {
+  stripMarkdownForSpeech,
+  decodeBase64Bytes,
+  blobToBase64,
+} from "@/lib/voice-codec";
+export { stripMarkdownForSpeech } from "@/lib/voice-codec";
 import { voiceClient } from "@/lib/voice-client";
 import {
   DEFAULT_SPEECH_LOCALE,
@@ -89,40 +95,6 @@ interface SpeechRecEventLike {
     isFinal: boolean;
     0: { transcript: string; confidence?: number };
   }>;
-}
-
-export function stripMarkdownForSpeech(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " code block ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/https?:\/\/\S+/g, "")
-    .replace(/^\s*\|[-:\s|]+\|\s*$/gm, "")
-    .replace(/\|/g, ", ")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/[*_~>-]{1,3}/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function decodeBase64Bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    out[i] = bin.charCodeAt(i);
-  }
-  return out;
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(bin);
 }
 
 interface UseJarvisVoiceOptions {
@@ -279,6 +251,35 @@ export function useJarvisVoice({
     onEnergyRef.current?.(0);
     setBars(new Array(16).fill(0.08));
   }, []);
+
+  // One playback animation loop shared by streamed, live and buffered speech.
+  const startEnergyTick = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    let lastPaint = -Infinity;
+    const tick = () => {
+      if (!audioElRef.current || audioElRef.current.paused) {
+        stopEnergyLoop();
+        return;
+      }
+      const now = performance.now();
+      if (now - lastPaint < 32) {
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      lastPaint = now;
+      const t = now * 0.01;
+      const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
+      onEnergyRef.current?.(level);
+      setBars(
+        Array.from(
+          { length: 16 },
+          (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
+        ),
+      );
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [stopEnergyLoop]);
 
   const stopBargeInMonitor = useCallback(() => {
     if (bargeTimerRef.current !== null) {
@@ -468,25 +469,7 @@ export function useJarvisVoice({
         audioElRef.current = audio;
         setVState("speaking");
 
-        // Drive energy bars gently during playback
-        const tick = () => {
-          if (!audioElRef.current || audioElRef.current.paused) {
-            stopEnergyLoop();
-            return;
-          }
-          const t = performance.now() * 0.01;
-          const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
-          onEnergyRef.current?.(level);
-          setBars(
-            Array.from(
-              { length: 16 },
-              (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
-            ),
-          );
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-
+        startEnergyTick();
         audio.onended = () => {
           stopBargeInMonitor();
           stopEnergyLoop();
@@ -537,6 +520,7 @@ export function useJarvisVoice({
       startBargeInMonitor,
       stopBargeInMonitor,
       stopEnergyLoop,
+      startEnergyTick,
       stopPlayback,
     ],
   );
@@ -566,26 +550,6 @@ export function useJarvisVoice({
         } else {
           setVState("idle");
         }
-      };
-
-      const startEnergyTick = () => {
-        const tick = () => {
-          if (!audioElRef.current || audioElRef.current.paused) {
-            stopEnergyLoop();
-            return;
-          }
-          const t = performance.now() * 0.01;
-          const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
-          onEnergyRef.current?.(level);
-          setBars(
-            Array.from(
-              { length: 16 },
-              (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
-            ),
-          );
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
       };
 
       const collectedChunks: BlobPart[] = [];
@@ -780,6 +744,7 @@ export function useJarvisVoice({
       startBargeInMonitor,
       stopBargeInMonitor,
       stopEnergyLoop,
+      startEnergyTick,
       stopPlayback,
     ],
   );
@@ -901,26 +866,6 @@ export function useJarvisVoice({
           } else {
             setVState("idle");
           }
-        };
-
-        const startEnergyTick = () => {
-          const tick = () => {
-            if (!audioElRef.current || audioElRef.current.paused) {
-              stopEnergyLoop();
-              return;
-            }
-            const t = performance.now() * 0.01;
-            const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
-            onEnergyRef.current?.(level);
-            setBars(
-              Array.from(
-                { length: 16 },
-                (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
-              ),
-            );
-            rafRef.current = requestAnimationFrame(tick);
-          };
-          rafRef.current = requestAnimationFrame(tick);
         };
 
         const supportsMse =
@@ -1217,6 +1162,7 @@ export function useJarvisVoice({
       startBargeInMonitor,
       stopBargeInMonitor,
       stopEnergyLoop,
+      startEnergyTick,
       streamSpeechPlayback,
     ],
   );

@@ -38,8 +38,8 @@ export function StatStrip({ items, className }: StatStripProps) {
     >
       {items.map((item) => {
         const inner = (
-          <div className="flex flex-col gap-1 px-4 py-3.5 transition-colors hover:bg-cd-surface-2">
-            <span className="font-mono text-2xs tracking-label text-cd-faint uppercase">
+          <div className="flex min-w-0 flex-col gap-1 p-3 transition-colors hover:bg-cd-surface-2 sm:px-4 sm:py-3.5">
+            <span className="font-mono text-2xs tracking-label text-cd-muted uppercase">
               {item.label}
             </span>
             <span
@@ -51,7 +51,7 @@ export function StatStrip({ items, className }: StatStripProps) {
               {item.value}
             </span>
             {item.sublabel ? (
-              <span className="truncate text-xs text-cd-muted">
+              <span className="hidden truncate text-xs text-cd-muted sm:block">
                 {item.sublabel}
               </span>
             ) : null}
@@ -62,12 +62,14 @@ export function StatStrip({ items, className }: StatStripProps) {
           <Link
             key={item.id}
             href={item.href}
-            className="block focus-visible:outline-hidden"
+            className="block min-w-0 focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
             {inner}
           </Link>
         ) : (
-          <div key={item.id}>{inner}</div>
+          <div key={item.id} className="min-w-0">
+            {inner}
+          </div>
         );
       })}
     </div>

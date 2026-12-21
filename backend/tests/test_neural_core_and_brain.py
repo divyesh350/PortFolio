@@ -76,6 +76,21 @@ class _FakeAsyncSession:
             entity = first.get("entity")
             expr = first.get("expr")
             text_expr = str(expr).lower() if expr is not None else ""
+            if first.get("name") == "habit_total":
+                from unittest.mock import Mock
+
+                totals = Mock()
+                budgets = self.table_rows.get(FinanceBudget, [])
+                totals.one.return_value = (
+                    len(self.table_rows.get(HabitDefinition, [])),
+                    0,
+                    len(budgets),
+                    sum(b.monthlyLimitPaise for b in budgets),
+                    0,
+                    0,
+                    0,
+                )
+                return totals
             if first.get("name") == "task_total":
                 from unittest.mock import Mock
 

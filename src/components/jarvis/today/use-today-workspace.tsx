@@ -1,0 +1,740 @@
+import { splitModelSelection } from "@/components/jarvis/agent-model-bar";
+import { type NeuralCoreHandle } from "@/components/jarvis/today/neural-core-canvas";
+import type {
+  BrainRegionId,
+  BrowserChoiceDto,
+  BrowserLaunchedDto,
+  JobApplicationDto,
+  MediaActionDto,
+  MediaStateDto,
+  ProactiveNotificationDto,
+  SavedNoteDto,
+  SkillSuggestionDto,
+  TodaySnapshotDto,
+  TurnProposalDto,
+} from "@/components/jarvis/types";
+import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
+import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_REGION, formatClock, InspectorState } from "./today-model";
+
+export function useTodayWorkspace() {
+  const [cancelError, setCancelError] = useState("");
+  const [apps, setApps] = useState(true);
+  const [workers, setWorkers] = useState(0);
+  const [signal, setSignal] = useState("");
+  const timeout = useRef<number | null>(null);
+  const onActivity = useCallback((count: number, state: string) => {
+    setWorkers(count);
+    if (state) {
+      setSignal(
+        state === "Ready" ? "completed" : state === "Cancelled" ? "" : "error",
+      );
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+      timeout.current = window.setTimeout(() => setSignal(""), 3400);
+    }
+  }, []);
+  useEffect(
+    () => () => {
+      if (timeout.current !== null) window.clearTimeout(timeout.current);
+    },
+    [],
+  );
+  const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [promptInput, setPromptInput] = useState("");
+  const [agentId, setAgentId] = useState("auto");
+  const [modelValue, setModelValue] = useState("");
+  const [turning, setTurning] = useState(false);
+  const [gmailSyncing, setGmailSyncing] = useState(false);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [proactiveItems, setProactiveItems] = useState<
+    ProactiveNotificationDto[]
+  >([]);
+  const [lastReply, setLastReply] = useState<{
+    reply: string;
+    runId?: string;
+    model: string;
+    agents?: string[];
+    regions: string[];
+    clarificationOptions?: string[];
+    proposals?: TurnProposalDto[];
+    browserChoice?: BrowserChoiceDto | null;
+    browserLaunched?: BrowserLaunchedDto | null;
+    notesSaved?: SavedNoteDto[];
+    skillSuggestion?: SkillSuggestionDto | null;
+    jobListings?: JobApplicationDto[];
+    mediaAction?: MediaActionDto | null;
+  } | null>(null);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const [decisionError, setDecisionError] = useState("");
+  const [decidedProposals, setDecidedProposals] = useState<
+    Record<string, string>
+  >({});
+  const decidedProposalsRef = useRef<Record<string, string>>({});
+  const turnAbortRef = useRef<AbortController | null>(null);
+  const skillAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    decidedProposalsRef.current = decidedProposals;
+  }, [decidedProposals]);
+  const [mobilePane, setMobilePane] = useState<"core" | "left" | "right">(
+    "core",
+  );
+  const [voicePrefs, setVoicePrefs] = useState({
+    speechLocale: "en-IN",
+    silenceDurationMs: 700,
+    voiceCallAutoSend: true,
+    liveCall: { ...DEFAULT_LIVE_CALL_CONFIG },
+  });
+  const [clocks, setClocks] = useState({
+    ist: "--:--:--",
+    istShort: "--:--",
+    pt: "--:--",
+    et: "--:--",
+  });
+  const [inspector, setInspector] = useState<InspectorState>({
+    kind: "region",
+    region: DEFAULT_REGION,
+  });
+
+  const coreRef = useRef<NeuralCoreHandle | null>(null);
+  const traceEndRef = useRef<HTMLDivElement | null>(null);
+
+  const {
+    activeRuns,
+    events,
+    streamingReplies,
+    skillSuggestions,
+    connected,
+    activeToolIds,
+    activeOrbitIds,
+    subscribeSignals,
+    seedSnapshot,
+  } = useJarvisLiveStream();
+
+  const fetchToday = useCallback(
+    async (seedTelemetry = false) => {
+      try {
+        const res = await fetch("/api/jarvis/today", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as TodaySnapshotDto;
+        setSnapshot(data);
+        void fetch("/api/jarvis/proactive/notifications?limit=5", {
+          cache: "no-store",
+        })
+          .then(async (pRes) => {
+            if (!pRes.ok) return;
+            const pData = (await pRes.json()) as {
+              notifications?: ProactiveNotificationDto[];
+            };
+            if (Array.isArray(pData.notifications)) {
+              setProactiveItems(pData.notifications);
+            }
+          })
+          .catch(() => {});
+        if (data.pendingProposals.length < 15) {
+          const pendingSet = new Set(data.pendingProposals.map((p) => p.id));
+          setLastReply((prev) => {
+            if (!prev?.proposals?.length) return prev;
+            let changed = false;
+            const nextProposals = prev.proposals.map((p) => {
+              if (p.status === "pending" && !pendingSet.has(p.proposalId)) {
+                changed = true;
+                return {
+                  ...p,
+                  status:
+                    decidedProposalsRef.current[p.proposalId] ?? "resolved",
+                };
+              }
+              return p;
+            });
+            return changed ? { ...prev, proposals: nextProposals } : prev;
+          });
+        }
+        if (seedTelemetry && data.telemetry) {
+          seedSnapshot(
+            data.telemetry.activeRuns ?? [],
+            data.telemetry.recentEvents ?? [],
+          );
+        }
+      } catch (err) {
+        console.error("Failed to fetch /api/jarvis/today:", err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [seedSnapshot],
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/jarvis/today", { cache: "no-store" })
+      .then((res) =>
+        res.ok ? (res.json() as Promise<TodaySnapshotDto>) : null,
+      )
+      .then((data) => {
+        if (!active || !data) return;
+        setSnapshot(data);
+        if (data.telemetry) {
+          seedSnapshot(
+            data.telemetry.activeRuns ?? [],
+            data.telemetry.recentEvents ?? [],
+          );
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch /api/jarvis/today:", err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [seedSnapshot]);
+
+  useEffect(() => {
+    void fetch("/api/jarvis/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          s: {
+            voiceCallAutoSend?: boolean;
+            voiceFallbackConfig?: {
+              speechLocale?: string;
+              turnDetection?: { silenceDurationMs?: number };
+              liveCall?: typeof DEFAULT_LIVE_CALL_CONFIG;
+            };
+          } | null,
+        ) => {
+          if (!s) return;
+          const vc = s.voiceFallbackConfig ?? {};
+          setVoicePrefs({
+            speechLocale: vc.speechLocale ?? "en-IN",
+            silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
+            voiceCallAutoSend: s.voiceCallAutoSend ?? true,
+            liveCall: {
+              ...DEFAULT_LIVE_CALL_CONFIG,
+              ...vc.liveCall,
+            },
+          });
+        },
+      )
+      .catch(() => {});
+  }, []);
+
+  // Refresh pulse/tool counts when runs complete
+  const prevActiveCount = useRef(0);
+  useEffect(() => {
+    if (prevActiveCount.current > 0 && activeRuns.length === 0) {
+      void fetchToday(false);
+    }
+    prevActiveCount.current = activeRuns.length;
+  }, [activeRuns.length, fetchToday]);
+
+  // Live IST + World clocks
+  useEffect(() => {
+    const tick = () => {
+      setClocks({
+        ist: formatClock("Asia/Kolkata", true),
+        istShort: formatClock("Asia/Kolkata", false),
+        pt: formatClock("America/Los_Angeles", false),
+        et: formatClock("America/New_York", false),
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Auto-scroll SSE trace
+  useEffect(() => {
+    const list = traceEndRef.current?.parentElement;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [events.length]);
+
+  const currentIstMinutes = useMemo(() => {
+    const parts = clocks.istShort.split(":");
+    if (parts.length !== 2) return -1;
+    const h = Number(parts[0]);
+    const m = Number(parts[1]);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : -1;
+  }, [clocks.istShort]);
+
+  const routinesWithState = useMemo(() => {
+    const items = snapshot?.routines ?? [];
+    let foundNext = false;
+    return items.map((r) => {
+      const [hh = NaN, mm = NaN] = r.timeIst.split(":").map(Number);
+      const mins =
+        Number.isFinite(hh) && Number.isFinite(mm) ? hh * 60 + mm : 0;
+      const isRunning = activeRuns.some((run) => run.triggerRefId === r.id);
+      let state: "running" | "fired" | "next" | "queued" = "queued";
+      if (isRunning) {
+        state = "running";
+      } else if (currentIstMinutes >= 0 && mins <= currentIstMinutes) {
+        state = "fired";
+      } else if (!foundNext) {
+        foundNext = true;
+        state = "next";
+      }
+      return { ...r, state };
+    });
+  }, [snapshot?.routines, activeRuns, currentIstMinutes]);
+
+  const handleTurn = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
+    if (!prompt || turning) return;
+    setTurning(true);
+    setPromptInput("");
+    coreRef.current?.pulseRegion("router", null, 1800);
+    const { providerOverride, modelOverride } = splitModelSelection(modelValue);
+
+    turnAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    turnAbortRef.current = ctrl;
+
+    try {
+      const res = await fetch("/api/jarvis/turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt,
+          saveMessages: true,
+          agentId,
+          providerOverride,
+          modelOverride,
+        }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          reply: string;
+          runId?: string;
+          cancelled?: boolean;
+          model: string;
+          agents?: string[];
+          regions: string[];
+          clarificationOptions?: string[];
+          proposals?: TurnProposalDto[];
+          browserChoice?: BrowserChoiceDto | null;
+          browserLaunched?: BrowserLaunchedDto | null;
+          notesSaved?: SavedNoteDto[];
+          skillSuggestion?: SkillSuggestionDto | null;
+          jobListings?: JobApplicationDto[];
+          mediaAction?: MediaActionDto | null;
+          mediaState?: MediaStateDto | null;
+        };
+        if (data.cancelled || ctrl.signal.aborted) return;
+        if (
+          typeof window !== "undefined" &&
+          (data.mediaAction || data.mediaState)
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("jarvis:media-action", {
+              detail: {
+                mediaAction: data.mediaAction,
+                mediaState: data.mediaState,
+              },
+            }),
+          );
+        }
+        setLastReply({
+          reply: data.reply,
+          runId: data.runId,
+          model: data.model,
+          agents: data.agents,
+          regions: data.regions ?? [],
+          clarificationOptions: data.clarificationOptions,
+          proposals: data.proposals,
+          browserChoice: data.browserChoice,
+          browserLaunched: data.browserLaunched,
+          notesSaved: data.notesSaved,
+          skillSuggestion: data.skillSuggestion,
+          jobListings: data.jobListings,
+          mediaAction: data.mediaAction,
+        });
+        await fetchToday(false);
+      }
+    } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
+      console.error("Turn failed:", err);
+    } finally {
+      if (turnAbortRef.current === ctrl) {
+        turnAbortRef.current = null;
+      }
+      setTurning(false);
+    }
+  };
+
+  const { providerOverride: voiceProv, modelOverride: voiceModel } =
+    splitModelSelection(modelValue);
+  const voice = useJarvisVoice({
+    agentId,
+    providerOverride: voiceProv,
+    modelOverride: voiceModel,
+    autoSpeak: true,
+    defaultLiveMode: voicePrefs.voiceCallAutoSend,
+    silenceDurationMs: voicePrefs.silenceDurationMs,
+    speechLocale: voicePrefs.speechLocale,
+    liveCall: voicePrefs.liveCall,
+    onEnergy: (rms) => {
+      coreRef.current?.setAudioEnergy(rms);
+    },
+    onTurnResult: (data) => {
+      const ext = data as unknown as {
+        mediaState?: MediaStateDto | null;
+        mediaAction?: MediaActionDto | null;
+        jobListings?: JobApplicationDto[];
+      };
+      if (
+        typeof window !== "undefined" &&
+        (ext.mediaAction || ext.mediaState)
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("jarvis:media-action", {
+            detail: {
+              mediaAction: ext.mediaAction,
+              mediaState: ext.mediaState,
+            },
+          }),
+        );
+      }
+      setLastReply({
+        reply: data.reply,
+        runId: data.runId,
+        model: data.model,
+        agents: data.agents,
+        regions: data.regions ?? [],
+        proposals: data.proposals,
+        browserChoice: data.browserChoice,
+        browserLaunched: data.browserLaunched,
+        notesSaved: data.notesSaved,
+        skillSuggestion: data.skillSuggestion,
+        jobListings: ext.jobListings,
+        mediaAction: ext.mediaAction,
+      });
+      void fetchToday(false);
+    },
+  });
+
+  useEffect(() => {
+    coreRef.current?.setVoiceMode(voice.voiceState);
+  }, [voice.voiceState]);
+
+  const handleSyncGmail = async () => {
+    setGmailSyncing(true);
+    coreRef.current?.pulseRegion("voice", "router", 2000);
+    try {
+      await fetch("/api/jarvis/gmail/sync", { method: "POST" });
+      await fetchToday(false);
+    } finally {
+      setGmailSyncing(false);
+    }
+  };
+
+  const handleBatchApproveAll = async () => {
+    const ids = (snapshot?.pendingProposals ?? []).map((p) => p.id);
+    if (ids.length === 0) return;
+    if (decisionBusy) return;
+    setDecisionBusy(true);
+    setDecisionError("");
+    try {
+      coreRef.current?.pulseRegion("finance", "router", 2000);
+      const res = await fetch("/api/jarvis/proposals/batch-decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proposalIds: ids, action: "approve" }),
+      });
+      if (res.ok) {
+        const updates: Record<string, string> = {};
+        const data = await res.json();
+        for (const item of data.results ?? [])
+          updates[item.proposalId] = item.status;
+        setDecidedProposals((prev) => ({ ...prev, ...updates }));
+        setLastReply((prev) =>
+          prev?.proposals
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) => {
+                  const nextStatus = updates[p.proposalId];
+                  return nextStatus ? { ...p, status: nextStatus } : p;
+                }),
+              }
+            : prev,
+        );
+      } else {
+        const data = await res.json().catch(() => null);
+        setDecisionError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : "Decision unconfirmed. Check the latest status before retrying.",
+        );
+      }
+    } catch {
+      setDecisionError(
+        "Connection lost. Check the latest status before retrying.",
+      );
+    } finally {
+      try {
+        await fetchToday(false);
+      } finally {
+        setDecisionBusy(false);
+      }
+    }
+  };
+
+  const handleRunSkill = async (slug: string) => {
+    coreRef.current?.pulseRegion("planner", "router", 2400);
+    skillAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    skillAbortRef.current = ctrl;
+    try {
+      await fetch(`/api/jarvis/skills/${slug}/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "auto", effort: "medium" }),
+        signal: ctrl.signal,
+      });
+      await fetchToday(false);
+    } catch (err) {
+      if (
+        ctrl.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError")
+      ) {
+        return;
+      }
+      console.error("Skill run failed:", err);
+    } finally {
+      if (skillAbortRef.current === ctrl) {
+        skillAbortRef.current = null;
+      }
+    }
+  };
+
+  const stopExecution = useCallback(() => {
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    setTurning(false);
+    voice.stopLocal();
+  }, [voice]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !document.querySelector(".ja-drawer") &&
+        (turning || voice.voiceState !== "idle")
+      ) {
+        e.preventDefault();
+        stopExecution();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [stopExecution, turning, voice.voiceState]);
+
+  const handleTriggerAction = async (kind: string | null) => {
+    if (kind === "vault_sync") {
+      coreRef.current?.pulseRegion("rag", "router", 2400);
+      await fetch("/api/obsidian/sync", { method: "POST" });
+      await fetchToday(false);
+    } else if (kind === "brain_compact") {
+      coreRef.current?.pulseRegion("rag", "router", 2400);
+      await fetch("/api/brain/compact", { method: "POST" });
+      await fetchToday(false);
+    }
+  };
+
+  const handleRunRoutine = async (routineId: string, isSystem: boolean) => {
+    if (isSystem) {
+      if (routineId === "sys-memory-compactor") {
+        await handleTriggerAction("brain_compact");
+      } else {
+        await handleTriggerAction("vault_sync");
+      }
+      return;
+    }
+    coreRef.current?.pulseRegion("ops", "router", 2200);
+    await fetch(`/api/life-os/schedules/${routineId}/run`, { method: "POST" });
+    await fetchToday(false);
+  };
+
+  const handleDecideProposal = async (
+    proposalId: string,
+    action: "approve" | "reject",
+  ) => {
+    if (decisionBusy) return;
+    setDecisionBusy(true);
+    setDecisionError("");
+    try {
+      coreRef.current?.pulseRegion("finance", "router", 2000);
+      const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (res.ok) {
+        const { status: nextStatus } = (await res.json()) as { status: string };
+        setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
+        setLastReply((prev) =>
+          prev?.proposals
+            ? {
+                ...prev,
+                proposals: prev.proposals.map((p) =>
+                  p.proposalId === proposalId
+                    ? { ...p, status: nextStatus }
+                    : p,
+                ),
+              }
+            : prev,
+        );
+      } else {
+        const data = await res.json().catch(() => null);
+        setDecisionError(
+          typeof data?.detail === "string"
+            ? data.detail
+            : "Decision unconfirmed. Check the latest status before retrying.",
+        );
+      }
+    } catch {
+      setDecisionError(
+        "Connection lost. Check the latest status before retrying.",
+      );
+    } finally {
+      try {
+        await fetchToday(false);
+      } finally {
+        setDecisionBusy(false);
+      }
+    }
+  };
+
+  const selectedRegionId: BrainRegionId | null =
+    inspector.kind === "region"
+      ? inspector.region.id
+      : inspector.kind === "tool"
+        ? (inspector.tool.regionId as BrainRegionId)
+        : inspector.kind === "event"
+          ? (inspector.event.regionId as BrainRegionId)
+          : null;
+
+  // Never show a scheduled task's output as a conversation reply.
+  const chats = activeRuns.filter((entry) => entry.triggerType === "chat");
+  const liveChat = chats.length === 1 ? chats[0] : undefined;
+
+  const statusText = useMemo(() => {
+    if (turning) return "Thinking · routing turn";
+    if (liveChat) return `Running · ${liveChat.title}`;
+    if (activeRuns.length) return `Active runs · ${activeRuns.length}`;
+    const sum = snapshot?.tools.summary;
+    if (sum) {
+      return `Idle · ${sum.connected}/${sum.total} tools connected · ${
+        connected ? "SSE live" : "reconnecting"
+      }`;
+    }
+    return loading ? "Connecting Neural Core…" : "Idle · listening";
+  }, [
+    turning,
+    liveChat,
+    activeRuns.length,
+    snapshot?.tools.summary,
+    connected,
+    loading,
+  ]);
+
+  const pulse = snapshot?.pulse;
+  const taskPct =
+    pulse && pulse.tasks.total > 0
+      ? Math.round((pulse.tasks.completed / pulse.tasks.total) * 100)
+      : 0;
+  const habitPct =
+    pulse && pulse.habits.total > 0
+      ? Math.round((pulse.habits.completed / pulse.habits.total) * 100)
+      : 0;
+  const budgetPct = pulse?.budget.percent ?? 0;
+  const memCount = pulse?.memory.activeMemories ?? 0;
+  const memPct = Math.min(100, Math.round((memCount / 100) * 100));
+
+  const toggleVoice =
+    voice.voiceState === "thinking" ? voice.stopLocal : voice.toggleListening;
+  const phase = voice.error
+    ? "error"
+    : voice.voiceState !== "idle"
+      ? voice.voiceState
+      : turning
+        ? "thinking"
+        : snapshot?.pendingProposals.length
+          ? "approval"
+          : signal || "idle";
+  return {
+    phase,
+    workers,
+    mobilePane,
+    coreRef,
+    apps,
+    snapshot,
+    selectedRegionId,
+    activeToolIds,
+    activeOrbitIds,
+    subscribeSignals,
+    setInspector,
+    toggleVoice,
+    connected,
+    activeRuns,
+    turning,
+    statusText,
+    setApps,
+    setMobilePane,
+    pulse,
+    proactiveItems,
+    clocks,
+    taskPct,
+    habitPct,
+    budgetPct,
+    memPct,
+    memCount,
+    currentIstMinutes,
+    decisionError,
+    decisionBusy,
+    handleBatchApproveAll,
+    handleDecideProposal,
+    gmailSyncing,
+    handleSyncGmail,
+    handleRunSkill,
+    handleTriggerAction,
+    routinesWithState,
+    handleRunRoutine,
+    inspector,
+    events,
+    onActivity,
+    setCancelError,
+    fetchToday,
+    cancelError,
+    traceEndRef,
+    voice,
+    liveChat,
+    streamingReplies,
+    lastReply,
+    setSaveDialogOpen,
+    setLastReply,
+    handleTurn,
+    decidedProposals,
+    skillSuggestions,
+    saveDialogOpen,
+    agentId,
+    setAgentId,
+    modelValue,
+    setModelValue,
+    promptInput,
+    setPromptInput,
+    stopExecution,
+  };
+}
+export type TodayWorkspace = ReturnType<typeof useTodayWorkspace>;
