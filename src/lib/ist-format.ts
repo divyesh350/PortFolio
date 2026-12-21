@@ -1,7 +1,7 @@
 /**
  * @file ist-format.ts
  * @description Deterministic Asia/Kolkata (UTC+05:30) date/time and Indian number
- *              formatting utilities that produce identical strings on Vercel SSR (UTC)
+ *              formatting utilities that produce identical strings on server-side rendering (UTC)
  *              and client browsers across any timezone or ICU locale.
  *
  * @responsibilities

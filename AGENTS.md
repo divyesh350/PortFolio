@@ -66,7 +66,7 @@ pnpm extract:model                       # Regenerate Iron Man GLB from docs HTM
 - **Models:** `app/services/llm_router.py` is the live router (`llmRotationPolicy`, default `free_first_best`). Tool hops use fast non-reasoning models. Do not add a second router beside it.
 - **Voice:** Provider chain and Hinglish STT live in `app/services/voice/`. Kokoro is excluded from the fallback config.
 - **Schema:** Changes touch `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and a Prisma migration together. Current head: `0020_jarvis_dependable_assistant`.
-- Read `.cursor/rules/portfolio-project.mdc` and `neon-vercel-deploy.mdc` before infra or schema changes.
+- Read `.cursor/rules/portfolio-project.mdc` and `neon-deploy.mdc` before infra or schema changes.
 
 ## Reference fidelity checklist
 

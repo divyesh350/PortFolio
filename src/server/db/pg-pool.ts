@@ -17,7 +17,7 @@ export function createPgPool(
   const normalized = normalizeDatabaseUrl(connectionString);
   const config: PoolConfig = {
     connectionString: normalized,
-    max: process.env.VERCEL ? 5 : 20,
+    max: 20,
     connectionTimeoutMillis: 10_000,
     ...overrides,
   };

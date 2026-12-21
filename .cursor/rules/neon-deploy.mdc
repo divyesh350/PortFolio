@@ -1,6 +1,6 @@
 ---
-description: Local PG17 + Neon Singapore DR & Vercel deployment conventions
-globs: vercel.json,prisma/**,src/server/db/**,backend/app/db/**,backend/alembic/**,docker-compose*.yml,.env.example
+description: Local PG17 + Neon Singapore DR and Docker deployment conventions
+globs: prisma/**,src/server/db/**,backend/app/db/**,backend/alembic/**,docker-compose*.yml,.env.example
 alwaysApply: false
 ---
 
@@ -10,10 +10,10 @@ alwaysApply: false
 
 - **Primary:** `pgvector/pgvector:0.8.7-pg17` service `postgres` (`jarvis-postgres`) on network `jarvis-network`. `backend/app/core/storage_guard.py` enforces `<= 1 GB` (scheduled 02:15 IST).
 - **Backups:** `backend/app/db/neon_sync.py` writes the nightly compressed `pg_dump` to Backblaze B2 at 03:30 IST (`run_nightly_b2_backup`). `import-neon` and `sync-neon` are operator CLIs against `NEON_BACKUP_URL`. They are not registered on the API scheduler.
-- **Schema parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned. Alembic head: **`0015_jarvis_chat_sessions`** (after `0014_jarvis_v16_multiagent_vault` and `0013_neural_core_telemetry`). See [jarvis-system-design.md](../docs/jarvis-system-design.md) §22.
+- **Schema parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned. Alembic head: **`0020_jarvis_dependable_assistant`** (after `0014_jarvis_v16_multiagent_vault` and `0013_neural_core_telemetry`). See [jarvis-system-design.md](../docs/jarvis-system-design.md) §22.
 - **Dev DB:** `docker compose -f docker-compose.dev.yml up -d` when that file is present; otherwise use the `postgres` service from `docker-compose.yml`.
 
-## Vercel / Neon Serverless Mode (Fallback / Split)
+## Database and host settings
 
 | Variable | Purpose |
 | --- | --- |
@@ -24,11 +24,9 @@ alwaysApply: false
 | `AUTH_SECRET` | Min 32 chars; HS256 JWT signing & AES-256-GCM secret key derivation |
 | `PUBLIC_HOST` / `APP_HOST` / `HQ_HOST` | Two public hostnames; `HQ_HOST` = `PUBLIC_HOST` (owner + portfolio). `APP_HOST` = tenants only. |
 | `NEXT_PUBLIC_APP_URL` | Canonical **tenant** app URL (`https://jarvis.mezudion.com` in production) |
-| `OWNER_API_INTERNAL_URL` | Docker bridge to `owner_api:8001` (HQ personal bridge) |
 | `ADMIN_*` | Only for initial `pnpm db:seed` — never commit real passwords |
 
 ## Build & Pooling
 
-- **Docker Stack:** `docker compose up -d --build` builds `web` (`FASTAPI_INTERNAL_URL=http://api:8000`, `OWNER_API_INTERNAL_URL=http://owner_api:8001`), `api`, `owner_api`, and `worker` (`backend/Dockerfile`).
-- **Vercel Build (`vercel.json`):** Runs `node scripts/vercel-build.mjs`: `prisma generate` -> `prisma migrate deploy` -> idempotent `prisma/seed-deploy.ts` -> `next build`. Set `SKIP_DB_DEPLOY=1` to skip migrate/seed on UI-only previews.
-- `src/server/db/pg-pool.ts` enables TLS for `neon.tech` URLs and lowers pool size on serverless functions; `backend/app/db/session.py` manages primary asyncpg + automatic Neon DR engine switching.
+- Build the self-hosted stack with `docker compose up -d --build`. The web service uses `FASTAPI_INTERNAL_URL=http://api:8000`.
+- `src/server/db/pg-pool.ts` enables TLS for `neon.tech` URLs; `backend/app/db/session.py` manages primary asyncpg + automatic Neon DR engine switching.
