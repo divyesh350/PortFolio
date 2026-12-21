@@ -17,6 +17,11 @@ from app.db.models.jarvis import (
     JarvisProposal,
 )
 from app.rag.memory_service import forget_memories
+from app.services.neural.listening import (
+    ListeningSession,
+    serialize_listening_state_from_session,
+)
+from app.services.orchestrator import run_neural_turn
 
 router = APIRouter()
 
@@ -52,6 +57,7 @@ def _serialize_session(s: JarvisChatSession, message_count: int = 0) -> dict[str
         "archived": s.archived,
         "isTemporary": bool(getattr(s, "isTemporary", False)),
         "memoryEnabled": bool(getattr(s, "memoryEnabled", True)),
+        "listeningState": serialize_listening_state_from_session(s),
         "messageCount": message_count,
         "lastMessageAt": s.lastMessageAt.isoformat(),
         "createdAt": s.createdAt.isoformat(),
@@ -173,6 +179,71 @@ async def delete_chat_session(
     await db.delete(session)
     await db.commit()
     return {"ok": True, "deletedId": session_id}
+
+
+@router.post("/chat/sessions/{session_id}/listening/cancel")
+async def cancel_listening_session(
+    session_id: str,
+    request: Request,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    """Cancel active listening mode and clear pending requests for a scoped session."""
+    scope = resolve_account_scope(admin)
+    session = await db.get(JarvisChatSession, session_id)
+    if (
+        not session
+        or getattr(session, "tenantId", "default") != scope.tenant_id
+        or getattr(session, "ownerId", "default") != scope.owner_id
+    ):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    mgr = ListeningSession(
+        db,
+        get_redis(request),
+        scope=scope,
+        session_id=session_id,
+        is_temporary=bool(getattr(session, "isTemporary", False)),
+        memory_enabled=bool(getattr(session, "memoryEnabled", True)),
+    )
+    current = await mgr.load()
+    cancelled = mgr.build_cancelled(current)
+    await mgr.save(cancelled, commit=True)
+    return {
+        "ok": True,
+        "sessionId": session_id,
+        "listeningState": cancelled.to_public_dict(),
+    }
+
+
+@router.post("/chat/sessions/{session_id}/listening/finish")
+async def finish_listening_session(
+    session_id: str,
+    request: Request,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    """Finish active listening mode via the standard orchestrator completion turn."""
+    scope = resolve_account_scope(admin)
+    session = await db.get(JarvisChatSession, session_id)
+    if (
+        not session
+        or getattr(session, "tenantId", "default") != scope.tenant_id
+        or getattr(session, "ownerId", "default") != scope.owner_id
+    ):
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    turn_result = await run_neural_turn(
+        db,
+        get_redis(request),
+        prompt="done",
+        session_id=session_id,
+        save_messages=True,
+        scope=scope,
+    )
+    return {
+        "ok": True,
+        "sessionId": session_id,
+        **turn_result,
+    }
 
 
 @router.get("/messages")

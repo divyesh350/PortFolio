@@ -92,10 +92,22 @@ from app.services.neural.intent import (
 from app.services.neural.intent import (
     classify_turn_intent,
     detect_language_preference,
+    extract_done_override,
     extract_prohibitions,
-    is_ack_only_request,
     is_done_signal,
     is_non_action_finance_statement,
+    is_profile_recall_question,
+)
+from app.services.neural.listening import (
+    ListeningNote,
+    ListeningSession,
+    ListeningState,
+    MemoryLookupResult,
+    detect_listening_event,
+    read_memory_facts,
+    resolve_listening_request,
+    serialize_listening_state_from_session,
+    synthesize_listening_answer,
 )
 from app.services.neural.projection import _compact_outputs_for_jobs as _compact_outputs_for_jobs
 from app.services.neural.projection import _project_tool_result as _project_tool_result
@@ -975,10 +987,84 @@ async def run_neural_turn(
         memory_enabled = True
         user_msg_id: str | None = None
         if session_id:
-            chat_session = await db.get(JarvisChatSession, session_id)
-            if chat_session is not None:
+            candidate_session = await db.get(JarvisChatSession, session_id)
+            if candidate_session is not None and (
+                getattr(candidate_session, "tenantId", active_scope.tenant_id)
+                == active_scope.tenant_id
+                and getattr(candidate_session, "ownerId", active_scope.owner_id)
+                == active_scope.owner_id
+            ):
+                chat_session = candidate_session
                 is_temporary = bool(getattr(chat_session, "isTemporary", False))
                 memory_enabled = bool(getattr(chat_session, "memoryEnabled", True))
+
+        # Idempotent turn replay: recover committed answer without duplicating messages or LLM calls.
+        if session_id and client_turn_id and save_messages:
+            existing_user = (
+                await db.execute(
+                    select(JarvisMessage)
+                    .where(
+                        JarvisMessage.sessionId == session_id,
+                        JarvisMessage.clientTurnId == client_turn_id,
+                    )
+                    .order_by(desc(JarvisMessage.createdAt))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing_user is not None:
+                recent_for_replay = (
+                    (
+                        await db.execute(
+                            select(JarvisMessage)
+                            .where(JarvisMessage.sessionId == session_id)
+                            .order_by(desc(JarvisMessage.createdAt))
+                            .limit(12)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                replay_assistant = next(
+                    (
+                        m
+                        for m in recent_for_replay
+                        if m.role == "assistant"
+                        and isinstance(getattr(m, "metadataJson", None), dict)
+                        and m.metadataJson.get("inReplyTo") == existing_user.id
+                    ),
+                    None,
+                )
+                if replay_assistant is not None:
+                    replay_meta = dict(replay_assistant.metadataJson or {})
+                    replay_listening = (
+                        serialize_listening_state_from_session(chat_session)
+                        if chat_session is not None
+                        else None
+                    )
+                    finished = await handle.finish("completed", replay_assistant.content[:240])
+                    if on_reply_ready is not None:
+                        await on_reply_ready(replay_assistant.content)
+                    return {
+                        "runId": replay_meta.get("runId") or finished.id,
+                        "sessionId": session_id,
+                        "messageId": replay_assistant.id,
+                        "userMessageId": existing_user.id,
+                        "researchArtifactId": replay_meta.get("researchArtifactId"),
+                        "reply": replay_assistant.content,
+                        "agents": list(replay_meta.get("agents") or []),
+                        "regions": list(replay_meta.get("regions") or regions),
+                        "model": str(replay_meta.get("model") or "cached"),
+                        "streamed": False,
+                        "providerUnavailable": bool(replay_meta.get("providerUnavailable")),
+                        "contextBudget": replay_meta.get("contextBudget"),
+                        "memoryReceipt": replay_meta.get("memoryReceipt")
+                        or {"status": "skipped", "savedCount": 0},
+                        "backgroundQueued": int(replay_meta.get("backgroundQueued") or 0),
+                        "proposals": list(replay_meta.get("proposals") or []),
+                        "listeningState": replay_listening,
+                        "replayed": True,
+                        "latencyMs": finished.latencyMs,
+                    }
 
         if save_messages:
             user_msg = JarvisMessage(
@@ -1013,37 +1099,159 @@ async def run_neural_turn(
         )
 
         session_ctx = await load_session_context(db, redis_client, session_id)
-        # Acknowledgement-only listening mode for multi-section profile dumps.
-        ack_requested = is_ack_only_request(clean_prompt)
-        done_signal = is_done_signal(clean_prompt)
-        ack_active = bool(session_ctx.get("ackOnlyMode"))
+        # Durable, scoped listening mode state (§4.2a) preserving pending questions across refresh/done.
+        listening_mgr = ListeningSession(
+            db,
+            redis_client,
+            scope=active_scope,
+            session_id=session_id,
+            is_temporary=is_temporary,
+            memory_enabled=memory_enabled,
+        )
+        listening_state = await listening_mgr.load()
+        if not listening_state.active and bool(session_ctx.get("ackOnlyMode")):
+            listening_state = ListeningState(active=True, status="listening")
+
+        listening_event = detect_listening_event(clean_prompt, active=listening_state.active)
+        done_signal = listening_event.kind == "complete"
+        is_answer_now = listening_event.kind == "answer_now"
+        is_bare_done_idle = (
+            not listening_state.active
+            and listening_event.kind == "none"
+            and is_done_signal(clean_prompt)
+            and not extract_done_override(clean_prompt)
+        )
+        ack_active = listening_state.active
+        pending_listening_commit: ListeningState | None = None
+        listening_closing_reply: str | None = None
+        listening_closing_model = "ack_mode"
+        listening_reply_override: str | None = None
+        listening_suppress_memory = False
+        listening_completing = False
+        listening_action_only = False
+        listening_has_override = False
+        resolved_question_msg_ids: set[str] = set()
+        listening_chat_notes: list[ListeningNote] = []
+        carried_pending_texts: tuple[str, ...] = ()
+        carried_listening_prohibitions: tuple[str, ...] = ()
+        effective_prompt = clean_prompt
         active_constraints: list[str] = []
-        if ack_requested:
+
+        if listening_event.kind == "start":
             ack_active = True
-            session_ctx = {**session_ctx, "ackOnlyMode": True}
-            if session_id:
-                await save_session_context(db, redis_client, session_id, session_ctx)
-        elif done_signal and ack_active:
+            listening_suppress_memory = True
+            listening_state = listening_mgr.apply_start(
+                listening_state,
+                prompt=clean_prompt,
+                message_id=user_msg_id,
+                event=listening_event,
+            )
+            session_ctx = await listening_mgr.save(
+                listening_state, session_ctx=session_ctx, commit=save_messages
+            )
+            listening_reply_override = (
+                "I'll wait until you say done."
+                if memory_enabled and not is_temporary
+                else "I'll wait until you say done. Memory is off for this chat."
+            )
+        elif listening_event.kind in ("continue", "not_done"):
+            ack_active = True
+            listening_suppress_memory = True
+            listening_state = listening_mgr.apply_listening_turn(
+                listening_state,
+                prompt=clean_prompt,
+                message_id=user_msg_id,
+                event=listening_event,
+            )
+            session_ctx = await listening_mgr.save(
+                listening_state, session_ctx=session_ctx, commit=save_messages
+            )
+            if listening_event.captured_question:
+                listening_reply_override = "Got it. I'll answer that when you're done."
+            elif listening_event.kind == "not_done":
+                listening_reply_override = "Got it — still listening. Keep going."
+            else:
+                listening_reply_override = "Got it. Keep going."
+        elif listening_event.kind == "cancel":
             ack_active = False
-            session_ctx = {**session_ctx, "ackOnlyMode": False}
-            if session_id:
-                await save_session_context(db, redis_client, session_id, session_ctx)
+            listening_suppress_memory = True
+            listening_state = listening_mgr.build_cancelled(listening_state)
+            session_ctx = await listening_mgr.save(
+                listening_state, session_ctx=session_ctx, commit=save_messages
+            )
+            listening_closing_reply = "Cancelled listening and cleared pending requests."
+        elif listening_event.kind in ("complete", "answer_now"):
+            ack_active = False
+            listening_suppress_memory = True
+            carried_listening_prohibitions = tuple(listening_state.constraints)
+            listening_chat_notes = listening_mgr.active_notes(listening_state)
+            resolved_prompt, selected_questions, is_action_only = resolve_listening_request(
+                listening_state,
+                override_instruction=listening_event.override_instruction,
+                target_ordinal=listening_event.target_ordinal if is_answer_now else None,
+            )
+            close_listening = not is_answer_now or len(selected_questions) >= len(
+                listening_state.pending_questions
+            )
+            # Defer clearing pending questions until the response commits safely.
+            pending_listening_commit = listening_mgr.mark_answered(
+                listening_state,
+                answered_questions=selected_questions,
+                turn_key=client_turn_id or user_msg_id or handle.run.id,
+                close_listening=close_listening,
+            )
+            if is_action_only:
+                listening_completing = True
+                listening_action_only = True
+                listening_closing_model = "listening_safety"
+                listening_closing_reply = synthesize_listening_answer(
+                    effective_prompt="",
+                    memory_result=MemoryLookupResult(status="disabled"),
+                    chat_notes=[],
+                    is_temporary=is_temporary,
+                    memory_enabled=memory_enabled,
+                    is_action_only=True,
+                )
+            elif not resolved_prompt:
+                listening_closing_reply = "Got it — nothing pending to answer."
+            else:
+                listening_completing = True
+                listening_has_override = bool(listening_event.override_instruction)
+                effective_prompt = resolved_prompt
+                resolved_question_msg_ids = {
+                    q.message_id for q in selected_questions if q.message_id
+                }
+                carried_pending_texts = tuple(
+                    q.text for q in selected_questions if not q.is_action_request
+                )
+                active_agents = route_prompt_to_agents(effective_prompt, agent_id)
+                regions = classify_regions(effective_prompt)
+        elif is_bare_done_idle:
+            ack_active = False
+            listening_suppress_memory = True
+            listening_closing_reply = "Got it — nothing pending to answer."
 
         prev_lang_early = session_ctx.get("languagePref") if isinstance(session_ctx, dict) else None
         active_job_constraints = (
             session_ctx.get("activeJobConstraints") if isinstance(session_ctx, dict) else None
         )
         turn_decision = analyze_turn_request(
-            clean_prompt,
+            effective_prompt,
             requested_agent=agent_id,
             previous_language=prev_lang_early,
             active_job_constraints=active_job_constraints
             if isinstance(active_job_constraints, dict)
             else None,
             ack_active=ack_active,
+            pending_requests=carried_pending_texts,
+            carried_prohibitions=carried_listening_prohibitions,
         )
-        # Listening mode can accept profile sections. An explicit opt-out always wins.
-        no_write = "no_write" in extract_prohibitions(prompt)
+        # Listening mode can accept profile sections. Explicit opt-outs survive completion.
+        no_write = (
+            "no_write" in extract_prohibitions(prompt)
+            or "no_write" in carried_listening_prohibitions
+            or "no_memory_write" in listening_state.privacy_limits
+        )
         no_browser_action = no_write or "no_apply" in turn_decision.prohibitions
 
         def allowed_tool(name: str) -> bool:
@@ -1066,9 +1274,58 @@ async def run_neural_turn(
         delegate = (
             not ack_active
             and not no_write
+            and not listening_completing
+            and not listening_closing_reply
             and save_messages
             and agent_id in ("auto", "research", "browser")
         )
+        if delegate and turn_decision.is_stop_search:
+            from app.services.background_agents import cancel_background_task
+
+            active_art_id = (
+                session_ctx.get("activeResearchArtifactId")
+                if isinstance(session_ctx, dict)
+                else None
+            )
+            cancelled_ids: list[str] = []
+            if active_art_id:
+                cancel_out = await cancel_background_task(
+                    db, str(active_art_id), scope=active_scope
+                )
+                cancelled_ids = list(cancel_out.get("cancelledIds") or [])
+            stop_reply = (
+                "Stopped the background search. We can continue our current session."
+                if cancelled_ids
+                else "There is no active background search to stop. We can continue our current session."
+            )
+            db.add(
+                JarvisMessage(
+                    sessionId=session_id,
+                    role="assistant",
+                    content=stop_reply,
+                    metadataJson={
+                        "inReplyTo": user_msg_id,
+                        "runId": handle.run.id,
+                        "cancelledTaskIds": cancelled_ids,
+                    },
+                )
+            )
+            await db.commit()
+            await handle.finish("completed", stop_reply)
+            if on_reply_ready:
+                await on_reply_ready(stop_reply)
+            return {
+                "reply": stop_reply,
+                "sessionId": session_id,
+                "runId": handle.run.id,
+                "model": "dispatcher",
+                "agents": [],
+                "regions": regions,
+                "proposals": [],
+                "streamed": False,
+                "cancelledTaskIds": cancelled_ids,
+                "listeningState": listening_state.to_public_dict(),
+            }
         tasks, lead_prompt = split_background_and_lead(clean_prompt) if delegate else ([], None)
         queued_count = 0
         if delegate and turn_decision.is_constraint_update and turn_decision.constraints:
@@ -1408,38 +1665,82 @@ async def run_neural_turn(
             session_ctx = {**session_ctx, "languagePref": lang_code}
             await save_session_context(db, redis_client, session_id, session_ctx)
 
-        # Always load approved/saved structured facts directly in SQL with query-first relevance ranking.
-        structured_facts = (
-            await query_structured_facts(db, scope=active_scope, query=clean_prompt, limit=40)
-            if not is_temporary and memory_enabled
-            else []
+        # Always load approved/saved structured facts with explicit status (ok | empty | disabled | lookup_failed).
+        # On narrow summary overrides (e.g. "only summarize my career"), load full authorized profile facts
+        # so role/identity rows are not dropped due to missing the literal word "career".
+        memory_query = (
+            ""
+            if listening_completing
+            and listening_has_override
+            and re.search(r"\b(?:career|profile|background|summari[sz]e)\b", effective_prompt, re.I)
+            else effective_prompt
         )
+        memory_lookup = (
+            await read_memory_facts(
+                query_structured_facts,
+                db,
+                scope=active_scope,
+                query=memory_query,
+                memory_enabled=memory_enabled,
+                is_temporary=is_temporary,
+                limit=40,
+            )
+            if not ack_active and not listening_closing_reply
+            else MemoryLookupResult(status="disabled", facts=())
+        )
+        structured_facts = list(memory_lookup.facts) if memory_lookup.status == "ok" else []
+        if listening_completing and not listening_closing_reply:
+            if memory_lookup.status == "disabled":
+                if is_temporary:
+                    active_constraints.append(
+                        "This is a temporary chat, so saved memory is off and nothing is stored. "
+                        "Use only details shared in this chat."
+                    )
+                elif not memory_enabled:
+                    active_constraints.append(
+                        "Memory is off for this chat, so saved profile memory was not checked. "
+                        "State clearly that memory is off and use only details shared in this chat."
+                    )
+            elif memory_lookup.status == "lookup_failed":
+                active_constraints.append(
+                    "Saved memory lookup failed and couldn't be checked. "
+                    "Never infer the account is empty; use only details shared in this chat."
+                )
 
         if ack_active:
             active_constraints.append(
                 "User asked to just acknowledge until they say done. Reply briefly confirming receipt only — no plans, advice, or actions."
             )
 
-        turn_intent = classify_turn_intent(clean_prompt)
+        turn_intent = classify_turn_intent(effective_prompt)
         cashflow_plan = (
             parse_cashflow_plan(
-                clean_prompt,
+                effective_prompt,
                 fallback_facts=load_cashflow_defaults_from_facts(structured_facts),
             )
-            if not ack_active and turn_intent in ("memory_input", "advice", "conversation")
+            if not ack_active
+            and not listening_closing_reply
+            and not listening_completing
+            and turn_intent in ("memory_input", "advice", "conversation")
             else None
         )
         # Never fire finance planning shortcut on explicit ledger log commands.
-        if re.match(r"^\s*(?:please\s+)?(?:log|record)\s+(?:an?\s+)?expense\b", clean_prompt, re.I):
+        if re.match(
+            r"^\s*(?:please\s+)?(?:log|record)\s+(?:an?\s+)?expense\b", effective_prompt, re.I
+        ):
             cashflow_plan = None
 
         pre_hit = (
             None
             if (
-                ack_active or cashflow_plan is not None or turn_intent in ("memory_input", "advice")
+                ack_active
+                or listening_closing_reply
+                or listening_completing
+                or cashflow_plan is not None
+                or turn_intent in ("memory_input", "advice")
             )
             else _match_high_confidence_intent(
-                clean_prompt,
+                effective_prompt,
                 requested_agent=agent_id,
                 active_agents=active_agents,
             )
@@ -1450,12 +1751,14 @@ async def run_neural_turn(
             await handle_media_intent(
                 db,
                 redis_client,
-                prompt=clean_prompt,
+                prompt=effective_prompt,
                 session_id=session_id,
                 history=history,
             )
             if not no_write
             and not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and not cashflow_plan
             and agent_id in ("auto", "browser", "skills")
             else None
@@ -1463,7 +1766,14 @@ async def run_neural_turn(
 
         # Job search, ranking, drafts, and application tracker intent
         jobs_action: dict[str, Any] | None = None
-        if not no_write and not ack_active and not media_res and agent_id in ("auto", "browser"):
+        if (
+            not no_write
+            and not ack_active
+            and not listening_closing_reply
+            and not listening_completing
+            and not media_res
+            and agent_id in ("auto", "browser")
+        ):
             if re.match(
                 r"^(?:(?:show|list|what are|check)\s+)?(?:my\s+)?(?:tracked\s+|saved\s+|applied\s+)?job\s*(?:applications?|tracker|history|drafts?)\b",
                 clean_prompt,
@@ -1519,6 +1829,8 @@ async def run_neural_turn(
         briefing_hit: dict[str, Any] | None = None
         if (
             not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and not media_res
             and not jobs_action
             and agent_id in ("auto", "life_os")
@@ -1567,6 +1879,8 @@ async def run_neural_turn(
                 ],
             )
             if not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and not media_res
             and not jobs_action
             and not briefing_hit
@@ -1578,6 +1892,8 @@ async def run_neural_turn(
         previous = next((m for m in reversed(prior_msgs) if m.role == "assistant"), None)
         if (
             not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and agent_id in ("auto", "life_os")
             and re.match(
                 r"^(?:please\s+)?(?:move|reschedule|postpone|push)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)\s+(?:to|for)\s+.+$",
@@ -1588,6 +1904,8 @@ async def run_neural_turn(
             pre_hit = await task_move(db, previous, prompt=clean_prompt, tz_name=tz_name)
         elif (
             not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and agent_id in ("auto", "life_os")
             and re.fullmatch(
                 r"(?:please\s+)?(?:mark|set|complete|finish)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)(?:\s+(?:as\s+)?(?:done|completed?|finished))?",
@@ -1628,6 +1946,8 @@ async def run_neural_turn(
                 tz_name=tz_name,
             )
             if not ack_active
+            and not listening_closing_reply
+            and not listening_completing
             and not media_res
             and not jobs_action
             and not briefing_hit
@@ -1638,13 +1958,12 @@ async def run_neural_turn(
         if direct and direct.get("applicationUrl"):
             clean_prompt = "Apply for this job " + direct["applicationUrl"]
             direct = None
-        if ack_active:
+        if listening_closing_reply is not None:
+            model_used = listening_closing_model
+            reply_text = listening_closing_reply
+        elif ack_active:
             model_used = "ack_mode"
-            reply_text = (
-                "Received. Send the next section, or say 'done' when you're ready."
-                if save_messages and not is_temporary and memory_enabled
-                else "Received. Memory is paused for this chat."
-            )
+            reply_text = listening_reply_override or "Got it. Keep going."
         elif cashflow_plan is not None:
             model_used = "cashflow_planner"
             is_update = (
@@ -1761,7 +2080,8 @@ async def run_neural_turn(
             if (
                 is_temporary
                 or not memory_enabled
-                or (_should_skip_rag(clean_prompt, active_agents) and not done_signal)
+                or memory_lookup.status == "lookup_failed"
+                or (_should_skip_rag(effective_prompt, active_agents) and not done_signal)
             ):
                 session_chunks = []
                 rag_chunks = []
@@ -1776,7 +2096,7 @@ async def run_neural_turn(
             else:
                 rag_tiers = await retrieve_context_for_turn(
                     db,
-                    clean_prompt,
+                    effective_prompt,
                     session_id=session_id,
                     scope=active_scope,
                     session_top_k=2,
@@ -1784,7 +2104,9 @@ async def run_neural_turn(
                 )
                 session_chunks = rag_tiers["session"]
                 rag_chunks = rag_tiers["global"]
-                vault_hits = await vault_service.search_obsidian_vault(db, clean_prompt, top_k=3)
+                vault_hits = await vault_service.search_obsidian_vault(
+                    db, effective_prompt, top_k=3
+                )
                 tool_outputs["rag"] = {
                     "structuredFacts": len(structured_facts),
                     "sessionMemories": len(session_chunks),
@@ -1805,6 +2127,21 @@ async def run_neural_turn(
                 }
                 for f in structured_facts
             ]
+            # Carry latest verified in-chat statements into completion context without writing to DB.
+            if listening_completing and listening_chat_notes:
+                for note_idx, note in enumerate(listening_chat_notes, start=1):
+                    facts_for_ctx.append(
+                        {
+                            "id": f"chat-note-{note_idx}",
+                            "subjectKey": "chat.statement",
+                            "factType": "session_note",
+                            "title": "Shared in this chat",
+                            "content": note.text,
+                            "sourceMessageId": note.message_id,
+                            "effectiveDate": note.created_at,
+                            "status": "in_chat",
+                        }
+                    )
             rag_for_ctx = [
                 {
                     "title": c.title or c.category,
@@ -1813,13 +2150,24 @@ async def run_neural_turn(
                 }
                 for c in [*session_chunks, *rag_chunks]
             ]
-            # Avoid passing action tools on purely tutoring / informational / planning turns
+            # Avoid passing action tools on purely tutoring / informational / planning / recall turns
             # or when no specialist agents matched.
+            is_recall_summary = listening_completing and (
+                is_profile_recall_question(effective_prompt)
+                or turn_decision.routing_reason == "direct_profile_recall_zero_tools"
+                or bool(
+                    re.search(
+                        r"\b(?:only\s+)?summari[sz]e\s+my\s+(?:career|profile|background)\b",
+                        effective_prompt,
+                        re.I,
+                    )
+                )
+            )
             is_info_or_plan = (
                 turn_intent in ("tutoring", "advice", "memory_input")
                 and not bg_notice_prefix
                 and agent_id == "auto"
-            )
+            ) or is_recall_summary
             sliced_tools = (
                 None
                 if (is_info_or_plan or not active_agents)
@@ -1831,7 +2179,9 @@ async def run_neural_turn(
                 sliced_tools = [
                     t for t in sliced_tools if allowed_tool(t["function"]["name"])
                 ] or None
-            pinned_tool = _infer_pinned_tool(clean_prompt, sliced_tools) if sliced_tools else None
+            pinned_tool = (
+                _infer_pinned_tool(effective_prompt, sliced_tools) if sliced_tools else None
+            )
             routing_note = (
                 f"Active routing mode: {agent_id}. Specialists: {', '.join(active_agents)}.\n"
             )
@@ -1841,10 +2191,24 @@ async def run_neural_turn(
                 summary_prov = (
                     f"earlier turns through {upto.isoformat()}" if upto else "earlier turns"
                 )
+            # Avoid duplicating resolved pending question turns in history (already elevated to User request).
+            ctx_history_rows = (
+                [
+                    m
+                    for m in prior_msgs
+                    if str(getattr(m, "id", "") or "") not in resolved_question_msg_ids
+                    and not (
+                        isinstance(getattr(m, "metadataJson", None), dict)
+                        and str(m.metadataJson.get("inReplyTo") or "") in resolved_question_msg_ids
+                    )
+                ]
+                if listening_completing and resolved_question_msg_ids
+                else prior_msgs
+            )
             initial_ctx_inputs = ContextInputs(
                 base_persona=base_persona,
                 static_rules=_STATIC_SYSTEM_RULES,
-                user_prompt=clean_prompt,
+                user_prompt=effective_prompt,
                 language_instruction=lang_instruction,
                 active_constraints=active_constraints,
                 routing_note=routing_note,
@@ -1854,7 +2218,7 @@ async def run_neural_turn(
                 if chat_session
                 else None,
                 session_summary_provenance=summary_prov,
-                history_rows=prior_msgs,
+                history_rows=ctx_history_rows,
                 exclude_message_id=user_msg_id,
                 structured_facts=facts_for_ctx,
                 rag_chunks=rag_for_ctx,
@@ -1928,22 +2292,32 @@ async def run_neural_turn(
                 )
 
             if model_used == "deterministic":
-                fallback_out = await _run_deterministic_fallback(
-                    db,
-                    redis_client,
-                    handle,
-                    prompt=clean_prompt,
-                    agents=[
-                        a
-                        for a in active_agents
-                        if not (a == "obsidian" and (is_temporary or not memory_enabled))
-                        and not (no_write and a in {"life_os", "obsidian"})
-                        and not (no_browser_action and a == "browser")
-                    ],
-                    browser_provider_choice=browser_provider,
-                    scope=active_scope,
-                )
-                tool_outputs.update(fallback_out)
+                if listening_completing and not reply_text:
+                    reply_text = synthesize_listening_answer(
+                        effective_prompt=effective_prompt,
+                        memory_result=memory_lookup,
+                        chat_notes=listening_chat_notes,
+                        is_temporary=is_temporary,
+                        memory_enabled=memory_enabled,
+                        is_action_only=listening_action_only,
+                    )
+                else:
+                    fallback_out = await _run_deterministic_fallback(
+                        db,
+                        redis_client,
+                        handle,
+                        prompt=effective_prompt,
+                        agents=[
+                            a
+                            for a in active_agents
+                            if not (a == "obsidian" and (is_temporary or not memory_enabled))
+                            and not (no_write and a in {"life_os", "obsidian"})
+                            and not (no_browser_action and a == "browser")
+                        ],
+                        browser_provider_choice=browser_provider,
+                        scope=active_scope,
+                    )
+                    tool_outputs.update(fallback_out)
             else:
                 tool_transcript: list[dict[str, Any]] = []
                 all_called_tools: set[str] = set()
@@ -2023,7 +2397,7 @@ async def run_neural_turn(
                     follow_inputs = ContextInputs(
                         base_persona=base_persona,
                         static_rules=_STATIC_SYSTEM_RULES,
-                        user_prompt=clean_prompt,
+                        user_prompt=effective_prompt,
                         language_instruction=lang_instruction,
                         active_constraints=active_constraints,
                         browser_context_line=browser_context_line,
@@ -2032,7 +2406,7 @@ async def run_neural_turn(
                             getattr(chat_session, "summaryText", None) if chat_session else None
                         ),
                         session_summary_provenance=summary_prov,
-                        history_rows=prior_msgs,
+                        history_rows=ctx_history_rows,
                         exclude_message_id=user_msg_id,
                         structured_facts=facts_for_ctx,
                         rag_chunks=rag_for_ctx,
@@ -2146,6 +2520,8 @@ async def run_neural_turn(
         }
         if no_write:
             memory_receipt["reason"] = "user_opt_out"
+        elif ack_active or listening_suppress_memory:
+            memory_receipt["reason"] = "listening_mode"
         elif save_messages and "clarification" not in tool_outputs:
             memory_receipt = await persist_turn_facts(
                 db,
@@ -2166,6 +2542,7 @@ async def run_neural_turn(
         )
         if (
             not ack_active
+            and not listening_suppress_memory
             and not is_temporary
             and memory_enabled
             and not no_write
@@ -2205,6 +2582,11 @@ async def run_neural_turn(
             else []
         )
 
+        final_listening_public = (
+            pending_listening_commit.to_public_dict()
+            if pending_listening_commit is not None
+            else listening_state.to_public_dict()
+        )
         metadata_payload = {
             "inReplyTo": user_msg_id,
             "taskContext": task_context,
@@ -2227,6 +2609,7 @@ async def run_neural_turn(
             "jobListings": job_listings_payload,
             "skillSuggestion": skill_suggestion,
             "backgroundQueued": queued_count,
+            "listeningState": final_listening_public,
         }
 
         await _assert_not_cancelled(redis_client, handle, disconnect_check)
@@ -2284,8 +2667,23 @@ async def run_neural_turn(
             await db.flush()
             assistant_msg_id = assistant_msg.id
 
+        # Mark listening questions answered ONLY right before final commit so failures never drop them.
+        if pending_listening_commit is not None:
+            listening_state = pending_listening_commit
+            session_ctx = await listening_mgr.save(
+                listening_state, session_ctx=session_ctx, commit=False
+            )
+            final_listening_public = listening_state.to_public_dict()
+
         finished = await handle.finish("completed", reply_text[:240])
-        if save_messages and not is_temporary and memory_enabled and not no_write:
+        if (
+            save_messages
+            and not is_temporary
+            and memory_enabled
+            and not no_write
+            and not ack_active
+            and not listening_suppress_memory
+        ):
             queued_ok = await enqueue_arq_job(
                 "distill_turn_memory_job",
                 session_id,
@@ -2343,6 +2741,7 @@ async def run_neural_turn(
             "skillSuggestion": skill_suggestion,
             "needsClarification": needs_clarification,
             "clarificationOptions": clarification_options,
+            "listeningState": final_listening_public,
             "latencyMs": finished.latencyMs,
         }
     except RunCancelledError:
