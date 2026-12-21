@@ -3,27 +3,28 @@
   height: 100dvh;
   background-image: radial-gradient(
     ellipse at 48% 45%,
-    rgba(132, 165, 198, 0.07),
+    rgba(233, 233, 231, 0.055),
     transparent 62%
   );
 }
+/* Monochrome luminance ramp — phase state is encoded via geometry in NeuralCoreCanvas. */
 .ja-hud[data-phase="listening"] {
-  --phase: #41dde4;
+  --phase: var(--cd-text);
 }
 .ja-hud[data-phase="speaking"] {
-  --phase: #5facff;
+  --phase: var(--cd-text-soft);
 }
 .ja-hud[data-phase="thinking"] {
-  --phase: #ae90ff;
+  --phase: var(--cd-muted);
 }
 .ja-hud[data-phase="approval"] {
-  --phase: #f3b058;
+  --phase: var(--cd-review, #d4d4d8);
 }
 .ja-hud[data-phase="completed"] {
-  --phase: #5de3a5;
+  --phase: var(--cd-text);
 }
 .ja-hud[data-phase="error"] {
-  --phase: #ff6d70;
+  --phase: var(--cd-bad);
 }
 .ja-hud::before {
   content: "";
@@ -31,7 +32,7 @@
   position: absolute;
   inset: 0;
   opacity: 0.12;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='42' height='72'%3E%3Cpath fill='none' stroke='%23778b9e' stroke-width='.6' d='M21 0v12L0 24v24l21 12v12m0-60 21 12v24L21 60'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='42' height='72'%3E%3Cpath fill='none' stroke='%238a8a94' stroke-width='.6' d='M21 0v12L0 24v24l21 12v12m0-60 21 12v24L21 60'/%3E%3C/svg%3E");
   mask-image: radial-gradient(ellipse at center, black, transparent 75%);
 }
 .ja-hud > header {
@@ -153,7 +154,7 @@
 .ja-orbit a:hover,
 .ja-orbit a:focus-visible {
   border-color: var(--phase);
-  box-shadow: 0 0 18px #80cede30;
+  box-shadow: 0 0 0 1px rgba(233, 233, 231, 0.18);
   color: var(--phase);
 }
 .ja-orbit span {

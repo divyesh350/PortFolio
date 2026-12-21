@@ -1,7 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { FileUp, Mic, MicOff, Send, Square } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  FileUp,
+  Mic,
+  MicOff,
+  Send,
+  Square,
+} from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   LONG_PASTE_CHARS,
@@ -23,9 +31,15 @@ export default function ComposerPanel({
   assistantName,
   isLoading,
   stopExecution,
+  listeningState,
+  finishListening,
+  cancelListening,
+  answerPendingNow,
 }: ChatWorkspace) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const openImportDialog = useChatUiStore((s) => s.openImportDialog);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
 
   const codepoints = useMemo(() => countCodePoints(input), [input]);
   const utf8Bytes = useMemo(() => utf8ByteLength(input), [input]);
@@ -33,6 +47,9 @@ export default function ComposerPanel({
     codepoints > MAX_TURN_CHARS || utf8Bytes > MAX_TURN_UTF8_BYTES;
   const isLongDraft = codepoints >= LONG_PASTE_CHARS;
   const showCounter = codepoints >= 2_000 || isOverLimit;
+  const listeningActive = Boolean(listeningState?.active);
+  const pendingCount = listeningState?.pendingCount ?? 0;
+  const pendingQuestions = listeningState?.pendingQuestions ?? [];
 
   // Auto-grow multiline composer cleanly up to a readable cap.
   useEffect(() => {
@@ -42,9 +59,148 @@ export default function ComposerPanel({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [input]);
 
+  // Sync --vv-h and lift sticky composer/listening bar above the mobile soft keyboard.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      document.documentElement.style.setProperty("--vv-h", `${vv.height}px`);
+      const inset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+      setKeyboardInset(inset > 80 ? Math.round(inset) : 0);
+    };
+    syncViewport();
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    return () => {
+      vv.removeEventListener("resize", syncViewport);
+      vv.removeEventListener("scroll", syncViewport);
+      document.documentElement.style.removeProperty("--vv-h");
+    };
+  }, []);
+
+  // Collapse queued-questions popover on Escape.
+  useEffect(() => {
+    if (!queueOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setQueueOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [queueOpen]);
+
   return (
-    <div className="sticky bottom-0 border-t border-cd-line bg-cd-bg/95 pt-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-md">
+    <div
+      style={
+        keyboardInset > 0
+          ? { paddingBottom: `${keyboardInset + 10}px` }
+          : undefined
+      }
+      className="sticky bottom-0 border-t border-cd-line bg-cd-bg/95 pt-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur-md"
+    >
       <div className="mx-auto w-full max-w-[72ch] space-y-2">
+        {listeningActive ? (
+          <div className="space-y-1.5">
+            {queueOpen && pendingQuestions.length > 0 ? (
+              <div className="rounded-lg border border-cd-line-strong bg-cd-surface p-2 text-xs">
+                <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
+                  Queued ({pendingQuestions.length})
+                </div>
+                <ul className="space-y-1.5">
+                  {pendingQuestions.map((q) => (
+                    <li
+                      key={q.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-cd-line bg-cd-bg px-2 py-1"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-cd-text">
+                        {q.text}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={() => {
+                          setQueueOpen(false);
+                          answerPendingNow(q.text);
+                        }}
+                        className="min-h-7 shrink-0 rounded-sm border border-cd-line-strong px-2 font-mono text-3xs text-cd-text uppercase hover:border-cd-text disabled:opacity-50"
+                      >
+                        Answer now
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {/* Compact 34px §4.2a Listening bar: no repeated instructions */}
+            <div className="flex min-h-8.5 w-full flex-nowrap items-center justify-between gap-2 rounded-lg border border-cd-line-strong bg-cd-surface-2 px-2.5 py-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="size-2 shrink-0 rounded-full bg-cd-text motion-safe:animate-pulse"
+                />
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="truncate font-mono text-3xs text-cd-text"
+                >
+                  <span className="max-sm:hidden">
+                    {pendingCount > 0
+                      ? `Listening · ${pendingCount} pending`
+                      : "Listening"}
+                  </span>
+                  <span className="sm:hidden">
+                    {pendingCount > 0
+                      ? `Listening (${pendingCount})`
+                      : "Listening"}
+                  </span>
+                </span>
+                {pendingQuestions.length > 0 ? (
+                  <button
+                    type="button"
+                    aria-expanded={queueOpen}
+                    aria-label="Toggle pending questions"
+                    onClick={() => setQueueOpen((prev) => !prev)}
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-cd-muted hover:text-cd-text"
+                  >
+                    {queueOpen ? (
+                      <ChevronDown className="size-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronUp className="size-3" aria-hidden="true" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setQueueOpen(false);
+                    finishListening();
+                  }}
+                  aria-label="Finish listening and answer pending questions"
+                  className="inline-flex min-h-6.5 items-center rounded-md bg-cd-btn-bg px-2.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase transition-colors hover:bg-cd-btn-bg-hover disabled:opacity-50"
+                >
+                  Finish
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => {
+                    setQueueOpen(false);
+                    void cancelListening();
+                  }}
+                  aria-label="Cancel listening and clear pending questions"
+                  className="inline-flex min-h-6.5 items-center rounded-md border border-cd-line-strong px-2 font-mono text-3xs text-cd-text uppercase transition-colors hover:border-cd-text disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {isLongDraft ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-surface-2 px-3 py-1.5 font-mono text-3xs text-cd-muted">
             <span>
