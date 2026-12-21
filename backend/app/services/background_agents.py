@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,8 +14,15 @@ from app.core.utils import AccountScope, enqueue_arq_job
 from app.db.models.jarvis import JarvisMessage
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_manager
-from app.services.neural.intent import extract_job_constraints, extract_prohibitions
-from app.services.neural.verification import deduplicate_and_partition_jobs
+from app.services.neural.intent import (
+    extract_job_constraints,
+    extract_prohibitions,
+    is_job_search_request,
+)
+from app.services.neural.verification import (
+    deduplicate_and_partition_jobs,
+    format_verification_badge,
+)
 from app.services.telemetry_bus import _publish_live_frame
 
 ACTIVE = ("Queued", "Running")
@@ -51,6 +59,13 @@ def route_task(prompt: str) -> TaskSpec | None:
         text,
         flags=re.I,
     ).strip()
+    if (
+        is_job_search_request(text)
+        and re.match(r"^(?:find|search|look for|show|list|discover|scout|get)\b", text, re.I)
+        and not re.search(r"\b(?:tracked|saved|applied)\b", text, re.I)
+        and not ACTION.search(_strip_prohibition_clauses(text))
+    ):
+        return "Job Scout", text
     if not text or ACTION.search(text):
         return None
     if re.fullmatch(r"(?:run job scout|find jobs for me|find matching jobs)[.!]?", text, re.I):
@@ -246,7 +261,23 @@ def task_state(row: JarvisArtifact) -> str:
     return row.summary or "Unknown"
 
 
+@dataclass(frozen=True)
+class DispatchResult:
+    notice: str
+    accepted: tuple[tuple[str, str], ...]
+
+    def task_id(self, kind: str) -> str | None:
+        return next((key for name, key in self.accepted if name == kind), None)
+
+
 async def dispatch_tasks(
+    db: AsyncSession, tasks: list[TaskSpec], session: str | None, **kwargs: Any
+) -> str:
+    """Text-only compatibility for callers that only need the notice."""
+    return (await dispatch_batch(db, tasks, session, **kwargs)).notice
+
+
+async def dispatch_batch(
     db: AsyncSession,
     tasks: list[TaskSpec],
     session: str | None,
@@ -256,7 +287,7 @@ async def dispatch_tasks(
     originating_turn_id: str | None = None,
     plan_revision: int = 1,
     dependencies: list[str] | None = None,
-) -> str:
+) -> DispatchResult:
     """Persist a scoped batch with revision/constraint metadata before publishing."""
     active_scope = scope or AccountScope()
     items = []
@@ -307,7 +338,10 @@ async def dispatch_tasks(
     reply = ", ".join(queued) + " queued. You can keep talking." if queued else ""
     if failed:
         reply += " Queue unavailable for " + ", ".join(failed) + "."
-    return reply.strip()
+    return DispatchResult(
+        reply.strip(),
+        tuple((kind, key) for (kind, _), key, ok in zip(tasks, ids, outcomes, strict=True) if ok),
+    )
 
 
 async def revise_background_job_search(
@@ -322,6 +356,7 @@ async def revise_background_job_search(
     active_scope = scope or AccountScope()
     next_rev = 1
     superseded_ids: list[str] = []
+    previous_ids: list[str] = []
     if session:
         existing = list(
             await db.scalars(
@@ -342,12 +377,17 @@ async def revise_background_job_search(
                     meta = parsed
             except ValueError:
                 meta = {}
-            next_rev = max(next_rev, int(meta.get("planRevision") or 1) + 1)
+            revision = next(
+                (
+                    int(t[4:])
+                    for t in (row.tagsJson or [])
+                    if t.startswith("rev:") and t[4:].isdigit()
+                ),
+                1,
+            )
+            next_rev = max(next_rev, int(meta.get("planRevision") or revision) + 1)
             if row.summary in (*ACTIVE, "Ready", "Partial"):
-                row.summary = "Superseded"
-                superseded_ids.append(row.id)
-        if superseded_ids:
-            await db.commit()
+                previous_ids.append(row.id)
 
     parts = ["Find"]
     if constraints.get("limit"):
@@ -364,7 +404,7 @@ async def revise_background_job_search(
         parts.append(f"above ₹{int(constraints['minSalaryInr']):,} {period}")
     parts.append("Don't apply anywhere.")
     query = " ".join(parts)
-    notice = await dispatch_tasks(
+    batch = await dispatch_batch(
         db,
         [("Job Scout", query)],
         session,
@@ -373,11 +413,22 @@ async def revise_background_job_search(
         originating_turn_id=originating_turn_id,
         plan_revision=next_rev,
     )
+    task_id = batch.task_id("Job Scout")
+    # The previous search remains usable if the broker rejected the replacement.
+    if task_id:
+        for old_id in sorted(previous_ids):
+            row = await db.get(JarvisArtifact, old_id, with_for_update=True, populate_existing=True)
+            if row and row.summary in (*ACTIVE, "Ready", "Partial"):
+                row.summary = "Superseded"
+                superseded_ids.append(row.id)
+        if superseded_ids:
+            await db.commit()
     return {
+        "taskId": task_id,
         "revision": next_rev,
         "supersededIds": superseded_ids,
         "query": query,
-        "notice": notice,
+        "notice": batch.notice,
     }
 
 
@@ -394,6 +445,7 @@ async def cancel_background_task(
         not target
         or target.tenantId != active_scope.tenant_id
         or target.ownerId != active_scope.owner_id
+        or target.isArchived
         or TAG not in (target.tagsJson or [])
     ):
         return {"ok": False, "reason": "not_found", "cancelledIds": []}
@@ -404,7 +456,7 @@ async def cancel_background_task(
         cancelled.append(target.id)
 
     # Cascade cancellation only to tasks declaring dependency on `task_id`.
-    if target.sourceRefId:
+    if cancelled and target.sourceRefId:
         siblings = list(
             await db.scalars(
                 select(JarvisArtifact).where(
@@ -445,11 +497,14 @@ async def retry_background_task(
         not target
         or target.tenantId != active_scope.tenant_id
         or target.ownerId != active_scope.owner_id
+        or target.isArchived
         or TAG not in (target.tagsJson or [])
     ):
         return {"ok": False, "state": "not_found"}
-    if target.summary in ACTIVE:
+    if target.summary in ACTIVE and task_state(target) != "Interrupted":
         return {"ok": True, "state": target.summary, "alreadyActive": True}
+    if target.summary in ACTIVE:
+        target.summary = "Interrupted"
     if target.summary not in ("Failed", "Timed out", "Interrupted", "Queue unavailable", "Expired"):
         return {"ok": False, "state": target.summary or "invalid_state"}
 
@@ -461,6 +516,7 @@ async def retry_background_task(
         meta = {"query": target.title}
     meta["attempts"] = int(meta.get("attempts") or 0) + 1
     target.contentText = json.dumps(meta, ensure_ascii=False)
+    target.tagsJson = [t for t in target.tagsJson if t != "notified"]
     target.summary = "Queued"
     await db.commit()
 
@@ -481,12 +537,13 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
         item = await db.get(JarvisArtifact, task_id, with_for_update=True)
         if not item or item.sourceType != "agent_task" or item.summary != "Queued":
             return
-        if item.isArchived or item.createdAt < datetime.now(UTC) - timedelta(minutes=15):
+        if item.isArchived or item.updatedAt < datetime.now(UTC) - timedelta(minutes=15):
             item.summary = "Expired"
             await db.commit()
             return
         kind = item.tagsJson[1]
         raw_meta = json.loads(item.contentText or "{}")
+        attempt = raw_meta.get("attempts", 0)
         query = raw_meta["query"]
         task_constraints = raw_meta.get("constraints") if isinstance(raw_meta, dict) else {}
         if not isinstance(task_constraints, dict):
@@ -518,27 +575,39 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
                 )
                 result = str(response.get("text") or "").strip()
             elif kind == "Job Scout":
-                req_limit = int(task_constraints.get("limit") or 5)
-                data = await discover_and_rank_jobs(db, limit=max(1, min(req_limit, 10)))
+                req_limit = max(1, min(int(task_constraints.get("limit") or 5), 10))
+                remote = bool(
+                    task_constraints.get("remoteOnly")
+                    or task_constraints.get("workMode") == "remote"
+                )
+                stack = str(task_constraints.get("stack") or "")
+                city = "" if remote else str(task_constraints.get("location") or "")
+                annual = task_constraints.get("salaryPeriod") == "annual"
+                minimum = task_constraints.get("minSalaryInr")
+                # Rank the bounded ATS candidate pool before applying the user's display cap.
+                data = await discover_and_rank_jobs(
+                    db,
+                    role_query=stack or None,
+                    location_query="remote" if remote else city or None,
+                    limit=15,
+                    compare_resume=bool(task_constraints.get("compareResume")),
+                )
                 if data.get("ok"):
                     partitioned = deduplicate_and_partition_jobs(
                         list(data.get("jobs") or []),
-                        min_monthly_salary_inr=(
-                            int(task_constraints["minSalaryInr"])
-                            if task_constraints.get("minSalaryInr")
-                            and task_constraints.get("salaryPeriod", "monthly") == "monthly"
-                            else None
-                        ),
-                        remote_only=bool(
-                            task_constraints.get("remoteOnly")
-                            or task_constraints.get("workMode") == "remote"
-                        ),
+                        stack=stack,
+                        city=city,
+                        limit=req_limit,
+                        min_monthly_salary_inr=None if annual else minimum,
+                        min_annual_salary_inr=minimum if annual else None,
+                        strict_salary=bool(task_constraints.get("strictSalary")),
+                        remote_only=remote,
                     )
                     summary_badge = partitioned["summaryLine"]
                     result = json.dumps(
                         partitioned["displayOrder"], ensure_ascii=False, default=str, indent=2
                     )
-                elif data.get("needsInput"):
+                elif data.get("needsInput") and not data.get("providerUnavailable"):
                     state = "Needs profile"
             if result:
                 state = "Ready"
@@ -552,6 +621,8 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
         item = await db.get(JarvisArtifact, task_id, with_for_update=True)
         # Revision & cancellation guard: never publish results for Cancelled/Superseded/Archived work.
         if not item or item.summary != "Running" or item.isArchived:
+            return
+        if json.loads(item.contentText or "{}").get("attempts", 0) != attempt:
             return
         already_notified = "notified" in (item.tagsJson or [])
         item.summary = state
@@ -617,6 +688,19 @@ async def recover_abandoned_tasks(db: AsyncSession) -> int:
     return len(rows)
 
 
+def task_summary(row: JarvisArtifact) -> str | None:
+    if row.summary != "Ready" or "Job Scout" not in (row.tagsJson or []):
+        return None
+    try:
+        jobs = json.loads(row.contentText or "[]")
+    except ValueError:
+        return None
+    if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+        return None
+    count = sum(job.get("salaryStatus") == "disclosed" for job in jobs)
+    return format_verification_badge(verified_count=count, undisclosed_count=len(jobs) - count)
+
+
 async def recent_tasks(
     db: AsyncSession,
     *,
@@ -640,6 +724,7 @@ async def recent_tasks(
             "id": row.id,
             "title": row.title,
             "state": task_state(row),
+            "summaryLine": task_summary(row),
             "sessionId": row.sourceRefId,
             "hasResult": bool(row.contentText and row.summary == "Ready"),
             "created": row.createdAt.isoformat(),

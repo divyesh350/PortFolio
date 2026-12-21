@@ -119,7 +119,7 @@ _PROHIBITION_NO_APPLY_RE = re.compile(
     re.I,
 )
 _PROHIBITION_NO_WRITE_RE = re.compile(
-    r"\b(?:don'?t|do\s+not)\s+(?:do\s+anything\s+yet|make\s+changes|write|modify|delete|create\s+any|log\s+any)\b|\bno\s+writes?\b",
+    r"\b(?:don['\u2019]?t|do\s+not|never)\s+(?:do\s+anything\s+yet|make\s+changes|save|remember|store|memorize|retain|write|modify|delete|create\s+any|log\s+any)\b|\bno\s+writes?\b|\bkeep\s+(?:this|it)\s+out\s+of\s+memory\b",
     re.I,
 )
 _PROHIBITION_NO_EMAIL_RE = re.compile(
@@ -265,13 +265,14 @@ def extract_job_constraints(prompt: str) -> dict[str, Any]:
 
     # Salary filter (monthly vs annual/LPA kept distinct!)
     sal_m = re.search(
-        r"(?:above|over|minimum|min|at\s+least|>|>=)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k|lpa)?(?:\s*(?:a|per|/)\s*(month|mo|year|yr|annum))?",
+        r"(?P<comparison>above|over|minimum|min|at\s+least|>=|>)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k|lpa)?(?:\s*(?:a|per|/)\s*(month|mo|year|yr|annum))?",
         low,
     )
     if sal_m:
-        num = float(sal_m.group(1).replace(",", ""))
-        unit = (sal_m.group(2) or "").lower()
-        period = (sal_m.group(3) or "").lower()
+        out["strictSalary"] = sal_m.group("comparison") in ("above", "over", ">")
+        num = float(sal_m.group(2).replace(",", ""))
+        unit = (sal_m.group(3) or "").lower()
+        period = (sal_m.group(4) or "").lower()
         if unit == "lpa" or period in ("year", "yr", "annum"):
             out["minSalaryInr"] = round(num * (100_000 if unit == "lpa" else 1))
             out["salaryPeriod"] = "annual"

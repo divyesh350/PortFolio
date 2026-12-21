@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 
 def _normalize_url_key(url: str | None) -> str:
@@ -27,58 +27,107 @@ def _normalize_url_key(url: str | None) -> str:
         return ""
     host = (parsed.hostname or "").lower().removeprefix("www.")
     path = parsed.path.rstrip("/").lower()
-    return f"{host}{path}" if host else ""
-
-
-def _parse_monthly_salary_inr(raw: Any) -> int | None:
-    """Return monthly INR integer only when clearly stated as monthly/per-month."""
-    if isinstance(raw, (int, float)) and raw > 0:
-        return int(raw)
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    text = raw.strip().lower().replace(",", "")
-    if any(
-        u in text
-        for u in ("undisclosed", "not disclosed", "not specified", "unknown", "negotiable")
-    ):
-        return None
-    # Distinguish annual/CTC/LPA from monthly figures.
-    m_lpa = re.search(r"(\d+(?:\.\d+)?)\s*(?:lpa|lakhs?\s*(?:per\s+annum|p\.?a\.?|/\s*y))", text)
-    if m_lpa:
-        return round(float(m_lpa.group(1)) * 100_000 / 12)
-    m_month = re.search(
-        r"(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d+)?)\s*(k)?\s*(?:/\s*mo(?:nth)?|per\s+month|a\s+month|monthly|pm)?",
-        text,
+    # Some boards identify a role in the query rather than the path.
+    identity = sorted(
+        (k, v)
+        for k, v in parse_qsl(parsed.query)
+        if k.lower() in {"id", "gh_jid", "jobid", "job_id", "jk"}
     )
-    if m_month:
-        val = float(m_month.group(1)) * (1000 if m_month.group(2) else 1)
-        if any(a in text for a in ("per year", "per annum", "p.a.", "/yr", "/year", "annual")):
-            return round(val / 12)
-        if val >= 1000:
-            return round(val)
+    return f"{host}{path}{identity}" if host else ""
+
+
+_PAY_RE = re.compile(
+    r"(?<![\d.])(?P<currency>₹|rs\.?|inr)?\s*(?P<low>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>k)?"
+    r"(?:\s*(?:-|\u2013|\u2014|to)\s*(?:₹|rs\.?|inr)?\s*\d[\d,]*(?:\.\d+)?\s*(?P<high_scale>k)?)?"
+    r"\s*(?P<period>lpa|lakhs?\s+(?:per\s+annum|p\.?a\.?)|monthly|annually|pm|(?:/|per\s+|a\s+)(?:mo(?:nth)?|yr|year|annum))\b",
+    re.I,
+)
+
+
+def _salary_inr(raw: dict[str, Any], annual: bool) -> int | None:
+    """Require evidence of both period and currency. Use a range's lower bound."""
+    explicit = raw.get("annualSalaryInr" if annual else "monthlySalaryInr")
+    if explicit is not None:
+        number = str(explicit).replace(",", "").strip()
+        if re.fullmatch(r"\d{1,10}(?:\.\d+)?", number) and float(number) > 0:
+            return int(float(number))
+    pay = (
+        raw.get("salaryRange")
+        or raw.get("salary")
+        or raw.get("compensation")
+        or raw.get("salaryText")
+    )
+    text = str(
+        pay or raw.get("descriptionSnippet") or raw.get("snippet") or raw.get("description") or ""
+    ).lower()
+    if re.search(r"[$€£]|\b(?:usd|eur|gbp|negotiable|undisclosed|not disclosed|up to)\b", text):
+        return None
+    for match in _PAY_RE.finditer(text):
+        period = match["period"]
+        lpa = period.startswith(("lpa", "lakh"))
+        if not lpa and not match["currency"]:
+            continue
+        if annual != (lpa or any(t in period for t in ("annual", "annum", "year", "yr"))):
+            continue
+        amount = match["low"].replace(",", "")
+        if len(amount) > 12:
+            continue
+        scale = 100000 if lpa else 1000 if match["scale"] or match["high_scale"] else 1
+        value = int(float(amount) * scale)
+        if value > 0:
+            return value
     return None
+
+
+def _matches(value: str, evidence: str) -> bool:
+    aliases = {
+        "bengaluru": ("bengaluru", "bangalore"),
+        "bangalore": ("bengaluru", "bangalore"),
+        "nodejs": ("node.js", "nodejs"),
+        "nextjs": ("next.js", "nextjs"),
+        "fullstack": ("full stack", "full-stack", "fullstack"),
+    }
+    options = aliases.get(re.sub(r"[. -]", "", value.lower()), (value,))
+    return any(
+        re.search(rf"(?<!\w){re.escape(option)}(?!\w)", evidence, re.I) for option in options
+    )
 
 
 def _detect_location_conflict(listing: dict[str, Any]) -> bool:
     """Flag listings whose location and description contradict each other on remote vs onsite."""
     loc = str(listing.get("location") or "").lower()
     mode = str(listing.get("workMode") or "").lower()
-    desc = str(listing.get("snippet") or listing.get("description") or "").lower()
+    desc = str(
+        listing.get("descriptionSnippet")
+        or listing.get("snippet")
+        or listing.get("description")
+        or ""
+    ).lower()
     says_remote = "remote" in loc or mode == "remote"
     says_onsite_only = bool(
-        re.search(r"\b(?:onsite\s+only|on-site\s+only|in[- ]office\s+only|no\s+remote)\b", desc)
+        re.search(
+            r"\b(?:onsite\s+only|on-site\s+only|in[- ]office\s+only|no\s+remote|not\s+remote|hybrid\s+only)\b",
+            desc,
+        )
     )
     says_remote_in_desc = bool(
         re.search(r"\b(?:fully\s+remote|100%\s+remote|remote\s+only)\b", desc)
     )
     says_onsite_mode = mode in ("onsite", "on-site", "in-office")
-    return (says_remote and says_onsite_only) or (says_onsite_mode and says_remote_in_desc)
+    return (says_remote and (says_onsite_only or says_onsite_mode or mode == "hybrid")) or (
+        says_onsite_mode and says_remote_in_desc
+    )
 
 
 def deduplicate_and_partition_jobs(
     listings: list[dict[str, Any]],
     *,
     min_monthly_salary_inr: int | None = None,
+    min_annual_salary_inr: int | None = None,
+    strict_salary: bool = False,
+    stack: str = "",
+    city: str = "",
+    limit: int | None = None,
     remote_only: bool = False,
     retrieved_at: str | None = None,
 ) -> dict[str, Any]:
@@ -94,7 +143,13 @@ def deduplicate_and_partition_jobs(
     for idx, raw in enumerate(listings):
         if not isinstance(raw, dict):
             continue
-        url = str(raw.get("url") or raw.get("applyUrl") or "").strip()
+        url = str(
+            raw.get("canonicalUrl")
+            or raw.get("jobUrl")
+            or raw.get("url")
+            or raw.get("applyUrl")
+            or ""
+        ).strip()
         company = str(raw.get("company") or "").strip()
         role = str(raw.get("role") or raw.get("title") or "").strip()
         key = _normalize_url_key(url) or f"{company.lower()}::{role.lower()}"
@@ -107,37 +162,41 @@ def deduplicate_and_partition_jobs(
 
         expired = bool(raw.get("expired") or raw.get("status") in ("expired", "closed"))
         location_conflict = _detect_location_conflict(raw)
-        monthly_inr = raw.get("monthlySalaryInr")
-        if monthly_inr is None:
-            monthly_inr = _parse_monthly_salary_inr(
-                raw.get("salary") or raw.get("compensation") or raw.get("salaryText")
-            )
-        else:
-            monthly_inr = _parse_monthly_salary_inr(monthly_inr)
-
+        annual = min_annual_salary_inr is not None
+        threshold = min_annual_salary_inr if annual else min_monthly_salary_inr
+        salary = _salary_inr(raw, annual)
         mode = str(raw.get("workMode") or "").lower()
         loc = str(raw.get("location") or "").lower()
-        is_remote = (mode == "remote" or "remote" in loc) and not location_conflict
-
-        salary_status = "disclosed" if monthly_inr is not None else "undisclosed"
-        meets_salary = (
-            True
-            if min_monthly_salary_inr is None
-            else (monthly_inr is not None and monthly_inr >= min_monthly_salary_inr)
+        snippet = str(
+            raw.get("descriptionSnippet") or raw.get("snippet") or raw.get("description") or ""
         )
-        meets_location = (not remote_only) or is_remote
+        evidence = f"{role} {snippet}"
+        is_remote = mode == "remote" or _matches("remote", loc)
+        salary_status = "disclosed" if salary is not None else "undisclosed"
+        meets_salary = threshold is None or (
+            salary is not None and (salary > threshold if strict_salary else salary >= threshold)
+        )
+        meets_location = (not remote_only or is_remote) and (
+            not city or _matches(city, loc or evidence)
+        )
 
         enriched = {
             **raw,
             "id": str(raw.get("id") or f"job-{len(unique) + 1}"),
             "url": url,
             "retrievedAt": str(raw.get("retrievedAt") or stamp),
-            "monthlySalaryInr": monthly_inr,
+            ("annualSalaryInr" if annual else "monthlySalaryInr"): salary,
+            "matchesStack": not stack or _matches(stack, evidence),
+            "matchesLocation": meets_location,
             "salaryStatus": salary_status,
             "locationConflict": location_conflict,
             "expired": expired,
             "meetsConstraints": bool(
-                not expired and not location_conflict and meets_salary and meets_location
+                not expired
+                and not location_conflict
+                and meets_salary
+                and meets_location
+                and (not stack or _matches(stack, evidence))
             ),
         }
         unique.append(enriched)
@@ -153,17 +212,18 @@ def deduplicate_and_partition_jobs(
         if item["locationConflict"]:
             excluded.append({**item, "excludeReason": "location_conflict"})
             continue
-        if remote_only and not (
-            str(item.get("workMode") or "").lower() == "remote"
-            or "remote" in str(item.get("location") or "").lower()
-        ):
-            excluded.append({**item, "excludeReason": "not_remote"})
+        if not item["matchesLocation"] or not item["matchesStack"]:
+            excluded.append(
+                {
+                    **item,
+                    "excludeReason": "stack_mismatch"
+                    if not item["matchesStack"]
+                    else "location_mismatch",
+                }
+            )
             continue
         if item["salaryStatus"] == "disclosed":
-            if min_monthly_salary_inr is None or (
-                item["monthlySalaryInr"] is not None
-                and item["monthlySalaryInr"] >= min_monthly_salary_inr
-            ):
+            if item["meetsConstraints"]:
                 verified_salary.append(item)
             else:
                 excluded.append({**item, "excludeReason": "below_salary_threshold"})
@@ -172,7 +232,7 @@ def deduplicate_and_partition_jobs(
 
     # Persist deterministic display order across verified first, then undisclosed.
     ordered: list[dict[str, Any]] = []
-    for pos, item in enumerate([*verified_salary, *undisclosed_salary], start=1):
+    for pos, item in enumerate([*verified_salary, *undisclosed_salary][:limit], start=1):
         ordered.append({**item, "displayPosition": pos})
 
     return {
@@ -181,9 +241,9 @@ def deduplicate_and_partition_jobs(
         "excluded": excluded,
         "displayOrder": ordered,
         "duplicatesRemoved": duplicates_removed,
-        "summaryLine": (
-            f"{len(verified_salary)} role{'s' if len(verified_salary) != 1 else ''} verified · "
-            f"{len(undisclosed_salary)} salar{'ies' if len(undisclosed_salary) != 1 else 'y'} unknown"
+        "summaryLine": format_verification_badge(
+            verified_count=min(len(verified_salary), len(ordered)),
+            undisclosed_count=max(0, len(ordered) - len(verified_salary)),
         ),
     }
 

@@ -114,6 +114,9 @@ def merge_job_constraints(
 ) -> dict[str, Any]:
     """Merge a constraint amendment onto previous active search constraints."""
     base = dict(previous or {}) if keep_other_filters else {}
+    if delta.get("location") and delta.get("location") != "remote":
+        base.pop("remoteOnly", None)
+        base.pop("workMode", None)
     for key, val in delta.items():
         if val is None or val == "":
             continue
@@ -189,14 +192,12 @@ def analyze_turn_request(
         )
 
     # Constraint update on an active background job search (e.g. "Actually, remote roles only").
-    if amend and (job_delta or re.search(r"\bremote\b", clean, re.I)):
-        keep_others = bool(
-            re.search(r"\b(?:keep|same|other|salary|pay|filter|threshold|rest)\b", clean, re.I)
+    if amend and job_delta.keys() & {"limit", "workMode", "location", "minSalaryInr", "stack"}:
+        keep_others = not re.search(
+            r"\b(?:reset|clear|drop)\s+(?:the\s+)?(?:other|all)\s+filters\b", clean, re.I
         )
         merged = merge_job_constraints(
-            active_job_constraints,
-            job_delta,
-            keep_other_filters=keep_others or True,
+            active_job_constraints, job_delta, keep_other_filters=keep_others
         )
         if time_budget and "timeBudgetMinutes" not in merged:
             merged["timeBudgetMinutes"] = time_budget

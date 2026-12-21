@@ -110,13 +110,23 @@ export function ExecutionConsole({
       clearInterval(id);
     };
   }, [open, tab]);
-  async function stop(id: string) {
+  async function updateTask(id: string, action: "cancel" | "retry") {
     try {
       const res = await fetch(
-        "/api/jarvis/background/" + encodeURIComponent(id) + "/cancel",
+        "/api/jarvis/background/" + encodeURIComponent(id) + "/" + action,
         { method: "POST" },
       );
-      if (!res.ok && res.status !== 409) throw Error();
+      if (!res.ok) {
+        setNews(
+          res.status === 503
+            ? "Queue unavailable. Try again later."
+            : res.status === 409
+              ? "Task state changed. Check its status."
+              : "Unable to " + action + " this task.",
+        );
+      } else {
+        setNews(action === "retry" ? "Retry accepted" : "Task cancelled");
+      }
       await refresh();
     } catch {
       setError(true);
@@ -205,7 +215,8 @@ export function ExecutionConsole({
                 <AgentActivityCard
                   className="mt-3"
                   tasks={tasks}
-                  onCancel={(id) => void stop(id)}
+                  onCancel={(id) => void updateTask(id, "cancel")}
+                  onRetry={(id) => void updateTask(id, "retry")}
                   compact
                 />
               ) : null}
