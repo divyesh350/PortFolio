@@ -163,3 +163,56 @@ async def test_changed_thread_blocks_dispatch(monkeypatch):
     monkeypatch.setattr(mailbox, "thread_snapshot", AsyncMock(return_value={"version": "new"}))
     res = await gm.execute_gmail_send_proposal(None, proposal)
     assert not res["ok"] and "Thread changed" in res["error"]
+
+
+@pytest.mark.asyncio
+async def test_existing_sheet_review_and_atomic_tab(monkeypatch):
+    client = AsyncMock()
+    db = SimpleNamespace(add=lambda p: None, commit=AsyncMock(), refresh=AsyncMock())
+    monkeypatch.setattr(
+        work, "resolve_account_scope", lambda: SimpleNamespace(owner_id="a", tenant_id="b")
+    )
+    monkeypatch.setattr(
+        work,
+        "connection",
+        AsyncMock(return_value=(SimpleNamespace(id="a", email="a@example.org"), {})),
+    )
+    monkeypatch.setattr(work, "get_http_client", lambda: client)
+    meta = {
+        "name": "Lead tracker",
+        "version": "5",
+        "shared": False,
+        "trashed": False,
+        "ownedByMe": True,
+        "capabilities": {"canEdit": True},
+        "mimeType": "application/vnd.google-apps.spreadsheet",
+    }
+    change = work.Change(
+        action="create_sheet",
+        title="Research",
+        spreadsheetId="sheet1",
+        rows=[["Business"], ["=2+2"]],
+    )
+    client.get.return_value = httpx.Response(200, json={**meta, "shared": True})
+    with pytest.raises(HTTPException):
+        await work.propose(db, change)
+    client.get.return_value = httpx.Response(200, json=meta)
+    preview = await work.propose(db, change)
+    assert "Lead tracker" in preview["summary"]
+    prop = SimpleNamespace(payload=preview["payload"])
+    client.get.return_value = httpx.Response(200, json={**meta, "version": "6"})
+    with pytest.raises(HTTPException):
+        await work.execute(db, prop)
+    client.post.assert_not_awaited()
+    client.get.side_effect = [
+        httpx.Response(200, json=meta),
+        httpx.Response(200, json={"values": change.rows}),
+    ]
+    client.post.return_value = httpx.Response(200, json={})
+    result = await work.execute(db, prop)
+    assert result["url"].endswith(f"#gid={prop.payload['tabId']}")
+    create, write = client.post.await_args.kwargs["json"]["requests"]
+    assert create["addSheet"]["properties"]["sheetId"] == write["updateCells"]["start"]["sheetId"]
+    assert write["updateCells"]["rows"][1]["values"][0]["userEnteredValue"] == {
+        "stringValue": "=2+2"
+    }

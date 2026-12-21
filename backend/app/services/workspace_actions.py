@@ -87,6 +87,7 @@ async def google_read(
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     action: Literal["create", "update", "delete", "create_sheet"]
+    spreadsheetId: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,256}$")
     eventId: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,1024}$")
     etag: str | None = None
     title: str = Field("", max_length=180)
@@ -95,11 +96,36 @@ class Change(BaseModel):
     rows: list[list[str]] = Field(default_factory=list, max_length=101)
 
 
+async def private_sheet(headers, sid):
+    meta = checked(
+        await get_http_client().get(
+            f"{DRIVE}/{sid}",
+            headers=headers,
+            params={
+                "fields": "name,mimeType,trashed,ownedByMe,shared,version,capabilities(canEdit)"
+            },
+        )
+    )
+    if (
+        meta.get("mimeType") != "application/vnd.google-apps.spreadsheet"
+        or meta.get("trashed") is not False
+        or meta.get("shared") is not False
+        or not meta.get("ownedByMe")
+        or not meta.get("capabilities", {}).get("canEdit")
+        or not meta.get("version")
+        or not meta.get("name")
+    ):
+        raise HTTPException(409, "Select a private, editable spreadsheet you own.")
+    return {"name": meta["name"], "version": meta["version"]}
+
+
 async def propose(db, change: Change):
     cred, headers = await connection(db)
     scope = resolve_account_scope()
     action = change.action
     data = {"action": action, "credential": cred.id, "account": cred.email}
+    if change.spreadsheetId and action != "create_sheet":
+        raise HTTPException(422, "Spreadsheet destination requires create_sheet.")
     if action == "create_sheet":
         if (
             not change.title
@@ -117,6 +143,12 @@ async def propose(db, change: Change):
         summary = (
             f"Create private Sheet {change.title} with {len(change.rows)} rows including headings"
         )
+        if change.spreadsheetId:
+            dest = await private_sheet(headers, change.spreadsheetId)
+            tab_id = uuid4().int % 2147483646 + 1
+            tab = f"Research {tab_id}"
+            data.update(spreadsheetId=change.spreadsheetId, destination=dest, tabId=tab_id, tab=tab)
+            summary = f"Add tab {tab} to private spreadsheet {dest['name']} ({change.spreadsheetId}) · {len(change.rows)} rows including headings"
     else:
         if action != "create":
             if not change.eventId or not change.etag:
@@ -199,26 +231,54 @@ async def execute(db, proposal):
         rows = [
             {"values": [{"userEnteredValue": {"stringValue": v}} for v in r]} for r in data["rows"]
         ]
-        result = checked(
-            await client.post(
-                SHEETS,
-                headers=headers,
-                json={
-                    "properties": {"title": data["title"]},
-                    "sheets": [{"properties": {"title": "Research"}, "data": [{"rowData": rows}]}],
+        tab = "Research"
+        if sid := data.get("spreadsheetId"):
+            if await private_sheet(headers, sid) != data["destination"]:
+                raise HTTPException(409, "Spreadsheet changed. Review the destination again.")
+            tab = data["tab"]
+            # One atomic batch. A replay collides on the saved tab ID instead of duplicating rows.
+            requests = [
+                {"addSheet": {"properties": {"sheetId": data["tabId"], "title": tab}}},
+                {
+                    "updateCells": {
+                        "start": {"sheetId": data["tabId"], "rowIndex": 0, "columnIndex": 0},
+                        "rows": rows,
+                        "fields": "userEnteredValue",
+                    }
                 },
+            ]
+            checked(
+                await client.post(
+                    f"{SHEETS}/{sid}:batchUpdate", headers=headers, json={"requests": requests}
+                )
             )
-        )
-        sid = quote(result["spreadsheetId"], safe="")
+            url = f"https://docs.google.com/spreadsheets/d/{sid}/edit#gid={data['tabId']}"
+        else:
+            result = checked(
+                await client.post(
+                    SHEETS,
+                    headers=headers,
+                    json={
+                        "properties": {"title": data["title"]},
+                        "sheets": [
+                            {"properties": {"title": "Research"}, "data": [{"rowData": rows}]}
+                        ],
+                    },
+                )
+            )
+            sid = quote(result["spreadsheetId"], safe="")
+            url = result["spreadsheetUrl"]
         values = checked(
-            await client.get(f"{SHEETS}/{sid}/values/Research!A1:P101", headers=headers)
+            await client.get(
+                f"{SHEETS}/{sid}/values/{quote(tab, safe='')}!A1:P101", headers=headers
+            )
         ).get("values", [])
         if len(values) != len(rows) or any(
             r + [""] * (len(expected) - len(r)) != expected
             for r, expected in zip(values, data["rows"], strict=True)
         ):
             raise RuntimeError("Sheet created but contents require verification")
-        return {"ok": True, "url": result["spreadsheetUrl"], "rows": len(values)}
+        return {"ok": True, "url": url, "rows": len(values)}
     url = EVENTS + "/" + data["eventId"]
     if action == "create":
         result = checked(
