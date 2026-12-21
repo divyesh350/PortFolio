@@ -88,13 +88,60 @@ _HINGLISH_MARKERS_RE = re.compile(
     r"\b(?:aaj|kal|mere|mera|meri|kya|hai|hain|nahi|karo|batao|yaad|dilao|chahiye|mein|ko|se|ka|ki|ke|theek|samajh|hoon|hun)\b",
     re.IGNORECASE,
 )
-_EXPLICIT_LANG_GU_RE = re.compile(r"\b(?:in\s+gujarati|gujarati\s+m[ae]in?|ગુજરાતી)\b", re.I)
+_ROMAN_GUJARATI_MARKERS_RE = re.compile(
+    r"\b(?:mane|maru|maro|mari|tamne|tamaru|samjavo|kaho|batao|chhe|che|nathi|su|shu|gujarati|aaje|kaale)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_LANG_GU_RE = re.compile(
+    r"\b(?:in\s+gujarati|gujarati\s+m[ae]in?|gujarati\s+ma|reply\s+in\s+gujarati|ગુજરાતીમાં|ગુજરાતી)\b",
+    re.I,
+)
 _EXPLICIT_LANG_HI_RE = re.compile(
-    r"\b(?:in\s+hinglish|in\s+hindi|hinglish\s+m[ae]in?|hindi\s+m[ae]in?)\b", re.I
+    r"\b(?:in\s+hinglish|in\s+hindi|hinglish\s+m[ae]in?|hindi\s+m[ae]in?|reply\s+in\s+hindi)\b",
+    re.I,
 )
 _EXPLICIT_LANG_EN_RE = re.compile(
-    r"\b(?:in\s+english|english\s+please|switch\s+to\s+english)\b", re.I
+    r"\b(?:in\s+english|simple\s+english(?:\s+ma)?|english\s+please|switch\s+to\s+english|reply\s+in\s+english|english\s+ma)\b",
+    re.I,
 )
+_JOB_SEARCH_RE = re.compile(
+    r"\b(?:find|search|look\s+for|show|list|discover|scout|get)\b.{0,50}\b(?:jobs?|roles?|openings?|positions?|vacancies|internships?)\b",
+    re.I,
+)
+_LEARNING_TUTORING_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:teach\s+me|explain|walk\s+me\s+through|help\s+me\s+(?:learn|understand)|"
+    r"what\s+is|what\s+are|how\s+does|how\s+do|define|compare\s+(?!the\s+(?:first|second|third|fourth|fifth|\d+))|"
+    r"summarize\s+(?!my\s+(?:inbox|gmail|emails?|tasks?))|give\s+me\s+an?\s+(?:overview|intro|explanation|example))\b",
+    re.I,
+)
+_PROHIBITION_NO_APPLY_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|never)\s+(?:auto[- ]?)?apply(?:\s+anywhere|\s+to\s+any)?\b|\bleave\s+applications?\s+untouched\b",
+    re.I,
+)
+_PROHIBITION_NO_WRITE_RE = re.compile(
+    r"\b(?:don'?t|do\s+not)\s+(?:do\s+anything\s+yet|make\s+changes|write|modify|delete|create\s+any|log\s+any)\b|\bno\s+writes?\b",
+    re.I,
+)
+_PROHIBITION_NO_EMAIL_RE = re.compile(
+    r"\b(?:don'?t|do\s+not|never)\s+(?:send|reply\s+to)\s+(?:an?\s+|any\s+)?(?:emails?|gmail|mail|messages?)\b",
+    re.I,
+)
+_CONSTRAINT_AMEND_RE = re.compile(
+    r"\b(?:actually|instead|change\s+(?:it\s+)?to|switch\s+to|only\s+remote|remote\s+(?:roles?\s+)?only|keep\s+the\s+(?:salary|pay|other)\s+filter)\b",
+    re.I,
+)
+_ORDINAL_WORDS_MAP = {
+    "first": 1,
+    "second": 2,
+    "third": 3,
+    "fourth": 4,
+    "fifth": 5,
+    "sixth": 6,
+    "seventh": 7,
+    "eighth": 8,
+    "ninth": 9,
+    "tenth": 10,
+}
 
 
 def is_ack_only_request(prompt: str) -> bool:
@@ -115,17 +162,156 @@ def is_informational_mention(prompt: str) -> bool:
     return bool(_INFORMATIONAL_MENTION_RE.search(prompt or ""))
 
 
+def is_job_search_request(prompt: str) -> bool:
+    """Return True when the prompt asks to discover/search job roles (salary is a filter, not income)."""
+    return bool(_JOB_SEARCH_RE.search(prompt or ""))
+
+
+def is_learning_or_tutoring_prompt(prompt: str) -> bool:
+    """Return True for pure tutoring/explanation requests that need zero external tools."""
+    clean = (prompt or "").strip()
+    if not clean:
+        return False
+    if re.search(
+        r"\b(?:check\s+my\s+(?:gmail|inbox|email|tasks?|habits?|reminders?)|"
+        r"send\s+(?:an?\s+)?email|open\s+https?://|save\s+(?:it|this)\s+to\s+obsidian|"
+        r"add\s+(?:a\s+)?task|create\s+(?:a\s+)?task)\b",
+        clean,
+        re.I,
+    ):
+        return False
+    return bool(_LEARNING_TUTORING_RE.match(clean))
+
+
+def extract_prohibitions(prompt: str) -> list[str]:
+    """Extract explicit user prohibitions that execution and tool slicing must honor."""
+    clean = prompt or ""
+    out: list[str] = []
+    if _PROHIBITION_NO_APPLY_RE.search(clean):
+        out.append("no_apply")
+    if _PROHIBITION_NO_WRITE_RE.search(clean):
+        out.append("no_write")
+    if _PROHIBITION_NO_EMAIL_RE.search(clean):
+        out.append("no_send_email")
+    if is_ack_only_request(clean):
+        out.append("ack_only")
+    return out
+
+
+def is_constraint_amendment(prompt: str) -> bool:
+    """Return True when the user amends an active search/task filter."""
+    return bool(_CONSTRAINT_AMEND_RE.search(prompt or ""))
+
+
+def extract_comparison_ordinals(prompt: str) -> list[int]:
+    """Extract 1-based ordinal indices referenced in a comparison question (e.g. second and fourth)."""
+    clean = (prompt or "").lower()
+    found: list[int] = []
+    for m in re.finditer(
+        r"\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b",
+        clean,
+    ):
+        tok = m.group(1)
+        val = _ORDINAL_WORDS_MAP[tok] if tok in _ORDINAL_WORDS_MAP else int(re.sub(r"\D", "", tok))
+        if 1 <= val <= 50 and val not in found:
+            found.append(val)
+    return found
+
+
+def extract_job_constraints(prompt: str) -> dict[str, Any]:
+    """Extract structured job search constraints without confusing salary filters with personal income."""
+    clean = (prompt or "").strip()
+    low = clean.lower()
+    out: dict[str, Any] = {}
+    if not (
+        is_job_search_request(clean)
+        or is_constraint_amendment(clean)
+        or re.search(r"\b(?:remote|salary|ctc|roles?|jobs?)\b", low)
+    ):
+        return out
+
+    # Count / limit (e.g. "up to five FastAPI jobs")
+    word_nums = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "ten": 10}
+    cnt_m = re.search(
+        r"\b(?:up\s+to\s+|find\s+|top\s+)?(\d+|one|two|three|four|five|six|ten)\s+(?:[a-z0-9.+#-]+\s+){0,2}(?:jobs?|roles?|openings?|positions?)\b",
+        low,
+    )
+    if cnt_m:
+        raw_c = cnt_m.group(1)
+        out["limit"] = int(raw_c) if raw_c.isdigit() else word_nums.get(raw_c, 5)
+
+    # Role / stack hint
+    stack_m = re.search(
+        r"\b(fastapi|django|flask|python|node\.?js|typescript|react|next\.?js|go|golang|rust|java|ml|ai|backend|frontend|full[- ]?stack)\b",
+        low,
+    )
+    if stack_m:
+        out["stack"] = stack_m.group(1)
+
+    # Remote vs city location
+    if re.search(r"\bremote\s+(?:roles?\s+)?only\b|\bonly\s+remote\b", low):
+        out["workMode"] = "remote"
+        out["remoteOnly"] = True
+        out["location"] = "remote"
+    elif re.search(r"\bremote\b", low):
+        out["workMode"] = "remote"
+    else:
+        city_m = re.search(
+            r"\bin\s+(bengaluru|bangalore|mumbai|delhi|pune|hyderabad|chennai|ahmedabad|surat|noida|gurgaon|gurugram|remote|india)\b",
+            low,
+        )
+        if city_m:
+            out["location"] = city_m.group(1).title()
+
+    # Salary filter (monthly vs annual/LPA kept distinct!)
+    sal_m = re.search(
+        r"(?:above|over|minimum|min|at\s+least|>|>=)\s*(?:₹|rs\.?|inr)?\s*([\d,]+(?:\.\d+)?)\s*(k|lpa)?(?:\s*(?:a|per|/)\s*(month|mo|year|yr|annum))?",
+        low,
+    )
+    if sal_m:
+        num = float(sal_m.group(1).replace(",", ""))
+        unit = (sal_m.group(2) or "").lower()
+        period = (sal_m.group(3) or "").lower()
+        if unit == "lpa" or period in ("year", "yr", "annum"):
+            out["minSalaryInr"] = round(num * (100_000 if unit == "lpa" else 1))
+            out["salaryPeriod"] = "annual"
+        else:
+            if unit == "k":
+                num *= 1000
+            out["minSalaryInr"] = round(num)
+            out["salaryPeriod"] = "monthly"
+
+    if re.search(r"\b(?:compare\b.*r[eé]sum[eé]|with\s+my\s+r[eé]sum[eé]|\bcv\b)", low):
+        out["compareResume"] = True
+    if _PROHIBITION_NO_APPLY_RE.search(clean):
+        out["noApply"] = True
+    return out
+
+
 def is_non_action_finance_statement(prompt: str) -> bool:
     """Return True for future, hypothetical, planning, or negated payment statements."""
     if _REMINDER_CREATE_RE.match(prompt or "") or _TASK_CREATE_RE.match(prompt or ""):
+        return False
+    # Job-search queries mentioning salary/pay filters are NOT personal finance statements.
+    if is_job_search_request(prompt):
         return False
     return bool(_NON_ACTION_FINANCE_RE.search(prompt or ""))
 
 
 def detect_language_preference(prompt: str, previous_pref: str | None = None) -> tuple[str, str]:
-    """Detect `(code, system_instruction)` supporting English, Hinglish, and Gujarati naturally."""
+    """Detect `(code, system_instruction)` supporting English, Hinglish, Hindi, and Gujarati.
+
+    Explicit reply-language requests always override script found inside quoted source text.
+    """
     text = (prompt or "").strip()
-    if _EXPLICIT_LANG_GU_RE.search(text) and not _EXPLICIT_LANG_EN_RE.search(text):
+    # Explicit English request (e.g. "Mane simple English ma samjavo" or "Explain this Gujarati sentence in English")
+    # must win over Gujarati/Devanagari characters inside the sentence.
+    if _EXPLICIT_LANG_EN_RE.search(text):
+        return (
+            "en",
+            "Language preference: Reply clearly in simple English. Keep any quoted source text separate from the reply language.",
+        )
+    if _EXPLICIT_LANG_GU_RE.search(text):
         return (
             "gu",
             "Language preference: Reply naturally in Gujarati (matching the user's script and tone).",
@@ -135,17 +321,17 @@ def detect_language_preference(prompt: str, previous_pref: str | None = None) ->
             "hinglish",
             "Language preference: Reply naturally in Hinglish (Roman Hindi mixed with English) unless asked for Devanagari.",
         )
-    if _EXPLICIT_LANG_EN_RE.search(text):
-        return (
-            "en",
-            "Language preference: Reply clearly in English.",
-        )
     if _GUJARATI_SCRIPT_RE.search(text):
         return ("gu", "Language preference: Reply naturally in Gujarati.")
     if _DEVANAGARI_SCRIPT_RE.search(text):
         return (
             "hi",
             "Language preference: Reply naturally in Hindi/Hinglish matching the user's script.",
+        )
+    if len(_ROMAN_GUJARATI_MARKERS_RE.findall(text)) >= 2:
+        return (
+            "gu_roman",
+            "Language preference: Reply naturally in Roman Gujarati (or Gujarati script if helpful).",
         )
     if len(_HINGLISH_MARKERS_RE.findall(text)) >= 2:
         return (
@@ -154,6 +340,8 @@ def detect_language_preference(prompt: str, previous_pref: str | None = None) ->
         )
     if previous_pref == "gu":
         return ("gu", "Language preference: Continue replying naturally in Gujarati.")
+    if previous_pref == "gu_roman":
+        return ("gu_roman", "Language preference: Continue replying naturally in Roman Gujarati.")
     if previous_pref == "hinglish":
         return ("hinglish", "Language preference: Continue replying naturally in Hinglish.")
     if previous_pref == "hi":
@@ -168,16 +356,26 @@ def classify_turn_intent(prompt: str) -> str:
         return "conversation"
     if is_ack_only_request(clean):
         return "memory_input"
-    if is_non_action_finance_statement(clean) and not re.match(
-        r"^\s*(?:please\s+)?(?:log|record|add)\s+(?:an?\s+)?expense\b", clean, re.I
-    ):
-        return "memory_input" if len(clean) >= 45 else "advice"
+    # Personal recall questions must beat tutoring/finance heuristics (e.g. "What is my salary?").
     if re.search(
-        r"\b(?:what\s+do\s+you\s+remember|do\s+you\s+remember|recall|from\s+my\s+notes|what\s+did\s+i\s+(?:tell|say|share))\b",
+        r"\b(?:what\s+do\s+you\s+remember|do\s+you\s+remember|recall|from\s+my\s+notes|"
+        r"what\s+did\s+i\s+(?:tell|say|share)|what\s+do\s+i\s+earn|what\s+(?:is|are)\s+my\b|"
+        r"what(?:'s|\s+is)\s+on\s+my\s+plate)\b",
         clean,
         re.I,
     ):
         return "recall"
+    # Job search requests with salary filters must classify as job_discovery, never memory_input.
+    if is_job_search_request(clean):
+        return "job_discovery"
+    if _READ_LIST_RE.match(clean):
+        return "recall"
+    if is_learning_or_tutoring_prompt(clean):
+        return "tutoring"
+    if is_non_action_finance_statement(clean) and not re.match(
+        r"^\s*(?:please\s+)?(?:log|record|add)\s+(?:an?\s+)?expense\b", clean, re.I
+    ):
+        return "memory_input" if len(clean) >= 45 else "advice"
     if is_informational_mention(clean) and not re.search(
         r"\b(?:check\s+my\s+(?:gmail|inbox|email)|send\s+(?:an?\s+)?email|open\s+https?://)\b",
         clean,
@@ -186,8 +384,6 @@ def classify_turn_intent(prompt: str) -> str:
         return "advice"
     if _RESEARCH_DIRECT_RE.match(clean):
         return "research"
-    if _READ_LIST_RE.match(clean):
-        return "recall"
     if (
         _TASK_CREATE_RE.match(clean)
         or _REMINDER_CREATE_RE.match(clean)

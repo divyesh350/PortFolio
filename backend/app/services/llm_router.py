@@ -40,7 +40,9 @@ from app.services.secrets import resolve_many_secrets
 logger = logging.getLogger(__name__)
 
 COOLDOWN_PREFIX = "jarvis:llm:cooldown:"
+HEALTH_PREFIX = "jarvis:llm:health:"
 RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
+_MIN_HEALTH_SAMPLES = 3
 WRITE_TOOL_NAMES = frozenset({"propose_crud", "gmail_propose_send", "browser_open_or_apply"})
 _FAST_TOOL_MODEL_IDS = frozenset(
     {
@@ -283,6 +285,54 @@ def _retry_delay(response: httpx.Response, *, default: int) -> int:
     return default
 
 
+async def _record_model_health(
+    redis_client: Redis | None,
+    provider: str,
+    model_id: str,
+    task_type: str,
+    *,
+    ok: bool,
+    latency_ms: float,
+) -> None:
+    """Record bounded time-windowed health metrics for task-aware ranking."""
+    if redis_client is None:
+        return
+    key = f"{HEALTH_PREFIX}{provider}:{model_id}:{task_type or 'chat'}"
+    with contextlib.suppress(RedisError, OSError, ValueError, TypeError):
+        raw = await redis_client.get(key)
+        data = json.loads(raw) if raw else {"ok": 0, "err": 0, "avgMs": 0.0}
+        if ok:
+            prev_ok = int(data.get("ok") or 0)
+            prev_avg = float(data.get("avgMs") or 0.0)
+            data["ok"] = prev_ok + 1
+            data["avgMs"] = (
+                latency_ms if prev_ok == 0 else round(prev_avg * 0.7 + latency_ms * 0.3, 1)
+            )
+        else:
+            data["err"] = int(data.get("err") or 0) + 1
+        # Time-bounded 6-hour health window so stale outages recover automatically.
+        await redis_client.set(key, json.dumps(data), ex=21_600)
+
+
+async def _load_model_health(
+    redis_client: Redis | None,
+    provider: str,
+    model_id: str,
+    task_type: str,
+) -> dict[str, Any] | None:
+    if redis_client is None:
+        return None
+    key = f"{HEALTH_PREFIX}{provider}:{model_id}:{task_type or 'chat'}"
+    try:
+        raw = await redis_client.get(key)
+        if not raw:
+            return None
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except (RedisError, OSError, ValueError, TypeError):
+        return None
+
+
 async def select_candidate_models(
     db: AsyncSession | None,
     redis_client: Redis | None,
@@ -293,8 +343,11 @@ async def select_candidate_models(
     require_tools: bool = False,
     require_write_safe: bool = False,
     prefer_fast_non_reasoning: bool = False,
+    task_type: str = "chat",
+    min_context_window: int = 0,
+    require_streaming: bool = False,
 ) -> tuple[list[ModelSpec], dict[str, str]]:
-    """Rank candidate models using free-first best policy + per-agent & user overrides."""
+    """Rank candidate models using free-first policy, capability filters, and task health."""
     keys = await get_configured_provider_keys(db)
     if not keys:
         return [], {}
@@ -327,6 +380,8 @@ async def select_candidate_models(
         and (paid_allowed or m.tier == "free")
         and (not require_tools or (m.supports_tools and not m.is_reasoning))
         and (not require_write_safe or m.write_safe)
+        and (not require_streaming or m.supports_streaming)
+        and m.context_window >= max(0, int(min_context_window or 0))
     ]
     healthy = [
         m
@@ -335,18 +390,30 @@ async def select_candidate_models(
         and not await _is_in_cooldown(redis_client, m.provider, "*")
     ]
     prefs = AGENT_PREFERENCES.get(agent_id, AGENT_PREFERENCES["auto"])
+    # Load optional time-bounded health adjustments (require >= _MIN_HEALTH_SAMPLES before adjusting).
+    health_bonus: dict[tuple[str, str], float] = {}
+    for m in healthy:
+        h = await _load_model_health(redis_client, m.provider, m.model_id, task_type)
+        if h:
+            ok_n = int(h.get("ok") or 0)
+            err_n = int(h.get("err") or 0)
+            total = ok_n + err_n
+            if total >= _MIN_HEALTH_SAMPLES:
+                success_rate = ok_n / total
+                health_bonus[(m.provider, m.model_id)] = (success_rate - 0.85) * 20.0
 
-    def rank(m: ModelSpec) -> tuple[int, int, int, int]:
+    def rank(m: ModelSpec) -> tuple[int, int, int, float]:
         tier_rank = 0 if policy == "best_quality" or m.tier == "free" else 1
         fast_rank = (
             int(m.model_id not in _FAST_TOOL_MODEL_IDS)
-            if prefer_fast_non_reasoning or policy == "performance"
+            if prefer_fast_non_reasoning or policy == "performance" or task_type == "tool_select"
             else 0
         )
         preferred = prefs.index(m.model_id) if m.model_id in prefs else len(prefs)
         if policy == "best_quality":
             preferred = 0
-        return tier_rank, fast_rank, preferred, -m.quality_score
+        adjusted_quality = m.quality_score + health_bonus.get((m.provider, m.model_id), 0.0)
+        return tier_rank, fast_rank, preferred, -adjusted_quality
 
     if (
         paid_allowed
@@ -696,13 +763,17 @@ async def call_llm(
     temperature: float | None = None,
     on_token: Callable[[str], Awaitable[None]] | None = None,
     context_builder: Callable[[ModelSpec], tuple[str, str, list[dict[str, str]]]] | None = None,
+    task_type: str | None = None,
+    min_context_window: int = 0,
 ) -> dict[str, Any]:
     """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
+    eff_task = task_type or ("tool_select" if is_tool_hop else "chat")
     has_write_tools = bool(
         tools and any((t.get("function") or {}).get("name") in WRITE_TOOL_NAMES for t in tools)
     )
-    eff_max_tokens = max_tokens if max_tokens is not None else (400 if is_tool_hop else 1200)
+    # Keep tool-hop token cap strictly separate so final explanations are never truncated.
+    eff_max_tokens = max_tokens if max_tokens is not None else (400 if is_tool_hop else 1600)
     eff_temp = temperature if temperature is not None else (0.15 if is_tool_hop else 0.25)
 
     candidates, keys = await select_candidate_models(
@@ -714,6 +785,9 @@ async def call_llm(
         require_tools=is_tool_hop,
         require_write_safe=has_write_tools,
         prefer_fast_non_reasoning=is_tool_hop,
+        task_type=eff_task,
+        min_context_window=min_context_window,
+        require_streaming=bool(on_token is not None and not is_tool_hop),
     )
     if not candidates:
         return {
@@ -765,6 +839,7 @@ async def call_llm(
         messages_oa.append({"role": "user", "content": eff_user})
         chat_turns = [*eff_history, {"role": "user", "content": eff_user}]
         attempts.append(_format_model_ref(spec.provider, spec.model_id))
+        attempt_started = time.monotonic()
         try:
             async with asyncio.timeout(min(10, max(0.1, deadline - time.monotonic()))):
                 if spec.provider == "gemini":
@@ -810,14 +885,38 @@ async def call_llm(
                     )
 
                 if res.get("text") or res.get("tool_calls"):
+                    elapsed_ms = (time.monotonic() - attempt_started) * 1000.0
+                    await _record_model_health(
+                        redis_client,
+                        spec.provider,
+                        spec.model_id,
+                        eff_task,
+                        ok=True,
+                        latency_ms=elapsed_ms,
+                    )
+                    reason = (
+                        "explicit_override"
+                        if (provider_override or model_override)
+                        else f"{spec.tier}_task_{eff_task}_ranked"
+                    )
                     return {
                         **res,
                         "provider": spec.provider,
                         "model": _format_model_ref(spec.provider, spec.model_id),
                         "tier": spec.tier,
                         "attempts": attempts,
+                        "routingReason": reason,
+                        "taskType": eff_task,
                     }
         except httpx.HTTPStatusError as exc:
+            await _record_model_health(
+                redis_client,
+                spec.provider,
+                spec.model_id,
+                eff_task,
+                ok=False,
+                latency_ms=(time.monotonic() - attempt_started) * 1000.0,
+            )
             status = exc.response.status_code
             scope = (
                 "*"

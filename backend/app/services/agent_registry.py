@@ -188,8 +188,14 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
     # must stay conversational and must not launch external tools like Gmail/Browser.
     from app.services.neural.intent import (
         is_informational_mention,
+        is_job_search_request,
+        is_learning_or_tutoring_prompt,
         is_non_action_finance_statement,
     )
+
+    # Pure learning/tutoring requests (e.g. "Teach me about RAG") need zero unrelated tools.
+    if is_learning_or_tutoring_prompt(prompt) and not is_job_search_request(prompt):
+        return []
 
     suppress_gmail = is_informational_mention(prompt) and not any(
         p in low
@@ -235,11 +241,11 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
     ):
         matched.insert(0, "browser")
 
-    return (
-        matched[:4]
-        if matched
-        else (["obsidian"] if suppress_finance_only else ["obsidian", "life_os"])
-    )
+    if matched:
+        return matched[:4]
+    if suppress_finance_only:
+        return ["obsidian"]
+    return []
 
 
 AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
@@ -268,8 +274,14 @@ _DEFAULT_AUTO_TOOLS: tuple[str, ...] = (
 )
 
 
-def get_tool_names_for_agents(agents: list[str], *, max_tools: int = 6) -> list[str]:
-    """Return deduplicated, order-preserving tool names sliced for the routed agents."""
+def get_tool_names_for_agents(
+    agents: list[str], *, max_tools: int = 6, allow_default_fallback: bool = False
+) -> list[str]:
+    """Return deduplicated, order-preserving tool names sliced for the routed agents.
+
+    When `agents` is empty (plain conversation/tutoring), returns `[]` unless
+    `allow_default_fallback=True` is explicitly requested.
+    """
     selected: list[str] = []
     seen: set[str] = set()
     for agent_id in agents:
@@ -279,6 +291,6 @@ def get_tool_names_for_agents(agents: list[str], *, max_tools: int = 6) -> list[
                 selected.append(tool_name)
                 if len(selected) >= max_tools:
                     return selected
-    if not selected:
+    if not selected and allow_default_fallback:
         return list(_DEFAULT_AUTO_TOOLS[:max_tools])
     return selected

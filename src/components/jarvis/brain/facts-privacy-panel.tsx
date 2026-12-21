@@ -152,7 +152,7 @@ export function FactsPrivacyPanel({
           </h2>
           <p className="font-mono text-2xs text-cd-muted">
             {counts.total} fact(s) · {counts.needsReview} need review ·{" "}
-            {counts.failedEmbedding} missing embeddings
+            {counts.failedEmbedding} search index pending
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -204,13 +204,13 @@ export function FactsPrivacyPanel({
             disabled={!topicToForget.trim() || busy === "forget-topic"}
             className="min-h-9 rounded-lg border border-cd-bad/50 bg-cd-bad/10 px-4 font-mono text-3xs font-semibold text-cd-bad uppercase hover:border-cd-bad disabled:opacity-50"
           >
-            Forget &amp; Tombstone
+            Forget facts
           </button>
         </div>
         <p className="mt-2 text-2xs text-cd-faint">
-          Removes active facts, embeddings, summaries, and caches, and writes a
-          tombstone so pending workers cannot recreate them. Existing encrypted
-          database backups expire on their normal retention schedule.
+          Removes matching active memories, summaries, and caches, and blocks
+          pending updates from bringing them back. Existing encrypted database
+          backups expire on their normal retention schedule.
         </p>
       </form>
 
@@ -249,7 +249,7 @@ export function FactsPrivacyPanel({
                       {fact.status.replace("_", " ")}
                     </span>
                     {fact.ingestStatus === "embedding_failed" ? (
-                      <span className="text-cd-bad">· embedding failed</span>
+                      <span className="text-cd-bad">· index pending</span>
                     ) : null}
                     <span>·</span>
                     <span>{fact.isPublic ? "public" : "private"}</span>
@@ -296,13 +296,13 @@ export function FactsPrivacyPanel({
                               `/api/brain/memories/${encodeURIComponent(fact.id)}/retry`,
                               { method: "POST" },
                             ),
-                          "Embedding retried.",
+                          "Search index refreshed.",
                         )
                       }
                       className="inline-flex min-h-8 items-center gap-1 rounded-md border border-cd-line px-2.5 font-mono text-3xs text-cd-text uppercase hover:border-cd-text"
                     >
                       <RefreshCw className="size-3" />
-                      Retry Embed
+                      Retry indexing
                     </button>
                   ) : null}
                   <button
@@ -334,7 +334,7 @@ export function FactsPrivacyPanel({
                     className="inline-flex min-h-8 items-center gap-1 rounded-md border border-cd-line px-2.5 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad"
                   >
                     <Trash2 className="size-3" />
-                    Forget
+                    Forget this fact
                   </button>
                 </div>
               </div>

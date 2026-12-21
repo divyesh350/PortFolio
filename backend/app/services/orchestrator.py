@@ -111,6 +111,10 @@ from app.services.neural.routing import _infer_pinned_tool as _infer_pinned_tool
 from app.services.neural.routing import _should_skip_rag as _should_skip_rag
 from app.services.neural.routing import classify_regions as classify_regions
 from app.services.neural.routing import select_tools_for_agents as select_tools_for_agents
+from app.services.neural.turn_decision import (
+    analyze_turn_request,
+    resolve_ordinal_items,
+)
 from app.services.obsidian_tools import (
     create_obsidian_canvas,
     link_note_to_project,
@@ -951,7 +955,8 @@ async def run_neural_turn(
     source_seq = time.time_ns() // 1_000_000
     active_agents = route_prompt_to_agents(clean_prompt, agent_id)
     regions = classify_regions(clean_prompt)
-    primary_region = AGENT_MAP.get(active_agents[0], AGENT_MAP["auto"]).region_id
+    primary_agent = active_agents[0] if active_agents else "auto"
+    primary_region = AGENT_MAP.get(primary_agent, AGENT_MAP["auto"]).region_id
 
     handle = await start_run(
         db,
@@ -1001,6 +1006,7 @@ async def run_neural_turn(
         from app.services.background_agents import (
             STATUS,
             dispatch_tasks,
+            revise_background_job_search,
             split_background_and_lead,
             task_update,
         )
@@ -1021,9 +1027,106 @@ async def run_neural_turn(
             session_ctx = {**session_ctx, "ackOnlyMode": False}
             if session_id:
                 await save_session_context(db, redis_client, session_id, session_ctx)
+
+        prev_lang_early = session_ctx.get("languagePref") if isinstance(session_ctx, dict) else None
+        active_job_constraints = (
+            session_ctx.get("activeJobConstraints") if isinstance(session_ctx, dict) else None
+        )
+        turn_decision = analyze_turn_request(
+            clean_prompt,
+            requested_agent=agent_id,
+            previous_language=prev_lang_early,
+            active_job_constraints=active_job_constraints
+            if isinstance(active_job_constraints, dict)
+            else None,
+            ack_active=ack_active,
+        )
+        if turn_decision.prohibitions:
+            active_constraints.append(
+                "Explicit user prohibitions for this turn: "
+                + ", ".join(turn_decision.prohibitions)
+                + ". Strictly honor them."
+            )
+
         bg_notice_prefix = ""
-        delegate = not ack_active and save_messages and agent_id in ("auto", "research")
+        delegate = not ack_active and save_messages and agent_id in ("auto", "research", "browser")
         tasks, lead_prompt = split_background_and_lead(clean_prompt) if delegate else ([], None)
+        if tasks:
+            for kind, _q in tasks:
+                if kind == "Job Scout":
+                    if turn_decision.constraints:
+                        session_ctx = {
+                            **session_ctx,
+                            "activeJobConstraints": dict(turn_decision.constraints),
+                        }
+                        if session_id:
+                            await save_session_context(db, redis_client, session_id, session_ctx)
+                    break
+
+        if (
+            delegate
+            and turn_decision.is_constraint_update
+            and turn_decision.constraints
+            and not tasks
+        ):
+            await _assert_not_cancelled(redis_client, handle, disconnect_check)
+            rev_out = await revise_background_job_search(
+                db,
+                session_id,
+                constraints=turn_decision.constraints,
+                scope=active_scope,
+                originating_turn_id=user_msg_id,
+            )
+            session_ctx = {
+                **session_ctx,
+                "activeJobConstraints": dict(turn_decision.constraints),
+                "activeJobRevision": rev_out["revision"],
+            }
+            if session_id:
+                await save_session_context(db, redis_client, session_id, session_ctx)
+            summary_bits = []
+            if (
+                turn_decision.constraints.get("remoteOnly")
+                or turn_decision.constraints.get("workMode") == "remote"
+            ):
+                summary_bits.append("remote only")
+            if turn_decision.constraints.get("minSalaryInr"):
+                summary_bits.append(
+                    f"salary above ₹{int(turn_decision.constraints['minSalaryInr']):,}"
+                )
+            desc_line = ", ".join(summary_bits) or "updated filters"
+            reply = f"Updated search ({desc_line}). Superseded earlier search and started revision {rev_out['revision']}. {rev_out['notice']}".strip()
+            db.add(
+                JarvisMessage(
+                    sessionId=session_id,
+                    role="assistant",
+                    content=reply,
+                    metadataJson={
+                        "inReplyTo": user_msg_id,
+                        "runId": handle.run.id,
+                        "jobRevision": rev_out["revision"],
+                        "supersededIds": rev_out["supersededIds"],
+                        "constraints": turn_decision.constraints,
+                    },
+                )
+            )
+            await db.commit()
+            await handle.finish("completed", reply)
+            if on_reply_ready:
+                await on_reply_ready(reply)
+            return {
+                "reply": reply,
+                "sessionId": session_id,
+                "runId": handle.run.id,
+                "model": "dispatcher",
+                "agents": ["Job Scout"],
+                "regions": regions,
+                "proposals": [],
+                "streamed": False,
+                "backgroundQueued": 1,
+                "jobRevision": rev_out["revision"],
+                "constraints": turn_decision.constraints,
+            }
         if tasks and not lead_prompt:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             reply = await dispatch_tasks(db, tasks, session_id, scope=active_scope)
@@ -1147,20 +1250,100 @@ async def run_neural_turn(
             )
         saved_research = None
         if session_id and not is_temporary and memory_enabled:
-            saved_research = (
-                await db.execute(
-                    select(JarvisArtifact)
-                    .where(
-                        JarvisArtifact.tenantId == active_scope.tenant_id,
-                        JarvisArtifact.ownerId == active_scope.owner_id,
-                        JarvisArtifact.sourceType == "chat_research",
-                        JarvisArtifact.sourceRefId == session_id,
-                        JarvisArtifact.isArchived.is_(False),
+            # Resolve the explicitly referenced artifact/result list first before falling back to newest.
+            preferred_artifact_id = (
+                session_ctx.get("activeResearchArtifactId")
+                if isinstance(session_ctx, dict)
+                else None
+            )
+            for pm in reversed(prior_msgs):
+                pm_meta = getattr(pm, "metadataJson", None) or {}
+                if isinstance(pm_meta, dict) and pm_meta.get("researchArtifactId"):
+                    preferred_artifact_id = str(pm_meta["researchArtifactId"])
+                    break
+            if preferred_artifact_id:
+                cand_art = await db.get(JarvisArtifact, preferred_artifact_id)
+                if (
+                    cand_art is not None
+                    and getattr(cand_art, "tenantId", active_scope.tenant_id)
+                    == active_scope.tenant_id
+                    and getattr(cand_art, "ownerId", active_scope.owner_id) == active_scope.owner_id
+                    and not getattr(cand_art, "isArchived", False)
+                    and getattr(cand_art, "summary", "") != "Superseded"
+                ):
+                    saved_research = cand_art
+            if saved_research is None:
+                saved_research = (
+                    await db.execute(
+                        select(JarvisArtifact)
+                        .where(
+                            JarvisArtifact.tenantId == active_scope.tenant_id,
+                            JarvisArtifact.ownerId == active_scope.owner_id,
+                            JarvisArtifact.sourceType == "chat_research",
+                            JarvisArtifact.sourceRefId == session_id,
+                            JarvisArtifact.isArchived.is_(False),
+                        )
+                        .order_by(desc(JarvisArtifact.createdAt))
+                        .limit(1)
                     )
-                    .order_by(desc(JarvisArtifact.createdAt))
-                    .limit(1)
+                ).scalar_one_or_none()
+
+        # Deterministic ordinal comparison against persisted result display order (never fabricates absent items).
+        if (
+            turn_decision.referenced_ordinals
+            and saved_research is not None
+            and saved_research.contentText
+            and re.search(r"\b(?:compare|difference|versus|vs\.?|between)\b", clean_prompt, re.I)
+        ):
+            try:
+                parsed_list = json.loads(saved_research.contentText)
+            except ValueError:
+                parsed_list = None
+            if isinstance(parsed_list, list) and parsed_list:
+                resolved, missing_ords = resolve_ordinal_items(
+                    parsed_list, turn_decision.referenced_ordinals
                 )
-            ).scalar_one_or_none()
+                if missing_ords:
+                    miss_str = ", ".join(f"#{m}" for m in missing_ords)
+                    comp_reply = (
+                        f"I only found **{len(parsed_list)}** item(s) in the referenced list, "
+                        f"so position(s) {miss_str} do not exist. I will not invent missing entries."
+                    )
+                    if resolved:
+                        labels = [
+                            f"#{it['_displayPosition']}: **{it.get('role') or it.get('title') or it.get('id')}**"
+                            for it in resolved
+                        ]
+                        comp_reply += " Available requested item(s): " + "; ".join(labels) + "."
+                    db.add(
+                        JarvisMessage(
+                            sessionId=session_id,
+                            role="assistant",
+                            content=comp_reply,
+                            metadataJson={
+                                "inReplyTo": user_msg_id,
+                                "runId": handle.run.id,
+                                "researchArtifactId": saved_research.id,
+                                "missingOrdinals": missing_ords,
+                            },
+                        )
+                    )
+                    await db.commit()
+                    await handle.finish("completed", comp_reply)
+                    if on_reply_ready:
+                        await on_reply_ready(comp_reply)
+                    return {
+                        "reply": comp_reply,
+                        "sessionId": session_id,
+                        "runId": handle.run.id,
+                        "model": "deterministic",
+                        "agents": [],
+                        "regions": regions,
+                        "proposals": [],
+                        "streamed": False,
+                        "researchArtifactId": saved_research.id,
+                        "missingOrdinals": missing_ords,
+                    }
         browser_context_line = (
             f"Active browser session running: site={active_browser.site}, "
             f"provider={active_browser.providerUsed or active_browser.provider}, status={active_browser.status}.\n"
@@ -1190,9 +1373,9 @@ async def run_neural_turn(
             session_ctx = {**session_ctx, "languagePref": lang_code}
             await save_session_context(db, redis_client, session_id, session_ctx)
 
-        # Always load approved/saved structured facts directly in SQL (works even if embeddings fail!).
+        # Always load approved/saved structured facts directly in SQL with query-first relevance ranking.
         structured_facts = (
-            await query_structured_facts(db, scope=active_scope, limit=40)
+            await query_structured_facts(db, scope=active_scope, query=clean_prompt, limit=40)
             if not is_temporary and memory_enabled
             else []
         )
@@ -1579,11 +1762,31 @@ async def run_neural_turn(
                 }
                 for c in [*session_chunks, *rag_chunks]
             ]
-            # Avoid passing action tools on purely conversational / informational / planning turns.
-            is_info_or_plan = turn_intent in ("advice", "memory_input") and not bg_notice_prefix
-            sliced_tools = (
-                None if is_info_or_plan else select_tools_for_agents(active_agents, max_tools=6)
+            # Avoid passing action tools on purely tutoring / informational / planning turns
+            # or when no specialist agents matched.
+            is_info_or_plan = (
+                turn_intent in ("tutoring", "advice", "memory_input")
+                and not bg_notice_prefix
+                and agent_id == "auto"
             )
+            sliced_tools = (
+                None
+                if (is_info_or_plan or not active_agents)
+                else select_tools_for_agents(active_agents, max_tools=6)
+            )
+            if sliced_tools is not None and not sliced_tools:
+                sliced_tools = None
+            if sliced_tools and turn_decision.prohibitions:
+                blocked: set[str] = set()
+                if "no_write" in turn_decision.prohibitions:
+                    blocked.update(("propose_crud", "gmail_propose_send"))
+                if "no_apply" in turn_decision.prohibitions:
+                    blocked.add("browser_open_or_apply")
+                if "no_send_email" in turn_decision.prohibitions:
+                    blocked.add("gmail_propose_send")
+                sliced_tools = [
+                    t for t in sliced_tools if (t.get("function") or {}).get("name") not in blocked
+                ] or None
             pinned_tool = _infer_pinned_tool(clean_prompt, sliced_tools) if sliced_tools else None
             routing_note = (
                 f"Active routing mode: {agent_id}. Specialists: {', '.join(active_agents)}.\n"
@@ -1657,7 +1860,9 @@ async def run_neural_turn(
                 tools=sliced_tools,
                 tool_choice=pinned_tool,
                 agent_id=(
-                    "voice" if voice_mode and active_agents[0] == "auto" else active_agents[0]
+                    "voice"
+                    if voice_mode and (not active_agents or active_agents[0] == "auto")
+                    else (active_agents[0] if active_agents else "auto")
                 ),
                 provider_override=provider_override,
                 model_override=model_override,
@@ -1813,8 +2018,8 @@ async def run_neural_turn(
                         tools=next_tools,
                         agent_id=(
                             "voice"
-                            if voice_mode and active_agents[0] == "auto"
-                            else active_agents[0]
+                            if voice_mode and (not active_agents or active_agents[0] == "auto")
+                            else (active_agents[0] if active_agents else "auto")
                         ),
                         provider_override=provider_override,
                         model_override=model_override,

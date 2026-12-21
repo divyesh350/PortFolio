@@ -13,6 +13,8 @@ from app.core.utils import AccountScope, enqueue_arq_job
 from app.db.models.jarvis import JarvisMessage
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_manager
+from app.services.neural.intent import extract_job_constraints, extract_prohibitions
+from app.services.neural.verification import deduplicate_and_partition_jobs
 from app.services.telemetry_bus import _publish_live_frame
 
 ACTIVE = ("Queued", "Running")
@@ -74,12 +76,30 @@ _TWO_TOPICS_RE = re.compile(
     r"^(?:please\s+|can\s+you\s+|could\s+you\s+)?research\s+(?:two|2)\s+topics(?:\s*[:\-]\s*|\s+)(?P<a>.+?)\s+(?:and|,)\s+(?P<b>.+?)$",
     re.I | re.S,
 )
+_WHILE_LEAD_COMPOUND_RE = re.compile(
+    r"^(?:(?P<preamble>[^.!?]{0,80}?)[.!]\s+)?while\s+(?P<lead>[^,\n]{3,80}?),\s*(?P<bg>.+)$",
+    re.I | re.S,
+)
+
+
+def _strip_prohibition_clauses(text: str) -> str:
+    """Strip explicit prohibition sentences like 'Don't apply anywhere.' before ACTION check."""
+    return re.sub(
+        r"(?:[.!,;\s]+)?\b(?:don'?t|do\s+not|never)\s+(?:auto[- ]?)?apply(?:\s+anywhere|\s+to\s+any)?\b[^.!?]*[.!?]?",
+        " ",
+        text,
+        flags=re.I,
+    ).strip()
 
 
 def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
     """Extract bounded background tasks plus optional inline conversational lead request.
 
-    Handles prompts like 'Research X and Y in the background while I practise English'.
+    Handles:
+      - 'Research X and Y in the background while I practise English'
+      - 'While I practise English, research X in the background'
+      - 'I have 45 minutes tonight. While we practise English, find up to five FastAPI jobs
+         in Bengaluru above ₹50,000 a month and compare them with my résumé. Don't apply anywhere.'
     """
     clean = prompt.strip()
     leading = re.fullmatch(
@@ -93,7 +113,7 @@ def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
     if while_m:
         bg_part = while_m.group("bg").strip(" .,;:")
         lead_part = while_m.group("lead").strip()
-        if ACTION.search(bg_part):
+        if ACTION.search(_strip_prohibition_clauses(bg_part)):
             return [], None
         two_m = _TWO_TOPICS_RE.match(bg_part)
         if two_m:
@@ -111,6 +131,29 @@ def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
         tasks = route_tasks(f"{bg_part} in the background")
         if tasks:
             return tasks, lead_part
+
+    # Compound "While <lead>, find ... jobs ..." (with optional preamble and "Don't apply" prohibition).
+    comp_m = _WHILE_LEAD_COMPOUND_RE.match(clean)
+    if comp_m:
+        preamble = (comp_m.group("preamble") or "").strip()
+        lead_raw = comp_m.group("lead").strip(" ,.;:")
+        bg_raw = comp_m.group("bg").strip()
+        bg_sanitized = _strip_prohibition_clauses(bg_raw)
+        if not ACTION.search(bg_sanitized):
+            if re.search(
+                r"\b(?:find|search|scout|discover|list)\b.*\b(?:jobs?|roles?|openings?)\b",
+                bg_sanitized,
+                re.I,
+            ):
+                lead_text = f"{preamble}. Let's {lead_raw}." if preamble else lead_raw
+                return [("Job Scout", bg_raw)], lead_text
+            res_m = re.match(
+                r"^(?:research|look\s+up|search\s+(?:the\s+web\s+)?for)\s+(.+)$", bg_sanitized, re.I
+            )
+            if res_m:
+                lead_text = f"{preamble}. Let's {lead_raw}." if preamble else lead_raw
+                return [("Research", res_m.group(1).strip())], lead_text
+
     return route_tasks(clean), None
 
 
@@ -209,23 +252,45 @@ async def dispatch_tasks(
     session: str | None,
     *,
     scope: AccountScope | None = None,
+    constraints_by_kind: dict[str, dict[str, Any]] | None = None,
+    originating_turn_id: str | None = None,
+    plan_revision: int = 1,
+    dependencies: list[str] | None = None,
 ) -> str:
-    """Persist a scoped batch before publishing; each worker uses its own DB session."""
+    """Persist a scoped batch with revision/constraint metadata before publishing."""
     active_scope = scope or AccountScope()
-    items = [
-        JarvisArtifact(
-            ownerId=active_scope.owner_id,
-            tenantId=active_scope.tenant_id,
-            title=f"{kind} · {query[:100]}",
-            kind="json",
-            sourceType="agent_task",
-            sourceRefId=session,
-            tagsJson=[TAG, kind],
-            summary="Queued",
-            contentText=json.dumps({"query": query, "attempts": 0}),
+    items = []
+    for kind, query in tasks:
+        task_constraints = (
+            dict(constraints_by_kind[kind])
+            if constraints_by_kind and kind in constraints_by_kind
+            else (extract_job_constraints(query) if kind == "Job Scout" else {})
         )
-        for kind, query in tasks
-    ]
+        prohibitions = extract_prohibitions(query)
+        if kind == "Job Scout" and "no_apply" not in prohibitions:
+            prohibitions.append("no_apply")
+        payload = {
+            "query": query,
+            "attempts": 0,
+            "planRevision": plan_revision,
+            "constraints": task_constraints,
+            "prohibitions": prohibitions,
+            "originatingTurnId": originating_turn_id,
+            "dependencies": list(dependencies or []),
+        }
+        items.append(
+            JarvisArtifact(
+                ownerId=active_scope.owner_id,
+                tenantId=active_scope.tenant_id,
+                title=f"{kind} · {query[:100]}",
+                kind="json",
+                sourceType="agent_task",
+                sourceRefId=session,
+                tagsJson=[TAG, kind, f"rev:{plan_revision}"],
+                summary="Queued",
+                contentText=json.dumps(payload, ensure_ascii=False),
+            )
+        )
     db.add_all(items)
     await db.flush()
     ids = [item.id for item in items]
@@ -245,6 +310,168 @@ async def dispatch_tasks(
     return reply.strip()
 
 
+async def revise_background_job_search(
+    db: AsyncSession,
+    session: str | None,
+    *,
+    constraints: dict[str, Any],
+    scope: AccountScope | None = None,
+    originating_turn_id: str | None = None,
+) -> dict[str, Any]:
+    """Supersede older active Job Scout tasks in `session` and launch the next revision."""
+    active_scope = scope or AccountScope()
+    next_rev = 1
+    superseded_ids: list[str] = []
+    if session:
+        existing = list(
+            await db.scalars(
+                select(JarvisArtifact).where(
+                    JarvisArtifact.tenantId == active_scope.tenant_id,
+                    JarvisArtifact.ownerId == active_scope.owner_id,
+                    JarvisArtifact.sourceRefId == session,
+                    JarvisArtifact.tagsJson.contains([TAG, "Job Scout"]),
+                    JarvisArtifact.isArchived.is_(False),
+                )
+            )
+        )
+        for row in existing:
+            meta: dict[str, Any] = {}
+            try:
+                parsed = json.loads(row.contentText or "{}")
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except ValueError:
+                meta = {}
+            next_rev = max(next_rev, int(meta.get("planRevision") or 1) + 1)
+            if row.summary in (*ACTIVE, "Ready", "Partial"):
+                row.summary = "Superseded"
+                superseded_ids.append(row.id)
+        if superseded_ids:
+            await db.commit()
+
+    parts = ["Find"]
+    if constraints.get("limit"):
+        parts.append(f"up to {constraints['limit']}")
+    if constraints.get("remoteOnly") or constraints.get("workMode") == "remote":
+        parts.append("remote")
+    if constraints.get("stack"):
+        parts.append(str(constraints["stack"]))
+    parts.append("jobs")
+    if constraints.get("location") and str(constraints["location"]).lower() != "remote":
+        parts.append(f"in {constraints['location']}")
+    if constraints.get("minSalaryInr"):
+        period = "a year" if constraints.get("salaryPeriod") == "annual" else "a month"
+        parts.append(f"above ₹{int(constraints['minSalaryInr']):,} {period}")
+    parts.append("Don't apply anywhere.")
+    query = " ".join(parts)
+    notice = await dispatch_tasks(
+        db,
+        [("Job Scout", query)],
+        session,
+        scope=active_scope,
+        constraints_by_kind={"Job Scout": constraints},
+        originating_turn_id=originating_turn_id,
+        plan_revision=next_rev,
+    )
+    return {
+        "revision": next_rev,
+        "supersededIds": superseded_ids,
+        "query": query,
+        "notice": notice,
+    }
+
+
+async def cancel_background_task(
+    db: AsyncSession,
+    task_id: str,
+    *,
+    scope: AccountScope | None = None,
+) -> dict[str, Any]:
+    """Cancel `task_id` and any dependent queued/running tasks in the same scope."""
+    active_scope = scope or AccountScope()
+    target = await db.get(JarvisArtifact, task_id, with_for_update=True)
+    if (
+        not target
+        or target.tenantId != active_scope.tenant_id
+        or target.ownerId != active_scope.owner_id
+        or TAG not in (target.tagsJson or [])
+    ):
+        return {"ok": False, "reason": "not_found", "cancelledIds": []}
+
+    cancelled: list[str] = []
+    if target.summary in ACTIVE:
+        target.summary = "Cancelled"
+        cancelled.append(target.id)
+
+    # Cascade cancellation only to tasks declaring dependency on `task_id`.
+    if target.sourceRefId:
+        siblings = list(
+            await db.scalars(
+                select(JarvisArtifact).where(
+                    JarvisArtifact.tenantId == active_scope.tenant_id,
+                    JarvisArtifact.ownerId == active_scope.owner_id,
+                    JarvisArtifact.sourceRefId == target.sourceRefId,
+                    JarvisArtifact.tagsJson.contains([TAG]),
+                    JarvisArtifact.summary.in_(ACTIVE),
+                    JarvisArtifact.id != target.id,
+                )
+            )
+        )
+        for sib in siblings:
+            try:
+                meta = json.loads(sib.contentText or "{}")
+            except ValueError:
+                continue
+            deps = meta.get("dependencies") if isinstance(meta, dict) else []
+            if isinstance(deps, list) and task_id in deps:
+                sib.summary = "Cancelled"
+                cancelled.append(sib.id)
+
+    if cancelled:
+        await db.commit()
+    return {"ok": True, "cancelledIds": cancelled}
+
+
+async def retry_background_task(
+    db: AsyncSession,
+    task_id: str,
+    *,
+    scope: AccountScope | None = None,
+) -> dict[str, Any]:
+    """Retry a failed/interrupted/queue-unavailable task without duplicating running ones."""
+    active_scope = scope or AccountScope()
+    target = await db.get(JarvisArtifact, task_id, with_for_update=True)
+    if (
+        not target
+        or target.tenantId != active_scope.tenant_id
+        or target.ownerId != active_scope.owner_id
+        or TAG not in (target.tagsJson or [])
+    ):
+        return {"ok": False, "state": "not_found"}
+    if target.summary in ACTIVE:
+        return {"ok": True, "state": target.summary, "alreadyActive": True}
+    if target.summary not in ("Failed", "Timed out", "Interrupted", "Queue unavailable", "Expired"):
+        return {"ok": False, "state": target.summary or "invalid_state"}
+
+    try:
+        meta = json.loads(target.contentText or "{}")
+        if not isinstance(meta, dict):
+            meta = {"query": target.title}
+    except ValueError:
+        meta = {"query": target.title}
+    meta["attempts"] = int(meta.get("attempts") or 0) + 1
+    target.contentText = json.dumps(meta, ensure_ascii=False)
+    target.summary = "Queued"
+    await db.commit()
+
+    ok = await enqueue_arq_job("run_specialist", target.id)
+    if not ok:
+        target.summary = "Queue unavailable"
+        await db.commit()
+        return {"ok": False, "state": "Queue unavailable"}
+    return {"ok": True, "state": "Queued", "attempts": meta["attempts"]}
+
+
 async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
     from app.services.job_workflow import discover_and_rank_jobs
     from app.services.research_router import unified_research
@@ -259,12 +486,17 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
             await db.commit()
             return
         kind = item.tagsJson[1]
-        query = json.loads(item.contentText or "{}")["query"]
+        raw_meta = json.loads(item.contentText or "{}")
+        query = raw_meta["query"]
+        task_constraints = raw_meta.get("constraints") if isinstance(raw_meta, dict) else {}
+        if not isinstance(task_constraints, dict):
+            task_constraints = {}
         item.summary = "Running"
         await db.commit()
 
     state = "Failed"
     result = ""
+    summary_badge = ""
     try:
         async with asyncio.timeout(240), maker() as db:
             if kind == "Research":
@@ -286,9 +518,26 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
                 )
                 result = str(response.get("text") or "").strip()
             elif kind == "Job Scout":
-                data = await discover_and_rank_jobs(db, limit=5)
+                req_limit = int(task_constraints.get("limit") or 5)
+                data = await discover_and_rank_jobs(db, limit=max(1, min(req_limit, 10)))
                 if data.get("ok"):
-                    result = json.dumps(data["jobs"], ensure_ascii=False, default=str, indent=2)
+                    partitioned = deduplicate_and_partition_jobs(
+                        list(data.get("jobs") or []),
+                        min_monthly_salary_inr=(
+                            int(task_constraints["minSalaryInr"])
+                            if task_constraints.get("minSalaryInr")
+                            and task_constraints.get("salaryPeriod", "monthly") == "monthly"
+                            else None
+                        ),
+                        remote_only=bool(
+                            task_constraints.get("remoteOnly")
+                            or task_constraints.get("workMode") == "remote"
+                        ),
+                    )
+                    summary_badge = partitioned["summaryLine"]
+                    result = json.dumps(
+                        partitioned["displayOrder"], ensure_ascii=False, default=str, indent=2
+                    )
                 elif data.get("needsInput"):
                     state = "Needs profile"
             if result:
@@ -301,6 +550,7 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
 
     async with maker() as db:
         item = await db.get(JarvisArtifact, task_id, with_for_update=True)
+        # Revision & cancellation guard: never publish results for Cancelled/Superseded/Archived work.
         if not item or item.summary != "Running" or item.isArchived:
             return
         already_notified = "notified" in (item.tagsJson or [])
@@ -315,11 +565,12 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
             if kind == "Research":
                 item.sourceType = "chat_research"
         if item.sourceRefId and not already_notified:
+            badge_suffix = f" ({summary_badge})" if summary_badge else ""
             db.add(
                 JarvisMessage(
                     sessionId=item.sourceRefId,
                     role="assistant",
-                    content=f"{item.title} — {state}. See Tasks for details.",
+                    content=f"{item.title} — {state}{badge_suffix}. See Tasks for details.",
                     metadataJson={"researchArtifactId": task_id, "backgroundTaskId": task_id}
                     if result
                     else {"backgroundTaskId": task_id},
@@ -339,6 +590,7 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
                 "sessionId": session_ref,
                 "title": title_out,
                 "state": state,
+                "summaryLine": summary_badge or None,
                 "tenantId": tenant_id,
                 "ownerId": owner_id,
             },
