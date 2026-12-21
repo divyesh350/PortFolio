@@ -66,6 +66,12 @@ export default function WorkspacePanel({
               ? "Reconnect Google Workspace"
               : "Connect Gmail & Workspace"}
           </a>
+          <a
+            className="text-xs underline"
+            href="/api/auth/google/connect-workspace?extended=true&amp;next=/settings"
+          >
+            Enable Calendar edits and selected Drive files
+          </a>
         </div>
         <div className="flex flex-wrap items-center gap-6 border-t border-cd-line pt-3">
           <label className="flex items-center gap-3 text-xs text-cd-text">

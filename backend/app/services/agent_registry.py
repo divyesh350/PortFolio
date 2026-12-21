@@ -131,13 +131,29 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
         ),
     ),
     AgentSpec(
+        id="workspace",
+        name="Google Workspace",
+        role="Calendar and files",
+        region_id="ops",
+        orbit_id="google",
+        description="Read calendar and files, propose calendar changes and new Sheets.",
+        keywords=("calendar", "google sheet", "spreadsheet", "google drive", "reschedule meeting"),
+    ),
+    AgentSpec(
         id="gmail",
         name="Gmail Monitor",
         role="Inbox Attention & Triage Specialist",
         region_id="voice",
         orbit_id="google",
         description="Checks Gmail for emails needing attention, summarizes threads, and drafts approval-gated replies.",
-        keywords=("gmail", "email", "inbox", "mail", "unread", "reply"),
+        keywords=(
+            "gmail",
+            "email",
+            "inbox",
+            "mail",
+            "unread",
+            "reply",
+        ),
     ),
     AgentSpec(
         id="skills",
@@ -252,6 +268,7 @@ AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
     "life_os": ("life_os_read", "propose_crud"),
     "research": ("research", "obsidian_save_note"),
     "obsidian": ("obsidian_save_note", "obsidian_create_canvas", "obsidian_link_project"),
+    "workspace": ("workspace_read", "workspace_propose"),
     "gmail": ("gmail_check_attention", "gmail_propose_send"),
     "browser": ("browser_open_or_apply",),
     "skills": (

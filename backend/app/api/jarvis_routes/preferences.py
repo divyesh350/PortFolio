@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 from fastapi import APIRouter
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.jarvis import (
     JarvisSettings,
     PersonaConfig,
@@ -23,9 +25,15 @@ async def get_settings(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
+    settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if not settings:
-        settings = JarvisSettings()
+        settings = JarvisSettings(
+            id=uuid4().hex,
+            tenantId=resolve_account_scope().tenant_id,
+            ownerId=resolve_account_scope().owner_id,
+        )
         db.add(settings)
         await db.commit()
         await db.refresh(settings)
@@ -80,9 +88,15 @@ async def update_settings(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
+    settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if not settings:
-        settings = JarvisSettings()
+        settings = JarvisSettings(
+            id=uuid4().hex,
+            tenantId=resolve_account_scope().tenant_id,
+            ownerId=resolve_account_scope().owner_id,
+        )
         db.add(settings)
 
     allowed_fields = {
@@ -157,7 +171,12 @@ async def get_persona(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     persona = (
-        await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)))
+        await db.execute(
+            select(PersonaConfig)
+            .where(*owned(PersonaConfig))
+            .order_by(desc(PersonaConfig.version))
+            .limit(1)
+        )
     ).scalar_one_or_none()
     if not persona:
         return {"systemPrompt": "", "changeSummary": "", "isActive": True, "version": 0}
@@ -178,7 +197,12 @@ async def create_persona(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     latest = (
-        await db.execute(select(PersonaConfig).order_by(desc(PersonaConfig.version)))
+        await db.execute(
+            select(PersonaConfig)
+            .where(*owned(PersonaConfig))
+            .order_by(desc(PersonaConfig.version))
+            .limit(1)
+        )
     ).scalar_one_or_none()
     next_version = (latest.version + 1) if latest else 1
 
@@ -187,6 +211,8 @@ async def create_persona(
         latest.isActive = False
 
     persona = PersonaConfig(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
         version=next_version,
         systemPrompt=payload.get("systemPrompt", ""),
         changeSummary=payload.get("changeSummary", ""),

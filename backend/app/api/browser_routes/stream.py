@@ -20,7 +20,7 @@ from app.browser.session_manager import (
     browser_latest_frame_key,
 )
 from app.core.auth import get_current_admin
-from app.core.utils import get_redis, redis_get_str
+from app.core.utils import get_redis, owned, redis_get_str
 from app.db.models.jarvis import (
     BrowserSession,
 )
@@ -36,7 +36,11 @@ async def watch_browser_video(
     db: DatabaseSession,
 ) -> StreamingResponse:
     row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if not row or row.status not in {"running", "takeover", "review", "paused"}:
         raise HTTPException(404, "Browser inactive")
@@ -84,7 +88,11 @@ async def stream_browser_session(
 ) -> StreamingResponse:
     """Stream live CDP screencast JPEG frames & step logs over SSE."""
     session_row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if session_row is None:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -142,7 +150,11 @@ async def get_browser_session_frame(
 ) -> dict[str, Any]:
     """Return latest JPEG frame + status/steps for polling fallback when SSE is idle."""
     session_row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if session_row is None:
         raise HTTPException(status_code=404, detail="Session not found")

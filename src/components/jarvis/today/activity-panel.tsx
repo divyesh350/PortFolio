@@ -1,3 +1,4 @@
+import CalendarPanel from "./calendar-panel";
 import { cn } from "@/lib/cn";
 import { Mail, Play, RefreshCw, Sparkles } from "lucide-react";
 import Link from "next/link";
@@ -13,11 +14,14 @@ export default function ActivityPanel({
 }: TodayWorkspace) {
   return (
     <>
+      <CalendarPanel />
       <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">
             <Mail className="size-3" aria-hidden="true" />
-            Gmail attention
+            <Link href="/mail" className="underline">
+              Gmail attention · Open mail
+            </Link>
           </span>
           <button
             type="button"

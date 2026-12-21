@@ -34,7 +34,7 @@ from app.browser.session_manager import (
     create_browser_session,
     send_session_command,
 )
-from app.core.utils import get_jarvis_settings
+from app.core.utils import get_jarvis_settings, owned
 from app.db.models.jarvis import BrowserSession
 from app.services.assistant_requests import _PLAY, browser_request
 from app.services.candidate_profile import get_or_create_candidate_profile, missing_profile_fields
@@ -703,6 +703,7 @@ async def _handle_stop_command(
             (
                 await db.execute(
                     select(BrowserSession)
+                    .where(*owned(BrowserSession))
                     .where(BrowserSession.status.in_(_ACTIVE_STATUSES))
                     .order_by(BrowserSession.startedAt.desc())
                 )
@@ -735,6 +736,7 @@ async def _handle_stop_command(
         matched = (
             await db.execute(
                 select(BrowserSession)
+                .where(*owned(BrowserSession))
                 .where(
                     BrowserSession.status.in_(_ACTIVE_STATUSES),
                     BrowserSession.site.ilike(f"%{site_hint}%"),
@@ -750,6 +752,7 @@ async def _handle_stop_command(
         target = (
             await db.execute(
                 select(BrowserSession)
+                .where(*owned(BrowserSession))
                 .where(BrowserSession.status.in_(_ACTIVE_STATUSES))
                 .order_by(BrowserSession.startedAt.desc())
                 .limit(1)
@@ -827,7 +830,9 @@ async def run_browser_copilot_turn(
     if session_id:
         active_session = (
             await db.execute(
-                select(BrowserSession).where(
+                select(BrowserSession)
+                .where(*owned(BrowserSession))
+                .where(
                     BrowserSession.id == session_id,
                     BrowserSession.status.in_(_ACTIVE_STATUSES),
                 )

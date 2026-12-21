@@ -31,6 +31,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.utils import owned
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSession,
@@ -87,7 +88,9 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
         ],
     )
 
-    jarvis_settings = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    jarvis_settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
 
     # Counts from DB
     notes_count = int((await db.execute(select(func.count(ObsidianNoteIndex.id)))).scalar() or 0)

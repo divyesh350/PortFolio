@@ -120,13 +120,15 @@ async def batch_decide_proposals(
                     JarvisProposal.id.in_(payload.proposalIds[:20]),
                     JarvisProposal.tenantId == scope.tenant_id,
                     JarvisProposal.ownerId == scope.owner_id,
-                    JarvisProposal.kind == "browser_apply_submit",
+                    JarvisProposal.kind.in_(
+                        ["browser_apply_submit", "gmail_send", "workspace_write"]
+                    ),
                 )
                 .limit(1)
             )
         ).scalar_one_or_none()
     ):
-        raise HTTPException(409, "Review each browser submission individually.")
+        raise HTTPException(409, "Review each external action individually.")
     for pid in payload.proposalIds[:20]:
         prop = (
             await db.execute(

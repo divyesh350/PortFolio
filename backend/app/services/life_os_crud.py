@@ -25,6 +25,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import (
+    owned,
     redis_delete,
     redis_get_str,
     redis_set_str,
@@ -112,7 +113,9 @@ async def read_life_os_snapshot(
 
     settings_row = None
     with contextlib.suppress(Exception):
-        settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+        settings_row = (
+            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     now_utc = datetime.now(UTC)
     _, day_start_utc, day_end_utc = local_day_bounds_utc(now_utc, tz_name=tz_name)
@@ -690,7 +693,9 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     settings_row = None
     with contextlib.suppress(Exception):
-        settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+        settings_row = (
+            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
 
     if entity == "project":

@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -64,6 +65,29 @@ class AccountScope:
 
     tenant_id: str = "default"
     owner_id: str = "default"
+
+
+@contextmanager
+def account_context(tenant_id: str, owner_id: str):
+    """Workers have no authenticated request. Restore scope even on cancellation."""
+    if not tenant_id or not owner_id:
+        raise ValueError("Account required")
+    tenant_token = CURRENT_TENANT_ID.set(tenant_id)
+    owner_token = CURRENT_OWNER_ID.set(owner_id)
+    try:
+        yield
+    finally:
+        CURRENT_OWNER_ID.reset(owner_token)
+        CURRENT_TENANT_ID.reset(tenant_token)
+
+
+def owned(model: Any, scope: AccountScope | None = None):
+    resolved = scope or resolve_account_scope()
+    return (
+        model.tenantId == resolved.tenant_id,
+        model.ownerId == resolved.owner_id,
+        model.quarantineReason.is_(None),
+    )
 
 
 def resolve_account_scope(admin: Any | None = None) -> AccountScope:
@@ -259,10 +283,20 @@ async def get_jarvis_settings(
     tenant_id: str | None = None,
 ) -> JarvisSettings | None:
     """Load the singleton `JarvisSettings` row, optionally staging one."""
-    del tenant_id  # Single-user platform; kept for signature compatibility
-    row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    from uuid import uuid4
+
+    scope = resolve_account_scope()
+    if tenant_id and tenant_id != scope.tenant_id:
+        raise ValueError("Tenant mismatch")
+    row = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings, scope)))
+    ).scalar_one_or_none()
     if row is None and create_if_missing:
-        row = JarvisSettings(id="singleton")
+        row = JarvisSettings(
+            id="singleton" if scope == AccountScope() else uuid4().hex,
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
+        )
         db.add(row)
     return row
 

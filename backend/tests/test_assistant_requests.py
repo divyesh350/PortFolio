@@ -41,7 +41,7 @@ def test_task_followup():
     assert "outside" in actions.task_reply(snapshot, "task 9", detailed=True)
 
 
-async def test_jobs_require_profile(monkeypatch):
+async def test_only_application_requires_profile(monkeypatch):
     profile = SimpleNamespace(
         fullName="Example",
         phone="",
@@ -59,10 +59,11 @@ async def test_jobs_require_profile(monkeypatch):
         }
     )
     monkeypatch.setattr(actions, "web_search", search)
-    for query in ["find jobs", "Apply for jobs for me", "Can you find me some jobs?"]:
+    for query in ["Apply for jobs for me", "apply for jobs"]:
         result = await actions.browser_request(None, query)
         assert result["missingFields"] == ["Phone"]
     search.assert_not_awaited()
+    assert "jobs.lever.co" in (await actions.browser_request(None, "find jobs"))["reply"]
     profile.phone = "5555555555"
     result = await actions.browser_request(None, "Find jobs")
     assert "Developer Pune" in search.await_args.args[1]

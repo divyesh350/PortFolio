@@ -10,6 +10,7 @@ from redis.asyncio import Redis
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import AccountScope
 from app.db.models.jarvis import JarvisProposal
 from app.services.gmail_monitor import execute_gmail_send_proposal
 from app.services.telemetry_bus import start_run
@@ -88,6 +89,7 @@ async def dispatch_queued_gmail(db: AsyncSession, redis_client: Redis | None) ->
         db,
         redis_client,
         trigger_type="approval",
+        scope=AccountScope(proposal.tenantId, proposal.ownerId),
         trigger_ref_id=proposal_id,
         title=f"Gmail delivery · {summary}",
         active_region="ops",

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.utils import (
+    owned,
     redis_delete,
     redis_get_str,
     redis_set_str,
@@ -57,7 +58,9 @@ async def rebuild_vault_routers(
     redis_client: Redis | None = None,
 ) -> dict[str, str]:
     del tenant_id
-    settings = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if settings and not settings.vaultRouterEnabled:
         return {}
 

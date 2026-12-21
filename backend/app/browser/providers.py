@@ -56,7 +56,7 @@ from app.browser.session_manager import (
     save_session_proof_and_obsidian,
     store_cookies_in_vault,
 )
-from app.core.utils import redis_delete, redis_get_str
+from app.core.utils import owned, redis_delete, redis_get_str
 from app.db.models.jarvis import BrowserProviderConfig, BrowserSession, SessionVaultEntry
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
@@ -90,6 +90,7 @@ async def list_browser_provider_options(
         cookie_row = (
             await db.execute(
                 select(SessionVaultEntry)
+                .where(*owned(SessionVaultEntry))
                 .where(
                     SessionVaultEntry.site == clean_site,
                     SessionVaultEntry.revokedAt.is_(None),
@@ -236,7 +237,11 @@ async def execute_browser_session(
 ) -> dict[str, Any]:
     """Execute a `BrowserSession` using whichever provider was selected (`docker_chromium`, `browserless`, `anchor`, `kernel`)."""
     session_row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if session_row is None:
         return {"ok": False, "error": "BrowserSession not found"}

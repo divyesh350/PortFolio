@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import owned
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.life_os import JarvisTask, TaskSubtask, WorkspaceProject
 from app.services.datetime_parser import (
@@ -82,7 +83,9 @@ async def _resolve_tz_for_db(db: AsyncSession, tz_name: str | None) -> str:
     if tz_name:
         return resolve_timezone(tz_name).key
     try:
-        settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+        settings_row = (
+            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        ).scalar_one_or_none()
         return resolve_settings_timezone(settings_row)
     except Exception:
         return DEFAULT_TIMEZONE

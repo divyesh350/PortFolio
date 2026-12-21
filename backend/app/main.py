@@ -232,11 +232,21 @@ async def _scheduled_gmail_monitor(redis_client: Redis | None = None) -> None:
     maker = get_db_manager().get_active_session_maker()
     try:
         async with maker() as session:
-            settings_row = (
-                await session.execute(select(JarvisSettings).limit(1))
-            ).scalar_one_or_none()
-            if settings_row and settings_row.gmailMonitorEnabled:
-                await sync_and_triage_gmail(session, redis_client, max_messages=10)
+            from app.core.utils import account_context
+
+            enabled = (
+                await session.execute(
+                    select(JarvisSettings.tenantId, JarvisSettings.ownerId).where(
+                        JarvisSettings.gmailMonitorEnabled.is_(True),
+                        JarvisSettings.quarantineReason.is_(None),
+                    )
+                )
+            ).all()
+        for tenant, owner in enabled:
+            if tenant and owner:
+                with account_context(tenant, owner):
+                    async with maker() as session:
+                        await sync_and_triage_gmail(session, redis_client, max_messages=10)
     except (SQLAlchemyError, httpx.HTTPError, OSError, RuntimeError) as exc:
         logger.error("Scheduled Gmail monitor failed: %s", exc)
 

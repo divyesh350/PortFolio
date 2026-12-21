@@ -138,6 +138,7 @@ export interface PendingProposalDto {
 }
 
 export interface TurnProposalDto {
+  payload?: Record<string, unknown>;
   proposalId: string;
   kind: string;
   summary: string;

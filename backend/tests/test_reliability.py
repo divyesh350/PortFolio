@@ -172,17 +172,23 @@ async def test_worker_claim_once():
     with Session(engine) as session:
         session.execute(
             text(
-                'CREATE TABLE "BrowserSession" (id TEXT,status TEXT,stage TEXT,"submitProposalId" TEXT,"updatedAt" TEXT)'
+                'CREATE TABLE "BrowserSession" (id TEXT,status TEXT,stage TEXT,"submitProposalId" TEXT,"updatedAt" TEXT,"tenantId" TEXT,"ownerId" TEXT,"quarantineReason" TEXT)'
             )
         )
         session.execute(
-            text('CREATE TABLE "JarvisProposal" (id TEXT,status TEXT,"expiresAt" TEXT)')
+            text(
+                'CREATE TABLE "JarvisProposal" (id TEXT,status TEXT,"expiresAt" TEXT,"tenantId" TEXT,"ownerId" TEXT)'
+            )
         )
         session.execute(
-            text("""INSERT INTO "BrowserSession" VALUES ('s','review','dispatching','p',NULL)""")
+            text(
+                """INSERT INTO "BrowserSession" VALUES ('s','review','dispatching','p',NULL,'default','default',NULL)"""
+            )
         )
         session.execute(
-            text("""INSERT INTO "JarvisProposal" VALUES ('p','approved','2999-01-01')""")
+            text(
+                """INSERT INTO "JarvisProposal" VALUES ('p','approved','2999-01-01','default','default')"""
+            )
         )
         db = SimpleNamespace(
             execute=AsyncMock(side_effect=session.execute),

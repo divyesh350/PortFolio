@@ -470,6 +470,30 @@ async def scrape_website_deep(
     }
 
 
+def classify_listing(url: str | None) -> str:
+    try:
+        parsed = urlparse(url or "")
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return "unknown"
+    if not host or parsed.scheme not in ("http", "https"):
+        return "unknown"
+    if any(
+        host == d or host.endswith("." + d)
+        for d in (
+            "facebook.com",
+            "instagram.com",
+            "justdial.com",
+            "indiamart.com",
+            "wa.me",
+            "linktr.ee",
+            "linkedin.com",
+        )
+    ):
+        return "social_or_directory"
+    return "website_listed"
+
+
 async def find_businesses_without_website(
     db: AsyncSession,
     *,
@@ -483,14 +507,17 @@ async def find_businesses_without_website(
     leads_without_site: list[dict[str, Any]] = []
     leads_with_site: list[dict[str, Any]] = []
 
+    problem = "missing_key"
     if places_key:
         try:
+            problem = ""
+            seen = set()
             client = get_http_client()
             page_token: str | None = None
             for _page in range(3):
                 body: dict[str, Any] = {
                     "textQuery": query,
-                    "maxResultCount": 20,
+                    "pageSize": 20,
                 }
                 if page_token:
                     body["pageToken"] = page_token
@@ -509,9 +536,14 @@ async def find_businesses_without_website(
                     timeout=25.0,
                 )
                 if not resp.is_success:
+                    problem = "quota" if resp.status_code == 429 else f"http_{resp.status_code}"
+                    logger.warning("Places failed: %s", problem)
                     break
                 payload = resp.json()
                 for place in payload.get("places", []):
+                    if place.get("id") and place["id"] in seen:
+                        continue
+                    seen.add(place.get("id"))
                     item = {
                         "name": (place.get("displayName") or {}).get("text") or "Unknown",
                         "category": (place.get("primaryTypeDisplayName") or {}).get("text")
@@ -523,24 +555,29 @@ async def find_businesses_without_website(
                         "mapsUrl": place.get("googleMapsUri") or "",
                         "websiteUri": place.get("websiteUri") or None,
                     }
-                    if not item["websiteUri"]:
+                    item["websiteStatus"] = classify_listing(item["websiteUri"])
+                    if item["websiteStatus"] != "website_listed":
                         leads_without_site.append(item)
                     else:
                         leads_with_site.append(item)
                 page_token = payload.get("nextPageToken")
                 if not page_token or len(leads_without_site) >= limit:
                     break
-            if leads_without_site or leads_with_site:
+            if leads_without_site or leads_with_site or not problem:
                 return {
                     "source": "google_places",
                     "query": query,
-                    "withoutWebsiteCount": len(leads_without_site),
+                    "reviewCount": len(leads_without_site),
+                    "partial": bool(problem),
+                    "errorCode": problem or None,
+                    "note": "Candidates require independent verification. A missing URL is not evidence of no site. Do not export Maps content.",
                     "withWebsiteCount": len(leads_with_site),
                     "leadsWithoutWebsite": leads_without_site[:limit],
                     "sampleWithWebsite": leads_with_site[:3],
                 }
-        except httpx.HTTPError as exc:
-            logger.warning("Google Places search failed: %s", exc)
+        except (httpx.HTTPError, ValueError) as exc:
+            problem = type(exc).__name__
+            logger.warning("Google Places search failed: %s", problem)
 
     # Fallback: web directory search when GOOGLE_PLACES_API_KEY is not configured
     search_res = await web_search(
@@ -551,10 +588,12 @@ async def find_businesses_without_website(
     return {
         "source": search_res["provider"],
         "query": query,
-        "googlePlacesConfigured": False,
+        "googlePlacesConfigured": bool(places_key),
+        "errorCode": problem,
         "note": (
-            "Add GOOGLE_PLACES_API_KEY in Settings -> API Keys Vault for direct verified "
-            "Google Maps businesses with missing-website filtering."
+            "Places request failed. Web results need review."
+            if places_key
+            else "Configure Google Places in Settings. Web results need review."
         ),
         "webLeads": search_res["results"],
     }

@@ -16,7 +16,7 @@ export default function ChannelsPanel({
           add a webhook secret and connect the bot.
         </p>
         <div className="flex flex-wrap gap-2">
-          {(["workspace", "status", "send", "connect"] as const).map(
+          {(["workspace", "status", "send", "unlink", "connect"] as const).map(
             (action) => (
               <button
                 key={action}
@@ -29,7 +29,8 @@ export default function ChannelsPanel({
                   {
                     workspace: "Check Workspace",
                     status: "Check Telegram",
-                    send: "Send test message",
+                    send: "Verify chat",
+                    unlink: "Unlink",
                     connect: "Connect webhook",
                   }[action]
                 }

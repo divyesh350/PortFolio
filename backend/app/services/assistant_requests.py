@@ -145,7 +145,7 @@ async def browser_request(
     if jobs:
         profile = await get_or_create_candidate_profile(db)
         missing = missing_profile_fields(profile)
-        if missing:
+        if missing and re.search(r"\bapply\b", clean, re.I):
             return {
                 "reply": "Open Job Applier Profile, update "
                 + ", ".join(missing)
@@ -155,8 +155,8 @@ async def browser_request(
             }
         if re.search(r"https?://", clean):
             return None
-        role = profile.currentTitle.strip()
-        location = profile.location.strip()
+        role = (profile.currentTitle or "").strip()
+        location = (profile.location or "").strip()
         terms = re.sub(
             r"^(?:.*?\b(?:find|search|show|look for|apply|get|browse)\b)", "", clean, flags=re.I
         )

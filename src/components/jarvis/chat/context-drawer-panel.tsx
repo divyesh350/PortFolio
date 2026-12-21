@@ -5,6 +5,7 @@
  */
 
 "use client";
+import { ProposalPreview } from "@/components/jarvis/proposal-preview";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -315,6 +316,7 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
                 className="space-y-2 rounded-xl border border-cd-line bg-cd-surface-2/70 p-2.5"
               >
                 <p className="text-xs font-medium text-cd-text">{p.summary}</p>
+                <ProposalPreview payload={p.payload} />
                 <div className="flex gap-1.5">
                   <button
                     type="button"

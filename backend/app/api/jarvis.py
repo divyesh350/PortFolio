@@ -7,6 +7,7 @@ from fastapi import APIRouter
 from app.api.jarvis_routes.artifacts import router as artifacts_router
 from app.api.jarvis_routes.briefing import router as briefing_router
 from app.api.jarvis_routes.chats import router as chats_router
+from app.api.jarvis_routes.mail import router as mail_router
 from app.api.jarvis_routes.media import router as media_router
 from app.api.jarvis_routes.preferences import router as preferences_router
 from app.api.jarvis_routes.proposals import router as proposals_router
@@ -18,6 +19,7 @@ from app.api.jarvis_routes.workspace import router as workspace_router
 router = APIRouter(prefix="/api/jarvis", tags=["jarvis"])
 router.include_router(runs_router)
 router.include_router(workspace_router)
+router.include_router(mail_router)
 router.include_router(today_router)
 router.include_router(chats_router)
 router.include_router(skills_router)

@@ -1,4 +1,5 @@
 "use client";
+import { ProposalPreview } from "@/components/jarvis/proposal-preview";
 import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-panel";
 import { NeuralCoreCanvas } from "@/components/jarvis/today/neural-core-canvas";
 import { cn } from "@/lib/cn";
@@ -94,8 +95,12 @@ export function TodayHudClient() {
                 Approvals required ({snapshot?.pendingProposals.length})
               </span>
               {(snapshot?.pendingProposals.length ?? 0) > 1 &&
-              !snapshot?.pendingProposals.some(
-                (p) => p.kind === "browser_apply_submit",
+              !snapshot?.pendingProposals.some((p) =>
+                [
+                  "browser_apply_submit",
+                  "gmail_send",
+                  "workspace_write",
+                ].includes(p.kind),
               ) ? (
                 <button
                   type="button"
@@ -113,7 +118,10 @@ export function TodayHudClient() {
                   key={p.id}
                   className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
                 >
-                  <span className="truncate text-cd-text">{p.summary}</span>
+                  <div className="min-w-0 wrap-anywhere text-cd-text">
+                    {p.summary}
+                    <ProposalPreview payload={p.payload} />
+                  </div>
                   {p.kind === "browser_apply_submit" ? (
                     <Link href="/browser" className="shrink-0 underline">
                       Review form

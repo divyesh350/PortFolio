@@ -6,15 +6,21 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import desc, select
+from pydantic import AwareDatetime
+from sqlalchemy import desc
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.utils import get_redis
 from app.db.models.jarvis import (
     GmailTriageItem,
-    GoogleOAuthCredential,
 )
-from app.services.gmail_monitor import serialize_triage_item, sync_and_triage_gmail
+from app.services import workspace_actions
+from app.services.gmail_monitor import (
+    credential_query,
+    inbox_query,
+    serialize_triage_item,
+    sync_and_triage_gmail,
+)
 
 router = APIRouter()
 
@@ -61,15 +67,11 @@ async def get_gmail_attention(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     """Return unread Gmail triage items requiring attention & connection status."""
-    cred = (
-        await db.execute(
-            select(GoogleOAuthCredential).order_by(desc(GoogleOAuthCredential.updatedAt)).limit(1)
-        )
-    ).scalar_one_or_none()
+    cred = (await db.execute(credential_query())).scalar_one_or_none()
     rows = (
         (
             await db.execute(
-                select(GmailTriageItem)
+                inbox_query()
                 .where(
                     GmailTriageItem.requiresAttention.is_(True),
                     GmailTriageItem.status == "unread",
@@ -93,6 +95,11 @@ async def get_gmail_attention(
             "gmailCompose": any(
                 "gmail.compose" in s or "gmail.send" in s or "mail.google.com" in s for s in scopes
             ),
+            "calendarWrite": any(
+                s.endswith(("/auth/calendar", "/auth/calendar.events")) for s in scopes
+            ),
+            "driveFile": any(s.endswith("/auth/drive.file") for s in scopes),
+            "sheets": any(s.endswith(("/auth/drive.file", "/auth/spreadsheets")) for s in scopes),
             "calendar": any("calendar" in s for s in scopes),
             "tasks": any("tasks" in s for s in scopes),
         },
@@ -117,10 +124,25 @@ async def dismiss_gmail_item(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     row = (
-        await db.execute(select(GmailTriageItem).where(GmailTriageItem.id == item_id))
+        await db.execute(inbox_query().where(GmailTriageItem.id == item_id))
     ).scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Gmail triage item not found")
     row.status = "resolved"
     await db.commit()
     return {"success": True}
+
+
+@router.get("/calendar/events")
+async def events(_: SignedInAdmin, db: DatabaseSession, start: AwareDatetime, end: AwareDatetime):
+    return await workspace_actions.google_read(db, "calendar", start, end)
+
+
+@router.get("/drive/files")
+async def files(_: SignedInAdmin, db: DatabaseSession):
+    return await workspace_actions.google_read(db, "files")
+
+
+@router.post("/workspace/propose")
+async def propose_change(_: SignedInAdmin, db: DatabaseSession, payload: workspace_actions.Change):
+    return await workspace_actions.propose(db, payload)

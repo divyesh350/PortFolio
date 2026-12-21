@@ -114,6 +114,7 @@ async def test_telegram_inbound_and_outbound(monkeypatch):
         assert (await client.post(url, headers=headers, json=update)).json()["status"] == "ignored"
         send.assert_not_awaited()
         app.dependency_overrides[get_current_admin] = object
+        monkeypatch.setattr(telegram, "verified_for_owner", AsyncMock(return_value=True))
         assert (await client.post("/api/telegram/send", json={"text": "Test"})).json()["success"]
         assert send.await_args.kwargs["chat_id"] == "12"
 
