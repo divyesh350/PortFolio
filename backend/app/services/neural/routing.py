@@ -279,7 +279,7 @@ _TOOL_DECLARATIONS.extend(
             "type": "function",
             "function": {
                 "name": "workspace_propose",
-                "description": "Propose a private calendar change (eventId and etag from read required for edit/delete) or new private Google Sheet from authorized user data. Requires user review.",
+                "description": "Propose a private calendar change (eventId and etag from read required for edit/delete) or create_sheet with title and rows from authorized data. For a new tab in an existing private spreadsheet use spreadsheetId from workspace_read files. If the requested destination is unclear ask first. Omit spreadsheetId only for a new file. Requires user review.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -288,6 +288,7 @@ _TOOL_DECLARATIONS.extend(
                             "type": "string",
                             "enum": ["create", "update", "delete", "create_sheet"],
                         },
+                        "spreadsheetId": {"type": "string"},
                         "eventId": {"type": "string"},
                         "etag": {"type": "string"},
                         "title": {"type": "string"},

@@ -321,13 +321,16 @@ async function main() {
     },
   ];
 
-  for (const area of areas) {
-    await prisma.lifeArea.upsert({
-      where: { slug: area.slug },
-      create: area,
-      update: area,
-    });
-  }
+  // Migration 0021 enforces a partial unique index outside Prisma's unique inputs.
+  // Preserve customized areas when the single-owner seed is run again.
+  await prisma.lifeArea.createMany({
+    data: areas.map((area) => ({
+      ...area,
+      tenantId: "default",
+      ownerId: "default",
+    })),
+    skipDuplicates: true,
+  });
   console.log("✅ Life areas seeded");
 
   console.log("🎉 Seeding completed!");
