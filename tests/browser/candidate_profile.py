@@ -23,7 +23,8 @@ def token() -> str:
     def encode(data: bytes) -> bytes:
         return base64.urlsafe_b64encode(data).rstrip(b"=")
 
-    unsigned = encode(b'{"alg":"HS256"}') + b"." + encode(b'{"sub":"browser-test"}')
+    claims = b'{"sub":"browser-test","email":"browser@example.test","name":"Browser Test"}'
+    unsigned = encode(b'{"alg":"HS256"}') + b"." + encode(claims)
     return (unsigned + b"." + encode(hmac.digest(SECRET, unsigned, hashlib.sha256))).decode()
 
 
@@ -82,7 +83,7 @@ def main() -> None:
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROME_EXECUTABLE"))
-        context = browser.new_context()
+        context = browser.new_context(viewport={"width": 1440, "height": 1050})
         context.add_cookies([{"name": "portfolio_admin_session", "value": token(), "url": ORIGIN}])
         context.route("**/api/**", intercept)
 
@@ -106,7 +107,7 @@ def main() -> None:
         """)
         hold_get = True
         first.goto(ORIGIN + "/browser#profile")
-        expect(first.get_by_role("tab", name="Job Applier Profile")).to_have_attribute(
+        expect(first.get_by_role("tab", name="Profile", exact=True)).to_have_attribute(
             "aria-selected", "true"
         )
         name = first.get_by_role("textbox", name="Full Name", exact=True)
@@ -142,7 +143,7 @@ def main() -> None:
         save.click()
         expect(first.get_by_text(save_success)).to_be_visible()
         first.reload()
-        expect(first.get_by_role("tab", name="Job Applier Profile")).to_have_attribute(
+        expect(first.get_by_role("tab", name="Profile", exact=True)).to_have_attribute(
             "aria-selected", "true"
         )
         expect(salary).to_have_value("500000")
@@ -150,7 +151,7 @@ def main() -> None:
 
         second = context.new_page()
         second.goto(ORIGIN + "/browser#profile")
-        second.get_by_role("tab", name="Job Applier Profile").click()
+        second.get_by_role("tab", name="Profile", exact=True).click()
         second_name = second.get_by_role("textbox", name="Full Name", exact=True)
         expect(second_name).to_have_value("Synthetic Test User")
 
