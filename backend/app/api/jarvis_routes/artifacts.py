@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import resolve_account_scope
 from app.db.models.skills_artifacts import JarvisArtifact
 
 router = APIRouter()
@@ -40,14 +41,19 @@ class ArtifactUpdate(BaseModel):
 
 @router.get("/artifacts")
 async def list_artifacts(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
     archived: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope(admin)
     query = (
         select(JarvisArtifact)
-        .where(JarvisArtifact.isArchived == archived)
+        .where(
+            JarvisArtifact.tenantId == scope.tenant_id,
+            JarvisArtifact.ownerId == scope.owner_id,
+            JarvisArtifact.isArchived == archived,
+        )
         .order_by(desc(JarvisArtifact.createdAt))
         .limit(limit)
     )
@@ -76,10 +82,13 @@ async def list_artifacts(
 @router.post("/artifacts", status_code=201)
 async def create_artifact(
     payload: ArtifactCreate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     artifact = JarvisArtifact(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
         title=payload.title,
         kind=payload.kind,
         sourceType=payload.sourceType,
@@ -101,11 +110,18 @@ async def create_artifact(
 @router.get("/artifacts/{artifact_id}")
 async def get_artifact(
     artifact_id: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     artifact = (
-        await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))
+        await db.execute(
+            select(JarvisArtifact).where(
+                JarvisArtifact.id == artifact_id,
+                JarvisArtifact.tenantId == scope.tenant_id,
+                JarvisArtifact.ownerId == scope.owner_id,
+            )
+        )
     ).scalar_one_or_none()
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")
@@ -131,11 +147,18 @@ async def get_artifact(
 async def update_artifact(
     artifact_id: str,
     payload: ArtifactUpdate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     artifact = (
-        await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))
+        await db.execute(
+            select(JarvisArtifact).where(
+                JarvisArtifact.id == artifact_id,
+                JarvisArtifact.tenantId == scope.tenant_id,
+                JarvisArtifact.ownerId == scope.owner_id,
+            )
+        )
     ).scalar_one_or_none()
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")
@@ -149,11 +172,18 @@ async def update_artifact(
 @router.delete("/artifacts/{artifact_id}")
 async def delete_artifact(
     artifact_id: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope(admin)
     artifact = (
-        await db.execute(select(JarvisArtifact).where(JarvisArtifact.id == artifact_id))
+        await db.execute(
+            select(JarvisArtifact).where(
+                JarvisArtifact.id == artifact_id,
+                JarvisArtifact.tenantId == scope.tenant_id,
+                JarvisArtifact.ownerId == scope.owner_id,
+            )
+        )
     ).scalar_one_or_none()
     if not artifact:
         raise HTTPException(status_code=404, detail="Artifact not found")

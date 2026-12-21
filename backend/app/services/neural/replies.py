@@ -192,5 +192,8 @@ def _build_deterministic_reply(
                     else:
                         lines.append("No results were returned for that query.")
     if not lines:
-        lines.append(f"Processed '{prompt[:80]}' across regions: {', '.join(regions)}.")
+        lines.append(
+            "AI models are currently unavailable, so I could not generate a full answer right now. "
+            "Your message is preserved — please retry in a moment or check provider keys in Settings."
+        )
     return "\n".join(lines)

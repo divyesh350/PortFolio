@@ -5,16 +5,18 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis, resolve_account_scope
 from app.db.models.jarvis import (
     JarvisChatSession,
     JarvisMessage,
     JarvisProposal,
 )
+from app.rag.memory_service import forget_memories
 
 router = APIRouter()
 
@@ -28,6 +30,8 @@ class MessageCreate(BaseModel):
 class ChatSessionCreateRequest(BaseModel):
     title: str = Field(default="New Chat", min_length=1, max_length=120)
     agentId: str = Field(default="auto", min_length=1, max_length=40)
+    isTemporary: bool = False
+    memoryEnabled: bool = True
 
 
 class ChatSessionUpdateRequest(BaseModel):
@@ -35,16 +39,38 @@ class ChatSessionUpdateRequest(BaseModel):
     pinned: bool | None = None
     archived: bool | None = None
     agentId: str | None = Field(default=None, min_length=1, max_length=40)
+    isTemporary: bool | None = None
+    memoryEnabled: bool | None = None
+
+
+def _serialize_session(s: JarvisChatSession, message_count: int = 0) -> dict[str, Any]:
+    return {
+        "id": s.id,
+        "title": s.title,
+        "agentId": s.agentId,
+        "pinned": s.pinned,
+        "archived": s.archived,
+        "isTemporary": bool(getattr(s, "isTemporary", False)),
+        "memoryEnabled": bool(getattr(s, "memoryEnabled", True)),
+        "messageCount": message_count,
+        "lastMessageAt": s.lastMessageAt.isoformat(),
+        "createdAt": s.createdAt.isoformat(),
+    }
 
 
 @router.get("/chat/sessions")
 async def list_chat_sessions(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
     include_archived: bool = Query(default=False, alias="includeArchived"),
 ) -> list[dict[str, Any]]:
-    """List JARVIS chat sessions ordered by pinned status and recent activity."""
-    stmt = select(JarvisChatSession).where(JarvisChatSession.agentId != "browser_copilot")
+    """List scoped JARVIS chat sessions ordered by pinned status and recent activity."""
+    scope = resolve_account_scope(admin)
+    stmt = select(JarvisChatSession).where(
+        JarvisChatSession.tenantId == scope.tenant_id,
+        JarvisChatSession.ownerId == scope.owner_id,
+        JarvisChatSession.agentId != "browser_copilot",
+    )
     if not include_archived:
         stmt = stmt.where(JarvisChatSession.archived.is_(False))
     rows = (
@@ -67,54 +93,46 @@ async def list_chat_sessions(
         )
     ).all()
     counts = {sid: int(cnt) for sid, cnt in counts_rows if sid}
-    return [
-        {
-            "id": s.id,
-            "title": s.title,
-            "agentId": s.agentId,
-            "pinned": s.pinned,
-            "archived": s.archived,
-            "messageCount": counts.get(s.id, 0),
-            "lastMessageAt": s.lastMessageAt.isoformat(),
-            "createdAt": s.createdAt.isoformat(),
-        }
-        for s in rows
-    ]
+    return [_serialize_session(s, counts.get(s.id, 0)) for s in rows]
 
 
 @router.post("/chat/sessions", status_code=201)
 async def create_chat_session(
     payload: ChatSessionCreateRequest,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    """Create a new JARVIS chat session."""
-    session = JarvisChatSession(title=payload.title.strip(), agentId=payload.agentId)
+    """Create a new scoped JARVIS chat session."""
+    scope = resolve_account_scope(admin)
+    session = JarvisChatSession(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
+        title=payload.title.strip(),
+        agentId=payload.agentId,
+        isTemporary=payload.isTemporary,
+        memoryEnabled=False if payload.isTemporary else payload.memoryEnabled,
+    )
     db.add(session)
     await db.commit()
     await db.refresh(session)
-    return {
-        "id": session.id,
-        "title": session.title,
-        "agentId": session.agentId,
-        "pinned": session.pinned,
-        "archived": session.archived,
-        "messageCount": 0,
-        "lastMessageAt": session.lastMessageAt.isoformat(),
-        "createdAt": session.createdAt.isoformat(),
-    }
+    return _serialize_session(session, 0)
 
 
 @router.patch("/chat/sessions/{session_id}")
 async def update_chat_session(
     session_id: str,
     payload: ChatSessionUpdateRequest,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    """Rename, pin, archive, or update default agent on a chat session."""
+    """Rename, pin, archive, or update memory/agent settings on a scoped chat session."""
+    scope = resolve_account_scope(admin)
     session = await db.get(JarvisChatSession, session_id)
-    if not session:
+    if (
+        not session
+        or getattr(session, "tenantId", "default") != scope.tenant_id
+        or getattr(session, "ownerId", "default") != scope.owner_id
+    ):
         raise HTTPException(status_code=404, detail="Chat session not found")
     if payload.title is not None:
         session.title = payload.title.strip()
@@ -124,29 +142,34 @@ async def update_chat_session(
         session.archived = payload.archived
     if payload.agentId is not None:
         session.agentId = payload.agentId
+    if payload.isTemporary is not None:
+        session.isTemporary = payload.isTemporary
+        if payload.isTemporary:
+            session.memoryEnabled = False
+    if payload.memoryEnabled is not None:
+        session.memoryEnabled = False if session.isTemporary else payload.memoryEnabled
     await db.commit()
     await db.refresh(session)
-    return {
-        "id": session.id,
-        "title": session.title,
-        "agentId": session.agentId,
-        "pinned": session.pinned,
-        "archived": session.archived,
-        "lastMessageAt": session.lastMessageAt.isoformat(),
-        "createdAt": session.createdAt.isoformat(),
-    }
+    return _serialize_session(session)
 
 
 @router.delete("/chat/sessions/{session_id}")
 async def delete_chat_session(
     session_id: str,
-    _: SignedInAdmin,
+    request: Request,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    """Delete a chat session and all of its messages."""
+    """Delete a scoped chat session, its messages, and tombstone its session memories."""
+    scope = resolve_account_scope(admin)
     session = await db.get(JarvisChatSession, session_id)
-    if not session:
+    if (
+        not session
+        or getattr(session, "tenantId", "default") != scope.tenant_id
+        or getattr(session, "ownerId", "default") != scope.owner_id
+    ):
         raise HTTPException(status_code=404, detail="Chat session not found")
+    await forget_memories(db, get_redis(request), scope=scope, session_id=session_id)
     await db.delete(session)
     await db.commit()
     return {"ok": True, "deletedId": session_id}
@@ -154,15 +177,29 @@ async def delete_chat_session(
 
 @router.get("/messages")
 async def list_messages(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: int = Query(default=100, ge=1, le=500),
     before: datetime | None = None,
     session_id: str | None = Query(default=None, alias="sessionId"),
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope(admin)
     query = select(JarvisMessage).order_by(desc(JarvisMessage.createdAt)).limit(limit)
     if session_id:
+        sess = await db.get(JarvisChatSession, session_id)
+        if (
+            not sess
+            or getattr(sess, "tenantId", "default") != scope.tenant_id
+            or getattr(sess, "ownerId", "default") != scope.owner_id
+        ):
+            raise HTTPException(status_code=404, detail="Chat session not found")
         query = query.where(JarvisMessage.sessionId == session_id)
+    else:
+        scoped_sessions = select(JarvisChatSession.id).where(
+            JarvisChatSession.tenantId == scope.tenant_id,
+            JarvisChatSession.ownerId == scope.owner_id,
+        )
+        query = query.where(JarvisMessage.sessionId.in_(scoped_sessions))
     if before:
         query = query.where(JarvisMessage.createdAt < before)
     rows = (await db.execute(query)).scalars().all()
@@ -184,7 +221,9 @@ async def list_messages(
         status_rows = (
             await db.execute(
                 select(JarvisProposal.id, JarvisProposal.status).where(
-                    JarvisProposal.id.in_(proposal_ids)
+                    JarvisProposal.id.in_(proposal_ids),
+                    JarvisProposal.tenantId == scope.tenant_id,
+                    JarvisProposal.ownerId == scope.owner_id,
                 )
             )
         ).all()
@@ -208,6 +247,9 @@ async def list_messages(
                 "id": m.id,
                 "role": m.role,
                 "content": m.content,
+                "clientTurnId": getattr(m, "clientTurnId", None),
+                "memoryStatus": getattr(m, "memoryStatus", None),
+                "memoryReceipt": getattr(m, "memoryReceiptJson", None),
                 "metadata": meta,
                 "createdAt": m.createdAt.isoformat(),
             }

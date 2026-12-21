@@ -23,7 +23,13 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import AccountScope
 from app.db.models.jarvis import KnowledgeEmbedding
+from app.rag.memory_service import (
+    _is_tombstoned,
+    is_secret_like,
+    persist_turn_facts,
+)
 from app.services.resume_service import (
     LOCKED_EMBEDDING_DIMS,
     LOCKED_EMBEDDING_MODEL,
@@ -84,18 +90,52 @@ async def distill_turn_memory(
     user_prompt: str,
     assistant_reply: str,
     tool_outputs: dict[str, Any],
-) -> dict[str, bool]:
-    """Persist isolated session context and promote major context to global RAG memory."""
+    scope: AccountScope | None = None,
+    message_id: str | None = None,
+    source_seq: int | None = None,
+    is_temporary: bool = False,
+    memory_enabled: bool = True,
+) -> dict[str, Any]:
+    """Persist isolated session context, structured facts, and real write receipts."""
+    active_scope = scope or AccountScope()
+    if is_temporary or not memory_enabled:
+        return {
+            "sessionContextSaved": False,
+            "majorMemorySaved": False,
+            "status": "skipped",
+            "reason": "temporary_chat" if is_temporary else "memory_disabled",
+        }
+    if await _is_tombstoned(
+        db,
+        scope=active_scope,
+        source_message_id=message_id,
+        session_id=session_id,
+    ):
+        return {
+            "sessionContextSaved": False,
+            "majorMemorySaved": False,
+            "status": "skipped",
+            "reason": "tombstoned",
+        }
+
     saved_session = False
     saved_major = False
+    fact_receipt: dict[str, Any] | None = None
 
     # 1. Per-session isolated rolling context (`sourceType="chat_session"`, `sourceRef=session_id`)
-    if session_id and len(user_prompt.strip()) >= 4 and "clarification" not in tool_outputs:
+    if (
+        session_id
+        and len(user_prompt.strip()) >= 4
+        and "clarification" not in tool_outputs
+        and not is_secret_like(user_prompt)
+    ):
         try:
             existing = (
                 await db.execute(
                     select(KnowledgeEmbedding)
                     .where(
+                        KnowledgeEmbedding.tenantId == active_scope.tenant_id,
+                        KnowledgeEmbedding.ownerId == active_scope.owner_id,
                         KnowledgeEmbedding.sourceType == "chat_session",
                         KnowledgeEmbedding.sourceRef == session_id,
                         KnowledgeEmbedding.isActive.is_(True),
@@ -105,25 +145,35 @@ async def distill_turn_memory(
             ).scalar_one_or_none()
 
             turn_snippet = (
-                f"- User: {user_prompt.strip()[:220]}\n  JARVIS: {assistant_reply.strip()[:280]}"
+                f"- User: {user_prompt.strip()[:1200]}\n  JARVIS: {assistant_reply.strip()[:400]}"
             )
             if existing:
-                # Keep the most recent ~2800 chars of distilled session context
-                merged = f"{existing.content}\n{turn_snippet}"[-2800:]
+                # Keep the most recent ~4000 chars of distilled session context
+                merged = f"{existing.content}\n{turn_snippet}"[-4000:]
                 existing.content = merged
                 vec = await generate_gemini_embedding(db, merged)
                 if vec is not None:
                     existing.embedding = vec
+                    existing.ingestStatus = "ready"
+                else:
+                    existing.ingestStatus = "embedding_failed"
             else:
                 vec = await generate_gemini_embedding(db, turn_snippet)
                 db.add(
                     KnowledgeEmbedding(
+                        ownerId=active_scope.owner_id,
+                        tenantId=active_scope.tenant_id,
                         title=f"Session {session_id[:8]} Context",
                         content=turn_snippet,
                         category="session",
                         kind="state",
+                        factType="historical",
+                        status="saved",
                         sourceType="chat_session",
                         sourceRef=session_id,
+                        sourceMessageId=message_id,
+                        sourceSeq=source_seq,
+                        ingestStatus="ready" if vec is not None else "embedding_failed",
                         isPublic=False,
                         embeddingModel=LOCKED_EMBEDDING_MODEL,
                         dimensions=LOCKED_EMBEDDING_DIMS,
@@ -137,29 +187,53 @@ async def distill_turn_memory(
             await db.rollback()
             logger.debug("Session memory distillation skipped: %s", exc)
 
-    # 2. Global Major Memory (`sourceType="major_memory"`) shared across all chat sessions
+    # 2. Typed private fact extraction with tombstones, dedup, monotonic ordering & receipts
+    if "clarification" not in tool_outputs:
+        fact_receipt = await persist_turn_facts(
+            db,
+            scope=active_scope,
+            session_id=session_id,
+            message_id=message_id,
+            user_prompt=user_prompt,
+            source_seq=source_seq,
+            is_temporary=is_temporary,
+            memory_enabled=memory_enabled,
+            source_type="private_fact",
+            try_embedding=True,
+        )
+
+    # 3. Substantive research findings or proposals promoted as scoped major memory
     major = _classify_major_context(user_prompt, assistant_reply, tool_outputs)
-    if major:
+    if major and major[0] in ("research", "project") and not is_secret_like(user_prompt):
         category, title, content = major
         try:
             await db.execute(
                 update(KnowledgeEmbedding)
                 .where(
+                    KnowledgeEmbedding.tenantId == active_scope.tenant_id,
+                    KnowledgeEmbedding.ownerId == active_scope.owner_id,
                     KnowledgeEmbedding.sourceType == "major_memory",
                     KnowledgeEmbedding.title == title[:140],
                     KnowledgeEmbedding.isActive.is_(True),
                 )
-                .values(isActive=False)
+                .values(isActive=False, status="superseded")
             )
             vec = await generate_gemini_embedding(db, f"{title}\n{content}")
             db.add(
                 KnowledgeEmbedding(
+                    ownerId=active_scope.owner_id,
+                    tenantId=active_scope.tenant_id,
                     title=title[:140],
                     content=content,
                     category=category,
-                    kind="preference" if category == "preference" else "fact",
+                    kind="fact",
+                    factType="fact",
+                    status="saved",
                     sourceType="major_memory",
                     sourceRef=session_id,
+                    sourceMessageId=message_id,
+                    sourceSeq=source_seq,
+                    ingestStatus="ready" if vec is not None else "embedding_failed",
                     isPublic=False,
                     embeddingModel=LOCKED_EMBEDDING_MODEL,
                     dimensions=LOCKED_EMBEDDING_DIMS,
@@ -173,4 +247,11 @@ async def distill_turn_memory(
             await db.rollback()
             logger.debug("Major memory promotion skipped: %s", exc)
 
-    return {"sessionContextSaved": saved_session, "majorMemorySaved": saved_major}
+    return {
+        "sessionContextSaved": saved_session,
+        "majorMemorySaved": saved_major or bool(fact_receipt and fact_receipt.get("savedCount")),
+        "receipt": fact_receipt,
+        "status": fact_receipt.get("status")
+        if fact_receipt
+        else ("saved" if saved_session else "skipped"),
+    }

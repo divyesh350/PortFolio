@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.config import get_settings
+from app.core.utils import AccountScope, resolve_account_scope
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import JarvisMessage, KnowledgeEmbedding, PersonaConfig
 from app.db.models.life_os import LifeArea, LifeGoal, WorkspaceProject
@@ -81,12 +82,19 @@ async def _build_graph_payload(
     include_history: bool = False,
     include_hubs: bool = True,
     public_only: bool = False,
+    scope: AccountScope | None = None,
 ) -> dict[str, Any]:
+    active_scope = scope or AccountScope()
     mem_query = select(KnowledgeEmbedding).order_by(desc(KnowledgeEmbedding.createdAt)).limit(300)
     if not include_history:
         mem_query = mem_query.where(KnowledgeEmbedding.isActive.is_(True))
     if public_only:
         mem_query = mem_query.where(KnowledgeEmbedding.isPublic.is_(True))
+    else:
+        mem_query = mem_query.where(
+            KnowledgeEmbedding.tenantId == active_scope.tenant_id,
+            KnowledgeEmbedding.ownerId == active_scope.owner_id,
+        )
     memories = (await db.execute(mem_query)).scalars().all()
 
     notes_query = select(ObsidianNoteIndex).order_by(ObsidianNoteIndex.title.asc()).limit(250)
@@ -99,15 +107,14 @@ async def _build_graph_payload(
         .scalars()
         .all()
     )
-    artifacts = (
-        (
-            await db.execute(
-                select(JarvisArtifact)
-                .where(JarvisArtifact.isArchived.is_(False))
-                .order_by(desc(JarvisArtifact.createdAt))
-                .limit(30)
-            )
+    art_query = select(JarvisArtifact).where(JarvisArtifact.isArchived.is_(False))
+    if not public_only:
+        art_query = art_query.where(
+            JarvisArtifact.tenantId == active_scope.tenant_id,
+            JarvisArtifact.ownerId == active_scope.owner_id,
         )
+    artifacts = (
+        (await db.execute(art_query.order_by(desc(JarvisArtifact.createdAt)).limit(30)))
         .scalars()
         .all()
     )
@@ -511,29 +518,31 @@ async def _build_graph_payload(
 
 @router.get("/graph")
 async def get_brain_graph(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
     include_history: bool = Query(default=False),
     include_hubs: bool = Query(default=True),
     public_only: bool = Query(default=False),
 ) -> dict[str, Any]:
-    """Return full Brain knowledge graph with memory nodes, source references, and typed links."""
+    """Return scoped Brain knowledge graph with memory nodes, source references, and typed links."""
     return await _build_graph_payload(
         db,
         include_history=include_history,
         include_hubs=include_hubs,
         public_only=public_only,
+        scope=resolve_account_scope(admin),
     )
 
 
 @router.get("/nodes/{node_id:path}")
 async def get_brain_node_detail(
     node_id: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    """Return deep inspection for a node: full content, memory references, and linked neighbors."""
-    graph = await _build_graph_payload(db, include_history=True, include_hubs=True)
+    """Return deep inspection for a scoped node: full content, references, and neighbors."""
+    scope = resolve_account_scope(admin)
+    graph = await _build_graph_payload(db, include_history=True, include_hubs=True, scope=scope)
     node_map = {n["id"]: n for n in graph["nodes"]}
 
     resolved_id = node_id if node_id in node_map else f"mem:{node_id}"
@@ -546,7 +555,13 @@ async def get_brain_node_detail(
     if resolved_id.startswith("mem:"):
         raw_id = resolved_id.removeprefix("mem:")
         mem = (
-            await db.execute(select(KnowledgeEmbedding).where(KnowledgeEmbedding.id == raw_id))
+            await db.execute(
+                select(KnowledgeEmbedding).where(
+                    KnowledgeEmbedding.id == raw_id,
+                    KnowledgeEmbedding.tenantId == scope.tenant_id,
+                    KnowledgeEmbedding.ownerId == scope.owner_id,
+                )
+            )
         ).scalar_one_or_none()
         if mem:
             node["content"] = mem.content

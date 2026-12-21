@@ -266,9 +266,11 @@ def select_tools_for_agents(agents: list[str], *, max_tools: int = 6) -> list[di
 
 
 def _should_skip_rag(prompt: str, active_agents: list[str]) -> bool:
-    """Gate RAG embeddings out on short greetings and single-entity mutations."""
+    """Gate RAG embeddings out only on short greetings and single-entity mutations."""
     clean = prompt.strip()
     low = clean.lower()
+    if len(clean) >= 160:
+        return False
     if any(
         k in low
         for k in (
@@ -280,6 +282,12 @@ def _should_skip_rag(prompt: str, active_agents: list[str]) -> bool:
             "notes",
             "resume",
             "dossier",
+            "income",
+            "rent",
+            "budget",
+            "plan",
+            "prefer",
+            "goal",
         )
     ):
         return False
@@ -291,6 +299,9 @@ def _should_skip_rag(prompt: str, active_agents: list[str]) -> bool:
         and any(
             v in low
             for v in ("create", "add", "log", "mark", "update", "delete", "remind", "spent", "paid")
+        )
+        and not any(
+            w in low for w in ("plan to", "nothing has been paid", "not paid", "expect", "will pay")
         )
     )
 

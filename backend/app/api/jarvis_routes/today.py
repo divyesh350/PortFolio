@@ -9,6 +9,7 @@ from fastapi import APIRouter
 from sqlalchemy import desc, func, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import resolve_account_scope
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     GmailTriageItem,
@@ -34,10 +35,11 @@ router = APIRouter()
 
 @router.get("/today")
 async def get_today_overview(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    """Return unified Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
+    """Return unified scoped Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
+    scope = resolve_account_scope(admin)
     settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
@@ -84,7 +86,11 @@ async def get_today_overview(
         (
             await db.execute(
                 select(JarvisProposal)
-                .where(JarvisProposal.status == "pending")
+                .where(
+                    JarvisProposal.tenantId == scope.tenant_id,
+                    JarvisProposal.ownerId == scope.owner_id,
+                    JarvisProposal.status == "pending",
+                )
                 .order_by(desc(JarvisProposal.createdAt))
                 .limit(10)
             )
@@ -169,7 +175,11 @@ async def get_today_overview(
         (
             await db.execute(
                 select(JarvisArtifact)
-                .where(JarvisArtifact.isArchived.is_(False))
+                .where(
+                    JarvisArtifact.tenantId == scope.tenant_id,
+                    JarvisArtifact.ownerId == scope.owner_id,
+                    JarvisArtifact.isArchived.is_(False),
+                )
                 .order_by(desc(JarvisArtifact.createdAt))
                 .limit(6)
             )
@@ -179,7 +189,7 @@ async def get_today_overview(
     )
 
     tools_snapshot = await build_connected_tools_snapshot(db)
-    telemetry_snapshot = await load_recent_snapshot(db, limit_events=40)
+    telemetry_snapshot = await load_recent_snapshot(db, limit_events=40, scope=scope)
 
     orbit_items: list[dict[str, Any]] = [
         {
