@@ -66,13 +66,90 @@ _ACK_ONLY_ENABLE_RE = re.compile(
     r"\b(?:just\s+acknowledge|only\s+acknowledge|acknowledge\s+only|"
     r"don'?t\s+(?:make|give|create)\s+(?:a\s+)?(?:plan|suggestions?)\s+yet|"
     r"no\s+(?:plan|advice|actions?)\s+(?:yet|until)|"
-    r"until\s+i\s+say\s+done|wait\s+until\s+i\s+(?:say\s+done|finish))\b",
+    r"until\s+i\s+say\s+done|wait\s+until\s+i\s+(?:say\s+done|finish)|"
+    r"abhi\s+(?:kuch\s+|jawab\s+|reply\s+)?mat\s+(?:batao|batana|bolo|do)|"
+    r"jab\s+(?:main\s+|me\s+)?done\s+bolu[n]?|jab\s+tak\s+(?:main\s+)?done\s+(?:na\s+)?bolu[n]?|"
+    r"(?:bas|sirf)\s+acknowledge|haji\s+na\s+kaheta|done\s+kahu\s+tyare|"
+    r"tyare\s+(?:j\s+)?jawab)\b",
+    re.IGNORECASE,
+)
+
+_QUOTED_DONE_RE = re.compile(
+    r"""["'\u2018\u2019\u201c\u201d]\s*(?:done|finished)\s*["'\u2018\u2019\u201c\u201d]""",
+    re.IGNORECASE,
+)
+
+_NEGATED_DONE_RE = re.compile(
+    r"\b(?:not\s+(?:done|finished)|ain'?t\s+done|don'?t\s+stop(?:\s+yet)?|"
+    r"keep\s+listening|no,\s*wait|wait\s*[,!. ]+no|abhi\s+done\s+nahi|"
+    r"done\s+nahi\s+hua|haji\s+puro\s+nathi)\b",
     re.IGNORECASE,
 )
 
 _ACK_DONE_RE = re.compile(
-    r"^\s*(?:i(?:'m|\s+am)\s+)?(?:done|finished|that'?s\s+(?:all|everything|it))"
-    r"(?:[,.! ]+(?:now\s+)?(?:give|make|create|share|build|summari[sz]e|review|tell|analy[sz]e|show)\b.*)?\s*[.!]?\s*$",
+    r"^\s*(?:(?:okay|ok|alright)[,.! ]+)?(?:i(?:'m|\s+am)\s+)?(?:done|finished|that'?s\s+(?:all|everything|it))"
+    r"(?:(?P<sep>[,.!:\-\u2014;]+)\s*(?P<rest>.+?)|\s+(?P<inline>(?:now|only|just|please|pls|give|make|create|share|build|summari[sz]e|review|tell|analy[sz]e|show|answer|explain|list|compare)\b.+?))?"
+    r"\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
+
+_DONE_TRAILING_BLOCK_RE = re.compile(
+    r"^\s*(?:no\b|not\b|wait\b|hold\s+on\b|don'?t\s+stop\b|actually\s+wait\b|nahi\b|ruko\b)",
+    re.IGNORECASE,
+)
+
+_CANCEL_LISTENING_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:cancel(?:\s+(?:listening|this|that|it|pending(?:\s+questions?)?))?|"
+    r"stop\s+listening|never\s*mind|abort(?:\s+listening)?|discard(?:\s+pending)?|"
+    r"chhod\s+do|rehne\s+do|radd\s+karo)\s*[.!]*\s*$",
+    re.IGNORECASE,
+)
+
+_ANSWER_NOW_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:answer\s+(?:that|it|this|my\s+question|"
+    r"(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|question))?)?\s*now|"
+    r"abhi\s+(?:batao|jawab\s+do))\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+_STOP_SEARCH_RE = re.compile(
+    r"\b(?:stop|cancel|abort|end|pause)\s+(?:the\s+|my\s+)?(?:job\s+)?(?:search|searching|job\s+scout)\b",
+    re.IGNORECASE,
+)
+
+_SAVE_PREFERENCE_RE = re.compile(
+    r"\b(?:always|from\s+now\s+on|remember\s+(?:this|that)|save\s+(?:this|that|it)\s+(?:preference|filter|as\s+default)|"
+    r"make\s+(?:this|that)\s+my\s+default)\b",
+    re.IGNORECASE,
+)
+
+_PROFILE_RECALL_RE = re.compile(
+    r"\b(?:what\s+do\s+you\s+remember|do\s+you\s+remember|recall|from\s+my\s+notes|"
+    r"what\s+did\s+i\s+(?:tell|say|share)|what\s+do\s+i\s+earn|what\s+(?:is|are)\s+my\b|"
+    r"what(?:'s|\s+is)\s+on\s+my\s+plate|"
+    r"who\s+am\s+i|"
+    r"what\s+(?:do\s+)?(?:you|u)\s+know\s+(?:about|abt)\s+(?:me|my\s*self|my\s+profile)|"
+    r"mera\s+profile|mere\s+baare\s+mein\s+kya|mere\s+bare\s+me\s+kya|"
+    r"kya\s+pata\s+hai|kya\s+jaante\s+ho|kya\s+jante\s+ho|"
+    r"mara\s+vishe\s+shu|maru\s+profile)\b",
+    re.IGNORECASE,
+)
+
+_PENDING_QUESTION_RE = re.compile(
+    r"\?|"
+    r"^\s*(?:also[, ]+)?(?:what|who|where|when|why|how|which|tell\s+me|show\s+me|"
+    r"summari[sz]e|list|compare|explain|give\s+me|can\s+you|could\s+you|would\s+you|"
+    r"do\s+you\s+know|what\s+(?:u|you)\s+know)\b|"
+    r"\b(?:kya\s+pata|kya\s+jaante|kya\s+jante|kya\s+hai|ke\s+baare\s+mein|ke\s+bare\s+me|"
+    r"mere\s+baare\s+mein|mere\s+bare\s+me|shu\s+chhe|su\s+chhe|shu\s+khabar|mane\s+kaho|"
+    r"क्या\s+पता|जानते\s+हो|શું\s+છે)\b",
+    re.IGNORECASE,
+)
+
+_SEND_OR_SUBMIT_ACTION_RE = re.compile(
+    r"\b(?:send\s+(?:my\s+|an?\s+|the\s+)?(?:resume|résumé|cv|email|mail|message|application)|"
+    r"submit\s+(?:the\s+|my\s+)?(?:application|form|proposal)|"
+    r"email\s+\S+@\S+|apply\s+to\s+(?:this|the))\b",
     re.IGNORECASE,
 )
 
@@ -150,11 +227,88 @@ def is_ack_only_request(prompt: str) -> bool:
 
 
 def is_done_signal(prompt: str) -> bool:
-    """Return True when the user finishes a multi-message dump and releases ack-only mode."""
+    """Return True when the user finishes a multi-message dump and releases ack-only mode.
+
+    Rejects quoted examples (e.g. `"done" means ...`) and negated continuations (`I'm not done`,
+    `done? no, wait`), while accepting explicit completion overrides (`done, only summarize my career`).
+    """
     clean = (prompt or "").strip()
-    if len(clean) > 260:
+    if not clean or len(clean) > 260:
         return False
-    return bool(_ACK_DONE_RE.match(clean))
+    if _QUOTED_DONE_RE.search(clean) or _NEGATED_DONE_RE.search(clean):
+        return False
+    match = _ACK_DONE_RE.match(clean)
+    if not match:
+        return False
+    trailing = (match.group("rest") or match.group("inline") or "").strip()
+    return not (trailing and _DONE_TRAILING_BLOCK_RE.match(trailing))
+
+
+def extract_done_override(prompt: str) -> str | None:
+    """Return explicit instruction following a completion signal (e.g. 'only summarize my career')."""
+    if not is_done_signal(prompt):
+        return None
+    match = _ACK_DONE_RE.match((prompt or "").strip())
+    if not match:
+        return None
+    trailing = (match.group("rest") or match.group("inline") or "").strip(" .!")
+    return trailing or None
+
+
+def is_not_done_signal(prompt: str) -> bool:
+    """Return True when the user explicitly states they are not done yet."""
+    return bool(_NEGATED_DONE_RE.search(prompt or ""))
+
+
+def is_cancel_listening_signal(prompt: str) -> bool:
+    """Return True for listening-mode cancel phrases without matching 'stop the search'."""
+    return bool(_CANCEL_LISTENING_RE.match((prompt or "").strip()))
+
+
+def is_answer_now_signal(prompt: str) -> bool:
+    """Return True for immediate deferred-question triggers like 'Answer that now'."""
+    clean = (prompt or "").strip()
+    if re.search(r"\babhi\s+mat\b", clean, re.IGNORECASE):
+        return False
+    return bool(_ANSWER_NOW_RE.match(clean))
+
+
+def is_stop_search_signal(prompt: str) -> bool:
+    """Return True when the user asks to stop/cancel the background job search."""
+    return bool(_STOP_SEARCH_RE.search(prompt or ""))
+
+
+def is_durable_preference_request(prompt: str) -> bool:
+    """Return True only when the user explicitly asks to persist a constraint/preference."""
+    return bool(_SAVE_PREFERENCE_RE.search(prompt or ""))
+
+
+def is_profile_recall_question(prompt: str) -> bool:
+    """Return True for personal recall/profile questions across EN, HI/Hinglish, GU, and typos."""
+    return bool(_PROFILE_RECALL_RE.search((prompt or "").strip()))
+
+
+def is_pending_question(prompt: str) -> bool:
+    """Return True when a listening-mode turn contains a question/recall request (with or without '?')."""
+    clean = (prompt or "").strip()
+    if not clean:
+        return False
+    if re.search(r"\bno\s+question(?:\s+yet)?\b", clean, re.IGNORECASE):
+        return False
+    if is_ack_only_request(clean) and "?" not in clean:
+        return False
+    # Ignore pure quoted-word meta examples like '"done" means stop listening later'.
+    if _QUOTED_DONE_RE.search(clean) and "?" not in clean and not is_profile_recall_question(clean):
+        return False
+    # Ignore pure negated meta lines like "I'm not done" or "done? no, wait".
+    if re.fullmatch(r"\s*done\?\s*no[, ]+wait\s*[.!]*\s*", clean, re.IGNORECASE):
+        return False
+    return bool(is_profile_recall_question(clean) or _PENDING_QUESTION_RE.search(clean))
+
+
+def is_send_or_submit_action_request(prompt: str) -> bool:
+    """Return True when text requests an external send or form submission needing approval."""
+    return bool(_SEND_OR_SUBMIT_ACTION_RE.search(prompt or ""))
 
 
 def is_informational_mention(prompt: str) -> bool:
@@ -358,13 +512,7 @@ def classify_turn_intent(prompt: str) -> str:
     if is_ack_only_request(clean):
         return "memory_input"
     # Personal recall questions must beat tutoring/finance heuristics (e.g. "What is my salary?").
-    if re.search(
-        r"\b(?:what\s+do\s+you\s+remember|do\s+you\s+remember|recall|from\s+my\s+notes|"
-        r"what\s+did\s+i\s+(?:tell|say|share)|what\s+do\s+i\s+earn|what\s+(?:is|are)\s+my\b|"
-        r"what(?:'s|\s+is)\s+on\s+my\s+plate)\b",
-        clean,
-        re.I,
-    ):
+    if is_profile_recall_question(clean):
         return "recall"
     # Job search requests with salary filters must classify as job_discovery, never memory_input.
     if is_job_search_request(clean):
