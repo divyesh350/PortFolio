@@ -45,20 +45,36 @@ from app.db.models.life_os import (
     WorkspaceProject,
 )
 from app.db.models.obsidian import ObsidianNoteIndex
+from app.db.models.platform import (
+    LlmUsageDailySummary,
+    TelegramLink,
+    TelegramLinkCode,
+    TelegramUpdateReceipt,
+    Tenant,
+)
 from app.db.models.settings import AppSettings
 from app.db.models.skills_artifacts import (
     JarvisArtifact,
     JarvisSkill,
     JarvisSkillRun,
 )
+from app.db.models.workflow import (
+    ActionOperation,
+    DurableTaskRun,
+    DurableTaskStep,
+    LlmUsageEvent,
+)
 
 __all__ = [
+    "ActionOperation",
     "AppSettings",
     "Base",
     "BrowserProviderConfig",
     "BrowserSession",
     "BrowserSiteConfig",
     "CandidateApplyProfile",
+    "DurableTaskRun",
+    "DurableTaskStep",
     "Experience",
     "FinanceBudget",
     "FinanceEntry",
@@ -81,6 +97,8 @@ __all__ = [
     "KnowledgeEmbedding",
     "LifeArea",
     "LifeGoal",
+    "LlmUsageDailySummary",
+    "LlmUsageEvent",
     "MemoryTombstone",
     "ObsidianNoteIndex",
     "PersonaConfig",
@@ -95,5 +113,9 @@ __all__ = [
     "SkillGroup",
     "SkillMarqueeRow",
     "TaskSubtask",
+    "TelegramLink",
+    "TelegramLinkCode",
+    "TelegramUpdateReceipt",
+    "Tenant",
     "WorkspaceProject",
 ]

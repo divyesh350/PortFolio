@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,13 +26,23 @@ class ObsidianNoteIndex(Base):
 
     __tablename__ = "ObsidianNoteIndex"
     __table_args__ = (
-        UniqueConstraint(
+        Index("ObsidianNoteIndex_folder_idx", "folder"),
+        Index(
+            "ObsidianNoteIndex_tenant_owner_relative_path_key",
+            "tenantId",
+            "ownerId",
             "relative_path",
-            name="ObsidianNoteIndex_relative_path_key",
+            unique=True,
+            postgresql_where=text(
+                '"tenantId" IS NOT NULL AND "ownerId" IS NOT NULL AND "quarantineReason" IS NULL'
+            ),
         ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str | None] = mapped_column("tenantId", String, nullable=True)
+    ownerId: Mapped[str | None] = mapped_column("ownerId", String, nullable=True)
+    quarantineReason: Mapped[str | None] = mapped_column("quarantineReason", String, nullable=True)
     relativePath: Mapped[str] = mapped_column("relative_path", String, nullable=False)
     folder: Mapped[str] = mapped_column(String, nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)

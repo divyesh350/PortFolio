@@ -80,15 +80,19 @@ enum MemoryKind {
 }
 
 model PersonaConfig {
-  id            String   @id @default(cuid())
-  version       Int
-  systemPrompt  String
-  changeSummary String
-  isActive      Boolean  @default(true)
-  createdAt     DateTime @default(now())
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  version          Int
+  systemPrompt     String
+  changeSummary    String
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
 
-  @@unique([version])
+  // Partial unique ("tenantId", "ownerId", "version") enforced in SQL migration 0021.
   @@index([isActive])
+  @@index([tenantId, ownerId, version])
 }
 
 model KnowledgeEmbedding {
@@ -159,10 +163,13 @@ model JarvisChatSession {
   summaryText          String?
   summaryUpToCreatedAt DateTime?
   contextJson          Json?
+  listeningStateJson   Json?
+  activeTaskRunId      String?
   lastMessageAt        DateTime        @default(now())
   createdAt            DateTime        @default(now())
   updatedAt            DateTime        @updatedAt
   messages             JarvisMessage[]
+  activeTaskRun        DurableTaskRun? @relation("SessionActiveTaskRun", fields: [activeTaskRunId], references: [id], onDelete: SetNull)
 
   @@index([archived, pinned, lastMessageAt])
   @@index([tenantId, ownerId, archived, pinned, lastMessageAt])
@@ -228,141 +235,175 @@ model JarvisToolCallEvent {
 }
 
 model JarvisProposal {
-  id               String    @id @default(cuid())
-  ownerId          String    @default("default")
-  tenantId         String    @default("default")
-  source           String
-  kind             String
-  summary          String
-  payload          Json
-  payloadHash      String
-  executionReceipt Json?
-  status           String    @default("pending")
-  expiresAt        DateTime
-  resolvedAt       DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  ownerId           String    @default("default")
+  tenantId          String    @default("default")
+  actorId           String?
+  destinationKey    String?
+  operationKey      String?
+  resourceVersion   String?
+  revision          Int       @default(1)
+  invalidatedReason String?
+  approvedAt        DateTime?
+  decidedBy         String?
+  source            String
+  kind              String
+  summary           String
+  payload           Json
+  payloadHash       String
+  executionReceipt  Json?
+  status            String    @default("pending")
+  expiresAt         DateTime
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
+  // Partial unique ("tenantId", "ownerId", "operationKey") WHERE "operationKey" IS NOT NULL in 0021.
   @@index([status, expiresAt])
   @@index([kind, payloadHash, status])
   @@index([tenantId, ownerId, status, expiresAt])
+  @@index([tenantId, ownerId, destinationKey])
 }
 
 model LifeArea {
-  id          String   @id @default(cuid())
-  slug        String   @unique
-  name        String
-  icon        String   @default("compass")
-  colorToken  String   @default("gold")
-  description String?
-  sortOrder   Int      @default(0)
-  isArchived  Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  slug             String
+  name             String
+  icon             String   @default("compass")
+  colorToken       String   @default("gold")
+  description      String?
+  sortOrder        Int      @default(0)
+  isArchived       Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   goals    LifeGoal[]
   projects WorkspaceProject[]
   habits   HabitDefinition[]
 
+  // Partial unique ("tenantId", "ownerId", "slug") enforced in SQL migration 0021.
   @@index([isArchived, sortOrder])
+  @@index([tenantId, ownerId, slug])
 }
 
 model LifeGoal {
-  id           String             @id @default(cuid())
-  title        String
-  kind         String
-  target       Float?
-  current      Float?
-  unit         String?
-  note         String?
-  horizon      String             @default("short")
-  goalType     String             @default("numeric")
-  status       String             @default("active")
-  targetDate   DateTime?
-  areaId       String?
-  area         LifeArea?          @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  parentGoalId String?
-  parentGoal   LifeGoal?          @relation("GoalHierarchy", fields: [parentGoalId], references: [id], onDelete: SetNull)
-  childGoals   LifeGoal[]         @relation("GoalHierarchy")
-  projects     WorkspaceProject[]
-  habits       HabitDefinition[]
-  tasks        JarvisTask[]
-  createdAt    DateTime           @default(now())
-  updatedAt    DateTime           @updatedAt
+  id               String             @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  title            String
+  kind             String
+  target           Float?
+  current          Float?
+  unit             String?
+  note             String?
+  horizon          String             @default("short")
+  goalType         String             @default("numeric")
+  status           String             @default("active")
+  targetDate       DateTime?
+  areaId           String?
+  area             LifeArea?          @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  parentGoalId     String?
+  parentGoal       LifeGoal?          @relation("GoalHierarchy", fields: [parentGoalId], references: [id], onDelete: SetNull)
+  childGoals       LifeGoal[]         @relation("GoalHierarchy")
+  projects         WorkspaceProject[]
+  habits           HabitDefinition[]
+  tasks            JarvisTask[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   @@index([kind])
   @@index([horizon, status])
   @@index([areaId])
   @@index([parentGoalId])
+  @@index([tenantId, ownerId, status])
 }
 
 model WorkspaceProject {
-  id           String       @id @default(cuid())
-  title        String
-  summary      String?
-  status       String       @default("active")
-  priority     String       @default("medium")
-  targetDate   DateTime?
-  obsidianPath String?
-  areaId       String?
-  area         LifeArea?    @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  goalId       String?
-  goal         LifeGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
-  tasks        JarvisTask[]
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id               String       @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  title            String
+  summary          String?
+  status           String       @default("active")
+  priority         String       @default("medium")
+  targetDate       DateTime?
+  obsidianPath     String?
+  areaId           String?
+  area             LifeArea?    @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goalId           String?
+  goal             LifeGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  tasks            JarvisTask[]
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
   @@index([status, areaId])
   @@index([goalId])
+  @@index([tenantId, ownerId, status])
 }
 
 model HabitDefinition {
-  id            String    @id @default(cuid())
-  name          String
-  description   String?
-  targetDays    Int       @default(7)
-  cadence       String    @default("daily")
-  scheduledDays String[]  @default([])
-  targetPerWeek Int       @default(7)
-  areaId        String?
-  area          LifeArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
-  goalId        String?
-  goal          LifeGoal? @relation(fields: [goalId], references: [id], onDelete: SetNull)
-  isActive      Boolean   @default(true)
-  sortOrder     Int       @default(0)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  name             String
+  description      String?
+  targetDays       Int       @default(7)
+  cadence          String    @default("daily")
+  scheduledDays    String[]  @default([])
+  targetPerWeek    Int       @default(7)
+  areaId           String?
+  area             LifeArea? @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  goalId           String?
+  goal             LifeGoal? @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  isActive         Boolean   @default(true)
+  sortOrder        Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  @@unique([name])
+  // Partial unique ("tenantId", "ownerId", "name") enforced in SQL migration 0021.
   @@index([isActive, sortOrder])
   @@index([areaId])
   @@index([goalId])
+  @@index([tenantId, ownerId, name])
 }
 
 model ScheduleWindow {
-  id            String    @id @default(cuid())
-  name          String
-  kind          String
-  weekdays      String[]
-  startTime     String
-  endTime       String?
-  isActive      Boolean   @default(true)
-  isPaused      Boolean   @default(false)
-  voiceBriefing Boolean   @default(false)
-  rationale     String?
-  skillSlug     String?
-  skillEffort   String?
-  lastRunAt     DateTime?
-  lastRunStatus String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  name             String
+  kind             String
+  weekdays         String[]
+  startTime        String
+  endTime          String?
+  isActive         Boolean   @default(true)
+  isPaused         Boolean   @default(false)
+  voiceBriefing    Boolean   @default(false)
+  rationale        String?
+  skillSlug        String?
+  skillEffort      String?
+  lastRunAt        DateTime?
+  lastRunStatus    String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  @@unique([name])
+  // Partial unique ("tenantId", "ownerId", "name") enforced in SQL migration 0021.
   @@index([kind, isActive])
+  @@index([tenantId, ownerId, name])
 }
 
 model JarvisTask {
   id                 String            @id @default(cuid())
+  tenantId           String?
+  ownerId            String?
+  quarantineReason   String?
   title              String
   description        String?
   status             String            @default("pending")
@@ -374,7 +415,7 @@ model JarvisTask {
   workspaceProject   WorkspaceProject? @relation(fields: [workspaceProjectId], references: [id], onDelete: SetNull)
   goalId             String?
   goal               LifeGoal?         @relation(fields: [goalId], references: [id], onDelete: SetNull)
-  googleTaskId       String?           @unique @map("google_task_id")
+  googleTaskId       String?           @map("google_task_id")
   googleTaskListId   String?           @map("google_task_list_id")
   googleEtag         String?           @map("google_etag")
   googleUpdatedAt    DateTime?         @map("google_updated_at")
@@ -383,10 +424,12 @@ model JarvisTask {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
+  // Partial unique ("tenantId", "ownerId", "google_task_id") enforced in SQL migration 0021.
   @@index([status, priority])
   @@index([projectTag])
   @@index([workspaceProjectId])
   @@index([goalId])
+  @@index([tenantId, ownerId, status, priority])
 }
 
 model TaskSubtask {
@@ -403,63 +446,82 @@ model TaskSubtask {
 
 model FinanceBudget {
   id                String   @id @default(cuid())
+  tenantId          String?
+  ownerId           String?
+  quarantineReason  String?
   category          String
   monthlyLimitPaise Int
   isActive          Boolean  @default(true)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  @@unique([category])
+  // Partial unique ("tenantId", "ownerId", "category") enforced in SQL migration 0021.
   @@index([isActive])
+  @@index([tenantId, ownerId, category])
 }
 
 model RecurringCommitment {
-  id          String   @id @default(cuid())
-  title       String
-  category    String
-  amountPaise Int
-  dayOfMonth  Int
-  isActive    Boolean  @default(true)
-  note        String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  title            String
+  category         String
+  amountPaise      Int
+  dayOfMonth       Int
+  isActive         Boolean  @default(true)
+  note             String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   @@index([isActive, dayOfMonth])
+  @@index([tenantId, ownerId, isActive, dayOfMonth])
 }
 
 model HabitLog {
-  id        String   @id @default(cuid())
-  habitName String
-  logDate   DateTime @default(now()) @db.Date
-  date      DateTime @default(now())
-  completed Boolean  @default(true)
-  notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  habitName        String
+  logDate          DateTime @default(now()) @db.Date
+  date             DateTime @default(now())
+  completed        Boolean  @default(true)
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
-  @@unique([habitName, logDate])
+  // Partial unique ("tenantId", "ownerId", "habitName", "logDate") enforced in SQL migration 0021.
   @@index([habitName, date])
+  @@index([tenantId, ownerId, habitName, logDate])
 }
 
 model FinanceEntry {
-  id          String    @id @default(cuid())
-  amount      Float     @default(0)
-  amountPaise Int       @default(0)
-  type        String
-  category    String
-  description String
-  date        DateTime  @default(now())
-  voidedAt    DateTime?
-  voidReason  String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  amount           Float     @default(0)
+  amountPaise      Int       @default(0)
+  type             String
+  category         String
+  description      String
+  date             DateTime  @default(now())
+  voidedAt         DateTime?
+  voidReason       String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([type, category, date])
   @@index([type, voidedAt, date])
+  @@index([tenantId, ownerId, type, date])
 }
 
 model Reminder {
   id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
   title            String
   message          String?
   dueAt            DateTime
@@ -477,35 +539,43 @@ model Reminder {
   updatedAt        DateTime  @updatedAt
 
   @@index([dueAt, isCompleted])
+  @@index([tenantId, ownerId, dueAt, isCompleted])
 }
 
 model JarvisNotification {
-  id             String    @id @default(cuid())
-  dedupeKey      String
-  kind           String
-  title          String
-  body           String
-  priority       String    @default("normal")
-  actionHref     String?
-  sourceType     String?
-  sourceId       String?
-  aiGenerated    Boolean   @default(false)
-  webReadAt      DateTime?
-  webDismissedAt DateTime?
-  telegramSentAt DateTime?
-  telegramError  String?
-  metadata       Json?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  dedupeKey        String
+  kind             String
+  title            String
+  body             String
+  priority         String    @default("normal")
+  actionHref       String?
+  sourceType       String?
+  sourceId         String?
+  aiGenerated      Boolean   @default(false)
+  webReadAt        DateTime?
+  webDismissedAt   DateTime?
+  telegramSentAt   DateTime?
+  telegramError    String?
+  metadata         Json?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  @@unique([dedupeKey])
+  // Partial unique ("tenantId", "ownerId", "dedupeKey") enforced in SQL migration 0021.
   @@index([webDismissedAt, webReadAt, createdAt])
   @@index([kind, createdAt])
+  @@index([tenantId, ownerId, dedupeKey])
 }
 
 model JarvisSettings {
-  id                      String   @id @default("singleton")
-  activeVoiceProvider     String   @default("edge")
+  id                           String   @id @default("singleton")
+  tenantId                     String?
+  ownerId                      String?
+  quarantineReason             String?
+  activeVoiceProvider          String   @default("edge")
   activeVoiceId           String?
   voiceCallAutoSend       Boolean  @default(true)
   modelPreferences        Json?
@@ -561,11 +631,17 @@ model JarvisSettings {
   proactiveTelegramEnabled    Boolean  @default(false)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
+
+  // Partial unique ("tenantId", "ownerId") enforced in SQL migration 0021.
+  @@index([tenantId, ownerId])
 }
 
 model JarvisSkill {
   id                 String   @id @default(cuid())
-  slug               String   @unique
+  tenantId           String?
+  ownerId            String?
+  quarantineReason   String?
+  slug               String
   name               String
   description        String
   category           String   @default("ops")
@@ -589,7 +665,9 @@ model JarvisSkill {
 
   runs JarvisSkillRun[]
 
+  // Partial unique ("tenantId", "ownerId", "slug") enforced in SQL migration 0021.
   @@index([isPinnedToDeck])
+  @@index([tenantId, ownerId, slug])
 }
 
 model JarvisSkillRun {
@@ -642,6 +720,9 @@ model JarvisArtifact {
 
 model BrowserSession {
   id                String          @id @default(cuid())
+  tenantId          String?
+  ownerId           String?
+  quarantineReason  String?
   provider          String
   providerUsed      String?         @map("provider_used")
   site              String
@@ -672,22 +753,33 @@ model BrowserSession {
 
   @@index([status, startedAt])
   @@index([site, startedAt])
+  @@index([tenantId, ownerId, status, startedAt])
 }
 
 model BrowserSiteConfig {
-  site            String    @id
-  mode            String    @default("off")
-  dailyCap        Int       @default(5)
-  provider        String    @default("browserless")
-  profileName     String?
-  riskAckAt       DateTime?
-  autoPausedAt    DateTime?
-  autoPauseReason String?
-  updatedAt       DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  site             String
+  mode             String    @default("off")
+  dailyCap         Int       @default(5)
+  provider         String    @default("browserless")
+  profileName      String?
+  riskAckAt        DateTime?
+  autoPausedAt     DateTime?
+  autoPauseReason  String?
+  updatedAt        DateTime  @updatedAt
+
+  // Partial unique ("tenantId", "ownerId", "site") enforced in SQL migration 0021.
+  @@index([tenantId, ownerId, site])
 }
 
 model BrowserProviderConfig {
   id                  String    @id @default(cuid())
+  tenantId            String?
+  ownerId             String?
+  quarantineReason    String?
   provider            String
   enabled             Boolean   @default(true)
   priority            Int       @default(100)
@@ -701,12 +793,16 @@ model BrowserProviderConfig {
   metadataJson        Json?
   updatedAt           DateTime  @updatedAt
 
-  @@unique([provider])
+  // Partial unique ("tenantId", "ownerId", "provider") enforced in SQL migration 0021.
   @@index([provider])
+  @@index([tenantId, ownerId, provider])
 }
 
 model SiteConnection {
   id                String    @id @default(cuid())
+  tenantId          String?
+  ownerId           String?
+  quarantineReason  String?
   site              String
   loginState        String    @default("unconfigured")
   authMode          String    @default("none")
@@ -720,12 +816,16 @@ model SiteConnection {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  @@unique([site])
+  // Partial unique ("tenantId", "ownerId", "site") enforced in SQL migration 0021.
   @@index([site])
+  @@index([tenantId, ownerId, site])
 }
 
 model SessionVaultEntry {
   id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
   site             String
   siteConnectionId String?
   domainFilter     String
@@ -741,6 +841,7 @@ model SessionVaultEntry {
   updatedAt        DateTime  @updatedAt
 
   @@index([site, revokedAt, expiresAt])
+  @@index([tenantId, ownerId, site, revokedAt, expiresAt])
 }
 
 model ResumeDocument {
@@ -761,22 +862,26 @@ model ResumeDocument {
 }
 
 model ObsidianNoteIndex {
-  id              String   @id @default(cuid())
-  relativePath    String   @map("relative_path")
-  folder          String
-  title           String
-  contentHash     String   @map("content_hash")
-  frontmatterJson Json?    @map("frontmatter_json")
-  tags            String[] @default([])
-  wikilinks       String[] @default([])
-  isPublic        Boolean  @default(false) @map("is_public")
-  chunkCount      Int      @default(0) @map("chunk_count")
-  lastIndexedAt   DateTime @default(now()) @map("last_indexed_at")
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  relativePath     String   @map("relative_path")
+  folder           String
+  title            String
+  contentHash      String   @map("content_hash")
+  frontmatterJson  Json?    @map("frontmatter_json")
+  tags             String[] @default([])
+  wikilinks        String[] @default([])
+  isPublic         Boolean  @default(false) @map("is_public")
+  chunkCount       Int      @default(0) @map("chunk_count")
+  lastIndexedAt    DateTime @default(now()) @map("last_indexed_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
 
-  @@unique([relativePath])
+  // Partial unique ("tenantId", "ownerId", "relative_path") enforced in SQL migration 0021.
   @@index([folder])
+  @@index([tenantId, ownerId, relativePath])
 }
 
 model AppSettings {
@@ -786,62 +891,91 @@ model AppSettings {
 }
 
 model ProviderSecret {
-  id             String    @id @default(cuid())
-  keyName        String    @unique
-  category       String
-  label          String
-  encryptedValue String
-  iv             String
-  authTag        String
-  lastFour       String
-  isActive       Boolean   @default(true)
-  lastTestedAt   DateTime?
-  lastTestStatus String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  // Explicit operator fallback flag; true only with ownerId = NULL and quarantineReason = NULL.
+  isGlobalFallback Boolean   @default(false)
+  quarantineReason String?
+  keyName          String
+  category         String
+  label            String
+  encryptedValue   String
+  iv               String
+  authTag          String
+  lastFour         String
+  isActive         Boolean   @default(true)
+  lastTestedAt     DateTime?
+  lastTestStatus   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
+  // Partial uniques enforced in SQL migration 0021 (scoped keyName + explicit global fallback).
   @@index([category])
+  @@index([tenantId, ownerId, keyName])
 }
 
 model GoogleOAuthCredential {
-  id                    String    @id @default(cuid())
-  email                 String    @unique
-  scopes                String[]  @default([])
-  encryptedAccessToken  String
-  accessIv              String
-  accessTag             String
-  encryptedRefreshToken String?
-  refreshIv             String?
-  refreshTag            String?
-  expiresAt             DateTime?
-  gmailHistoryId        String?
-  lastGmailSyncAt       DateTime?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  id                     String            @id @default(cuid())
+  tenantId               String?
+  ownerId                String?
+  providerAccountId      String?
+  accountStatus          String            @default("active")
+  lastCapabilityCheckAt  DateTime?
+  capabilitySnapshotJson Json?
+  reconnectReason        String?
+  quarantineReason       String?
+  email                  String
+  scopes                 String[]          @default([])
+  encryptedAccessToken   String
+  accessIv               String
+  accessTag              String
+  encryptedRefreshToken  String?
+  refreshIv              String?
+  refreshTag             String?
+  expiresAt              DateTime?
+  gmailHistoryId         String?
+  lastGmailSyncAt        DateTime?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  triageItems            GmailTriageItem[]
+
+  // Partial uniques on (tenantId, ownerId, providerAccountId) and (tenantId, ownerId, lower(email)) in 0021.
+  @@index([tenantId, ownerId, accountStatus])
 }
 
 model GmailTriageItem {
-  id                String   @id @default(cuid())
-  gmailMessageId    String   @unique
-  threadId          String?
-  sender            String
-  subject           String
-  snippet           String?
-  receivedAt        DateTime
-  urgency           String   @default("fyi")
-  requiresAttention Boolean  @default(false)
-  aiSummary         String?
-  suggestedAction   String?
-  proposalId        String?
-  status            String   @default("unread")
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id                 String                 @id @default(cuid())
+  tenantId           String?
+  ownerId            String?
+  googleCredentialId String?
+  quarantineReason   String?
+  gmailMessageId     String
+  threadId           String?
+  sender             String
+  subject            String
+  snippet            String?
+  receivedAt         DateTime
+  urgency            String                 @default("fyi")
+  requiresAttention  Boolean                @default(false)
+  aiSummary          String?
+  suggestedAction    String?
+  proposalId         String?
+  status             String                 @default("unread")
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  googleCredential   GoogleOAuthCredential? @relation(fields: [googleCredentialId], references: [id], onDelete: SetNull)
 
+  // Scoped partial unique indexes enforced in SQL migration 0021.
   @@index([requiresAttention, status, receivedAt(sort: Desc)])
+  @@index([tenantId, ownerId, googleCredentialId, receivedAt(sort: Desc)])
 }
 
 model CandidateApplyProfile {
-  id                   String   @id @default("singleton")
+  id                   String   @id @default(cuid())
+  tenantId             String?
+  ownerId              String?
+  quarantineReason     String?
   fullName             String   @default("")
   email                String   @default("")
   phone                String   @default("")
@@ -864,19 +998,30 @@ model CandidateApplyProfile {
   version              Int      @default(1)
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
+
+  // Partial unique ("tenantId", "ownerId") enforced in SQL migration 0021.
+  @@index([tenantId, ownerId])
 }
 
 model JobApplication {
   id                     String    @id @default(cuid())
+  tenantId               String?
+  ownerId                String?
+  quarantineReason       String?
   company                String
   role                   String
   source                 String    @default("discovery")
   jobUrl                 String?
   canonicalUrl           String?
-  dedupeHash             String    @unique
+  dedupeHash             String
   location               String?
   workMode               String?
   salaryRange            String?
+  postingDate            DateTime?
+  lastCheckedAt          DateTime?
+  salaryStatus           String?
+  monthlyMinInr          Int?
+  annualMinInr           Int?
   matchScore             Int       @default(0)
   matchReasonsJson       Json      @default("[]")
   descriptionSnippet     String?
@@ -894,7 +1039,229 @@ model JobApplication {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
+  // Partial unique ("tenantId", "ownerId", "dedupeHash") enforced in SQL migration 0021.
   @@index([status, updatedAt(sort: Desc)])
   @@index([matchScore(sort: Desc), createdAt(sort: Desc)])
   @@index([followUpAt])
+  @@index([tenantId, ownerId, status, updatedAt(sort: Desc)])
+}
+
+model Tenant {
+  id                    String    @id @default(cuid())
+  slug                  String    @unique
+  planTier              String    @default("starter")
+  billingStatus         String    @default("trialing")
+  stripeCustomerId      String?   @unique
+  razorpayCustomerId    String?   @unique
+  aiKeyMode             String    @default("byok")
+  browserMinutesUsed    Int       @default(0)
+  browserMinutesCap     Int       @default(0)
+  onboardingStage       Int       @default(1)
+  onboardingCompletedAt DateTime?
+  status                String    @default("active")
+  dekSalt               String?
+  planOverride          String?
+  limitsJson            Json      @default("{}")
+  signupSource          String    @default("invite")
+  region                String    @default("in")
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+model TelegramLink {
+  id               String    @id @default(cuid())
+  tenantId         String
+  ownerId          String?
+  botId            String?
+  botUsername      String?
+  chatId           String
+  telegramUserId   String
+  username         String    @default("")
+  status           String    @default("active")
+  muted            Boolean   @default(false)
+  verifiedAt       DateTime?
+  lastTestPromptId String?
+  lastFailureCode  String?
+  lastFailureAt    DateTime?
+  revokedAt        DateTime?
+  quarantineReason String?
+  linkedAt         DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  // Partial uniques on (tenantId, ownerId) and (botId, chatId) WHERE revokedAt IS NULL in 0021.
+  @@index([tenantId])
+  @@index([chatId])
+}
+
+model TelegramLinkCode {
+  id                 String    @id @default(cuid())
+  codeHash           String    @unique
+  tenantId           String
+  ownerId            String?
+  botId              String?
+  userId             String
+  sessionId          String
+  purpose            String    @default("link")
+  expiresAt          DateTime
+  claimedChatId      String?
+  claimedUserId      String?
+  claimedUsername    String?
+  claimedDisplayName String?
+  consumedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([tenantId])
+  @@index([tenantId, ownerId, purpose, expiresAt])
+}
+
+model TelegramUpdateReceipt {
+  id          String   @id @default(cuid())
+  botId       String
+  updateId    BigInt
+  chatId      String?
+  tenantId    String?
+  ownerId     String?
+  processedAt DateTime @default(now())
+
+  @@unique([botId, updateId])
+  @@index([tenantId, ownerId, processedAt])
+}
+
+model LlmUsageDailySummary {
+  id               String   @id @default(cuid())
+  tenantId         String?
+  ownerId          String?
+  quarantineReason String?
+  dateIst          String   @map("date_ist")
+  provider         String
+  model            String
+  surface          String
+  requestCount     Int      @default(0) @map("request_count")
+  inputTokens      Int      @default(0) @map("input_tokens")
+  outputTokens     Int      @default(0) @map("output_tokens")
+  errorCount       Int      @default(0) @map("error_count")
+  avgLatencyMs     Int      @default(0) @map("avg_latency_ms")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  // Partial unique (tenantId, ownerId, date_ist, provider, model, surface) in 0021.
+  @@index([tenantId, ownerId, dateIst])
+}
+
+model LlmUsageEvent {
+  id                     String   @id @default(cuid())
+  tenantId               String
+  ownerId                String
+  taskRunId              String?
+  runId                  String?
+  surface                String   @default("chat")
+  provider               String
+  model                  String
+  promptTokensEst        Int?
+  promptTokensActual     Int?
+  completionTokensActual Int?
+  costMicrosEst          Int?
+  costMicrosActual       Int?
+  costUsdEstimate        Float?
+  droppedHistoryCount    Int      @default(0)
+  droppedToolCount       Int      @default(0)
+  latencyMs              Int?
+  rateLimitReason        String?
+  status                 String   @default("ok")
+  createdAt              DateTime @default(now())
+
+  // Prompt-free invariant: zero prompt, message, or completion text columns.
+  @@index([tenantId, ownerId, createdAt])
+  @@index([taskRunId])
+  @@index([runId])
+}
+
+model ActionOperation {
+  id                  String    @id @default(cuid())
+  tenantId            String
+  ownerId             String
+  operationKey        String
+  proposalId          String?
+  actorId             String
+  channel             String
+  kind                String
+  destinationKey      String
+  payloadHash         String
+  resourceVersion     String?
+  status              String    @default("reserved")
+  attempts            Int       @default(0)
+  providerReceiptId   String?
+  providerReceiptJson Json?
+  reconcileCursor     String?
+  errorCode           String?
+  expiresAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  completedAt         DateTime?
+
+  @@unique([tenantId, ownerId, operationKey])
+  @@index([status, updatedAt])
+  @@index([proposalId])
+}
+
+model DurableTaskRun {
+  id                     String              @id @default(cuid())
+  tenantId               String
+  ownerId                String
+  sessionId              String?
+  parentRunId            String?
+  originRevision         Int?
+  kind                   String
+  title                  String
+  status                 String              @default("queued")
+  phase                  String?
+  revision               Int                 @default(1)
+  fenceToken             BigInt              @default(0)
+  leaseOwner             String?
+  leaseExpiresAt         DateTime?
+  filtersJson            Json?
+  prohibitionsJson       Json?
+  countersJson           Json?
+  lastVerifiedArtifactId String?
+  lastVerifiedAt         DateTime?
+  lastCheckpointJson     Json?
+  errorCode              String?
+  errorMessage           String?
+  enqueueConfirmedAt     DateTime?
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+  parentRun              DurableTaskRun?     @relation("TaskRunHierarchy", fields: [parentRunId], references: [id], onDelete: SetNull)
+  childRuns              DurableTaskRun[]    @relation("TaskRunHierarchy")
+  steps                  DurableTaskStep[]
+  activeSessions         JarvisChatSession[] @relation("SessionActiveTaskRun")
+
+  @@index([tenantId, ownerId, sessionId, createdAt])
+  @@index([status, enqueueConfirmedAt, leaseExpiresAt])
+  @@index([parentRunId])
+}
+
+model DurableTaskStep {
+  id             String         @id @default(cuid())
+  runId          String
+  stepKey        String
+  kind           String
+  dependsOnJson  Json           @default("[]")
+  status         String         @default("pending")
+  attempt        Int            @default(0)
+  maxAttempts    Int            @default(3)
+  fenceToken     BigInt         @default(0)
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  idempotencyKey String?
+  isSideEffect   Boolean        @default(false)
+  inputJson      Json?
+  outputJson     Json?
+  checkpointJson Json?
+  errorCode      String?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  updatedAt      DateTime       @updatedAt
+  run            DurableTaskRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, stepKey])
+  @@index([runId, status])
 }
