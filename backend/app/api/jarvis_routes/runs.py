@@ -567,7 +567,7 @@ async def execute_neural_turn(
                         .where(
                             JarvisMessage.sessionId == payload.sessionId,
                             JarvisMessage.role == "assistant",
-                            JarvisMessage.createdAt >= existing_user.createdAt,
+                            JarvisMessage.metadataJson["inReplyTo"].astext == existing_user.id,
                         )
                         .order_by(JarvisMessage.createdAt.asc())
                         .limit(1)

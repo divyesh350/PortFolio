@@ -158,7 +158,7 @@ def parse_cashflow_plan(
         rent_high=rent_high,
         remaining_low=rem_low,
         remaining_high=rem_high,
-        is_unpaid_plan=bool(_PLAN_NOT_PAID_RE.search(text)) or True,
+        is_unpaid_plan=bool(_PLAN_NOT_PAID_RE.search(text)),
     )
 
 
@@ -177,7 +177,7 @@ def format_cashflow_reply(plan: CashflowPlan, *, is_update: bool = False) -> str
         else format_inr(plan.remaining_low)
     )
     lead = (
-        f"Updated your income to **{format_inr(plan.income)}**."
+        f"Recalculated with income of **{format_inr(plan.income)}**."
         if is_update
         else f"Got it — here is your planned cash flow at **{format_inr(plan.income)}** income."
     )

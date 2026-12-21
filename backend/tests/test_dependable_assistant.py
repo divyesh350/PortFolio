@@ -722,3 +722,91 @@ async def test_account_and_public_isolation_across_routes_and_retrieval(
     pub_sql, _ = captured_sql[-1]
     assert '"isPublic" = true' in pub_sql
     assert json.dumps(priv_params)  # sanity serializable
+
+
+def test_profile_labels_keep_finance_separate_from_goals() -> None:
+    prompt = """- Current location: Mysuru
+- Monthly salary: ₹36,000
+- Outstanding education loan: ₹49,000
+- Planned monthly loan payment: ₹9,000
+- Monthly family contribution: ₹3,000
+- Current savings: ₹0
+- Expected PG rent and food: ₹8,000-₹10,000/month
+- Target salary: ₹52,000"""
+    facts = {f.subject_key: f for f in extract_typed_facts(prompt)}
+    assert facts["profile.current_location"].category == "personal"
+    assert facts["profile.target_salary"].fact_type == "goal"
+    assert "36,000" in facts["finance.monthly_income"].content
+    assert "49,000" in facts["finance.loan_balance"].content
+    assert facts["finance.savings"].fact_type == "fact"
+    assert facts["finance.planned_repayment"].fact_type == "plan"
+    assert facts["finance.family_transfer"].fact_type == "plan"
+    assert facts["finance.expected_rent"].fact_type == "estimate"
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "What if I earn ₹55,000 next year?",
+        "My goal is to earn ₹55,000 a month.",
+        "I want to earn ₹55,000.",
+        "Suppose my salary is ₹55,000.",
+        "My teammate's salary is ₹55,000.",
+    ],
+)
+def test_non_current_amounts_cannot_overwrite_income(prompt: str) -> None:
+    assert all(f.subject_key != "finance.monthly_income" for f in extract_typed_facts(prompt))
+
+
+def test_acknowledgement_and_profile_in_one_message() -> None:
+    facts = {
+        f.subject_key: f.content
+        for f in extract_typed_facts(
+            "Just acknowledge. My name is Riya Shah. I am an introvert. I currently live in Mysuru."
+        )
+        if not f.skip_reason
+    }
+    assert facts["profile.name"] == "Name: Riya Shah"
+    assert "introvert" in facts["profile.personality"]
+    assert "career.role" not in facts
+    assert "Mysuru" in facts["profile.location"]
+    assert is_done_signal("Done, now summarize everything I shared.")
+    assert detect_language_preference("Explain આ વાક્ય in English")[0] == "en"
+    assert classify_turn_intent("Remind me tomorrow to check my salary slip.") == "action_request"
+
+
+def test_reversing_background_and_conversation_keeps_both_tasks() -> None:
+    before = "While I practise English, research AI jobs and interview prep in the background."
+    after = "Research AI jobs and interview prep in the background while I practise English"
+    assert split_background_and_lead(before) == split_background_and_lead(after)
+    assert len(split_background_and_lead(before)[0]) == 2
+
+
+async def test_worker_fills_missing_embedding_without_creating_a_second_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.rag import memory_service
+
+    embed = AsyncMock(return_value=[0.1] * 768)
+    monkeypatch.setattr(memory_service, "generate_gemini_embedding", embed)
+    db = _MemoryAwareAsyncSession()
+    kwargs = dict(
+        scope=AccountScope(), session_id="session", message_id="msg", user_prompt="I earn ₹36,000."
+    )
+    await persist_turn_facts(db, **kwargs, try_embedding=False)
+    assert db.embeddings[0].embedding is None
+    await persist_turn_facts(db, **kwargs, try_embedding=True)
+    await persist_turn_facts(db, **kwargs, try_embedding=True)
+    assert len(db.embeddings) == 1
+    assert db.embeddings[0].ingestStatus == "ready"
+    embed.assert_awaited_once()
+
+
+async def test_contradictory_income_requires_review() -> None:
+    db = _MemoryAwareAsyncSession()
+    args = dict(scope=AccountScope(), session_id="s", try_embedding=False)
+    await persist_turn_facts(db, **args, message_id="m1", user_prompt="I earn ₹36,000.")
+    receipt = await persist_turn_facts(db, **args, message_id="m2", user_prompt="I earn ₹55,000.")
+    assert receipt["needsReviewCount"] == 1
+    assert db.embeddings[0].isActive
+    assert db.embeddings[0].status == "saved"

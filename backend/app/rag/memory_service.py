@@ -156,20 +156,39 @@ def _is_embedded_third_party_or_injection(line: str) -> bool:
     )
 
 
+_PROFILE_AMOUNTS = {
+    "salary": ("monthly_income", "Monthly income", "fact"),
+    "current salary": ("monthly_income", "Monthly income", "fact"),
+    "monthly salary": ("monthly_income", "Monthly income", "fact"),
+    "monthly income": ("monthly_income", "Monthly income", "fact"),
+    "outstanding education loan": ("loan_balance", "Education loan balance", "fact"),
+    "education loan balance": ("loan_balance", "Education loan balance", "fact"),
+    "planned monthly loan payment": ("planned_repayment", "Planned repayment", "plan"),
+    "monthly loan payment": ("planned_repayment", "Planned repayment", "plan"),
+    "monthly family contribution": ("family_transfer", "Family contribution", "plan"),
+    "family contribution": ("family_transfer", "Family contribution", "plan"),
+    "current savings": ("savings", "Current savings", "fact"),
+}
+_SCENARIO_RE = re.compile(
+    r"\b(?:if|suppose|assuming|imagine|hypothetical(?:ly)?|example|what about|"
+    r"might|could|would|hope to|want to|aim to|goal|target|wish to|expect to|"
+    r"plan to earn|will earn|trying to|next year|don['\u2019]t earn|do not earn)\b",
+    re.I,
+)
+
+
 def _split_candidate_units(text: str) -> list[str]:
-    """Split arbitrarily long text into readable non-empty lines/paragraphs preserving tail."""
-    units: list[str] = []
-    for raw_para in re.split(r"\n{2,}", text or ""):
-        para = raw_para.strip()
-        if not para:
+    """Keep adjacent labels separate, including in short profile pastes."""
+    units = []
+    for line in text.splitlines():
+        clean = line.strip()
+        if not clean:
             continue
-        if len(para) <= 450:
-            units.append(para)
-        else:
-            for line in para.splitlines():
-                clean = line.strip()
-                if clean:
-                    units.append(clean)
+        # Check the whole line before splitting off a possibly quoted statement.
+        if is_secret_like(clean) or _is_embedded_third_party_or_injection(clean):
+            units.append(clean)
+            continue
+        units.extend(re.split(r"(?<=[.!?])\s+(?=[A-Z])", clean))
     return units
 
 
@@ -229,13 +248,48 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
         is_corr = bool(_CORRECTION_RE.search(unit))
         is_hist = bool(_HISTORICAL_RE.search(unit))
 
+        # Scenarios can be used for a calculation, but cannot replace current facts.
+        scenario = bool(_SCENARIO_RE.search(unit) or unit.endswith("?"))
+        label, sep, value = unit.lstrip("-*• ").partition(":")
+        field = _PROFILE_AMOUNTS.get(label.strip().lower()) if sep else None
+        if field:
+            amount = re.fullmatch(
+                rf"{_AMOUNT_PART}(?:\s*/\s*(?:mo|month))?\.?", value.strip(), re.I
+            )
+            if amount and not scenario and any(c.isdigit() for c in amount[1]):
+                key, title, kind = field
+                rupees = _to_rupees(amount[1], amount[2])
+                add(
+                    ExtractedFact(
+                        fact_type="historical" if is_hist else kind,
+                        subject_key=f"finance.{key}",
+                        title=title,
+                        content=f"{title}: {format_inr(rupees)}.",
+                        category="finance",
+                        evidence_quote=unit[:200],
+                        confidence=0.95,
+                        is_correction=is_corr,
+                        effective_date=now,
+                    )
+                )
+            continue
+
         # 1. Finance structured facts (income, repayment, transfer home, expected rent)
         inc_m = re.search(
             rf"\b(?:earn|income(?:\s+is|\s+of|\s+to|\s+now)?|salary(?:\s+is|\s+of|\s+to|\s+now)?|bring\s+home)\s+(?:is\s+now\s+|now\s+|about\s+|around\s+|to\s+)?{_AMOUNT_PART}",
             unit,
             re.IGNORECASE,
         )
-        if inc_m:
+        if (
+            inc_m
+            and not scenario
+            and re.search(
+                r"\b(?:i\s+(?:now\s+)?(?:earn|bring home)|my\s+(?:(?:monthly|current)\s+)*(?:income|salary)|"
+                r"(?:update|correct)\s+my\s+(?:salary|income))\b",
+                unit,
+                re.I,
+            )
+        ):
             amt = _to_rupees(inc_m.group(1), inc_m.group(2))
             add(
                 ExtractedFact(
@@ -256,7 +310,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             unit,
             re.IGNORECASE,
         )
-        if rep_m:
+        if rep_m and not scenario:
             amt = _to_rupees(rep_m.group(1), rep_m.group(2))
             add(
                 ExtractedFact(
@@ -277,7 +331,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             unit,
             re.IGNORECASE,
         )
-        if send_m:
+        if send_m and not scenario:
             amt = _to_rupees(send_m.group(1), send_m.group(2))
             add(
                 ExtractedFact(
@@ -293,8 +347,13 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
                 )
             )
 
+        rent_sm = None
         rent_rm = re.search(rf"\brent\b[^.\n]{{0,24}}?{_RANGE_PART}", unit, re.IGNORECASE)
-        if rent_rm and any(ch in rent_rm.group(0) for ch in ("-", "\u2013", "\u2014", "to")):
+        if (
+            rent_rm
+            and not scenario
+            and any(ch in rent_rm.group(0) for ch in ("-", "\u2013", "\u2014", "to"))
+        ):
             a = _to_rupees(rent_rm.group(1), rent_rm.group(2))
             b = _to_rupees(rent_rm.group(3), rent_rm.group(4))
             lo, hi = min(a, b), max(a, b)
@@ -313,7 +372,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             )
         else:
             rent_sm = re.search(rf"\brent\b[^.\n]{{0,24}}?{_AMOUNT_PART}", unit, re.IGNORECASE)
-            if rent_sm:
+            if rent_sm and not scenario:
                 amt = _to_rupees(rent_sm.group(1), rent_sm.group(2))
                 add(
                     ExtractedFact(
@@ -334,6 +393,8 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             r"^(?:[-*•]\s*)?([A-Za-z][A-Za-z0-9 _/-]{1,40})\s*:\s+(.{3,320})$",
             unit,
         )
+        if kv_m and (rent_rm or rent_sm):
+            continue
         if kv_m:
             raw_label, raw_val = kv_m.group(1).strip(), kv_m.group(2).strip()
             low_label = raw_label.lower()
@@ -346,7 +407,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
                     ftype, cat = "preference", "preference"
                 elif any(w in low_label for w in ("plan", "next")):
                     ftype, cat = "plan", "planning"
-                elif any(w in low_label for w in ("estimate", "budget", "rent")):
+                elif re.search(r"\b(?:estimate|budget|rent)\b", low_label):
                     ftype, cat = "estimate", "finance"
                 elif any(w in low_label for w in ("past", "history", "previous")):
                     ftype, cat = "historical", "history"
@@ -367,6 +428,14 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
 
         # 3. Declarative personal statements (preferences, goals, location, role, stack, facts)
         for pat, ftype, subject, title, cat, conf in (
+            (
+                re.compile(r"\bi\s+am\s+an?\s+(introvert|extrovert|ambivert)\b", re.I),
+                "fact",
+                "profile.personality",
+                "Personality",
+                "personal",
+                0.9,
+            ),
             (
                 re.compile(
                     r"\b(?:i\s+prefer|please\s+prefer|my\s+preference\s+is|please\s+always|always\s+reply\s+in)\s+([^.\n;]{3,200})",
@@ -391,7 +460,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             ),
             (
                 re.compile(
-                    r"\b(?:i\s+live\s+in|i\s+am\s+based\s+in|my\s+city\s+is|i\s+moved\s+to)\s+([^.\n;,]{2,80})",
+                    r"\b(?:i\s+(?:currently\s+)?live\s+in|i\s+am\s+based\s+in|my\s+city\s+is|i\s+moved\s+to)\s+([^.\n;,]{2,80})",
                     re.I,
                 ),
                 "fact",
@@ -402,7 +471,7 @@ def extract_typed_facts(text: str, *, default_now: datetime | None = None) -> li
             ),
             (
                 re.compile(
-                    r"\b(?:i\s+work\s+as|my\s+role\s+is|i\s+am\s+a[n]?)\s+([^.\n;]{3,120})",
+                    r"\b(?:i\s+work\s+as|my\s+role\s+is|i\s+am\s+an?(?!\s+(?:introvert|extrovert|ambivert)\b))\s+([^.\n;]{3,120})",
                     re.I,
                 ),
                 "fact",
@@ -654,7 +723,7 @@ async def persist_turn_facts(
         }
 
     seq = source_seq if source_seq is not None else time.time_ns() // 1_000_000
-    created_at = source_created_at or datetime.now(UTC)
+    created_at = source_created_at or datetime.fromtimestamp(seq / 1000, UTC)
 
     # Whole-session or message tombstone blocks late workers from restoring forgotten content.
     if await _is_tombstoned(
@@ -767,6 +836,18 @@ async def persist_turn_facts(
                 None,
             )
             if duplicate is not None:
+                # The synchronous path stores facts without embeddings. Complete that
+                # work once, even though the worker sees the same fact again.
+                if (
+                    try_embedding
+                    and duplicate.embedding is None
+                    and duplicate.status in RECALLABLE_STATUSES
+                ):
+                    await _embed_saved_row(db, duplicate)
+                    if duplicate.ingestStatus == "ready":
+                        embed_ready += 1
+                    else:
+                        embed_failed += 1
                 skipped_count += 1
                 receipt_items.append(
                     {
@@ -831,9 +912,7 @@ async def persist_turn_facts(
 
             # Conflict vs explicit correction vs historical fact
             should_supersede = (
-                latest_active is not None
-                and fact.fact_type != "historical"
-                and (fact.is_correction or fact.subject_key.startswith("finance."))
+                latest_active is not None and fact.fact_type != "historical" and fact.is_correction
             )
             has_material_conflict = (
                 latest_active is not None
@@ -1205,8 +1284,14 @@ async def retry_fact_embedding(
             )
         )
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or not row.isActive or row.status == "forgotten":
         return None
+    await _embed_saved_row(db, row)
+    return serialize_fact(row)
+
+
+async def _embed_saved_row(db: AsyncSession, row: KnowledgeEmbedding) -> None:
+    """Populate an existing scoped row without inserting another fact."""
     vec = await generate_gemini_embedding(db, f"{row.title or ''}\n{row.content}")
     if vec is not None:
         row.embedding = vec
@@ -1214,4 +1299,3 @@ async def retry_fact_embedding(
     else:
         row.ingestStatus = "embedding_failed"
     await db.commit()
-    return serialize_fact(row)

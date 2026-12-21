@@ -72,7 +72,7 @@ _ACK_ONLY_ENABLE_RE = re.compile(
 
 _ACK_DONE_RE = re.compile(
     r"^\s*(?:i(?:'m|\s+am)\s+)?(?:done|finished|that'?s\s+(?:all|everything|it))"
-    r"(?:[,.! ]+(?:now\s+)?(?:give|make|create|share|build)\b.*)?\s*[.!]?\s*$",
+    r"(?:[,.! ]+(?:now\s+)?(?:give|make|create|share|build|summari[sz]e|review|tell|analy[sz]e|show)\b.*)?\s*[.!]?\s*$",
     re.IGNORECASE,
 )
 
@@ -117,13 +117,15 @@ def is_informational_mention(prompt: str) -> bool:
 
 def is_non_action_finance_statement(prompt: str) -> bool:
     """Return True for future, hypothetical, planning, or negated payment statements."""
+    if _REMINDER_CREATE_RE.match(prompt or "") or _TASK_CREATE_RE.match(prompt or ""):
+        return False
     return bool(_NON_ACTION_FINANCE_RE.search(prompt or ""))
 
 
 def detect_language_preference(prompt: str, previous_pref: str | None = None) -> tuple[str, str]:
     """Detect `(code, system_instruction)` supporting English, Hinglish, and Gujarati naturally."""
     text = (prompt or "").strip()
-    if _EXPLICIT_LANG_GU_RE.search(text) or _GUJARATI_SCRIPT_RE.search(text):
+    if _EXPLICIT_LANG_GU_RE.search(text) and not _EXPLICIT_LANG_EN_RE.search(text):
         return (
             "gu",
             "Language preference: Reply naturally in Gujarati (matching the user's script and tone).",
@@ -138,6 +140,8 @@ def detect_language_preference(prompt: str, previous_pref: str | None = None) ->
             "en",
             "Language preference: Reply clearly in English.",
         )
+    if _GUJARATI_SCRIPT_RE.search(text):
+        return ("gu", "Language preference: Reply naturally in Gujarati.")
     if _DEVANAGARI_SCRIPT_RE.search(text):
         return (
             "hi",

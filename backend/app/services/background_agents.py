@@ -82,6 +82,13 @@ def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
     Handles prompts like 'Research X and Y in the background while I practise English'.
     """
     clean = prompt.strip()
+    leading = re.fullmatch(
+        r"while\s+([^,\n]+),\s*((?:research|look up)\s+.+?)\s+in the background[.!?]?",
+        clean,
+        re.I,
+    )
+    if leading:
+        clean = f"{leading[2]} in the background while {leading[1]}"
     while_m = _WHILE_INLINE_RE.match(clean)
     if while_m:
         bg_part = while_m.group("bg").strip(" .,;:")

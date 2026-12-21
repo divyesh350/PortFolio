@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, update
@@ -110,6 +111,9 @@ async def distill_turn_memory(
         scope=active_scope,
         source_message_id=message_id,
         session_id=session_id,
+        item_created_at=datetime.fromtimestamp(source_seq / 1000, UTC)
+        if source_seq is not None
+        else None,
     ):
         return {
             "sessionContextSaved": False,

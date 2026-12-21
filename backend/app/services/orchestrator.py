@@ -998,13 +998,36 @@ async def run_neural_turn(
             task_update,
         )
 
+        session_ctx = await load_session_context(db, redis_client, session_id)
+        # Acknowledgement-only listening mode for multi-section profile dumps.
+        ack_requested = is_ack_only_request(clean_prompt)
+        done_signal = is_done_signal(clean_prompt)
+        ack_active = bool(session_ctx.get("ackOnlyMode"))
+        active_constraints: list[str] = []
+        if ack_requested:
+            ack_active = True
+            session_ctx = {**session_ctx, "ackOnlyMode": True}
+            if session_id:
+                await save_session_context(db, redis_client, session_id, session_ctx)
+        elif done_signal and ack_active:
+            ack_active = False
+            session_ctx = {**session_ctx, "ackOnlyMode": False}
+            if session_id:
+                await save_session_context(db, redis_client, session_id, session_ctx)
         bg_notice_prefix = ""
-        delegate = save_messages and agent_id in ("auto", "research")
+        delegate = not ack_active and save_messages and agent_id in ("auto", "research")
         tasks, lead_prompt = split_background_and_lead(clean_prompt) if delegate else ([], None)
         if tasks and not lead_prompt:
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             reply = await dispatch_tasks(db, tasks, session_id, scope=active_scope)
-            db.add(JarvisMessage(sessionId=session_id, role="assistant", content=reply))
+            db.add(
+                JarvisMessage(
+                    sessionId=session_id,
+                    role="assistant",
+                    content=reply,
+                    metadataJson={"inReplyTo": user_msg_id, "runId": handle.run.id},
+                )
+            )
             await db.commit()
             await handle.finish("completed", reply)
             if on_reply_ready:
@@ -1023,7 +1046,14 @@ async def run_neural_turn(
         if not tasks and delegate and STATUS.fullmatch(clean_prompt):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             reply = await task_update(db, session_id, scope=active_scope)
-            db.add(JarvisMessage(sessionId=session_id, role="assistant", content=reply))
+            db.add(
+                JarvisMessage(
+                    sessionId=session_id,
+                    role="assistant",
+                    content=reply,
+                    metadataJson={"inReplyTo": user_msg_id, "runId": handle.run.id},
+                )
+            )
             await db.commit()
             await handle.finish("completed", reply)
             if on_reply_ready:
@@ -1064,17 +1094,18 @@ async def run_neural_turn(
         ) or "JARVIS"
         active_browser = await get_active_browser_session(db)
 
-        msg_stmt = select(JarvisMessage)
-        if session_id:
-            msg_stmt = msg_stmt.where(JarvisMessage.sessionId == session_id)
-        else:
-            msg_stmt = msg_stmt.where(JarvisMessage.sessionId.is_(None))
-        recent_msgs = list(
-            reversed(
-                (await db.execute(msg_stmt.order_by(desc(JarvisMessage.createdAt)).limit(24)))
-                .scalars()
-                .all()
+        # Unthreaded requests have no session owner join. Never mix their histories.
+        msg_stmt = select(JarvisMessage).where(JarvisMessage.sessionId == session_id)
+        recent_msgs = (
+            list(
+                reversed(
+                    (await db.execute(msg_stmt.order_by(desc(JarvisMessage.createdAt)).limit(24)))
+                    .scalars()
+                    .all()
+                )
             )
+            if session_id
+            else []
         )
         # Filter out the current user message strictly by ID (never by content equality!).
         prior_msgs = [
@@ -1108,7 +1139,7 @@ async def run_neural_turn(
                 f"{identity_line}\n\nYou are {assistant_name}, a personal multi-agent AI assistant."
             )
         saved_research = None
-        if session_id:
+        if session_id and not is_temporary and memory_enabled:
             saved_research = (
                 await db.execute(
                     select(JarvisArtifact)
@@ -1145,7 +1176,6 @@ async def run_neural_turn(
         model_used = "pre_router"
 
         tz_name = resolve_settings_timezone(settings_row)
-        session_ctx = await load_session_context(db, redis_client, session_id)
         session_ctx_text = format_session_context_for_prompt(session_ctx)
         prev_lang = session_ctx.get("languagePref") if isinstance(session_ctx, dict) else None
         lang_code, lang_instruction = detect_language_preference(clean_prompt, prev_lang)
@@ -1156,25 +1186,10 @@ async def run_neural_turn(
         # Always load approved/saved structured facts directly in SQL (works even if embeddings fail!).
         structured_facts = (
             await query_structured_facts(db, scope=active_scope, limit=40)
-            if not is_temporary
+            if not is_temporary and memory_enabled
             else []
         )
 
-        # Acknowledgement-only listening mode for multi-section profile dumps.
-        ack_requested = is_ack_only_request(clean_prompt)
-        done_signal = is_done_signal(clean_prompt)
-        ack_active = bool(session_ctx.get("ackOnlyMode"))
-        active_constraints: list[str] = []
-        if ack_requested:
-            ack_active = True
-            session_ctx = {**session_ctx, "ackOnlyMode": True}
-            if session_id:
-                await save_session_context(db, redis_client, session_id, session_ctx)
-        elif done_signal and ack_active:
-            ack_active = False
-            session_ctx = {**session_ctx, "ackOnlyMode": False}
-            if session_id:
-                await save_session_context(db, redis_client, session_id, session_ctx)
         if ack_active:
             active_constraints.append(
                 "User asked to just acknowledge until they say done. Reply briefly confirming receipt only — no plans, advice, or actions."
@@ -1220,7 +1235,7 @@ async def run_neural_turn(
 
         # Job search, ranking, drafts, and application tracker intent
         jobs_action: dict[str, Any] | None = None
-        if not media_res and agent_id in ("auto", "browser"):
+        if not ack_active and not media_res and agent_id in ("auto", "browser"):
             if re.match(
                 r"^(?:(?:show|list|what are|check)\s+)?(?:my\s+)?(?:tracked\s+|saved\s+|applied\s+)?job\s*(?:applications?|tracker|history|drafts?)\b",
                 clean_prompt,
@@ -1271,7 +1286,8 @@ async def run_neural_turn(
         # Daily briefing & upcoming schedule summary
         briefing_hit: dict[str, Any] | None = None
         if (
-            not media_res
+            not ack_active
+            and not media_res
             and not jobs_action
             and agent_id in ("auto", "life_os")
             and re.match(
@@ -1314,24 +1330,33 @@ async def run_neural_turn(
                     if m.role == "assistant"
                 ],
             )
-            if not media_res
+            if not ack_active
+            and not media_res
             and not jobs_action
             and not briefing_hit
             and agent_id in ("auto", "browser")
             else None
         )
         detail = detail_request(clean_prompt, history) if agent_id in ("auto", "life_os") else None
-        previous = next((m for m in recent_msgs if m.role == "assistant"), None)
-        if agent_id in ("auto", "life_os") and re.match(
-            r"^(?:please\s+)?(?:move|reschedule|postpone|push)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)\s+(?:to|for)\s+.+$",
-            clean_prompt.strip(".!? "),
-            re.I,
+        previous = next((m for m in reversed(prior_msgs) if m.role == "assistant"), None)
+        if (
+            not ack_active
+            and agent_id in ("auto", "life_os")
+            and re.match(
+                r"^(?:please\s+)?(?:move|reschedule|postpone|push)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)\s+(?:to|for)\s+.+$",
+                clean_prompt.strip(".!? "),
+                re.I,
+            )
         ):
             pre_hit = await task_move(db, previous, prompt=clean_prompt, tz_name=tz_name)
-        elif agent_id in ("auto", "life_os") and re.fullmatch(
-            r"(?:please\s+)?(?:mark|set|complete|finish)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)(?:\s+(?:as\s+)?(?:done|completed?|finished))?",
-            clean_prompt.strip(".!? "),
-            re.I,
+        elif (
+            not ack_active
+            and agent_id in ("auto", "life_os")
+            and re.fullmatch(
+                r"(?:please\s+)?(?:mark|set|complete|finish)\s+(?:it|that(?:\s+task)?|this(?:\s+one)?|(?:the\s+)?(?:first|second|third|fourth|fifth|\d+(?:st|nd|rd|th)?)(?:\s+(?:one|task))?)(?:\s+(?:as\s+)?(?:done|completed?|finished))?",
+                clean_prompt.strip(".!? "),
+                re.I,
+            )
         ):
             task_ref = resolve_referenced_entity(clean_prompt, session_ctx, preferred_kind="tasks")
             if task_ref.get("status") == "resolved":
@@ -1363,7 +1388,8 @@ async def run_neural_turn(
                 ),
                 tz_name=tz_name,
             )
-            if not media_res
+            if not ack_active
+            and not media_res
             and not jobs_action
             and not briefing_hit
             and not direct
@@ -1376,9 +1402,9 @@ async def run_neural_turn(
         if ack_active:
             model_used = "ack_mode"
             reply_text = (
-                "Noted — saved this section privately. Send the next section, or say 'done' when you're ready."
-                if not is_temporary and memory_enabled
-                else "Noted. Memory is paused for this chat. Send the next section, or say 'done' when you're ready."
+                "Received. Send the next section, or say 'done' when you're ready."
+                if save_messages and not is_temporary and memory_enabled
+                else "Received. Memory is paused for this chat."
             )
         elif cashflow_plan is not None:
             model_used = "cashflow_planner"
@@ -1491,7 +1517,11 @@ async def run_neural_turn(
         else:
             # Gate RAG embeddings on short greetings & single-entity mutations,
             # while keeping structured private facts available even without embeddings.
-            if _should_skip_rag(clean_prompt, active_agents) and not done_signal:
+            if (
+                is_temporary
+                or not memory_enabled
+                or (_should_skip_rag(clean_prompt, active_agents) and not done_signal)
+            ):
                 session_chunks = []
                 rag_chunks = []
                 vault_hits = []
@@ -1647,7 +1677,9 @@ async def run_neural_turn(
                     redis_client,
                     handle,
                     prompt=clean_prompt,
-                    agents=active_agents,
+                    agents=active_agents
+                    if not is_temporary and memory_enabled
+                    else [a for a in active_agents if a != "obsidian"],
                     browser_provider_choice=browser_provider,
                     scope=active_scope,
                 )
@@ -1868,6 +1900,8 @@ async def run_neural_turn(
         )
         if (
             not ack_active
+            and not is_temporary
+            and memory_enabled
             and len(clean_prompt) >= 18
             and (len(active_agents) >= 2 or has_substantial)
         ):
@@ -1905,6 +1939,7 @@ async def run_neural_turn(
         )
 
         metadata_payload = {
+            "inReplyTo": user_msg_id,
             "taskContext": task_context,
             "runId": handle.run.id,
             "agents": active_agents,
