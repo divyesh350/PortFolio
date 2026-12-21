@@ -305,6 +305,7 @@ export default function ComposerPanel({
               type="button"
               onClick={stopExecution}
               title="Stop AI execution (Esc)"
+              aria-label="Stop AI execution"
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-cd-text bg-cd-surface px-4 text-xs font-semibold text-cd-text transition-colors hover:bg-cd-btn-bg hover:text-cd-btn-ink"
             >
               <Square className="size-3.5 fill-current" aria-hidden="true" />
@@ -314,6 +315,7 @@ export default function ComposerPanel({
             <button
               type="submit"
               disabled={!input.trim()}
+              aria-label={isOverLimit ? "Import" : "Send"}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl bg-cd-btn-bg px-4 text-xs font-semibold text-cd-btn-ink transition-colors hover:bg-cd-btn-bg-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Send className="size-3.5" aria-hidden="true" />
