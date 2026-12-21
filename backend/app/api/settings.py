@@ -19,6 +19,7 @@ Created: 2026-12-14
 from __future__ import annotations
 
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -27,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
-from app.core.utils import get_redis
+from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.settings import AppSettings
 from app.db.session import get_db_session
@@ -100,9 +101,15 @@ async def get_settings(
 ) -> dict[str, Any]:
     """Get all settings (both JarvisSettings and AppSettings)."""
     # JarvisSettings
-    jarvis_settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
+    jarvis_settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if not jarvis_settings:
-        jarvis_settings = JarvisSettings()
+        jarvis_settings = JarvisSettings(
+            id=uuid4().hex,
+            tenantId=resolve_account_scope().tenant_id,
+            ownerId=resolve_account_scope().owner_id,
+        )
         db.add(jarvis_settings)
         await db.commit()
         await db.refresh(jarvis_settings)
@@ -171,9 +178,15 @@ async def update_settings(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
     """Update settings."""
-    jarvis_settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
+    jarvis_settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if not jarvis_settings:
-        jarvis_settings = JarvisSettings()
+        jarvis_settings = JarvisSettings(
+            id=uuid4().hex,
+            tenantId=resolve_account_scope().tenant_id,
+            ownerId=resolve_account_scope().owner_id,
+        )
         db.add(jarvis_settings)
 
     app_settings = (await db.execute(select(AppSettings))).scalar_one_or_none()
@@ -269,7 +282,9 @@ async def update_assistant_name(
     app_settings.assistantName = payload.name
 
     # Also update JarvisSettings
-    jarvis_settings = (await db.execute(select(JarvisSettings))).scalar_one_or_none()
+    jarvis_settings = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     if jarvis_settings:
         jarvis_settings.assistantName = payload.name
 

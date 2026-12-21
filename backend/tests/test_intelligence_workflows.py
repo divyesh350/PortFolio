@@ -127,6 +127,16 @@ async def test_worker_uses_real_discovery_and_serialized_results(flow, monkeypat
     ]
     search = AsyncMock(return_value={"results": listings})
     monkeypatch.setattr(job_workflow, "web_search", search)
+    # The test URLs are synthetic. Simulate board downtime without making external requests.
+    import httpx
+
+    from app.services import ats_sources
+
+    monkeypatch.setattr(
+        ats_sources,
+        "get_http_client",
+        lambda: SimpleNamespace(get=AsyncMock(return_value=httpx.Response(503))),
+    )
     response = await flow.send(START)
     assert response["backgroundQueued"] == 1 and response["model"] == "fixture"
     task = flow.db.rows[JarvisArtifact][0]

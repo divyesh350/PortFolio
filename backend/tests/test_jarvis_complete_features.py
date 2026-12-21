@@ -393,6 +393,9 @@ async def test_job_workflow_readiness_dedupe_and_draft_gating(monkeypatch: Any) 
         }
 
     monkeypatch.setattr(job_workflow, "web_search", fake_web_search)
+    monkeypatch.setattr(
+        job_workflow, "enrich_listings", lambda entries: _async_return([e[0] for e in entries])
+    )
     disc_ok = await job_workflow.discover_and_rank_jobs(db_ready)  # type: ignore[arg-type]
     assert disc_ok["needsInput"] is False
     assert len(disc_ok["jobs"]) == 1
@@ -449,6 +452,9 @@ async def test_job_workflow_draft_missing_preference_fields(monkeypatch: Any) ->
         return {"results": [{"title": "Test Job", "url": "https://example.com/job"}]}
 
     monkeypatch.setattr(job_workflow, "web_search", fake_web_search)
+    monkeypatch.setattr(
+        job_workflow, "enrich_listings", lambda entries: _async_return([e[0] for e in entries])
+    )
 
     draft = await prepare_job_application_draft(db_incomplete)  # type: ignore[arg-type]
     assert draft["ok"] is False
@@ -465,6 +471,8 @@ async def test_job_workflow_draft_missing_preference_fields(monkeypatch: Any) ->
 async def test_proactive_assistant_quiet_hours_and_dedupe() -> None:
     now_quiet_utc = datetime(2026, 6, 15, 18, 0, tzinfo=UTC)  # 23:30 IST
     settings = JarvisSettings(
+        tenantId="default",
+        ownerId="default",
         primaryTimezone="Asia/Kolkata",
         quietHoursEnabled=True,
         quietHoursStart="22:00",
@@ -629,6 +637,8 @@ async def test_browser_prompt_firewall_takeover_and_tabs(monkeypatch: Any) -> No
 
     sess = BrowserSession(
         id="bs-1",
+        tenantId="default",
+        ownerId="default",
         status="running",
         targetUrl="https://example.com/login",
         sourceUrl="https://example.com/login",

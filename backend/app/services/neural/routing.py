@@ -254,6 +254,54 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
 ]
 
 
+_dates = {
+    "start": {"type": "string", "description": "ISO 8601 start with UTC offset"},
+    "end": {"type": "string", "description": "Exclusive ISO 8601 end with UTC offset"},
+}
+_TOOL_DECLARATIONS.extend(
+    [
+        {
+            "type": "function",
+            "function": {
+                "name": "workspace_read",
+                "description": "Read primary Google Calendar (max 8 days) or app-accessible Drive files.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        **_dates,
+                        "resource": {"type": "string", "enum": ["calendar", "files"]},
+                    },
+                    "required": ["resource"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "workspace_propose",
+                "description": "Propose a private calendar change (eventId and etag from read required for edit/delete) or new private Google Sheet from authorized user data. Requires user review.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        **_dates,
+                        "action": {
+                            "type": "string",
+                            "enum": ["create", "update", "delete", "create_sheet"],
+                        },
+                        "eventId": {"type": "string"},
+                        "etag": {"type": "string"},
+                        "title": {"type": "string"},
+                        "rows": {
+                            "type": "array",
+                            "items": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                    "required": ["action"],
+                },
+            },
+        },
+    ]
+)
 _TOOL_DECLARATIONS_BY_NAME: dict[str, dict[str, Any]] = {
     t["function"]["name"]: t for t in _TOOL_DECLARATIONS
 }

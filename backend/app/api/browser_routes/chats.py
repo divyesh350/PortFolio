@@ -13,7 +13,7 @@ from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.session_manager import (
     send_session_command,
 )
-from app.core.utils import get_redis
+from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.jarvis import (
     BrowserSession,
     JarvisChatSession,
@@ -65,6 +65,10 @@ async def list_browser_chats(
             await db.execute(
                 select(JarvisChatSession)
                 .where(
+                    JarvisChatSession.tenantId == resolve_account_scope().tenant_id,
+                    JarvisChatSession.ownerId == resolve_account_scope().owner_id,
+                )
+                .where(
                     JarvisChatSession.agentId == BROWSER_COPILOT_AGENT_ID,
                     JarvisChatSession.archived.is_(False),
                 )
@@ -114,7 +118,13 @@ async def list_browser_chats(
     status_map: dict[str, str] = {}
     if b_ids:
         b_rows = (
-            (await db.execute(select(BrowserSession).where(BrowserSession.id.in_(b_ids))))
+            (
+                await db.execute(
+                    select(BrowserSession)
+                    .where(*owned(BrowserSession))
+                    .where(BrowserSession.id.in_(b_ids))
+                )
+            )
             .scalars()
             .all()
         )
@@ -142,7 +152,12 @@ async def create_browser_chat(
 ) -> dict[str, Any]:
     """Create a new Browser Copilot chat thread."""
     clean_title = (payload.title or "").strip() or "New Browser Chat"
-    chat = JarvisChatSession(title=clean_title[:80], agentId=BROWSER_COPILOT_AGENT_ID)
+    chat = JarvisChatSession(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
+        title=clean_title[:80],
+        agentId=BROWSER_COPILOT_AGENT_ID,
+    )
     db.add(chat)
     await db.commit()
     await db.refresh(chat)
@@ -159,7 +174,12 @@ async def update_browser_chat(
     """Rename, pin, or archive a Browser Copilot chat thread."""
     chat = (
         await db.execute(
-            select(JarvisChatSession).where(
+            select(JarvisChatSession)
+            .where(
+                JarvisChatSession.tenantId == resolve_account_scope().tenant_id,
+                JarvisChatSession.ownerId == resolve_account_scope().owner_id,
+            )
+            .where(
                 JarvisChatSession.id == chat_id,
                 JarvisChatSession.agentId == BROWSER_COPILOT_AGENT_ID,
             )
@@ -188,7 +208,12 @@ async def delete_browser_chat(
     """Delete a Browser Copilot chat thread, its messages, and any exclusive active browser session."""
     chat = (
         await db.execute(
-            select(JarvisChatSession).where(
+            select(JarvisChatSession)
+            .where(
+                JarvisChatSession.tenantId == resolve_account_scope().tenant_id,
+                JarvisChatSession.ownerId == resolve_account_scope().owner_id,
+            )
+            .where(
                 JarvisChatSession.id == chat_id,
                 JarvisChatSession.agentId == BROWSER_COPILOT_AGENT_ID,
             )
@@ -220,7 +245,9 @@ async def delete_browser_chat(
     if linked_bsid:
         bs_row = (
             await db.execute(
-                select(BrowserSession).where(
+                select(BrowserSession)
+                .where(*owned(BrowserSession))
+                .where(
                     BrowserSession.id == linked_bsid,
                     BrowserSession.status.in_(_ACTIVE_BROWSER_STATUSES),
                 )
@@ -242,7 +269,12 @@ async def list_browser_chat_messages(
     """Return chronological messages for one Browser Copilot chat thread."""
     chat = (
         await db.execute(
-            select(JarvisChatSession).where(
+            select(JarvisChatSession)
+            .where(
+                JarvisChatSession.tenantId == resolve_account_scope().tenant_id,
+                JarvisChatSession.ownerId == resolve_account_scope().owner_id,
+            )
+            .where(
                 JarvisChatSession.id == chat_id,
                 JarvisChatSession.agentId == BROWSER_COPILOT_AGENT_ID,
             )

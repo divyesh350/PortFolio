@@ -33,7 +33,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_http_client
+from app.core.utils import get_http_client, owned
 from app.db.models.jarvis import JarvisSettings
 from app.services.secrets import resolve_many_secrets
 
@@ -43,7 +43,9 @@ COOLDOWN_PREFIX = "jarvis:llm:cooldown:"
 HEALTH_PREFIX = "jarvis:llm:health:"
 RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
 _MIN_HEALTH_SAMPLES = 3
-WRITE_TOOL_NAMES = frozenset({"propose_crud", "gmail_propose_send", "browser_open_or_apply"})
+WRITE_TOOL_NAMES = frozenset(
+    {"workspace_propose", "propose_crud", "gmail_propose_send", "browser_open_or_apply"}
+)
 _FAST_TOOL_MODEL_IDS = frozenset(
     {
         "gemini-3.5-flash-lite",
@@ -356,7 +358,9 @@ async def select_candidate_models(
     agent_overrides: dict[str, Any] = {}
     if db is not None:
         try:
-            settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+            settings_row = (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
             if isinstance(settings_row, JarvisSettings):
                 policy = settings_row.llmRotationPolicy or "free_first_best"
                 if isinstance(settings_row.agentModelOverrides, dict):

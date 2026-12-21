@@ -9,7 +9,7 @@ from fastapi import APIRouter
 from sqlalchemy import desc, func, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
-from app.core.utils import resolve_account_scope
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import (
     GmailTriageItem,
@@ -23,7 +23,7 @@ from app.db.models.life_os import (
 )
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
-from app.services.gmail_monitor import serialize_triage_item
+from app.services.gmail_monitor import inbox_query, serialize_triage_item
 from app.services.telemetry_bus import (
     load_recent_snapshot,
 )
@@ -40,7 +40,9 @@ async def get_today_overview(
 ) -> dict[str, Any]:
     """Return unified scoped Today Neural Core snapshot (pulse, routines, tools, orbit, telemetry)."""
     scope = resolve_account_scope(admin)
-    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    settings_row = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
     today_date = now_local.date()
@@ -457,7 +459,7 @@ async def get_today_overview(
             serialize_triage_item(g)
             for g in (
                 await db.execute(
-                    select(GmailTriageItem)
+                    inbox_query()
                     .where(
                         GmailTriageItem.requiresAttention.is_(True),
                         GmailTriageItem.status == "unread",

@@ -71,7 +71,7 @@ from app.browser.session_manager import (
 )
 from app.core.config import get_settings
 from app.core.security import decrypt_secret
-from app.core.utils import redis_delete, redis_get_str
+from app.core.utils import owned, redis_delete, redis_get_str
 from app.db.models.jarvis import BrowserSession, SessionVaultEntry
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
@@ -465,6 +465,7 @@ async def load_vault_cookies_for_site(
     entry = (
         await db.execute(
             select(SessionVaultEntry)
+            .where(*owned(SessionVaultEntry))
             .where(
                 SessionVaultEntry.site == site,
                 SessionVaultEntry.revokedAt.is_(None),
@@ -607,7 +608,11 @@ async def execute_local_browser_session(
         from playwright.async_api import async_playwright
     except ImportError as exc:
         session_row = (
-            await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+            await db.execute(
+                select(BrowserSession)
+                .where(*owned(BrowserSession))
+                .where(BrowserSession.id == session_id)
+            )
         ).scalar_one_or_none()
         if session_row is not None:
             session_row.status = "failed"
@@ -620,7 +625,11 @@ async def execute_local_browser_session(
         raise RuntimeError("Playwright is not installed in this runtime container.") from exc
 
     session_row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if session_row is None:
         return {"ok": False, "error": "BrowserSession not found"}
@@ -628,11 +637,12 @@ async def execute_local_browser_session(
     # Enforce concurrent-session cap inside worker
     from app.services.entitlements import check_tenant_entitlement, record_browser_minutes
 
-    ent = await check_tenant_entitlement(db, "default", "docker_browser")
+    ent = await check_tenant_entitlement(db, session_row.tenantId, "docker_browser")
     max_conc = max(1, ent.max_concurrent_browsers) if ent.allowed else 0
     other_active = (
         await db.execute(
             select(func.count(BrowserSession.id)).where(
+                BrowserSession.tenantId == session_row.tenantId,
                 BrowserSession.id != session_id,
                 BrowserSession.providerUsed.in_(["local_indian_ip", "docker_chromium"]),
                 BrowserSession.status.in_(["running", "paused", "takeover", "review"]),
@@ -1163,6 +1173,8 @@ async def execute_local_browser_session(
         await redis_delete(redis_client, browser_latest_frame_key(session_id))
         elapsed_mins = max(1, int((time.monotonic() - started_mono) // 60))
         with contextlib.suppress(Exception):
-            await record_browser_minutes(db, "default", elapsed_mins, provider="docker_chromium")
+            await record_browser_minutes(
+                db, session_row.tenantId, elapsed_mins, provider="docker_chromium"
+            )
 
     return {"ok": True, "sessionId": session_id, "status": session_row.status}

@@ -16,30 +16,30 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.jarvis import CandidateApplyProfile
 
 
 async def get_or_create_candidate_profile(
     db: AsyncSession, *, for_update: bool = False
 ) -> CandidateApplyProfile:
-    """Return singleton `CandidateApplyProfile`, initializing defaults if absent."""
-    profile_query = select(CandidateApplyProfile).where(CandidateApplyProfile.id == "singleton")
+    """Return scoped `CandidateApplyProfile`, initializing defaults if absent."""
+    profile_query = select(CandidateApplyProfile).where(*owned(CandidateApplyProfile))
     if for_update:
         profile_query = profile_query.with_for_update().execution_options(populate_existing=True)
     row = (await db.execute(profile_query)).scalar_one_or_none()
     if row is not None:
         return row
-    settings = get_settings()
+    scope = resolve_account_scope()
     await db.execute(
         insert(CandidateApplyProfile)
         .values(
-            id="singleton",
-            fullName="Divyesh Bakaraniya",
-            email=settings.admin_email or "",
-            portfolioUrl=f"https://{settings.public_host}" if settings.public_host else None,
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
+            fullName="",
+            email="",
         )
-        .on_conflict_do_nothing(index_elements=[CandidateApplyProfile.id])
+        .on_conflict_do_nothing()
     )
     await db.commit()
     return (await db.execute(profile_query)).scalar_one()

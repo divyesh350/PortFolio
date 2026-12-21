@@ -374,6 +374,7 @@ async def google_login(
     next: str | None = None,
     prompt: str | None = None,
     workspace: bool = False,
+    extended: bool = False,
 ) -> Response:
     """Initiate Google OAuth flow (SSO or incremental Google Workspace Gmail/Calendar/Tasks)."""
     settings = get_settings()
@@ -420,6 +421,8 @@ async def google_login(
         else "openid email profile"
     )
 
+    if extended and workspace:
+        scope += " https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/drive.file"
     google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
     params = {
         "client_id": settings.google_client_id,
@@ -456,9 +459,12 @@ async def google_login(
 async def google_connect_workspace(
     request: Request,
     next: str = "/settings",
+    extended: bool = False,
 ) -> Response:
     """Trigger Google OAuth consent with Gmail + Calendar + Tasks scopes."""
-    return await google_login(request, next=next, prompt="consent", workspace=True)
+    return await google_login(
+        request, next=next, prompt="consent", workspace=True, extended=extended
+    )
 
 
 @router.get("/google/callback")
@@ -494,6 +500,9 @@ async def google_callback(
     import httpx
 
     if is_workspace:
+        linked_admin = await get_current_admin(request)
+        if not linked_admin or getattr(linked_admin, "role", None) != "owner":
+            return error_redirect("unauthorized_email")
         settings = await workspace_settings(settings)
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
@@ -543,6 +552,7 @@ async def google_callback(
                 await save_google_tokens(
                     session,
                     email=user_email,
+                    provider_id=str(userinfo.get("sub") or userinfo.get("id") or "") or None,
                     access_token=str(tokens.get("access_token") or ""),
                     refresh_token=tokens.get("refresh_token"),
                     expires_in=tokens.get("expires_in"),
@@ -552,6 +562,12 @@ async def google_callback(
             logging.getLogger(__name__).exception("Failed to save Google Workspace tokens")
             return error_redirect("workspace_token_save_failed")
 
+    if is_workspace:
+        response = RedirectResponse(url=return_to, status_code=302)
+        response.delete_cookie(
+            key=OAUTH_STATE_COOKIE, path="/", domain=_resolve_cookie_domain(request, settings)
+        )
+        return response
     token = create_session_token(
         AdminSessionPayload(
             sub=str(userinfo.get("id") or userinfo.get("sub") or "owner"),

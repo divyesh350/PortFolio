@@ -22,6 +22,7 @@ from app.core.utils import (
     MAX_TURN_CHARS,
     MAX_TURN_UTF8_BYTES,
     get_redis,
+    owned,
     redis_delete,
     redis_get_str,
     redis_set_str,
@@ -651,7 +652,9 @@ async def get_agents_and_models(
 ) -> dict[str, Any]:
     """Return specialist agent roster and dynamically unlocked LLM providers/models."""
     models_data = await list_available_models(db)
-    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    settings_row = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     return {
         "agents": serialize_agents(),
         "rotationPolicy": settings_row.llmRotationPolicy if settings_row else "free_first_best",

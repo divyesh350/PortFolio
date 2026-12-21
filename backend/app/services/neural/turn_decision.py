@@ -358,7 +358,9 @@ def analyze_turn_request(
     # Suppress write/action tools whenever user explicitly forbids writes.
     tools = list(get_tool_names_for_agents(list(agents), max_tools=6)) if agents else []
     if "no_write" in prohibitions:
-        tools = [t for t in tools if t not in ("propose_crud", "gmail_propose_send")]
+        tools = [
+            t for t in tools if t not in ("propose_crud", "workspace_propose", "gmail_propose_send")
+        ]
     if "no_apply" in prohibitions:
         tools = [t for t in tools if t != "browser_open_or_apply"]
     if "no_send_email" in prohibitions:

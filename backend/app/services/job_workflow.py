@@ -40,8 +40,10 @@ import httpx
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import AccountScope, owned, resolve_account_scope
 from app.db.models.cms import ResumeDocument
 from app.db.models.jarvis import CandidateApplyProfile, JobApplication
+from app.services.ats_sources import enrich_listings
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
     missing_profile_fields,
@@ -138,6 +140,8 @@ def _extract_company_and_role(raw_title: str, canonical_url: str) -> tuple[str, 
 
 async def get_active_resume_context(db: AsyncSession) -> dict[str, Any]:
     """Load active resume metadata & verified skills cleanly without failing when absent."""
+    if resolve_account_scope() != AccountScope():
+        return {"hasResume": False, "version": None, "skills": [], "summary": ""}
     try:
         resume = (
             await db.execute(
@@ -274,6 +278,11 @@ def serialize_job_application(row: JobApplication) -> dict[str, Any]:
         "salaryRange": row.salaryRange,
         "matchScore": row.matchScore,
         "matchReasons": row.matchReasonsJson if isinstance(row.matchReasonsJson, list) else [],
+        "postingDate": row.postingDate.isoformat() if row.postingDate else None,
+        "possiblyStale": (datetime.now(UTC) - row.postingDate) > timedelta(days=45)
+        if row.postingDate
+        else None,
+        "lastCheckedAt": row.lastCheckedAt.isoformat() if row.lastCheckedAt else None,
         "descriptionSnippet": row.descriptionSnippet,
         "draftAnswers": row.draftAnswersJson,
         "coverNote": row.coverNote,
@@ -316,16 +325,12 @@ async def discover_and_rank_jobs(
     rank with explainable reasons, and return actionable recommendations.
     """
     readiness = await assess_candidate_readiness(db)
-    if readiness["missingCoreFields"]:
-        missing = readiness["missingCoreFields"]
+    if not (role_query or readiness["targetRoles"] or readiness["profile"].currentTitle):
         return {
             "ok": False,
             "needsInput": True,
-            "missingFields": missing,
-            "reply": (
-                "Before I search and prepare job applications for you, please complete these "
-                f"essential profile fields: {', '.join(missing)}. Open Browser -> Profile or reply with them."
-            ),
+            "missingFields": ["role"],
+            "reply": "Which role should I search for?",
             "jobs": [],
         }
 
@@ -375,13 +380,20 @@ async def discover_and_rank_jobs(
 
     seen_hashes: set[str] = set()
     ranked_rows: list[JobApplication] = []
-    for item in raw.get("results") or []:
+    candidates = [
+        (r, *canonicalize_job_url(str(r.get("url") or ""))[:2])
+        for r in raw.get("results") or []
+        if isinstance(r, dict)
+    ]
+    for item in await enrich_listings(candidates):
         url = str(item.get("url") or "")
         canon, source, _host = canonicalize_job_url(url)
         if not canon:
             continue
         snippet = str(item.get("snippet") or "")[:500]
         company, role = _extract_company_and_role(str(item.get("title") or ""), canon)
+        company = str(item.get("company") or company)[:100]
+        role = str(item.get("role") or role)[:140]
         dedupe = compute_job_dedupe_hash(canon, company, role)
         if dedupe in seen_hashes:
             continue
@@ -418,10 +430,18 @@ async def discover_and_rank_jobs(
             )
 
         existing = (
-            await db.execute(select(JobApplication).where(JobApplication.dedupeHash == dedupe))
+            await db.execute(
+                select(JobApplication)
+                .where(*owned(JobApplication))
+                .where(JobApplication.dedupeHash == dedupe)
+            )
         ).scalar_one_or_none()
         if existing is None:
             app_row = JobApplication(
+                postingDate=item.get("postingDate"),
+                lastCheckedAt=item.get("lastCheckedAt"),
+                tenantId=resolve_account_scope().tenant_id,
+                ownerId=resolve_account_scope().owner_id,
                 company=company,
                 role=role,
                 source=source,
@@ -441,6 +461,8 @@ async def discover_and_rank_jobs(
             db.add(app_row)
             ranked_rows.append(app_row)
         else:
+            existing.postingDate = item.get("postingDate") or existing.postingDate
+            existing.lastCheckedAt = item.get("lastCheckedAt")
             existing.matchScore = score
             existing.matchReasonsJson = reasons
             existing.salaryRange = salary or existing.salaryRange
@@ -462,7 +484,7 @@ async def discover_and_rank_jobs(
             "missingPreferenceFields": readiness["missingPreferenceFields"],
             "missingCoreFields": readiness["missingCoreFields"],
             "reply": (
-                f"No direct verified ATS listings found for '{search_role}'"
+                f"No matching ATS listings found for '{search_role}'"
                 + (f" in {search_loc}" if search_loc else "")
                 + ". Try broadening the role/location or paste an application URL."
             ),
@@ -517,18 +539,28 @@ async def prepare_job_application_draft(
     job_row: JobApplication | None = None
     if job_id:
         job_row = (
-            await db.execute(select(JobApplication).where(JobApplication.id == job_id))
+            await db.execute(
+                select(JobApplication)
+                .where(*owned(JobApplication))
+                .where(JobApplication.id == job_id)
+            )
         ).scalar_one_or_none()
     elif job_url:
         canon, source, _ = canonicalize_job_url(job_url)
         target_url = canon or job_url.strip()
         dedupe = compute_job_dedupe_hash(target_url, "Custom", target_url)
         job_row = (
-            await db.execute(select(JobApplication).where(JobApplication.dedupeHash == dedupe))
+            await db.execute(
+                select(JobApplication)
+                .where(*owned(JobApplication))
+                .where(JobApplication.dedupeHash == dedupe)
+            )
         ).scalar_one_or_none()
         if job_row is None:
             company, role = _extract_company_and_role("", target_url)
             job_row = JobApplication(
+                tenantId=resolve_account_scope().tenant_id,
+                ownerId=resolve_account_scope().owner_id,
                 company=company,
                 role=role,
                 source=source or "manual",
@@ -611,6 +643,7 @@ async def list_tracked_jobs(
     """Return tracked `JobApplication` items ordered by matchScore / recent updates."""
     stmt = (
         select(JobApplication)
+        .where(*owned(JobApplication))
         .order_by(desc(JobApplication.updatedAt))
         .limit(max(1, min(100, limit)))
     )
@@ -632,7 +665,9 @@ async def update_job_status(
 ) -> JobApplication | None:
     """Update job application status, notes, cover note, or follow-up reminder date."""
     row = (
-        await db.execute(select(JobApplication).where(JobApplication.id == job_id))
+        await db.execute(
+            select(JobApplication).where(*owned(JobApplication)).where(JobApplication.id == job_id)
+        )
     ).scalar_one_or_none()
     if row is None:
         return None

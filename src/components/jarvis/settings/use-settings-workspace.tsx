@@ -336,7 +336,7 @@ export function useSettingsWorkspace() {
   const [channelBusy, setChannelBusy] = useState(false);
   const [connectionResult, setConnectionResult] = useState("");
   async function checkConnection(
-    action: "status" | "connect" | "send" | "workspace",
+    action: "status" | "connect" | "send" | "unlink" | "workspace",
   ) {
     if (
       action === "connect" &&
@@ -351,19 +351,11 @@ export function useSettingsWorkspace() {
       const response = await fetch(
         action === "workspace"
           ? "/api/jarvis/workspace/check"
-          : "/api/telegram/" + action,
+          : "/api/telegram/" + (action === "send" ? "test" : action),
         {
           method:
             action === "workspace" || action === "status" ? "GET" : "POST",
           cache: "no-store",
-          ...(action === "send"
-            ? {
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  text: "JARVIS test message. Telegram delivery is working.",
-                }),
-              }
-            : {}),
         },
       );
       const data = await response.json();
@@ -386,6 +378,9 @@ export function useSettingsWorkspace() {
         setConnectionResult(
           "@" +
             data.bot.username +
+            (data.verifiedAt
+              ? " · Verified " + new Date(data.verifiedAt).toLocaleString()
+              : " · Unverified") +
             " · " +
             (data.private ? "Private chat" : "Use a private chat") +
             " · " +
@@ -400,8 +395,10 @@ export function useSettingsWorkspace() {
       } else
         setConnectionResult(
           action === "send"
-            ? "Test message sent."
-            : "Webhook registered. Send /status to your bot to check delivery.",
+            ? "Reply with the /verify command in Telegram within 5 minutes, then check status here."
+            : action === "unlink"
+              ? "Unlinked."
+              : "Webhook registered. Send /status to your bot to check delivery.",
         );
     } catch (error) {
       setConnectionResult(

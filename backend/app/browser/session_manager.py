@@ -30,6 +30,7 @@ from app.core.config import get_settings
 from app.core.security import encrypt_secret
 from app.core.utils import (
     enqueue_arq_job,
+    owned,
     redis_delete,
     redis_get_str,
     redis_set_str,
@@ -208,6 +209,7 @@ async def decide_submission(
     session = (
         await db.execute(
             select(BrowserSession)
+            .where(*owned(BrowserSession))
             .where(BrowserSession.id == sid)
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -259,12 +261,15 @@ async def claim_submission(db: AsyncSession, session_id: str, proposal_id: str) 
     claim = await db.execute(
         update(BrowserSession)
         .where(
+            *owned(BrowserSession),
             BrowserSession.id == session_id,
             BrowserSession.status == "review",
             BrowserSession.stage == "dispatching",
             BrowserSession.submitProposalId == proposal_id,
             select(JarvisProposal.id)
             .where(
+                JarvisProposal.tenantId == BrowserSession.tenantId,
+                JarvisProposal.ownerId == BrowserSession.ownerId,
                 JarvisProposal.id == proposal_id,
                 JarvisProposal.status == "approved",
                 JarvisProposal.expiresAt > datetime.now(UTC),
@@ -395,10 +400,16 @@ async def store_cookies_in_vault(
     expires = now + timedelta(days=7)
 
     conn = (
-        await db.execute(select(SiteConnection).where(SiteConnection.site == clean_site))
+        await db.execute(
+            select(SiteConnection)
+            .where(*owned(SiteConnection))
+            .where(SiteConnection.site == clean_site)
+        )
     ).scalar_one_or_none()
     if conn is None:
         conn = SiteConnection(
+            tenantId=resolve_account_scope().tenant_id,
+            ownerId=resolve_account_scope().owner_id,
             site=clean_site,
             loginState="connected",
             authMode="cookie_vault",
@@ -423,7 +434,9 @@ async def store_cookies_in_vault(
     old_rows = (
         (
             await db.execute(
-                select(SessionVaultEntry).where(
+                select(SessionVaultEntry)
+                .where(*owned(SessionVaultEntry))
+                .where(
                     SessionVaultEntry.site == clean_site,
                     SessionVaultEntry.revokedAt.is_(None),
                 )
@@ -436,6 +449,8 @@ async def store_cookies_in_vault(
         old.revokedAt = now
 
     entry = SessionVaultEntry(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
         site=clean_site,
         siteConnectionId=conn.id,
         domainFilter=domain_filter or clean_site,
@@ -471,7 +486,11 @@ async def send_session_command(
 ) -> dict[str, Any]:
     """Send a control command (`takeover`, `resume`, `pause`, `kill`, `browser_act`, `capture_cookies`, `approve_submit`) to a running browser session."""
     session_row = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if session_row is None:
         return {"ok": False, "error": "Session not found"}
@@ -579,6 +598,8 @@ async def create_browser_session(
         {"steps": [], "pendingGoal": clean_pending} if clean_pending else None
     )
     row = BrowserSession(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
         provider=provider,
         providerUsed=provider,
         site=site,
@@ -599,6 +620,7 @@ async def create_browser_session(
     existing_cookie_entry = (
         await db.execute(
             select(SessionVaultEntry)
+            .where(*owned(SessionVaultEntry))
             .where(
                 SessionVaultEntry.site == site,
                 SessionVaultEntry.revokedAt.is_(None),
@@ -634,6 +656,7 @@ async def get_active_browser_session(db: AsyncSession) -> BrowserSession | None:
     return (
         await db.execute(
             select(BrowserSession)
+            .where(*owned(BrowserSession))
             .where(BrowserSession.status.in_(["queued", "running", "paused", "takeover", "review"]))
             .order_by(BrowserSession.startedAt.desc())
             .limit(1)

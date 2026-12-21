@@ -106,6 +106,7 @@ async def test_voice_acknowledges_before_workers_finish(postgres_app, monkeypatc
         JarvisToolCallEvent,
     )
     from app.db.models.skills_artifacts import JarvisArtifact
+    from app.db.models.workflow import DurableTaskRun
     from app.services import background_agents as agents
     from app.services.orchestrator import run_neural_turn
 
@@ -117,6 +118,7 @@ async def test_voice_acknowledges_before_workers_finish(postgres_app, monkeypatc
     try:
         async with engine.begin() as conn:
             for model in (
+                DurableTaskRun,
                 JarvisArtifact,
                 JarvisChatSession,
                 JarvisMessage,

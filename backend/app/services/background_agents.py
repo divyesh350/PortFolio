@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import AccountScope, enqueue_arq_job
+from app.core.utils import AccountScope, account_context, enqueue_arq_job
 from app.db.models.jarvis import JarvisMessage
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_manager
@@ -37,7 +37,7 @@ ACTION = re.compile(
 STATUS = re.compile(
     r"(?:what(?:'s| is) (?:the |my )?(?:background )?task status|"
     r"(?:show|check|read)(?: me)? (?:my |the )?(?:background tasks|task results|latest result)|"
-    r"are (?:my |the )?background tasks done|background task status)[?.!]*",
+    r"what happened to (?:that|my|the) research|(?:my )?research status|are (?:my |the )?background tasks done|background task status)[?.!]*",
     re.I,
 )
 
@@ -545,6 +545,7 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
             item.summary = "Expired"
             await db.commit()
             return
+        tenant, owner = item.tenantId, item.ownerId
         kind = item.tagsJson[1]
         raw_meta = json.loads(item.contentText or "{}")
         attempt = raw_meta.get("attempts", 0)
@@ -559,91 +560,95 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
     result = ""
     summary_badge = ""
     try:
-        async with asyncio.timeout(240), maker() as db:
-            if kind == "Research":
-                data = await unified_research(db, query)
-                if not data.get("error") and data.get("data"):
-                    result = json.dumps([data], ensure_ascii=False, default=str, indent=2)
-            elif kind == "Assistant":
-                from app.services.llm_router import call_llm
+        with account_context(tenant, owner):
+            async with asyncio.timeout(240), maker() as db:
+                if kind == "Research":
+                    data = await unified_research(db, query)
+                    if not data.get("error") and data.get("data"):
+                        result = json.dumps([data], ensure_ascii=False, default=str, indent=2)
+                elif kind == "Assistant":
+                    from app.services.llm_router import call_llm
 
-                response = await call_llm(
-                    db,
-                    ctx.get("redis"),
-                    system_prompt=(
-                        "Complete this standalone writing, reasoning or planning request in Markdown. "
-                        "You have no tools or external access. Never claim to have performed external actions."
-                    ),
-                    user_prompt=query,
-                    max_tokens=2400,
-                )
-                result = str(response.get("text") or "").strip()
-            elif kind == "Job Scout":
-                req_limit = max(1, min(int(task_constraints.get("limit") or 5), 10))
-                remote = bool(
-                    task_constraints.get("remoteOnly")
-                    or task_constraints.get("workMode") == "remote"
-                )
-                stack = str(task_constraints.get("stack") or "")
-                city = "" if remote else str(task_constraints.get("location") or "")
-                annual = task_constraints.get("salaryPeriod") == "annual"
-                minimum = task_constraints.get("minSalaryInr")
-                # Rank the bounded ATS candidate pool before applying the user's display cap.
-                data = await discover_and_rank_jobs(
-                    db,
-                    role_query=stack or None,
-                    location_query="remote" if remote else city or None,
-                    limit=15,
-                    compare_resume=bool(task_constraints.get("compareResume")),
-                )
-                if data.get("ok"):
-                    partitioned = deduplicate_and_partition_jobs(
-                        list(data.get("jobs") or []),
-                        stack=stack,
-                        city=city,
-                        limit=req_limit,
-                        min_monthly_salary_inr=None if annual else minimum,
-                        min_annual_salary_inr=minimum if annual else None,
-                        strict_salary=bool(task_constraints.get("strictSalary")),
-                        remote_only=remote,
+                    response = await call_llm(
+                        db,
+                        ctx.get("redis"),
+                        system_prompt=(
+                            "Complete this standalone writing, reasoning or planning request in Markdown. "
+                            "You have no tools or external access. Never claim to have performed external actions."
+                        ),
+                        user_prompt=query,
+                        max_tokens=2400,
                     )
-                    summary_badge = partitioned["summaryLine"]
-                    public_fields = {
-                        "id",
-                        "company",
-                        "role",
-                        "source",
-                        "url",
-                        "canonicalUrl",
-                        "jobUrl",
-                        "location",
-                        "workMode",
-                        "salaryRange",
-                        "salaryStatus",
-                        "monthlySalaryInr",
-                        "annualSalaryInr",
-                        "displayPosition",
-                        "matchReasons",
-                        "matchScore",
-                        "descriptionSnippet",
-                        "retrievedAt",
-                        "meetsConstraints",
-                        "resumeVersion",
-                    }
-                    # Keep application answers, notes and history out of the model's comparison context.
-                    result = json.dumps(
-                        [
-                            {k: v for k, v in row.items() if k in public_fields}
-                            for row in partitioned["displayOrder"]
-                        ],
-                        ensure_ascii=False,
-                        default=str,
-                        indent=2,
+                    result = str(response.get("text") or "").strip()
+                elif kind == "Job Scout":
+                    req_limit = max(1, min(int(task_constraints.get("limit") or 5), 10))
+                    remote = bool(
+                        task_constraints.get("remoteOnly")
+                        or task_constraints.get("workMode") == "remote"
                     )
-                elif data.get("needsInput") and not data.get("providerUnavailable"):
-                    state = "Needs profile"
-            if result:
-                state = "Ready"
+                    stack = str(task_constraints.get("stack") or "")
+                    city = "" if remote else str(task_constraints.get("location") or "")
+                    annual = task_constraints.get("salaryPeriod") == "annual"
+                    minimum = task_constraints.get("minSalaryInr")
+                    # Rank the bounded ATS candidate pool before applying the user's display cap.
+                    data = await discover_and_rank_jobs(
+                        db,
+                        role_query=stack or None,
+                        location_query="remote" if remote else city or None,
+                        limit=15,
+                        compare_resume=bool(task_constraints.get("compareResume")),
+                    )
+                    if data.get("ok"):
+                        partitioned = deduplicate_and_partition_jobs(
+                            list(data.get("jobs") or []),
+                            stack=stack,
+                            city=city,
+                            limit=req_limit,
+                            min_monthly_salary_inr=None if annual else minimum,
+                            min_annual_salary_inr=minimum if annual else None,
+                            strict_salary=bool(task_constraints.get("strictSalary")),
+                            remote_only=remote,
+                        )
+                        summary_badge = partitioned["summaryLine"]
+                        public_fields = {
+                            "id",
+                            "company",
+                            "role",
+                            "source",
+                            "url",
+                            "canonicalUrl",
+                            "jobUrl",
+                            "location",
+                            "workMode",
+                            "salaryRange",
+                            "salaryStatus",
+                            "monthlySalaryInr",
+                            "annualSalaryInr",
+                            "displayPosition",
+                            "matchReasons",
+                            "matchScore",
+                            "descriptionSnippet",
+                            "retrievedAt",
+                            "lastCheckedAt",
+                            "postingDate",
+                            "possiblyStale",
+                            "meetsConstraints",
+                            "resumeVersion",
+                        }
+                        # Keep application answers, notes and history out of the model's comparison context.
+                        result = json.dumps(
+                            [
+                                {k: v for k, v in row.items() if k in public_fields}
+                                for row in partitioned["displayOrder"]
+                            ],
+                            ensure_ascii=False,
+                            default=str,
+                            indent=2,
+                        )
+                    elif data.get("needsInput") and not data.get("providerUnavailable"):
+                        state = "Needs profile"
+                if result:
+                    state = "Ready"
     except TimeoutError:
         state = "Timed out"
     except Exception:

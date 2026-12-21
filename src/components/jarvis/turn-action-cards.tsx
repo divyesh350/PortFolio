@@ -11,6 +11,7 @@
  */
 
 "use client";
+import { ProposalPreview } from "@/components/jarvis/proposal-preview";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -88,6 +89,7 @@ interface TurnActionCardsProps {
 const EXTERNAL_APPROVAL_KINDS = new Set([
   "browser_apply_submit",
   "gmail_send",
+  "workspace_write",
   "email_send",
   "outreach_batch",
   "calendar_delete",
@@ -590,9 +592,10 @@ export function TurnActionCards({
                       </span>
                       {p.entity ? <span>{p.entity}</span> : null}
                     </div>
-                    <div className="mt-0.5 truncate font-medium text-cd-text">
+                    <div className="mt-0.5 font-medium wrap-anywhere text-cd-text">
                       {p.summary}
                     </div>
+                    <ProposalPreview payload={p.payload} />
                   </div>
                   {isPending ? (
                     <div className="flex shrink-0 items-center gap-1.5">

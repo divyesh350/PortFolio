@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.jarvis import (
     BrowserSession,
 )
@@ -78,7 +79,12 @@ async def list_sessions(
     status: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
-    query = select(BrowserSession).order_by(desc(BrowserSession.startedAt)).limit(limit)
+    query = (
+        select(BrowserSession)
+        .where(*owned(BrowserSession))
+        .order_by(desc(BrowserSession.startedAt))
+        .limit(limit)
+    )
     if site:
         query = query.where(BrowserSession.site == site)
     if status:
@@ -94,6 +100,8 @@ async def create_session(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     session = BrowserSession(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
         provider=payload.provider,
         site=payload.site,
         sourceUrl=payload.sourceUrl,
@@ -117,7 +125,11 @@ async def get_session(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     session = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -132,7 +144,11 @@ async def update_session(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     session = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -150,7 +166,11 @@ async def delete_session(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     session = (
-        await db.execute(select(BrowserSession).where(BrowserSession.id == session_id))
+        await db.execute(
+            select(BrowserSession)
+            .where(*owned(BrowserSession))
+            .where(BrowserSession.id == session_id)
+        )
     ).scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")

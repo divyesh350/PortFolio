@@ -211,6 +211,13 @@ async def test_career_concurrent_first_load(postgres_app):
             ]:
                 sql = next(migrations.glob(f"{prefix}*/migration.sql")).read_text()
                 await conn.execute(text(statement + sql.split(statement, 1)[1].split(";")[0]))
+            # Apply the candidate columns introduced by the Wave 1 migration.
+            sql = next(migrations.glob("20261221120000*/migration.sql")).read_text()
+            for prefix in [
+                'ALTER TABLE "CandidateApplyProfile"',
+                'CREATE UNIQUE INDEX IF NOT EXISTS "CandidateApplyProfile_tenant_owner_key"',
+            ]:
+                await conn.execute(text(prefix + sql.split(prefix, 1)[1].split(";")[0]))
             for model in (ResumeDocument, JobApplication):
                 await conn.run_sync(model.__table__.create)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -224,7 +231,11 @@ async def test_career_concurrent_first_load(postgres_app):
                 await conn.execute(text('ALTER TABLE "CandidateApplyProfile" DROP COLUMN version'))
                 await conn.execute(
                     JobApplication.__table__.insert().values(
-                        company="Example", role="Developer", dedupeHash="test"
+                        company="Example",
+                        role="Developer",
+                        dedupeHash="test",
+                        tenantId="default",
+                        ownerId="default",
                     )
                 )
             assert (await client.get(PROFILE)).status_code == 503
@@ -254,6 +265,157 @@ async def test_career_concurrent_first_load(postgres_app):
             assert (await client.get(PROFILE)).status_code == 503
             async with engine.begin() as conn:
                 await conn.execute(text(repair))
+                for prefix in [
+                    'ALTER TABLE "CandidateApplyProfile"',
+                    'CREATE UNIQUE INDEX IF NOT EXISTS "CandidateApplyProfile_tenant_owner_key"',
+                ]:
+                    await conn.execute(text(prefix + sql.split(prefix, 1)[1].split(";")[0]))
             assert (await client.get(PROFILE)).json()["version"] == 1
+    finally:
+        await engine.dispose()
+
+
+async def test_separate_workspace_credentials_and_profiles(postgres_app, monkeypatch):
+    from app.core.utils import account_context
+    from app.db.models.jarvis import GmailTriageItem, GoogleOAuthCredential, JarvisSettings
+    from app.services import gmail_monitor as gm
+    from app.services.candidate_profile import get_or_create_candidate_profile
+
+    _, engine = postgres_app()
+    monkeypatch.setattr(gm, "_auth_secret", lambda: "test" * 12)
+    try:
+        async with engine.begin() as conn:
+            for model in (
+                CandidateApplyProfile,
+                JarvisSettings,
+                GoogleOAuthCredential,
+                GmailTriageItem,
+            ):
+                await conn.run_sync(model.__table__.create)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            for user in ("a", "b"):
+                with account_context("tenant", user):
+                    profile = await get_or_create_candidate_profile(db)
+                    assert not profile.fullName
+                    profile.fullName = user
+                    cred = await gm.save_google_tokens(
+                        db,
+                        email="shared@example.org",
+                        provider_id="id",
+                        access_token=user,
+                        refresh_token=None,
+                        expires_in=3600,
+                        scopes=["gmail.readonly"],
+                    )
+                    db.add(
+                        GmailTriageItem(
+                            tenantId="tenant",
+                            ownerId=user,
+                            googleCredentialId=cred.id,
+                            gmailMessageId="same",
+                            sender=user,
+                            subject="Hi",
+                            receivedAt=cred.expiresAt,
+                        )
+                    )
+                    await db.commit()
+            for user in ("a", "b"):
+                with account_context("tenant", user):
+                    assert (await get_or_create_candidate_profile(db)).fullName == user
+                    assert (await gm.get_valid_google_access_token(db))[0] == user
+                    assert [row.sender for row in await db.scalars(gm.inbox_query())] == [user]
+            with account_context("other", "a"):
+                assert (await gm.get_valid_google_access_token(db)) == (None, None)
+    finally:
+        await engine.dispose()
+
+
+async def test_telegram_round_trip_replay_and_unlink(postgres_app, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.api import telegram as tg
+    from app.core.security import AdminSessionPayload
+    from app.db.models.platform import TelegramLink, TelegramLinkCode, TelegramUpdateReceipt
+    from app.services import background_agents
+
+    app, engine = postgres_app()
+    app.include_router(tg.router)
+    app.dependency_overrides[get_current_admin] = lambda: AdminSessionPayload(
+        sub="tester", email="demo@example.org", name="Test", role="owner"
+    )
+    monkeypatch.setattr(tg, "credentials", AsyncMock(return_value=("42:test", "123", "secret")))
+    send = AsyncMock(return_value={"message_id": 4})
+    monkeypatch.setattr(tg, "telegram", send)
+    tasks = AsyncMock(return_value=[{"title": "Research", "state": "Ready"}])
+    monkeypatch.setattr(background_agents, "recent_tasks", tasks)
+    try:
+        async with engine.begin() as conn:
+            for model in (TelegramLink, TelegramLinkCode, TelegramUpdateReceipt):
+                await conn.run_sync(model.__table__.create)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test/api/telegram/"
+        ) as client:
+
+            async def inbound(uid, command):
+                return (
+                    await client.post(
+                        "webhook",
+                        headers={"X-Telegram-Bot-Api-Secret-Token": "secret"},
+                        json={
+                            "update_id": uid,
+                            "message": {
+                                "chat": {"id": 123, "type": "private"},
+                                "from": {"id": 123},
+                                "text": command,
+                            },
+                        },
+                    )
+                ).json()
+
+            assert (await client.post("test")).status_code == 200
+            cmd = send.await_args.kwargs["text"].splitlines()[-1]
+            assert "Verified" in (await inbound(1, cmd))["text"]
+            assert (await inbound(1, cmd))["status"] == "duplicate"
+            assert (await inbound(2, cmd))["status"] == "ignored"
+            assert "Ready" in (await inbound(3, "/tasks"))["text"]
+            assert tasks.await_args.kwargs["scope"].owner_id == "tester"
+            assert (await client.post("unlink")).status_code == 200
+            assert "Verify" in (await inbound(4, "/tasks"))["text"]
+            tasks.assert_awaited_once()
+            assert (
+                await client.post("send", json={"text": "Should be blocked"})
+            ).status_code == 409
+            send.assert_awaited_once()
+    finally:
+        await engine.dispose()
+
+
+async def test_active_browser_session_is_account_scoped(postgres_app):
+    from app.browser.session_manager import get_active_browser_session
+    from app.core.utils import account_context
+    from app.db.models.jarvis import BrowserSession
+
+    _, engine = postgres_app()
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(BrowserSession.__table__.create)
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            for owner in ("a", "b"):
+                db.add(
+                    BrowserSession(
+                        id=owner,
+                        provider="test",
+                        site="example.org",
+                        status="running",
+                        tenantId="t",
+                        ownerId=owner,
+                    )
+                )
+            await db.commit()
+            for owner in ("a", "b"):
+                with account_context("t", owner):
+                    assert (await get_active_browser_session(db)).id == owner
+            with account_context("other", "a"):
+                assert await get_active_browser_session(db) is None
     finally:
         await engine.dispose()

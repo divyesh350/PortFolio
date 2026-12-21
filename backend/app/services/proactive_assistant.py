@@ -37,6 +37,7 @@ from redis.asyncio import Redis
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.jarvis import JarvisProposal, JarvisSettings, JobApplication
 from app.db.models.life_os import (
     HabitDefinition,
@@ -139,7 +140,9 @@ async def build_daily_briefing_payload(
     now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     """Assemble factual daily briefing summary from live DB state in configured timezone."""
-    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    settings_row = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     ref_utc = now_utc or datetime.now(UTC)
     now_local, day_start_utc, day_end_utc = local_day_bounds_utc(ref_utc, tz_name=tz_name)
@@ -253,6 +256,7 @@ async def build_daily_briefing_payload(
         (
             await db.execute(
                 select(JobApplication)
+                .where(*owned(JobApplication))
                 .where(
                     JobApplication.status.in_(["submitted", "interview", "awaiting_approval"]),
                     JobApplication.followUpAt.is_not(None),
@@ -436,13 +440,17 @@ async def _upsert_notification(
     """Create a deduplicated `JarvisNotification`; return `(row, created)`."""
     existing = (
         await db.execute(
-            select(JarvisNotification).where(JarvisNotification.dedupeKey == dedupe_key)
+            select(JarvisNotification)
+            .where(*owned(JarvisNotification))
+            .where(JarvisNotification.dedupeKey == dedupe_key)
         )
     ).scalar_one_or_none()
     if existing is not None:
         return existing, False
 
     row = JarvisNotification(
+        tenantId=resolve_account_scope().tenant_id,
+        ownerId=resolve_account_scope().owner_id,
         dedupeKey=dedupe_key,
         kind=kind,
         title=title[:180],
@@ -482,7 +490,9 @@ async def run_proactive_tick(
     """
     del redis_client
     ref_utc = now_utc or datetime.now(UTC)
-    settings_row = (await db.execute(select(JarvisSettings).limit(1))).scalar_one_or_none()
+    settings_row = (
+        await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+    ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     now_local = ref_utc.astimezone(resolve_timezone(tz_name))
     today_str = now_local.date().isoformat()
@@ -585,6 +595,7 @@ async def run_proactive_tick(
             (
                 await db.execute(
                     select(JobApplication)
+                    .where(*owned(JobApplication))
                     .where(
                         JobApplication.status.in_(["submitted", "interview"]),
                         JobApplication.followUpAt.is_not(None),
@@ -633,6 +644,7 @@ async def list_recent_notifications(db: AsyncSession, *, limit: int = 30) -> lis
         (
             await db.execute(
                 select(JarvisNotification)
+                .where(*owned(JarvisNotification))
                 .where(JarvisNotification.webDismissedAt.is_(None))
                 .order_by(desc(JarvisNotification.createdAt))
                 .limit(max(1, min(100, limit)))

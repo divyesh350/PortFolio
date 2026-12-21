@@ -13,6 +13,7 @@ from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.browser.session_manager import (
     store_cookies_in_vault,
 )
+from app.core.utils import owned
 from app.db.models.jarvis import (
     SessionVaultEntry,
     SiteConnection,
@@ -57,7 +58,13 @@ async def list_connections(
     db: DatabaseSession,
 ) -> list[dict[str, Any]]:
     rows = (
-        (await db.execute(select(SiteConnection).order_by(SiteConnection.site.asc())))
+        (
+            await db.execute(
+                select(SiteConnection)
+                .where(*owned(SiteConnection))
+                .order_by(SiteConnection.site.asc())
+            )
+        )
         .scalars()
         .all()
     )
@@ -71,7 +78,9 @@ async def get_connection(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     conn = (
-        await db.execute(select(SiteConnection).where(SiteConnection.site == site))
+        await db.execute(
+            select(SiteConnection).where(*owned(SiteConnection)).where(SiteConnection.site == site)
+        )
     ).scalar_one_or_none()
     if not conn:
         raise HTTPException(status_code=404, detail="Connection not found")
@@ -84,7 +93,11 @@ async def list_vault_entries(
     db: DatabaseSession,
     site: str | None = None,
 ) -> list[dict[str, Any]]:
-    query = select(SessionVaultEntry).order_by(desc(SessionVaultEntry.createdAt))
+    query = (
+        select(SessionVaultEntry)
+        .where(*owned(SessionVaultEntry))
+        .order_by(desc(SessionVaultEntry.createdAt))
+    )
     if site:
         query = query.where(SessionVaultEntry.site == site)
     rows = (await db.execute(query)).scalars().all()
@@ -123,7 +136,11 @@ async def revoke_vault_entry(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     entry = (
-        await db.execute(select(SessionVaultEntry).where(SessionVaultEntry.id == entry_id))
+        await db.execute(
+            select(SessionVaultEntry)
+            .where(*owned(SessionVaultEntry))
+            .where(SessionVaultEntry.id == entry_id)
+        )
     ).scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Vault entry not found")

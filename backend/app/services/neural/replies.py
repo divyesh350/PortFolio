@@ -103,9 +103,11 @@ def _build_deterministic_reply(
                     sample_with_site = data.get("sampleWithWebsite") or []
                     web_leads = data.get("webLeads") or []
 
+                    if data.get("note"):
+                        lines.append(str(data["note"]))
                     if leads_no_site:
                         lines.append(
-                            f"Found **{len(leads_no_site)}** businesses without a website for **{q_label}**:"
+                            f"Found **{len(leads_no_site)}** businesses needing website verification for **{q_label}**:"
                         )
                         lines.append("")
                         lines.append("| Business | Address | Phone | Rating |")
@@ -120,7 +122,7 @@ def _build_deterministic_reply(
                     elif sample_with_site:
                         with_count = data.get("withWebsiteCount", len(sample_with_site))
                         lines.append(
-                            f"Found **0** businesses without a website for **{q_label}** "
+                            f"Found **0** businesses needing website verification for **{q_label}** "
                             f"({with_count} businesses had websites listed):"
                         )
                         for biz in sample_with_site[:5]:
