@@ -61,7 +61,7 @@ async def test_429_switches_provider_and_records_retry_after(monkeypatch):
     result = await llm_router.call_llm(None, redis, system_prompt="System", user_prompt="Hello")
     assert result["provider"] == "groq"
     assert attempted == ["gemini", "groq"]
-    assert await redis.get("jarvis:llm:cooldown:gemini:gemini-3.8-flash")
+    assert await redis.get("jarvis:llm:cooldown:gemini:gemini-helium")
     assert (
         llm_router._retry_delay(httpx.Response(429, headers={"Retry-After": "360"}), default=120)
         == 360
@@ -129,3 +129,37 @@ async def test_cartesia_mp3_request(monkeypatch):
         result = await provider.synthesize(TTSRequest(text="Hello"))
         assert result.audio == b"mp3"
         assert result.content_type == "audio/mpeg"
+
+
+@pytest.mark.asyncio
+async def test_helium_preferences_and_fallback(monkeypatch):
+    monkeypatch.setattr(
+        llm_router,
+        "get_configured_provider_keys",
+        AsyncMock(return_value={"gemini": "fake", "groq": "fake"}),
+    )
+    redis = FakeRedis()
+    for agent in (
+        "auto",
+        "strategy",
+        "research",
+        "browser",
+        "skills",
+        "obsidian",
+        "coding",
+        "jobs",
+        "memory",
+    ):
+        models, _ = await llm_router.select_candidate_models(
+            None, redis, agent_id=agent, require_streaming=True
+        )
+        assert models[0].model_id == "gemini-helium"
+        assert models[0].tier == "free"
+        assert models[1].provider == "groq"
+    voice, _ = await llm_router.select_candidate_models(None, redis, agent_id="voice")
+    assert voice[0].model_id == "openai/gpt-oss-20b"
+    tools, _ = await llm_router.select_candidate_models(None, redis, require_tools=True)
+    assert tools and all(m.model_id != "gemini-helium" for m in tools)
+    await llm_router._mark_cooldown(redis, "gemini", "gemini-helium")
+    fallback, _ = await llm_router.select_candidate_models(None, redis)
+    assert fallback[0].model_id == "gemini-4-hydrogen"

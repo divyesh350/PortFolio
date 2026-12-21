@@ -59,16 +59,18 @@ _FAST_TOOL_MODEL_IDS = frozenset(
     }
 )
 PAID_POLICIES = frozenset({"best_quality", "hybrid"})
+HELIUM = "gemini-helium"
+REASONING_ORDER = (HELIUM, "gemini-4-hydrogen", "gemini-3.8-flash", "openai/gpt-oss-120b")
 AGENT_PREFERENCES = {
-    "auto": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
+    "auto": REASONING_ORDER,
     "voice": ("openai/gpt-oss-20b", "gemini-3.5-flash-lite", "nvidia/nemotron-3.5-bolt-e4b"),
     "life_os": ("gemini-3.5-flash-lite", "openai/gpt-oss-20b"),
     "gmail": ("gemini-3.5-flash-lite", "openai/gpt-oss-20b"),
-    "research": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
-    "obsidian": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
-    "browser": ("gemini-3.8-flash", "openai/gpt-oss-120b"),
-    "skills": ("gemini-3.8-flash", "qwen/qwen4-35b-a3b"),
-    "strategy": ("gemini-4-hydrogen", "openai/gpt-oss-120b"),
+    "research": REASONING_ORDER,
+    "obsidian": REASONING_ORDER,
+    "browser": REASONING_ORDER,
+    "skills": REASONING_ORDER,
+    "strategy": REASONING_ORDER,
 }
 
 
@@ -89,6 +91,9 @@ class ModelSpec:
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
+    ModelSpec(
+        "gemini", HELIUM, "Gemini Helium", "free", 96, is_reasoning=True, context_window=1_000_000
+    ),
     ModelSpec(
         "gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "free", 96, True, True, True, 1_000_000
     ),
@@ -587,7 +592,9 @@ async def _invoke_gemini(
             contents.append({"role": role, "parts": [{"text": text}]})
 
     gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
-    if tools and "2.5-flash" in model_id:
+    if model_id == HELIUM:
+        gen_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
+    elif tools and "2.5-flash" in model_id:
         gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
 
     body: dict[str, Any] = {
