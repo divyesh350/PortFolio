@@ -24,7 +24,13 @@ from redis.asyncio import Redis
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import redis_delete, redis_get_str, redis_set_str, tenant_redis_key
+from app.core.utils import (
+    redis_delete,
+    redis_get_str,
+    redis_set_str,
+    resolve_account_scope,
+    tenant_redis_key,
+)
 from app.db.models.jarvis import JarvisProposal, JarvisSettings
 from app.db.models.life_os import (
     FinanceBudget,
@@ -646,7 +652,10 @@ async def queue_crud_proposal(
         if norm_entity.startswith("finance_") or norm_entity == "recurring_commitment"
         else "life_os_crud"
     )
+    scope = resolve_account_scope()
     prop = JarvisProposal(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
         source=source,
         kind=kind,
         summary=summary[:240],

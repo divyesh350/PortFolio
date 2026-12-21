@@ -184,9 +184,43 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
         return [req]
 
     low = prompt.lower()
+    # Descriptive/learning mentions like "I work with Gmail and want to learn agents"
+    # must stay conversational and must not launch external tools like Gmail/Browser.
+    from app.services.neural.intent import (
+        is_informational_mention,
+        is_non_action_finance_statement,
+    )
+
+    suppress_gmail = is_informational_mention(prompt) and not any(
+        p in low
+        for p in (
+            "check my gmail",
+            "check gmail",
+            "check inbox",
+            "unread email",
+            "send email",
+            "reply to",
+        )
+    )
+    suppress_browser = (
+        is_informational_mention(prompt)
+        and "http://" not in low
+        and "https://" not in low
+        and "open " not in low
+    )
+    suppress_finance_only = (
+        is_non_action_finance_statement(prompt) and "task" not in low and "habit" not in low
+    )
+
     matched: list[str] = []
     for spec in AGENT_SPECS:
         if spec.id == "auto":
+            continue
+        if spec.id == "gmail" and suppress_gmail:
+            continue
+        if spec.id == "browser" and suppress_browser:
+            continue
+        if spec.id == "life_os" and suppress_finance_only:
             continue
         if any(kw in low for kw in spec.keywords):
             matched.append(spec.id)
@@ -201,7 +235,11 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
     ):
         matched.insert(0, "browser")
 
-    return matched[:4] if matched else ["obsidian", "life_os"]
+    return (
+        matched[:4]
+        if matched
+        else (["obsidian"] if suppress_finance_only else ["obsidian", "life_os"])
+    )
 
 
 AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {

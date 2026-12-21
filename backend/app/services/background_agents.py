@@ -9,10 +9,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import enqueue_arq_job
+from app.core.utils import AccountScope, enqueue_arq_job
 from app.db.models.jarvis import JarvisMessage
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_manager
+from app.services.telemetry_bus import _publish_live_frame
 
 ACTIVE = ("Queued", "Running")
 TAG = "background-agent"
@@ -63,6 +64,54 @@ def route_task(prompt: str) -> TaskSpec | None:
     if explicit:
         return "Assistant", text
     return None
+
+
+_WHILE_INLINE_RE = re.compile(
+    r"^(?P<bg>.+?)\s+in\s+the\s+background\s*,?\s+(?:while|meanwhile|and\s+meanwhile)\s+(?P<lead>.+)$",
+    re.I | re.S,
+)
+_TWO_TOPICS_RE = re.compile(
+    r"^(?:please\s+|can\s+you\s+|could\s+you\s+)?research\s+(?:two|2)\s+topics(?:\s*[:\-]\s*|\s+)(?P<a>.+?)\s+(?:and|,)\s+(?P<b>.+?)$",
+    re.I | re.S,
+)
+
+
+def split_background_and_lead(prompt: str) -> tuple[list[TaskSpec], str | None]:
+    """Extract bounded background tasks plus optional inline conversational lead request.
+
+    Handles prompts like 'Research X and Y in the background while I practise English'.
+    """
+    clean = prompt.strip()
+    leading = re.fullmatch(
+        r"while\s+([^,\n]+),\s*((?:research|look up)\s+.+?)\s+in the background[.!?]?",
+        clean,
+        re.I,
+    )
+    if leading:
+        clean = f"{leading[2]} in the background while {leading[1]}"
+    while_m = _WHILE_INLINE_RE.match(clean)
+    if while_m:
+        bg_part = while_m.group("bg").strip(" .,;:")
+        lead_part = while_m.group("lead").strip()
+        if ACTION.search(bg_part):
+            return [], None
+        two_m = _TWO_TOPICS_RE.match(bg_part)
+        if two_m:
+            return [
+                ("Research", two_m.group("a").strip()),
+                ("Research", two_m.group("b").strip()),
+            ], lead_part
+        # Also split "Research A and B in the background while ..."
+        bg_and = re.match(r"^(?:research|look\s+up)\s+(.+?)\s+and\s+(.+)$", bg_part, re.I)
+        if bg_and:
+            return [
+                ("Research", bg_and.group(1).strip()),
+                ("Research", bg_and.group(2).strip()),
+            ], lead_part
+        tasks = route_tasks(f"{bg_part} in the background")
+        if tasks:
+            return tasks, lead_part
+    return route_tasks(clean), None
 
 
 def route_tasks(prompt: str) -> list[TaskSpec]:
@@ -116,11 +165,19 @@ def result_preview(item: JarvisArtifact) -> str:
     )[:300]
 
 
-async def task_update(db: AsyncSession, session: str | None) -> str:
+async def task_update(
+    db: AsyncSession,
+    session: str | None,
+    *,
+    scope: AccountScope | None = None,
+) -> str:
+    active_scope = scope or AccountScope()
     rows = list(
         await db.scalars(
             select(JarvisArtifact)
             .where(
+                JarvisArtifact.tenantId == active_scope.tenant_id,
+                JarvisArtifact.ownerId == active_scope.owner_id,
                 JarvisArtifact.tagsJson.contains([TAG]),
                 JarvisArtifact.isArchived.is_(False),
                 JarvisArtifact.sourceRefId == session,
@@ -146,17 +203,26 @@ def task_state(row: JarvisArtifact) -> str:
     return row.summary or "Unknown"
 
 
-async def dispatch_tasks(db: AsyncSession, tasks: list[TaskSpec], session: str | None) -> str:
-    """Persist a batch before publishing; each worker uses its own DB session."""
+async def dispatch_tasks(
+    db: AsyncSession,
+    tasks: list[TaskSpec],
+    session: str | None,
+    *,
+    scope: AccountScope | None = None,
+) -> str:
+    """Persist a scoped batch before publishing; each worker uses its own DB session."""
+    active_scope = scope or AccountScope()
     items = [
         JarvisArtifact(
+            ownerId=active_scope.owner_id,
+            tenantId=active_scope.tenant_id,
             title=f"{kind} · {query[:100]}",
             kind="json",
             sourceType="agent_task",
             sourceRefId=session,
             tagsJson=[TAG, kind],
             summary="Queued",
-            contentText=json.dumps({"query": query}),
+            contentText=json.dumps({"query": query, "attempts": 0}),
         )
         for kind, query in tasks
     ]
@@ -237,7 +303,10 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
         item = await db.get(JarvisArtifact, task_id, with_for_update=True)
         if not item or item.summary != "Running" or item.isArchived:
             return
+        already_notified = "notified" in (item.tagsJson or [])
         item.summary = state
+        if not already_notified:
+            item.tagsJson = [*(item.tagsJson or []), "notified"]
         if result:
             item.contentText = result
             item.sizeBytes = len(result.encode())
@@ -245,30 +314,82 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
                 item.kind = "markdown"
             if kind == "Research":
                 item.sourceType = "chat_research"
-        if item.sourceRefId:
+        if item.sourceRefId and not already_notified:
             db.add(
                 JarvisMessage(
                     sessionId=item.sourceRefId,
                     role="assistant",
                     content=f"{item.title} — {state}. See Tasks for details.",
-                    metadataJson={"researchArtifactId": task_id} if result else {},
+                    metadataJson={"researchArtifactId": task_id, "backgroundTaskId": task_id}
+                    if result
+                    else {"backgroundTaskId": task_id},
                 )
             )
+        owner_id = getattr(item, "ownerId", "default") or "default"
+        tenant_id = getattr(item, "tenantId", "default") or "default"
+        session_ref = item.sourceRefId
+        title_out = item.title
         await db.commit()
+    if not already_notified and ctx.get("redis") is not None:
+        await _publish_live_frame(
+            ctx.get("redis"),
+            {
+                "kind": "background_update",
+                "taskId": task_id,
+                "sessionId": session_ref,
+                "title": title_out,
+                "state": state,
+                "tenantId": tenant_id,
+                "ownerId": owner_id,
+            },
+            cache_in_recent=False,
+        )
 
 
-async def recent_tasks(db: AsyncSession) -> list[dict[str, Any]]:
-    rows = await db.scalars(
-        select(JarvisArtifact)
-        .where(JarvisArtifact.tagsJson.contains([TAG]), JarvisArtifact.isArchived.is_(False))
-        .order_by(JarvisArtifact.createdAt.desc())
-        .limit(25)
+async def recover_abandoned_tasks(db: AsyncSession) -> int:
+    """Mark stuck Queued/Running background tasks older than 16 minutes as Interrupted."""
+    cutoff = datetime.now(UTC) - timedelta(minutes=16)
+    rows = list(
+        await db.scalars(
+            select(JarvisArtifact).where(
+                JarvisArtifact.tagsJson.contains([TAG]),
+                JarvisArtifact.summary.in_(ACTIVE),
+                JarvisArtifact.updatedAt < cutoff,
+            )
+        )
     )
+    for row in rows:
+        row.summary = "Interrupted"
+    if rows:
+        await db.commit()
+    return len(rows)
+
+
+async def recent_tasks(
+    db: AsyncSession,
+    *,
+    scope: AccountScope | None = None,
+    session_id: str | None = None,
+) -> list[dict[str, Any]]:
+    stmt = select(JarvisArtifact).where(
+        JarvisArtifact.tagsJson.contains([TAG]),
+        JarvisArtifact.isArchived.is_(False),
+    )
+    if scope is not None:
+        stmt = stmt.where(
+            JarvisArtifact.tenantId == scope.tenant_id,
+            JarvisArtifact.ownerId == scope.owner_id,
+        )
+    if session_id:
+        stmt = stmt.where(JarvisArtifact.sourceRefId == session_id)
+    rows = await db.scalars(stmt.order_by(JarvisArtifact.createdAt.desc()).limit(25))
     return [
         {
             "id": row.id,
             "title": row.title,
             "state": task_state(row),
+            "sessionId": row.sourceRefId,
+            "hasResult": bool(row.contentText and row.summary == "Ready"),
             "created": row.createdAt.isoformat(),
         }
         for row in rows

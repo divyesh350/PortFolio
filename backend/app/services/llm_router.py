@@ -80,16 +80,48 @@ class ModelSpec:
     supports_tools: bool = True
     write_safe: bool = True
     is_reasoning: bool = False
+    context_window: int = 32_768
+    supports_streaming: bool = True
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
-    ModelSpec("gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "free", 96, True, True, True),
-    ModelSpec("gemini", "gemini-3.8-flash", "Gemini 3.8 Flash", "free", 94),
-    ModelSpec("gemini", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "free", 87),
-    ModelSpec("gemini", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "free", 78),
-    ModelSpec("groq", "openai/gpt-oss-20b", "Groq GPT-OSS 20B", "free", 86),
-    ModelSpec("groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 92),
-    ModelSpec("groq", "qwen/qwen3.8-27b", "Groq Qwen 3.8 27B", "free", 89),
+    ModelSpec(
+        "gemini", "gemini-4-hydrogen", "Gemini 4 Hydrogen", "free", 96, True, True, True, 1_000_000
+    ),
+    ModelSpec(
+        "gemini", "gemini-3.8-flash", "Gemini 3.8 Flash", "free", 94, True, True, False, 1_000_000
+    ),
+    ModelSpec(
+        "gemini",
+        "gemini-3.5-flash-lite",
+        "Gemini 3.5 Flash-Lite",
+        "free",
+        87,
+        True,
+        True,
+        False,
+        1_000_000,
+    ),
+    ModelSpec(
+        "gemini",
+        "gemini-2.5-flash-lite",
+        "Gemini 2.5 Flash-Lite",
+        "free",
+        78,
+        True,
+        True,
+        False,
+        1_000_000,
+    ),
+    ModelSpec(
+        "groq", "openai/gpt-oss-20b", "Groq GPT-OSS 20B", "free", 86, True, True, False, 131_072
+    ),
+    ModelSpec(
+        "groq", "openai/gpt-oss-120b", "Groq GPT-OSS 120B", "free", 92, True, True, False, 131_072
+    ),
+    ModelSpec(
+        "groq", "qwen/qwen3.8-27b", "Groq Qwen 3.8 27B", "free", 89, True, True, False, 131_072
+    ),
     ModelSpec("openrouter", "z-ai/glm-5.3:free", "GLM 5.3 Free", "free", 93, False, False, True),
     ModelSpec(
         "openrouter",
@@ -434,15 +466,30 @@ async def _invoke_openai_compatible(
     parsed_calls: list[dict[str, Any]] = []
     for tc in tool_calls_raw:
         fn = tc.get("function") or {}
-        args_raw = fn.get("arguments") or "{}"
-        try:
-            args = json.loads(args_raw) if isinstance(args_raw, str) else dict(args_raw)
-        except json.JSONDecodeError:
-            args = {}
+        fn_name = str(fn.get("name") or "").strip()
+        if not fn_name:
+            continue
+        args_raw = fn.get("arguments")
+        if args_raw is None or args_raw == "":
+            args: dict[str, Any] = {}
+        elif isinstance(args_raw, dict):
+            args = dict(args_raw)
+        elif isinstance(args_raw, str):
+            try:
+                parsed = json.loads(args_raw)
+            except json.JSONDecodeError:
+                logger.warning("Dropping malformed tool call arguments for %s", fn_name)
+                continue
+            if not isinstance(parsed, dict):
+                logger.warning("Dropping non-object tool call arguments for %s", fn_name)
+                continue
+            args = parsed
+        else:
+            continue
         parsed_calls.append(
             {
                 "id": tc.get("id") or "",
-                "name": fn.get("name") or "",
+                "name": fn_name,
                 "arguments": args,
             }
         )
@@ -648,8 +695,9 @@ async def call_llm(
     max_tokens: int | None = None,
     temperature: float | None = None,
     on_token: Callable[[str], Awaitable[None]] | None = None,
+    context_builder: Callable[[ModelSpec], tuple[str, str, list[dict[str, str]]]] | None = None,
 ) -> dict[str, Any]:
-    """Execute an LLM call with automatic free-first rotation and 429 cooldown failover."""
+    """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
     has_write_tools = bool(
         tools and any((t.get("function") or {}).get("name") in WRITE_TOOL_NAMES for t in tools)
@@ -674,6 +722,8 @@ async def call_llm(
             "provider": "deterministic",
             "model": "deterministic",
             "attempts": [],
+            "providerUnavailable": True,
+            "unavailableReason": "no_eligible_models",
         }
 
     base_urls = {
@@ -685,13 +735,6 @@ async def call_llm(
         "deepseek": "https://api.deepseek.com",
     }
 
-    messages_oa: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-    for item in history or []:
-        if item.get("content"):
-            messages_oa.append({"role": item["role"], "content": item["content"]})
-    messages_oa.append({"role": "user", "content": user_prompt})
-
-    chat_turns = [*(history or []), {"role": "user", "content": user_prompt}]
     attempts: list[str] = []
 
     deadline = time.monotonic() + 24
@@ -710,6 +753,17 @@ async def call_llm(
         api_key = keys.get(spec.provider)
         if not api_key:
             continue
+        # Re-budget prompt/history for the selected candidate model window on every attempt/failover.
+        if context_builder is not None:
+            eff_system, eff_user, eff_history = context_builder(spec)
+        else:
+            eff_system, eff_user, eff_history = system_prompt, user_prompt, list(history or [])
+        messages_oa: list[dict[str, Any]] = [{"role": "system", "content": eff_system}]
+        for item in eff_history:
+            if item.get("content"):
+                messages_oa.append({"role": item["role"], "content": item["content"]})
+        messages_oa.append({"role": "user", "content": eff_user})
+        chat_turns = [*eff_history, {"role": "user", "content": eff_user}]
         attempts.append(_format_model_ref(spec.provider, spec.model_id))
         try:
             async with asyncio.timeout(min(10, max(0.1, deadline - time.monotonic()))):
@@ -717,7 +771,7 @@ async def call_llm(
                     res = await _invoke_gemini(
                         api_key=api_key,
                         model_id=spec.model_id,
-                        system_prompt=system_prompt,
+                        system_prompt=eff_system,
                         messages=chat_turns,
                         tools=tools,
                         tool_choice=tool_choice,
@@ -729,7 +783,7 @@ async def call_llm(
                     res = await _invoke_anthropic(
                         api_key=api_key,
                         model_id=spec.model_id,
-                        system_prompt=system_prompt,
+                        system_prompt=eff_system,
                         messages=chat_turns,
                         tools=tools,
                         tool_choice=tool_choice,
@@ -809,4 +863,6 @@ async def call_llm(
         "provider": "deterministic",
         "model": "deterministic",
         "attempts": attempts,
+        "providerUnavailable": True,
+        "unavailableReason": "all_providers_failed",
     }

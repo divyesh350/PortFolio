@@ -18,7 +18,8 @@ import type {
 } from "@/components/jarvis/types";
 
 export interface TelemetryFrame {
-  kind: "event" | "run_status" | "token" | "skill_suggestion";
+  kind:
+    "event" | "run_status" | "token" | "skill_suggestion" | "background_update";
   event?: ToolCallEventDto;
   run: ExecutionRunDto;
   runId?: string;
@@ -26,6 +27,7 @@ export interface TelemetryFrame {
   delta?: string;
   index?: number;
   isFinal?: boolean;
+  streamed?: boolean;
   model?: string;
   regionId?: string;
 }
@@ -37,9 +39,18 @@ export interface TokenFrame {
   delta: string;
   index: number;
   isFinal?: boolean;
+  streamed?: boolean;
   model?: string;
   regionId?: string;
   run?: ExecutionRunDto;
+}
+
+export interface BackgroundUpdateFrame {
+  kind: "background_update";
+  taskId: string;
+  sessionId?: string | null;
+  title?: string;
+  state: string;
 }
 
 export interface SkillSuggestionFrame {
@@ -73,6 +84,41 @@ function mergeEvents(
 
 type SignalListener = (event: ToolCallEventDto) => void;
 type TokenListener = (frame: TokenFrame) => void;
+type BackgroundListener = (frame: BackgroundUpdateFrame) => void;
+
+export function applyTokenFrame(
+  current: Record<string, string>,
+  seenIndices: Map<string, Set<number>>,
+  frame: TokenFrame,
+): Record<string, string> {
+  if (!frame.runId || !frame.delta) return current;
+  let seen = seenIndices.get(frame.runId);
+  if (!seen) {
+    seen = new Set<number>();
+    seenIndices.set(frame.runId, seen);
+  }
+  const idx = typeof frame.index === "number" ? frame.index : -1;
+  if (idx >= 0) {
+    if (seen.has(idx)) return current;
+    seen.add(idx);
+  }
+  const runKey = frame.runId;
+  const sessionRunKey = frame.sessionId
+    ? `${frame.sessionId}::${frame.runId}`
+    : runKey;
+  const prevRun = current[runKey] ?? "";
+  // Non-streamed final frames replace atomically instead of concatenating onto stale text.
+  const nextVal =
+    frame.streamed === false && frame.isFinal
+      ? frame.delta
+      : `${prevRun}${frame.delta}`;
+  return {
+    ...current,
+    [runKey]: nextVal,
+    [sessionRunKey]: nextVal,
+    ...(frame.sessionId ? { [frame.sessionId]: nextVal } : {}),
+  };
+}
 
 export function useJarvisLiveStream(
   initialActiveRuns: ExecutionRunDto[] = [],
@@ -87,9 +133,12 @@ export function useJarvisLiveStream(
   const [skillSuggestions, setSkillSuggestions] = useState<
     Record<string, SkillSuggestionDto>
   >({});
+  const [backgroundVersion, setBackgroundVersion] = useState(0);
   const [connected, setConnected] = useState(false);
   const listenersRef = useRef<Set<SignalListener>>(new Set());
   const tokenListenersRef = useRef<Set<TokenListener>>(new Set());
+  const backgroundListenersRef = useRef<Set<BackgroundListener>>(new Set());
+  const seenTokenIndicesRef = useRef<Map<string, Set<number>>>(new Map());
 
   const subscribeSignals = useCallback((listener: SignalListener) => {
     listenersRef.current.add(listener);
@@ -105,13 +154,31 @@ export function useJarvisLiveStream(
     };
   }, []);
 
+  const subscribeBackground = useCallback((listener: BackgroundListener) => {
+    backgroundListenersRef.current.add(listener);
+    return () => {
+      backgroundListenersRef.current.delete(listener);
+    };
+  }, []);
+
   const clearStreamingReply = useCallback((key: string) => {
     if (!key) return;
+    seenTokenIndicesRef.current.delete(key);
     setStreamingReplies((prev) => {
-      if (!(key in prev)) return prev;
+      let changed = false;
       const next = { ...prev };
-      delete next[key];
-      return next;
+      if (key in next) {
+        delete next[key];
+        changed = true;
+      }
+      const prefix = `${key}::`;
+      for (const k of Object.keys(next)) {
+        if (k.startsWith(prefix) || k.endsWith(`::${key}`)) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
     });
   }, []);
 
@@ -239,14 +306,20 @@ export function useJarvisLiveStream(
 
       const handleTokenFrame = (frame: TokenFrame) => {
         if (closed) return;
-        const streamKey = frame.sessionId || frame.runId;
-        if (streamKey && frame.delta) {
-          setStreamingReplies((prev) => ({
-            ...prev,
-            [streamKey]: `${prev[streamKey] ?? ""}${frame.delta}`,
-          }));
+        if (frame.runId && frame.delta) {
+          setStreamingReplies((prev) =>
+            applyTokenFrame(prev, seenTokenIndicesRef.current, frame),
+          );
         }
         for (const cb of tokenListenersRef.current) {
+          cb(frame);
+        }
+      };
+
+      const handleBackgroundFrame = (frame: BackgroundUpdateFrame) => {
+        if (closed) return;
+        setBackgroundVersion((v) => v + 1);
+        for (const cb of backgroundListenersRef.current) {
           cb(frame);
         }
       };
@@ -278,6 +351,15 @@ export function useJarvisLiveStream(
           handleSkillFrame(JSON.parse(msg.data) as SkillSuggestionFrame);
         } catch {
           // Ignore malformed skill frame
+        }
+      });
+
+      source.addEventListener("background_update", (msg: MessageEvent) => {
+        if (closed) return;
+        try {
+          handleBackgroundFrame(JSON.parse(msg.data) as BackgroundUpdateFrame);
+        } catch {
+          // Ignore malformed background frame
         }
       });
 
@@ -369,11 +451,13 @@ export function useJarvisLiveStream(
     events,
     streamingReplies,
     skillSuggestions,
+    backgroundVersion,
     connected,
     activeToolIds,
     activeOrbitIds,
     subscribeSignals,
     subscribeTokens,
+    subscribeBackground,
     clearStreamingReply,
     seedSnapshot,
     pushLocalEvent,

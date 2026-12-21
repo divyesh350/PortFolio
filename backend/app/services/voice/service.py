@@ -46,6 +46,7 @@ from app.core.utils import (
     redis_get_str,
     redis_incr,
     redis_set_str,
+    resolve_account_scope,
     tenant_redis_key,
 )
 from app.db.models.cms import Experience, Project, SkillGroup
@@ -991,7 +992,10 @@ class VoiceService:
                 if name == "schedule_meeting"
                 else f"Live Call request: send resume to {args.get('email', 'recipient')}"
             )
+            scope = resolve_account_scope()
             proposal = JarvisProposal(
+                ownerId=scope.owner_id,
+                tenantId=scope.tenant_id,
                 source="live_voice_call",
                 kind=f"voice_{name}",
                 summary=summary,

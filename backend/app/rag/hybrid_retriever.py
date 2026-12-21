@@ -26,6 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import AccountScope
 from app.services.resume_service import generate_gemini_embedding
 
 logger = logging.getLogger(__name__)
@@ -67,17 +68,25 @@ async def hybrid_retrieve(
     source_ref_filter: str | None = None,
     exclude_source_types: list[str] | None = None,
     tenant_id: str | None = None,
+    owner_id: str | None = None,
+    scope: AccountScope | None = None,
 ) -> list[RetrievedChunk]:
-    """Execute hybrid vector + weighted lexical RRF retrieval over `KnowledgeEmbedding`."""
-    del tenant_id  # Single-user schema
+    """Execute hybrid vector + weighted lexical RRF retrieval scoped BEFORE ranking."""
     clean_query = query.strip()
     if not clean_query:
         return []
 
-    where_clauses = ['"isActive" = true']
+    where_clauses = ['"isActive" = true', "\"status\" IN ('saved', 'confirmed', 'ready')"]
     params: dict[str, object] = {"q": clean_query, "limit": max(1, top_k) * 3}
     if public_only:
         where_clauses.append('"isPublic" = true')
+    else:
+        eff_tid = scope.tenant_id if scope else (tenant_id or "default")
+        eff_oid = scope.owner_id if scope else (owner_id or "default")
+        where_clauses.append('"tenantId" = :tenant_id')
+        where_clauses.append('"ownerId" = :owner_id')
+        params["tenant_id"] = eff_tid
+        params["owner_id"] = eff_oid
     if source_type_filter:
         where_clauses.append('"sourceType" = :source_type')
         params["source_type"] = source_type_filter
@@ -191,10 +200,11 @@ async def retrieve_context_for_turn(
     query: str,
     *,
     session_id: str | None = None,
+    scope: AccountScope | None = None,
     session_top_k: int = 2,
     global_top_k: int = 4,
 ) -> dict[str, list[RetrievedChunk]]:
-    """Two-tier RAG retrieval: isolated session memory + shared major memory/Obsidian."""
+    """Two-tier scoped RAG retrieval: isolated session memory + shared owner memory/Obsidian."""
     session_chunks: list[RetrievedChunk] = []
     if session_id:
         session_chunks = await hybrid_retrieve(
@@ -203,6 +213,7 @@ async def retrieve_context_for_turn(
             top_k=session_top_k,
             source_type_filter="chat_session",
             source_ref_filter=session_id,
+            scope=scope,
         )
 
     global_chunks = await hybrid_retrieve(
@@ -210,5 +221,6 @@ async def retrieve_context_for_turn(
         query,
         top_k=global_top_k,
         exclude_source_types=["chat_session"],
+        scope=scope,
     )
     return {"session": session_chunks, "global": global_chunks}

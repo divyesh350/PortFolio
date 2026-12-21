@@ -1,16 +1,20 @@
 "use client";
+
 import {
   JarvisPageHeader,
   JarvisStatusBanner,
 } from "@/components/jarvis/jarvis-hud-nav";
 import { SaveToObsidianDialog } from "@/components/jarvis/shared/save-to-obsidian-dialog";
 import { VoiceStagePanel } from "@/components/jarvis/voice/voice-stage";
-
+import { useChatUiStore } from "@/components/jarvis/chat/chat-ui-store";
 import ComposerPanel from "@/components/jarvis/chat/composer-panel";
+import ContextDrawerPanel from "@/components/jarvis/chat/context-drawer-panel";
 import ConversationsPanel from "@/components/jarvis/chat/conversations-panel";
+import { PrivateImportDialog } from "@/components/jarvis/chat/import-dialog";
 import ToolbarPanel from "@/components/jarvis/chat/toolbar-panel";
 import TranscriptPanel from "@/components/jarvis/chat/transcript-panel";
 import { useChatWorkspace } from "@/components/jarvis/chat/use-chat-workspace";
+
 export default function JarvisChatPage() {
   const workspace = useChatWorkspace();
   const {
@@ -24,26 +28,24 @@ export default function JarvisChatPage() {
     saveDialogTarget,
     setSaveDialogTarget,
     setMessages,
+    activeSessionId,
+    loadMessages,
+    refreshFacts,
   } = workspace;
+  const importDialogOpen = useChatUiStore((s) => s.importDialogOpen);
+  const importSeedText = useChatUiStore((s) => s.importSeedText);
+  const closeImportDialog = useChatUiStore((s) => s.closeImportDialog);
+
   return (
-    <div className="relative flex min-h-screen flex-col bg-cd-bg text-cd-text">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 opacity-20"
-        style={{
-          backgroundImage:
-            "radial-gradient(rgba(233,233,231,0.16) 1px, transparent 1px)",
-          backgroundSize: "24px 24px",
-        }}
-      />
+    <div className="relative flex h-dvh flex-col overflow-hidden bg-cd-bg text-cd-text">
       <JarvisPageHeader title={assistantName} />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 gap-4 px-3 py-4 sm:px-6">
-        {/* Multi-Session Sidebar */}
+      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 gap-4 p-3 sm:px-5">
+        {/* Quiet Collapsible Conversation Rail */}
         <ConversationsPanel {...workspace} />
 
-        {/* Main Chat Pane */}
-        <main className="flex min-w-0 flex-1 flex-col">
+        {/* Centered Conversation Column */}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <ToolbarPanel {...workspace} />
 
           <JarvisStatusBanner
@@ -52,7 +54,7 @@ export default function JarvisChatPage() {
           />
 
           {voiceDrawerOpen || voice.voiceState !== "idle" ? (
-            <div className="mb-4">
+            <div className="mx-auto mb-3 w-full max-w-[72ch]">
               <VoiceStagePanel
                 voiceState={voice.voiceState}
                 bars={voice.bars}
@@ -94,7 +96,25 @@ export default function JarvisChatPage() {
 
           <ComposerPanel {...workspace} />
         </main>
+
+        {/* Optional Contextual Drawer (Memory / Agents / Approvals / Sources) */}
+        <ContextDrawerPanel {...workspace} />
       </div>
+
+      <PrivateImportDialog
+        open={importDialogOpen}
+        seedText={importSeedText}
+        sessionId={activeSessionId}
+        onClose={closeImportDialog}
+        onImported={(summary) => {
+          setNotice({
+            tone: summary.failedCount > 0 ? "bad" : "ok",
+            text: `Imported privately: ${summary.savedCount} saved, ${summary.needsReviewCount} to review, ${summary.failedCount} failed.`,
+          });
+          void refreshFacts();
+          if (activeSessionId) void loadMessages(activeSessionId);
+        }}
+      />
 
       <SaveToObsidianDialog
         open={Boolean(saveDialogTarget)}

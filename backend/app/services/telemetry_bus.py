@@ -39,6 +39,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redaction import redact_secrets
+from app.core.utils import AccountScope
 from app.db.models.jarvis import JarvisExecutionRun, JarvisToolCallEvent
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ def serialize_run(run: JarvisExecutionRun) -> dict[str, Any]:
     """Serialize a `JarvisExecutionRun` row for REST and SSE snapshots."""
     return {
         "id": run.id,
+        "sessionId": getattr(run, "sessionId", None),
         "triggerType": run.triggerType,
         "triggerRefId": run.triggerRefId,
         "title": run.title,
@@ -166,6 +168,12 @@ class TelemetryRunHandle:
             .execution_options(populate_existing=True)
         )
 
+    def _scope_meta(self) -> dict[str, str]:
+        return {
+            "tenantId": getattr(self.run, "tenantId", "default") or "default",
+            "ownerId": getattr(self.run, "ownerId", "default") or "default",
+        }
+
     async def emit_token(
         self,
         delta: str,
@@ -175,6 +183,7 @@ class TelemetryRunHandle:
         session_id: str | None = None,
         index: int = 0,
         is_final: bool = False,
+        streamed: bool = True,
     ) -> None:
         """Broadcast an ephemeral streamed assistant token delta over Redis Pub/Sub without DB writes."""
         if not delta and not is_final:
@@ -182,13 +191,15 @@ class TelemetryRunHandle:
         frame = {
             "kind": "token",
             "runId": self.run.id,
-            "sessionId": session_id,
+            "sessionId": session_id or getattr(self.run, "sessionId", None),
             "delta": delta,
             "index": index,
             "isFinal": is_final,
+            "streamed": streamed,
             "model": model,
             "regionId": region_id,
             "run": serialize_run(self.run),
+            **self._scope_meta(),
         }
         await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
 
@@ -233,6 +244,7 @@ class TelemetryRunHandle:
                 "kind": "event",
                 "event": serialize_event(event),
                 "run": serialize_run(self.run),
+                **self._scope_meta(),
             }
             await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
             return event
@@ -257,6 +269,7 @@ class TelemetryRunHandle:
         frame = {
             "kind": "run_status",
             "run": serialize_run(self.run),
+            **self._scope_meta(),
         }
         await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
         return self.run
@@ -270,9 +283,15 @@ async def start_run(
     title: str,
     trigger_ref_id: str | None = None,
     active_region: str = "router",
+    session_id: str | None = None,
+    scope: AccountScope | None = None,
 ) -> TelemetryRunHandle:
-    """Create a `JarvisExecutionRun` row and notify SSE listeners."""
+    """Create a scoped `JarvisExecutionRun` row and notify SSE listeners."""
+    active_scope = scope or AccountScope()
     run = JarvisExecutionRun(
+        ownerId=active_scope.owner_id,
+        tenantId=active_scope.tenant_id,
+        sessionId=session_id,
         triggerType=trigger_type,
         triggerRefId=trigger_ref_id,
         title=redact_secrets(title)[:240],
@@ -285,7 +304,12 @@ async def start_run(
 
     await _publish_live_frame(
         redis_client,
-        {"kind": "run_status", "run": serialize_run(run)},
+        {
+            "kind": "run_status",
+            "run": serialize_run(run),
+            "tenantId": active_scope.tenant_id,
+            "ownerId": active_scope.owner_id,
+        },
         cache_in_recent=False,
     )
     return TelemetryRunHandle(db, redis_client, run)
@@ -295,26 +319,31 @@ async def load_recent_snapshot(
     db: AsyncSession,
     *,
     limit_events: int = 40,
+    scope: AccountScope | None = None,
 ) -> dict[str, Any]:
-    """Load active runs and recent tool call events directly from PostgreSQL."""
-    active_runs = (
-        (
-            await db.execute(
-                select(JarvisExecutionRun)
-                .where(JarvisExecutionRun.status == "running")
-                .order_by(desc(JarvisExecutionRun.startedAt))
-                .limit(10)
-            )
+    """Load scoped active runs and recent tool call events directly from PostgreSQL."""
+    active_stmt = select(JarvisExecutionRun).where(JarvisExecutionRun.status == "running")
+    ev_stmt = select(JarvisToolCallEvent)
+    if scope is not None:
+        active_stmt = active_stmt.where(
+            JarvisExecutionRun.tenantId == scope.tenant_id,
+            JarvisExecutionRun.ownerId == scope.owner_id,
         )
+        ev_stmt = ev_stmt.join(
+            JarvisExecutionRun, JarvisToolCallEvent.runId == JarvisExecutionRun.id
+        ).where(
+            JarvisExecutionRun.tenantId == scope.tenant_id,
+            JarvisExecutionRun.ownerId == scope.owner_id,
+        )
+    active_runs = (
+        (await db.execute(active_stmt.order_by(desc(JarvisExecutionRun.startedAt)).limit(10)))
         .scalars()
         .all()
     )
     recent_events = (
         (
             await db.execute(
-                select(JarvisToolCallEvent)
-                .order_by(desc(JarvisToolCallEvent.createdAt))
-                .limit(limit_events)
+                ev_stmt.order_by(desc(JarvisToolCallEvent.createdAt)).limit(limit_events)
             )
         )
         .scalars()
@@ -353,12 +382,19 @@ async def request_run_cancel(
     db: AsyncSession,
     redis_client: Redis | None,
     run_id: str | None = None,
+    *,
+    scope: AccountScope | None = None,
 ) -> list[dict[str, Any]]:
-    """Cancel a specific running `JarvisExecutionRun` or all currently running runs."""
+    """Cancel a specific scoped running `JarvisExecutionRun` or all active runs for this owner."""
     now = datetime.now(UTC)
     now_ts = str(time.time())
 
     stmt = select(JarvisExecutionRun).where(JarvisExecutionRun.status == "running")
+    if scope is not None:
+        stmt = stmt.where(
+            JarvisExecutionRun.tenantId == scope.tenant_id,
+            JarvisExecutionRun.ownerId == scope.owner_id,
+        )
     if run_id:
         stmt = stmt.where(JarvisExecutionRun.id == run_id)
     stmt = (
@@ -386,7 +422,12 @@ async def request_run_cancel(
             await db.refresh(run)
             await _publish_live_frame(
                 redis_client,
-                {"kind": "run_status", "run": serialize_run(run)},
+                {
+                    "kind": "run_status",
+                    "run": serialize_run(run),
+                    "tenantId": getattr(run, "tenantId", "default") or "default",
+                    "ownerId": getattr(run, "ownerId", "default") or "default",
+                },
                 cache_in_recent=False,
             )
 

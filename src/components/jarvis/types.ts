@@ -21,6 +21,7 @@ export type BrainRegionId =
 
 export interface ExecutionRunDto {
   id: string;
+  sessionId?: string | null;
   triggerType: string;
   triggerRefId: string | null;
   title: string;

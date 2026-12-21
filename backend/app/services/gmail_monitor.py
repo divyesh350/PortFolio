@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
+from app.core.utils import resolve_account_scope
 from app.db.models.jarvis import (
     GmailTriageItem,
     GoogleOAuthCredential,
@@ -492,7 +493,10 @@ async def queue_gmail_send_proposal(
         "threadId": thread_id,
     }
     ph = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:24]
+    scope = resolve_account_scope()
     prop = JarvisProposal(
+        ownerId=scope.owner_id,
+        tenantId=scope.tenant_id,
         source="gmail_agent",
         kind="gmail_send",
         summary=f"Send email to {payload['to']}: {payload['subject']}",

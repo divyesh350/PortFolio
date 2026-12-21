@@ -171,3 +171,15 @@
   inset: auto 0.5rem 0;
   border-block-end: 2px solid var(--cd-text, #e9e9e7);
 }
+
+/* Respect reduced motion preferences across JARVIS and Admin surfaces */
+@media (prefers-reduced-motion: reduce) {
+  .admin-command-deck *,
+  .admin-command-deck *::before,
+  .admin-command-deck *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

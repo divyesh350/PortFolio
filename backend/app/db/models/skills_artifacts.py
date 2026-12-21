@@ -110,6 +110,8 @@ class JarvisArtifact(Base):
     __tablename__ = "JarvisArtifact"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
     kind: Mapped[str] = mapped_column(String, nullable=False)
     sourceType: Mapped[str] = mapped_column("sourceType", String, nullable=False)

@@ -639,3 +639,62 @@ async def test_neural_turn_strips_foreign_history_contamination(
     history_contents = [m["content"] for m in captured_calls[0]["history"]]
     assert "Hola de nuevo. ¿En qué más puedo ayudarte hoy?" not in history_contents
     assert "What are my open tasks?" in history_contents
+
+
+@pytest.mark.asyncio
+async def test_unthreaded_history_is_private_to_legacy_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.utils import AccountScope
+
+    _patch_no_rag(monkeypatch)
+    _patch_enqueue(monkeypatch)
+    calls = []
+
+    async def capture(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(kwargs["history"])
+        return {"text": "Hello!", "model": "test", "tool_calls": []}
+
+    monkeypatch.setattr(orchestrator, "call_llm", capture)
+    db = _InMemOrchSession(
+        {
+            JarvisSettings: [JarvisSettings(id="singleton")],
+            JarvisMessage: [
+                JarvisMessage(
+                    id="legacy", role="user", sessionId=None, content="My old private note."
+                )
+            ],
+        }
+    )
+    await run_neural_turn(
+        db,
+        FakeRedis(),
+        prompt="Hello",
+        save_messages=False,
+        scope=AccountScope(owner_id="another-owner"),
+    )
+    assert calls == [[]]
+
+
+@pytest.mark.asyncio
+async def test_listening_mode_does_not_dispatch_or_claim_a_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import background_agents
+
+    _patch_no_rag(monkeypatch)
+    _patch_enqueue(monkeypatch)
+
+    async def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("A listening turn must not start background work")
+
+    monkeypatch.setattr(background_agents, "dispatch_tasks", unexpected)
+    db = _InMemOrchSession({JarvisSettings: [JarvisSettings(id="singleton")]})
+    result = await run_neural_turn(
+        db,
+        FakeRedis(),
+        prompt="Research indexing in the background. Just acknowledge until I say done.",
+    )
+    assert result["model"] == "ack_mode"
+    assert result["memoryReceipt"]["savedCount"] == 0
+    assert "saved" not in result["reply"].lower()

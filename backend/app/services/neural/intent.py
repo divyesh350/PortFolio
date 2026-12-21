@@ -53,6 +53,149 @@ _RESEARCH_DIRECT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Phrases indicating hypothetical, future, planned, or negated financial/tool activity.
+_NON_ACTION_FINANCE_RE = re.compile(
+    r"\b(?:plan(?:ning)?\s+to|will\s+pay|going\s+to\s+pay|expect(?:ing|ed)?|"
+    r"want\s+to\s+pay|thinking\s+(?:about|of)\s+paying|hope\s+to|"
+    r"nothing\s+has\s+been\s+paid|not\s+paid|haven'?t\s+paid|did\s+not\s+pay|didn'?t\s+pay|"
+    r"unpaid|estimate[sd]?|budget(?:ing)?\s+for|earn|income|salary|if\s+i|suppose)\b",
+    re.IGNORECASE,
+)
+
+_ACK_ONLY_ENABLE_RE = re.compile(
+    r"\b(?:just\s+acknowledge|only\s+acknowledge|acknowledge\s+only|"
+    r"don'?t\s+(?:make|give|create)\s+(?:a\s+)?(?:plan|suggestions?)\s+yet|"
+    r"no\s+(?:plan|advice|actions?)\s+(?:yet|until)|"
+    r"until\s+i\s+say\s+done|wait\s+until\s+i\s+(?:say\s+done|finish))\b",
+    re.IGNORECASE,
+)
+
+_ACK_DONE_RE = re.compile(
+    r"^\s*(?:i(?:'m|\s+am)\s+)?(?:done|finished|that'?s\s+(?:all|everything|it))"
+    r"(?:[,.! ]+(?:now\s+)?(?:give|make|create|share|build|summari[sz]e|review|tell|analy[sz]e|show)\b.*)?\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
+
+_INFORMATIONAL_MENTION_RE = re.compile(
+    r"\b(?:i\s+work\s+with|i\s+use|want\s+to\s+learn|learning\s+about|how\s+(?:does|do|to)|"
+    r"explain|what\s+is|tell\s+me\s+about|studying|curious\s+about|building\s+(?:a|an))\b",
+    re.IGNORECASE,
+)
+
+_GUJARATI_SCRIPT_RE = re.compile(r"[\u0A80-\u0AFF]")
+_DEVANAGARI_SCRIPT_RE = re.compile(r"[\u0900-\u097F]")
+_HINGLISH_MARKERS_RE = re.compile(
+    r"\b(?:aaj|kal|mere|mera|meri|kya|hai|hain|nahi|karo|batao|yaad|dilao|chahiye|mein|ko|se|ka|ki|ke|theek|samajh|hoon|hun)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_LANG_GU_RE = re.compile(r"\b(?:in\s+gujarati|gujarati\s+m[ae]in?|ગુજરાતી)\b", re.I)
+_EXPLICIT_LANG_HI_RE = re.compile(
+    r"\b(?:in\s+hinglish|in\s+hindi|hinglish\s+m[ae]in?|hindi\s+m[ae]in?)\b", re.I
+)
+_EXPLICIT_LANG_EN_RE = re.compile(
+    r"\b(?:in\s+english|english\s+please|switch\s+to\s+english)\b", re.I
+)
+
+
+def is_ack_only_request(prompt: str) -> bool:
+    """Return True when the user explicitly asks JARVIS to acknowledge without planning/acting."""
+    return bool(_ACK_ONLY_ENABLE_RE.search(prompt or ""))
+
+
+def is_done_signal(prompt: str) -> bool:
+    """Return True when the user finishes a multi-message dump and releases ack-only mode."""
+    clean = (prompt or "").strip()
+    if len(clean) > 260:
+        return False
+    return bool(_ACK_DONE_RE.match(clean))
+
+
+def is_informational_mention(prompt: str) -> bool:
+    """Return True when a tool keyword (e.g. Gmail) appears in a learning/descriptive context."""
+    return bool(_INFORMATIONAL_MENTION_RE.search(prompt or ""))
+
+
+def is_non_action_finance_statement(prompt: str) -> bool:
+    """Return True for future, hypothetical, planning, or negated payment statements."""
+    if _REMINDER_CREATE_RE.match(prompt or "") or _TASK_CREATE_RE.match(prompt or ""):
+        return False
+    return bool(_NON_ACTION_FINANCE_RE.search(prompt or ""))
+
+
+def detect_language_preference(prompt: str, previous_pref: str | None = None) -> tuple[str, str]:
+    """Detect `(code, system_instruction)` supporting English, Hinglish, and Gujarati naturally."""
+    text = (prompt or "").strip()
+    if _EXPLICIT_LANG_GU_RE.search(text) and not _EXPLICIT_LANG_EN_RE.search(text):
+        return (
+            "gu",
+            "Language preference: Reply naturally in Gujarati (matching the user's script and tone).",
+        )
+    if _EXPLICIT_LANG_HI_RE.search(text):
+        return (
+            "hinglish",
+            "Language preference: Reply naturally in Hinglish (Roman Hindi mixed with English) unless asked for Devanagari.",
+        )
+    if _EXPLICIT_LANG_EN_RE.search(text):
+        return (
+            "en",
+            "Language preference: Reply clearly in English.",
+        )
+    if _GUJARATI_SCRIPT_RE.search(text):
+        return ("gu", "Language preference: Reply naturally in Gujarati.")
+    if _DEVANAGARI_SCRIPT_RE.search(text):
+        return (
+            "hi",
+            "Language preference: Reply naturally in Hindi/Hinglish matching the user's script.",
+        )
+    if len(_HINGLISH_MARKERS_RE.findall(text)) >= 2:
+        return (
+            "hinglish",
+            "Language preference: Reply naturally in Hinglish (Roman Hindi mixed with English).",
+        )
+    if previous_pref == "gu":
+        return ("gu", "Language preference: Continue replying naturally in Gujarati.")
+    if previous_pref == "hinglish":
+        return ("hinglish", "Language preference: Continue replying naturally in Hinglish.")
+    if previous_pref == "hi":
+        return ("hi", "Language preference: Continue replying naturally in Hindi/Hinglish.")
+    return ("en", "Language preference: Reply clearly in English.")
+
+
+def classify_turn_intent(prompt: str) -> str:
+    """Classify the primary intent so informational/memory messages never launch side effects."""
+    clean = (prompt or "").strip()
+    if not clean:
+        return "conversation"
+    if is_ack_only_request(clean):
+        return "memory_input"
+    if is_non_action_finance_statement(clean) and not re.match(
+        r"^\s*(?:please\s+)?(?:log|record|add)\s+(?:an?\s+)?expense\b", clean, re.I
+    ):
+        return "memory_input" if len(clean) >= 45 else "advice"
+    if re.search(
+        r"\b(?:what\s+do\s+you\s+remember|do\s+you\s+remember|recall|from\s+my\s+notes|what\s+did\s+i\s+(?:tell|say|share))\b",
+        clean,
+        re.I,
+    ):
+        return "recall"
+    if is_informational_mention(clean) and not re.search(
+        r"\b(?:check\s+my\s+(?:gmail|inbox|email)|send\s+(?:an?\s+)?email|open\s+https?://)\b",
+        clean,
+        re.I,
+    ):
+        return "advice"
+    if _RESEARCH_DIRECT_RE.match(clean):
+        return "research"
+    if _READ_LIST_RE.match(clean):
+        return "recall"
+    if (
+        _TASK_CREATE_RE.match(clean)
+        or _REMINDER_CREATE_RE.match(clean)
+        or re.match(r"^\s*(?:please\s+)?(?:log|spent|paid)\b", clean, re.I)
+    ):
+        return "action_request"
+    return "conversation"
+
 
 def _match_high_confidence_intent(
     prompt: str,
@@ -95,18 +238,20 @@ def _match_high_confidence_intent(
     ):
         return {"tool": "life_os_read", "output_key": "life_os", "args": {}}
 
-    # 2. Gmail attention check (read-only)
+    # 2. Gmail attention check (read-only) — never trigger on informational/learning mentions
     if (
         requested_agent in ("auto", "gmail")
         and re.search(r"\b(?:gmail|inbox|emails?|mails?)\b", low)
         and re.search(r"\b(?:check|any|unread|attention|triage|status|show|sync)\b", low)
         and not any(w in low for w in ("send", "reply", "compose", "draft", "write"))
+        and not is_informational_mention(clean)
         and len(clean) <= 120
     ):
         return {"tool": "gmail_check_attention", "output_key": "gmail", "args": {}}
 
     # 3. Single expense log -> propose_crud(finance_entry, create)
-    if requested_agent in ("auto", "life_os"):
+    # Block hypothetical, planned, future, income, or negated statements ("nothing has been paid yet").
+    if requested_agent in ("auto", "life_os") and not is_non_action_finance_statement(clean):
         amt_m = re.search(r"(?:₹|rs\.?|inr|\$)?\s*(\d+(?:\.\d{1,2})?)", clean, re.IGNORECASE)
         if (
             amt_m
@@ -127,6 +272,11 @@ def _match_high_confidence_intent(
                     "search",
                     "gmail",
                     "email",
+                    "repay",
+                    "rent",
+                    "home",
+                    "plan",
+                    "expect",
                 )
             )
         ):

@@ -109,6 +109,10 @@ class FakeRedis:
         self.ttls[key] = seconds
         return True
 
+    async def pexpire(self, key: str, milliseconds: int) -> bool:
+        self.ttls[key] = max(1, (milliseconds + 999) // 1000)
+        return True
+
     async def lpush(self, key: str, *values: str) -> int:
         raw = self.kv.get(key, "")
         existing = raw.split("\n") if raw else []

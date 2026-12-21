@@ -10,17 +10,17 @@ Single Python API for the portfolio CMS and the JARVIS OS. How each feature beha
 | `app.browser.worker.WorkerSettings` | Compose service `worker` (`arq …`) | `execute_browser_session_job`, `suggest_skill_from_turn_job`, `distill_turn_memory_job` |
 | `app.owner_main:app`                | Not in `docker-compose.yml`        | Stub `GET /api/owner/health` only                                                       |
 
-Prisma deploys the shared schema. The historical Alembic head is **`0018_approval_receipts`**. See [JARVIS database migrations](../docs/JARVIS-DATABASE-MIGRATIONS.md) for ownership, verification, and recovery.
+Prisma deploys the shared schema. The aligned Alembic head is **`0020_jarvis_dependable_assistant`** (Prisma migration `20261221000000_jarvis_dependable_assistant`). See [JARVIS database migrations](../docs/JARVIS-DATABASE-MIGRATIONS.md) for ownership, verification, and recovery.
 
 ## What the API does
 
 - **Auth** (`app/api/auth.py`): email/password against `ADMIN_EMAIL` / `ADMIN_PASSWORD`, Google OAuth, workspace connect, logout. Cookies: `portfolio_admin_session`, `__Host-jv_t`.
 - **Portfolio CMS** (`app/api/cms.py`, `portfolio.py`, `resume.py`): projects, experience, skills, marquee, resume upload/activate, public `GET /api/resume` and public portfolio JSON.
 - **Neural Core** (`app/services/orchestrator.py`, `agent_registry.py`, `llm_router.py`): `run_neural_turn()` routes a prompt to specialists, slices tools, calls the free-first model router, and streams telemetry through `telemetry_bus.py`.
-- **Chat** (`app/api/jarvis.py`): sessions, messages, turns, skills, artifacts, proposals, settings, persona, Gmail attention, run cancel, `GET /events/stream`.
+- **Chat** (`app/api/jarvis.py`): sessions (temporary/memory toggles, summaries, delete-to-forget), messages (`clientTurnId`, `memoryStatus`, `memoryReceipt`), turns (24,000 Unicode codepoints / 120,000 UTF-8 bytes, scoped idempotency + inflight 409 lock), chunked Private Imports (`POST /api/jarvis/imports`), skills, artifacts, proposals, settings, persona, Gmail attention, run cancel, `GET /events/stream`.
 - **Voice** (`app/api/voice.py`, `app/api/unified_voice.py`, `app/services/voice/`): Fish Audio, Murf, ElevenLabs, OpenAI, Azure, Google, Edge TTS, with Groq and Gemini STT. Hinglish locale handling is `speech_locale.py`.
 - **Life OS** (`app/api/life_os.py`): goals, projects, tasks, habits, finance, schedules, reminders, notifications.
-- **Brain** (`app/api/brain.py`, `app/rag/`): graph, retrieve, memories, nightly compaction.
+- **Brain** (`app/api/brain.py`, `app/rag/`): graph, retrieve (scoped before ranking), structured private facts (`GET /api/brain/facts`), Forget with durable tombstones (`POST /api/brain/forget`), embedding retry (`POST /api/brain/memories/{id}/retry`), memories, nightly compaction.
 - **Obsidian** (`app/api/obsidian.py`, `app/obsidian/`): vault CRUD, search, backlinks, project link, wiki compile, watchdog indexer.
 - **Browser & Jobs** (`app/api/browser.py`, `app/browser/`, `app/services/job_workflow.py`): sessions, providers (local Chromium, Browserless, Anchor, Kernel), Live WebM+VP8+Opus video/audio streaming via virtual Xvfb + PulseAudio + FFmpeg MSE (`app/browser/live_media.py`), cookie vault, copilot chats, candidate career profile, explainable job discovery, draft preparation, and application tracking.
 - **Gmail** (`app/services/gmail_monitor.py`): metadata triage into `GmailTriageItem`. Send stays behind `JarvisProposal`.
@@ -35,7 +35,7 @@ Prisma deploys the shared schema. The historical Alembic head is **`0018_approva
 
 ```text
 backend/
-├── alembic/versions/          # 0001 … 0016_jarvis_complete_platform
+├── alembic/versions/          # 0001 … 0020_jarvis_dependable_assistant
 ├── app/
 │   ├── main.py                # FastAPI app, IST scheduler, router mount
 │   ├── owner_main.py          # Health stub, not started by Compose

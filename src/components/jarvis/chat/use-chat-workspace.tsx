@@ -1,5 +1,6 @@
 import { splitModelSelection } from "@/components/jarvis/agent-model-bar";
 import { type JarvisBannerNotice } from "@/components/jarvis/jarvis-hud-nav";
+import type { AgentTaskItem } from "@/components/jarvis/shared/agent-activity-card";
 import type {
   BrowserChoiceDto,
   BrowserLaunchedDto,
@@ -14,7 +15,23 @@ import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChatSessionDto, Message } from "./chat-model";
+import {
+  MAX_TURN_CHARS,
+  MAX_TURN_UTF8_BYTES,
+  countCodePoints,
+  createTurnId,
+  mergeDraftOnFailure,
+  reconcilePersistedMessages,
+  sanitizeErrorMessage,
+  utf8ByteLength,
+} from "./chat-limits";
+import type {
+  ChatSessionDto,
+  MemoryFactDto,
+  MemoryReceiptDto,
+  Message,
+} from "./chat-model";
+import { useChatUiStore } from "./chat-ui-store";
 
 export function useChatWorkspace() {
   const [sessions, setSessions] = useState<ChatSessionDto[]>([]);
@@ -45,19 +62,70 @@ export function useChatWorkspace() {
     content: string;
     promptHint?: string;
   } | null>(null);
+  const [facts, setFacts] = useState<MemoryFactDto[]>([]);
+  const [factsLoading, setFactsLoading] = useState(false);
+  const [backgroundTasks, setBackgroundTasks] = useState<AgentTaskItem[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const tempSeqRef = useRef(0);
   const turnAbortRef = useRef<AbortController | null>(null);
+  const activeRunIdRef = useRef<string | null>(null);
+  const failedDraftsRef = useRef<Map<string, Message>>(new Map());
+  const draftTurnIdRef = useRef<string | null>(null);
+  const activeSessionRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    activeSessionRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  const pinnedToBottom = useChatUiStore((s) => s.pinnedToBottom);
+  const setPinnedToBottom = useChatUiStore((s) => s.setPinnedToBottom);
+  const resetVisibleCount = useChatUiStore((s) => s.resetVisibleCount);
+  const openImportDialog = useChatUiStore((s) => s.openImportDialog);
 
   const {
     activeRuns,
     events: liveEvents,
     streamingReplies,
     skillSuggestions,
+    backgroundVersion,
     clearStreamingReply,
     connected: sseConnected,
   } = useJarvisLiveStream();
+
+  const refreshFacts = useCallback(async () => {
+    setFactsLoading(true);
+    try {
+      const res = await fetch("/api/brain/facts?limit=50", {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { facts?: MemoryFactDto[] };
+        if (Array.isArray(data.facts)) setFacts(data.facts);
+      }
+    } catch {
+      // Keep existing facts on transient error.
+    } finally {
+      setFactsLoading(false);
+    }
+  }, []);
+
+  const refreshBackgroundTasks = useCallback(async (sid?: string | null) => {
+    const target = sid ?? activeSessionRef.current;
+    try {
+      const qs = target ? `?sessionId=${encodeURIComponent(target)}` : "";
+      const res = await fetch(`/api/jarvis/background${qs}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const rows = (await res.json()) as AgentTaskItem[];
+        if (Array.isArray(rows)) setBackgroundTasks(rows);
+      }
+    } catch {
+      // Keep last state on transient error.
+    }
+  }, []);
 
   const loadSessions = useCallback(async (preferredId?: string | null) => {
     try {
@@ -84,12 +152,16 @@ export function useChatWorkspace() {
     async (sessionIdParam?: string | null) => {
       const sid = sessionIdParam ?? activeSessionId;
       try {
-        const qs = new URLSearchParams({ limit: "100" });
+        const qs = new URLSearchParams({ limit: "500" });
         if (sid) qs.set("sessionId", sid);
         const msgRes = await fetch(`/api/jarvis/messages?${qs.toString()}`, {
           cache: "no-store",
         });
-        if (msgRes.ok) setMessages((await msgRes.json()) as Message[]);
+        if (msgRes.ok) {
+          const persisted = (await msgRes.json()) as Message[];
+          const localFailed = Array.from(failedDraftsRef.current.values());
+          setMessages(reconcilePersistedMessages(persisted, localFailed));
+        }
       } catch {
         setNotice({
           tone: "bad",
@@ -137,14 +209,15 @@ export function useChatWorkspace() {
           if (first) {
             setActiveSessionId(first.id);
             const msgRes = await fetch(
-              `/api/jarvis/messages?limit=100&sessionId=${encodeURIComponent(first.id)}`,
+              `/api/jarvis/messages?limit=500&sessionId=${encodeURIComponent(first.id)}`,
               { cache: "no-store" },
             );
             if (active && msgRes.ok) {
               setMessages((await msgRes.json()) as Message[]);
             }
+            if (active) void refreshBackgroundTasks(first.id);
           } else {
-            const msgRes = await fetch("/api/jarvis/messages?limit=100", {
+            const msgRes = await fetch("/api/jarvis/messages?limit=500", {
               cache: "no-store",
             });
             if (active && msgRes.ok) {
@@ -152,6 +225,7 @@ export function useChatWorkspace() {
             }
           }
         }
+        if (active) void refreshFacts();
       })
       .catch(() => {
         if (active) {
@@ -164,34 +238,122 @@ export function useChatWorkspace() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshBackgroundTasks, refreshFacts]);
 
   useEffect(() => {
+    if (backgroundVersion > 0) {
+      void refreshBackgroundTasks(activeSessionId);
+      if (activeSessionId) void loadMessages(activeSessionId);
+    }
+  }, [
+    activeSessionId,
+    backgroundVersion,
+    loadMessages,
+    refreshBackgroundTasks,
+  ]);
+
+  // Smart scroll: never yank the user down while reviewing earlier messages.
+  useEffect(() => {
+    if (pinnedToBottom) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+    }
+  }, [messages.length, pinnedToBottom]);
+
+  const jumpToLatest = useCallback(() => {
+    setPinnedToBottom(true);
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  }, [setPinnedToBottom]);
 
   const selectSession = async (session: ChatSessionDto) => {
+    failedDraftsRef.current.clear();
+    draftTurnIdRef.current = null;
+    resetVisibleCount();
+    setPinnedToBottom(true);
     setActiveSessionId(session.id);
     setAgentId(session.agentId || "auto");
+    setMobileDrawerOpen(false);
     await loadMessages(session.id);
+    void refreshBackgroundTasks(session.id);
   };
 
-  const handleCreateSession = async (): Promise<string | null> => {
+  const handleCreateSession = async (opts?: {
+    isTemporary?: boolean;
+  }): Promise<string | null> => {
     try {
       const res = await fetch("/api/jarvis/chat/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "New Chat", agentId }),
+        body: JSON.stringify({
+          title: opts?.isTemporary ? "Temporary Chat" : "New Chat",
+          agentId,
+          isTemporary: Boolean(opts?.isTemporary),
+          memoryEnabled: !opts?.isTemporary,
+        }),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        setNotice({
+          tone: "bad",
+          text: sanitizeErrorMessage(
+            res.status,
+            await res.json().catch(() => null),
+            "Failed to create chat session.",
+          ),
+        });
+        return null;
+      }
       const created = (await res.json()) as ChatSessionDto;
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
       setMessages([]);
+      setBackgroundTasks([]);
+      resetVisibleCount();
       return created.id;
     } catch {
       setNotice({ tone: "bad", text: "Failed to create chat session." });
       return null;
+    }
+  };
+
+  const patchActiveSession = async (
+    patch: Partial<
+      Pick<
+        ChatSessionDto,
+        | "title"
+        | "pinned"
+        | "archived"
+        | "agentId"
+        | "isTemporary"
+        | "memoryEnabled"
+      >
+    >,
+  ) => {
+    if (!activeSessionId) {
+      if (patch.isTemporary) {
+        await handleCreateSession({ isTemporary: true });
+      }
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/jarvis/chat/sessions/${encodeURIComponent(activeSessionId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        },
+      );
+      if (res.ok) {
+        const updated = (await res.json()) as ChatSessionDto;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSessionId ? { ...s, ...updated } : s,
+          ),
+        );
+      } else {
+        setNotice({ tone: "bad", text: "Could not update session settings." });
+      }
+    } catch {
+      setNotice({ tone: "bad", text: "Network error updating session." });
     }
   };
 
@@ -255,9 +417,69 @@ export function useChatWorkspace() {
             setMessages([]);
           }
         }
+        void refreshFacts();
       }
     } catch {
       setNotice({ tone: "bad", text: "Failed to delete session." });
+    }
+  };
+
+  const approveFact = async (factId: string) => {
+    const res = await fetch(
+      `/api/brain/memories/${encodeURIComponent(factId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "confirmed", isActive: true }),
+      },
+    );
+    if (res.ok) void refreshFacts();
+  };
+
+  const updateFactContent = async (factId: string, content: string) => {
+    const clean = content.trim();
+    if (!clean) return;
+    const res = await fetch(
+      `/api/brain/memories/${encodeURIComponent(factId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: clean, status: "confirmed" }),
+      },
+    );
+    if (res.ok) void refreshFacts();
+  };
+
+  const forgetFact = async (factId: string) => {
+    const res = await fetch("/api/brain/forget", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ memoryId: factId }),
+    });
+    if (res.ok) {
+      setNotice({
+        tone: "ok",
+        text: "Fact forgotten from active memory, summaries, and retrieval caches.",
+      });
+      void refreshFacts();
+    }
+  };
+
+  const retryFactEmbedding = async (factId: string) => {
+    const res = await fetch(
+      `/api/brain/memories/${encodeURIComponent(factId)}/retry`,
+      { method: "POST" },
+    );
+    if (res.ok) void refreshFacts();
+  };
+
+  const cancelBackgroundTask = async (taskId: string) => {
+    const res = await fetch(
+      `/api/jarvis/background/${encodeURIComponent(taskId)}/cancel`,
+      { method: "POST" },
+    );
+    if (res.ok || res.status === 409) {
+      void refreshBackgroundTasks(activeSessionId);
     }
   };
 
@@ -289,20 +511,24 @@ export function useChatWorkspace() {
       }
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);
+      void refreshFacts();
     },
   });
 
   const stopExecution = useCallback(() => {
     const hadTurn = Boolean(turnAbortRef.current);
+    const runId = activeRunIdRef.current;
     turnAbortRef.current?.abort();
     turnAbortRef.current = null;
+    activeRunIdRef.current = null;
     voice.stopAll();
     if (hadTurn) {
       setIsLoading(false);
       setNotice({ tone: "ok", text: "Execution stopped." });
-      void fetch("/api/jarvis/runs/cancel-active", { method: "POST" }).catch(
-        () => {},
-      );
+      const endpoint = runId
+        ? `/api/jarvis/runs/${encodeURIComponent(runId)}/cancel`
+        : "/api/jarvis/runs/cancel-active";
+      void fetch(endpoint, { method: "POST" }).catch(() => {});
     }
   }, [voice]);
 
@@ -317,46 +543,110 @@ export function useChatWorkspace() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isLoading, stopExecution, voice.voiceState]);
 
-  const sendPrompt = async (rawPrompt: string) => {
+  const sendPrompt = async (
+    rawPrompt: string,
+    opts?: { retryMessageId?: string; turnId?: string; fromComposer?: boolean },
+  ) => {
     const userMessage = rawPrompt.trim();
     if (!userMessage || isLoading) return;
 
-    setInput("");
+    const cpLen = countCodePoints(userMessage);
+    const byteLen = utf8ByteLength(userMessage);
+    if (cpLen > MAX_TURN_CHARS || byteLen > MAX_TURN_UTF8_BYTES) {
+      setNotice({
+        tone: "bad",
+        text: `Message is ${cpLen.toLocaleString()} characters (limit ${MAX_TURN_CHARS.toLocaleString()}). Opened Private Import so nothing is truncated.`,
+      });
+      openImportDialog(userMessage);
+      return;
+    }
+
+    const clientTurnId =
+      opts?.turnId ?? draftTurnIdRef.current ?? createTurnId();
+    draftTurnIdRef.current = clientTurnId;
+
+    // Clear composer only for composer submissions; restore safely if sending fails
+    // without overwriting anything newer the user types while waiting.
+    if (opts?.fromComposer !== false && !opts?.retryMessageId) {
+      setInput("");
+    }
     setIsLoading(true);
     setTurnEventOffset(liveEvents.length);
     setNotice(null);
+    setPinnedToBottom(true);
 
     let sid = activeSessionId;
     if (!sid) {
       sid = await handleCreateSession();
+      if (!sid) {
+        setIsLoading(false);
+        setInput((cur) => mergeDraftOnFailure(cur, userMessage));
+        setNotice({
+          tone: "bad",
+          text: "Could not start a chat session. Your draft is preserved — retry.",
+        });
+        return;
+      }
     }
-    if (sid) clearStreamingReply(sid);
+    clearStreamingReply(sid);
 
-    tempSeqRef.current += 1;
-    const tempId = `temp-${tempSeqRef.current}`;
-    setMessages((prev) => [
-      ...prev,
-      {
+    let tempId = opts?.retryMessageId;
+    if (tempId) {
+      failedDraftsRef.current.delete(tempId);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === tempId
+            ? { ...m, deliveryState: "sending", errorMessage: null }
+            : m,
+        ),
+      );
+    } else {
+      tempSeqRef.current += 1;
+      tempId = `temp-${tempSeqRef.current}`;
+      const optimistic: Message = {
         id: tempId,
         role: "user",
         content: userMessage,
+        clientTurnId,
+        deliveryState: "sending",
         createdAt: new Date().toISOString(),
-      },
-    ]);
+      };
+      setMessages((prev) => [...prev, optimistic]);
+    }
 
     turnAbortRef.current?.abort();
     const ctrl = new AbortController();
     turnAbortRef.current = ctrl;
 
+    const markFailed = (cause: string) => {
+      const failedMsg: Message = {
+        id: tempId!,
+        role: "user",
+        content: userMessage,
+        clientTurnId,
+        deliveryState: "failed",
+        errorMessage: cause,
+        createdAt: new Date().toISOString(),
+      };
+      failedDraftsRef.current.set(tempId!, failedMsg);
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? failedMsg : m)));
+      setInput((cur) => mergeDraftOnFailure(cur, userMessage));
+      setNotice({ tone: "bad", text: cause });
+    };
+
     try {
       const res = await fetch("/api/jarvis/turn", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Client-Turn-Id": clientTurnId,
+        },
         body: JSON.stringify({
           prompt: userMessage,
           saveMessages: true,
           agentId,
           sessionId: sid,
+          turnId: clientTurnId,
           providerOverride,
           modelOverride,
         }),
@@ -366,12 +656,18 @@ export function useChatWorkspace() {
       if (res.ok) {
         const data = (await res.json()) as {
           messageId?: string;
+          userMessageId?: string;
           runId?: string;
           reply: string;
           cancelled?: boolean;
           agents?: string[];
           regions?: string[];
           model?: string;
+          streamed?: boolean;
+          providerUnavailable?: boolean;
+          contextBudget?: Record<string, unknown> | null;
+          memoryReceipt?: MemoryReceiptDto | null;
+          backgroundQueued?: number;
           needsClarification?: boolean;
           clarificationOptions?: string[];
           proposals?: TurnProposalDto[];
@@ -384,9 +680,12 @@ export function useChatWorkspace() {
           mediaAction?: MediaActionDto | null;
           mediaState?: MediaStateDto | null;
         };
+        if (data.runId) activeRunIdRef.current = data.runId;
         if (data.cancelled || ctrl.signal.aborted) {
           return;
         }
+        draftTurnIdRef.current = null;
+        failedDraftsRef.current.delete(tempId);
         if (
           typeof window !== "undefined" &&
           (data.mediaAction || data.mediaState)
@@ -402,35 +701,59 @@ export function useChatWorkspace() {
         }
         if (sid) clearStreamingReply(sid);
         if (data.runId) clearStreamingReply(data.runId);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: data.messageId ?? `assistant-${tempSeqRef.current}`,
-            role: "assistant",
-            content: data.reply,
-            metadata: {
-              runId: data.runId,
-              agents: data.agents,
-              regions: data.regions,
-              model: data.model,
-              needsClarification: data.needsClarification,
-              clarificationOptions: data.clarificationOptions,
-              proposals: data.proposals,
-              browserChoice: data.browserChoice,
-              browserLaunched: data.browserLaunched,
-              notesSaved: data.notesSaved,
-              researchArtifactId: data.researchArtifactId,
-              skillSuggestion: data.skillSuggestion,
-              jobListings: data.jobListings,
-              mediaAction: data.mediaAction,
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...m,
+                  id: data.userMessageId ?? m.id,
+                  deliveryState: "sent" as const,
+                  errorMessage: null,
+                }
+              : m,
+          );
+          const assistantId =
+            data.messageId ?? `assistant-${tempSeqRef.current}`;
+          if (updated.some((m) => m.id === assistantId)) return updated;
+          return [
+            ...updated,
+            {
+              id: assistantId,
+              role: "assistant",
+              content: data.reply,
+              memoryStatus: data.memoryReceipt?.status ?? null,
+              memoryReceipt: data.memoryReceipt ?? null,
+              metadata: {
+                runId: data.runId,
+                agents: data.agents,
+                regions: data.regions,
+                model: data.model,
+                streamed: data.streamed,
+                providerUnavailable: data.providerUnavailable,
+                contextBudget: data.contextBudget,
+                memoryReceipt: data.memoryReceipt,
+                backgroundQueued: data.backgroundQueued,
+                needsClarification: data.needsClarification,
+                clarificationOptions: data.clarificationOptions,
+                proposals: data.proposals,
+                browserChoice: data.browserChoice,
+                browserLaunched: data.browserLaunched,
+                notesSaved: data.notesSaved,
+                researchArtifactId: data.researchArtifactId,
+                skillSuggestion: data.skillSuggestion,
+                jobListings: data.jobListings,
+                mediaAction: data.mediaAction,
+              },
+              createdAt: new Date().toISOString(),
             },
-            createdAt: new Date().toISOString(),
-          },
-        ]);
+          ];
+        });
         void loadSessions(sid);
+        void refreshFacts();
+        if (data.backgroundQueued) void refreshBackgroundTasks(sid);
       } else {
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setNotice({ tone: "bad", text: "Turn execution failed. Try again." });
+        const errPayload = await res.json().catch(() => null);
+        markFailed(sanitizeErrorMessage(res.status, errPayload));
       }
     } catch (err) {
       if (
@@ -439,14 +762,31 @@ export function useChatWorkspace() {
       ) {
         return;
       }
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
-      setNotice({ tone: "bad", text: "Network error sending message." });
+      markFailed(
+        "Network interrupted while sending. Your message is preserved — Retry to send safely without duplicates.",
+      );
     } finally {
       if (turnAbortRef.current === ctrl) {
         turnAbortRef.current = null;
+        activeRunIdRef.current = null;
       }
       setIsLoading(false);
     }
+  };
+
+  const retryFailedMessage = (msg: Message) => {
+    void sendPrompt(msg.content, {
+      retryMessageId: msg.id,
+      turnId: msg.clientTurnId ?? createTurnId(),
+      fromComposer: false,
+    });
+  };
+
+  const editFailedMessage = (msg: Message) => {
+    draftTurnIdRef.current = msg.clientTurnId ?? createTurnId();
+    failedDraftsRef.current.delete(msg.id);
+    setMessages((prev) => prev.filter((m) => m.id !== msg.id));
+    setInput(msg.content);
   };
 
   const filteredSessions = sessionSearch.trim()
@@ -490,6 +830,7 @@ export function useChatWorkspace() {
     desktopSidebarOpen,
     mobileDrawerOpen,
     handleCreateSession,
+    patchActiveSession,
     setDesktopSidebarOpen,
     setMobileDrawerOpen,
     sessionSearch,
@@ -519,6 +860,8 @@ export function useChatWorkspace() {
     liveEvents,
     messages,
     sendPrompt,
+    retryFailedMessage,
+    editFailedMessage,
     visibleMessages,
     loadMessages,
     setSaveDialogTarget,
@@ -526,11 +869,23 @@ export function useChatWorkspace() {
     sseConnected,
     turnEventOffset,
     messagesEndRef,
+    scrollContainerRef,
+    jumpToLatest,
     input,
     setInput,
     stopExecution,
     saveDialogTarget,
     setMessages,
+    facts,
+    factsLoading,
+    refreshFacts,
+    approveFact,
+    updateFactContent,
+    forgetFact,
+    retryFactEmbedding,
+    backgroundTasks,
+    refreshBackgroundTasks,
+    cancelBackgroundTask,
   };
 }
 export type ChatWorkspace = ReturnType<typeof useChatWorkspace>;

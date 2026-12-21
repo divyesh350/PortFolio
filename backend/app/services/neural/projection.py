@@ -6,14 +6,15 @@ import hashlib
 from typing import Any
 
 from app.core.utils import (
-    tenant_redis_key,
+    AccountScope,
+    scope_redis_key,
 )
 
 
-def _research_cache_key(tool_name: str, query: str) -> str:
+def _research_cache_key(tool_name: str, query: str, scope: AccountScope | None = None) -> str:
     norm = " ".join(query.lower().split())
     digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
-    return tenant_redis_key(None, f"jarvis:cache:research:{tool_name}:{digest}")
+    return scope_redis_key(scope, f"jarvis:cache:research:{tool_name}:{digest}")
 
 
 def _project_tool_result(tool_name: str, result: Any) -> Any:

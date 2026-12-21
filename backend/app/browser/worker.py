@@ -111,8 +111,16 @@ async def distill_turn_memory_job(
     user_prompt: str,
     assistant_reply: str,
     tool_outputs: dict[str, Any],
-) -> dict[str, bool]:
-    """Persist per-session context and promote major memory off-path after reply delivery."""
+    tenant_id: str = "default",
+    owner_id: str = "default",
+    message_id: str | None = None,
+    source_seq: int | None = None,
+    is_temporary: bool = False,
+    memory_enabled: bool = True,
+) -> dict[str, Any]:
+    """Persist scoped session context and structured facts with tombstone & ordering guards."""
+    from app.core.utils import AccountScope
+
     del ctx
     maker = get_db_manager().get_active_session_maker()
     async with maker() as db:
@@ -122,6 +130,11 @@ async def distill_turn_memory_job(
             user_prompt=user_prompt,
             assistant_reply=assistant_reply,
             tool_outputs=tool_outputs,
+            scope=AccountScope(tenant_id=tenant_id, owner_id=owner_id),
+            message_id=message_id,
+            source_seq=source_seq,
+            is_temporary=is_temporary,
+            memory_enabled=memory_enabled,
         )
 
 
