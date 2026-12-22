@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.exc import ProgrammingError
 
 from app.api.browser_routes.shared import logger
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.auth import get_current_admin
+from app.core.security import AdminSessionPayload
+from app.core.test_window import tester
+from app.core.utils import account_context
 from app.services.candidate_profile import (
     get_or_create_candidate_profile,
     serialize_candidate_profile,
@@ -30,9 +35,25 @@ async def preview_resume(
     return await review_resume(db, await file.read(LIMIT + 1))
 
 
+async def profile_identity(
+    request: Request, admin: Annotated[AdminSessionPayload | None, Depends(get_current_admin)]
+) -> AsyncIterator[AdminSessionPayload]:
+    if admin:
+        yield admin
+        return
+    session = await tester(request)
+    if not session:
+        raise HTTPException(401, "Unauthorized")
+    with account_context(session.tenant_id, session.sub):
+        yield session
+
+
+ProfileUser = Annotated[AdminSessionPayload, Depends(profile_identity)]
+
+
 @router.get("/candidate-profile")
 async def get_candidate_profile(
-    _: SignedInAdmin,
+    _: ProfileUser,
     db: DatabaseSession,
 ) -> dict[str, Any]:
     try:
@@ -99,7 +120,7 @@ class CandidateProfileUpdate(BaseModel):
 @router.put("/candidate-profile")
 async def update_candidate_profile(
     payload: CandidateProfileUpdate,
-    _: SignedInAdmin,
+    _: ProfileUser,
     db: DatabaseSession,
 ) -> dict[str, Any]:
     prof = await get_or_create_candidate_profile(db, for_update=True)

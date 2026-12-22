@@ -169,6 +169,28 @@ export async function proxy(request: NextRequest) {
   const { jarvisHost } = configuredHosts;
   const authenticated = await hasValidSession(request);
 
+  if (host === jarvisHost && authenticated && pathname === "/browser/test") {
+    return NextResponse.redirect(new URL("/today", request.url));
+  }
+  if (host === jarvisHost && !authenticated && pathname === "/browser/test") {
+    const token = request.cookies.get("__Host-jarvis-test")?.value;
+    const api = process.env.FASTAPI_INTERNAL_URL;
+    if (api && token && /^[a-zA-Z0-9_-]{43}$/.test(token)) {
+      try {
+        const result = await fetch(new URL("/api/auth/test/status", api), {
+          headers: { cookie: "__Host-jarvis-test=" + token },
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(3000),
+        });
+        if (result.ok && (await result.json()).authenticated === true)
+          return NextResponse.next();
+      } catch {
+        /* A closed or unavailable window falls through to sign-in. */
+      }
+    }
+  }
+
   if (host === jarvisHost) {
     if (pathname === "/") {
       return NextResponse.redirect(

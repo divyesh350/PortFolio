@@ -33,7 +33,7 @@ from app.browser.copilot import (
 )
 from app.browser.local_runner import cookie_belongs_to_site, load_vault_cookies_for_site
 from app.browser.providers import list_browser_provider_options
-from app.core.auth import require_admin
+from app.core.auth import get_current_admin
 from app.core.security import AdminSessionPayload, encrypt_secret
 from app.db.models.jarvis import (
     BrowserSession,
@@ -443,7 +443,7 @@ def test_job_profile_normalizes_form_values_and_preserves_omitted_fields() -> No
 def test_job_profile_rejects_invalid_numbers_before_persisting() -> None:
     app = FastAPI()
     app.include_router(router)
-    app.dependency_overrides[require_admin] = lambda: None
+    app.dependency_overrides[get_current_admin] = lambda: _ADMIN
     app.dependency_overrides[get_db_session] = lambda: None
     with TestClient(app) as client:
         res = client.put(

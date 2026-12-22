@@ -20,6 +20,7 @@ Created: 2026-12-14
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import ipaddress
 import secrets
@@ -360,6 +361,16 @@ async def logout(request: Request) -> Response:
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
+    from app.core import test_window
+
+    token = request.cookies.get(test_window.COOKIE)
+    config = test_window.credentials() if token else None
+    if token and config and getattr(request.app.state, "redis", None) is not None:
+        from redis.exceptions import RedisError
+
+        with contextlib.suppress(OSError, RedisError):
+            await request.app.state.redis.delete(test_window.session_key(token, config[2]))
+    response.delete_cookie(test_window.COOKIE, secure=True, httponly=True, samesite="strict")
     _clear_auth_cookies(response, request, settings)
     return response
 
@@ -629,4 +640,63 @@ async def google_callback(
     response.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
     if cookie_domain:
         response.delete_cookie(key=OAUTH_STATE_COOKIE, path="/", domain=cookie_domain)
+    return response
+
+
+@router.get("/test/status")
+async def test_window_status(request: Request) -> Response:
+    from app.core import test_window
+
+    return JSONResponse(
+        {
+            "enabled": test_window.credentials() is not None,
+            "authenticated": await test_window.tester(request) is not None,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/test/login")
+async def test_window_login(payload: LoginRequest, request: Request) -> Response:
+    from redis.exceptions import RedisError
+
+    from app.core import test_window
+
+    settings = get_settings()
+    origin = request.headers.get("origin", "")
+    if origin != f"https://{settings.jarvis_host}" or await get_current_admin(request):
+        return JSONResponse({"error": "Use a separate browser profile on JARVIS."}, status_code=403)
+    config = test_window.credentials()
+    if not config:
+        return JSONResponse({"error": "Test window closed."}, status_code=403)
+    allowed, _ = await check_distributed_rate_limit(
+        request, "file-test-login", limit=10, window_ms=60000
+    )
+    if not allowed:
+        return JSONResponse({"error": "Try again in one minute."}, status_code=429)
+    email, password, version = config
+    if (
+        not secrets.compare_digest(payload.password.encode(), password.encode())
+        or payload.email.strip().lower() != email
+    ):
+        return JSONResponse({"error": "Invalid email or password"}, status_code=401)
+    token = secrets.token_urlsafe(32)
+    redis = getattr(request.app.state, "redis", None)
+    try:
+        if redis is None or not await redis.set(
+            test_window.session_key(token, version), "1", ex=test_window.TTL
+        ):
+            return JSONResponse({"error": "Test sessions unavailable."}, status_code=503)
+    except (RedisError, OSError):
+        return JSONResponse({"error": "Test sessions unavailable."}, status_code=503)
+    response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        test_window.COOKIE,
+        token,
+        secure=True,
+        httponly=True,
+        samesite="strict",
+        max_age=test_window.TTL,
+        path="/",
+    )
     return response

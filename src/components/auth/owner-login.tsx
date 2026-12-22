@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 
+import { TestWindowLogin } from "@/components/auth/test-window";
 import { LoginForm } from "@/components/admin/login-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -144,6 +145,7 @@ function OwnerLoginContent({
               </a>
             </Button>
           )}
+          {!isAdmin && !passwordLogin ? <TestWindowLogin /> : null}
         </div>
 
         {isAdmin ? (

@@ -1,7 +1,7 @@
 import { JarvisStatusBanner } from "@/components/jarvis/jarvis-hud-nav";
 import { Button } from "@/components/ui/button";
 import { Save, UserCheck } from "lucide-react";
-import type { BrowserWorkspace } from "./use-browser-workspace";
+import type { useCandidateProfile } from "./use-candidate-profile";
 export default function ProfilePanel({
   handleSaveProfile,
   savedProfile,
@@ -22,7 +22,8 @@ export default function ProfilePanel({
   showDetails,
   dirty,
   profileMessage,
-}: BrowserWorkspace) {
+  testWindow = false,
+}: ReturnType<typeof useCandidateProfile> & { testWindow?: boolean }) {
   return (
     <>
       <form
@@ -47,7 +48,7 @@ export default function ProfilePanel({
             )}
           </p>
         )}
-        {savedProfile && (
+        {savedProfile && !testWindow && (
           <section className="mb-5 space-y-3 border-b border-cd-line pb-5">
             <h2 className="text-base font-semibold">
               Find roles from your résumé

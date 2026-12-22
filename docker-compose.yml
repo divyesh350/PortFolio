@@ -92,6 +92,7 @@ services:
       B2_KEY_ID: ${B2_KEY_ID}
       B2_APP_KEY: ${B2_APP_KEY}
     volumes:
+      - ./data/test-window:/run/jarvis-test:ro
       - ./data/obsidian-vault:/vault
     networks:
       - jarvis-network
