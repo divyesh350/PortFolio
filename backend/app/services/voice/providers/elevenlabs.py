@@ -104,6 +104,38 @@ async def probe_elevenlabs_key(
     return False, f"HTTP {r.status_code}: {message}" if message else f"HTTP {r.status_code}"
 
 
+async def probe_elevenlabs_synthesis(
+    client: httpx.AsyncClient,
+    api_key: str,
+    *,
+    base_url: str = "https://api.elevenlabs.io",
+) -> tuple[bool, str]:
+    """Verify text-to-speech works, not only account metadata."""
+    hdrs = {"xi-api-key": api_key, "Content-Type": "application/json"}
+    voice_resp = await client.get(f"{base_url}/v1/voices", headers=hdrs, timeout=8.0)
+    if not voice_resp.is_success:
+        return False, f"voices HTTP {voice_resp.status_code}"
+    data = voice_resp.json()
+    voices = data.get("voices") if isinstance(data, dict) else None
+    voice_id = None
+    if isinstance(voices, list) and voices:
+        first = voices[0]
+        if isinstance(first, dict) and isinstance(first.get("voice_id"), str):
+            voice_id = first["voice_id"]
+    voice_id = voice_id or "JBFqnCBsd6RMkjVDRZzb"
+    synth = await client.post(
+        f"{base_url}/v1/text-to-speech/{voice_id}",
+        headers=hdrs,
+        params={"output_format": "mp3_44100_128"},
+        json={"text": "ok", "model_id": "eleven_turbo_v2_5"},
+        timeout=12.0,
+    )
+    if synth.is_success and synth.content and len(synth.content) > 256:
+        return True, "ElevenLabs synthesis verified"
+    status, message = _parse_elevenlabs_error(synth)
+    return False, f"HTTP {synth.status_code}: {message or status or 'synthesis failed'}"
+
+
 class ElevenLabsProvider(BaseVoiceProvider):
     """ElevenLabs neural TTS, Scribe STT, Realtime tokens, and ElevenAgents provider."""
 

@@ -233,9 +233,12 @@ def create_session_token(
         "email": payload.email,
         "name": payload.name,
         "tenantId": payload.tenant_id or "default",
+        "role": (payload.role or "user").strip().lower() or "user",
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=max_age_seconds)).timestamp()),
     }
+    if payload.sid:
+        claims["sid"] = payload.sid
     return jwt.encode(claims, secret, algorithm="HS256")
 
 
@@ -261,6 +264,13 @@ def verify_session_token(
     tenant_id = raw_tid.strip() if isinstance(raw_tid, str) and raw_tid.strip() else "default"
     sid = decoded.get("sid") if isinstance(decoded.get("sid"), str) else ""
     role = decoded.get("role") if isinstance(decoded.get("role"), str) else "user"
+    role = role.strip().lower() or "user"
+    if role == "user" and tenant_id == "default":
+        from app.core.config import get_settings
+
+        admin_email = get_settings().admin_email.strip().lower()
+        if admin_email and email.strip().lower() == admin_email:
+            role = "owner"
     return AdminSessionPayload(
         sub=sub,
         email=email,

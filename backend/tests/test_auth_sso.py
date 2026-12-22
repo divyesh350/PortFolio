@@ -139,7 +139,7 @@ def test_google_sso_unauthorized_email_redirects_to_login(monkeypatch: object) -
     assert cb_resp.status_code == 302
     assert (
         cb_resp.headers["location"]
-        == "https://divyesh.mezudion.com/admin/login?error=unauthorized_email"
+        == "https://divyesh.mezudion.com/admin/login?error=admin_email_mismatch"
     )
 
 

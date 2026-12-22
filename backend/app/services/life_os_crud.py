@@ -25,6 +25,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import (
+    AccountScope,
     owned,
     redis_delete,
     redis_get_str,
@@ -685,6 +686,10 @@ async def queue_crud_proposal(
 
 async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> dict[str, Any]:
     """Execute a `life_os_crud` or `finance_crud` proposal after explicit UI approval."""
+    scope = AccountScope(
+        tenant_id=str(proposal.tenantId or "default"),
+        owner_id=str(proposal.ownerId or "default"),
+    )
     p = proposal.payload or {}
     entity = str(p.get("entity") or "").lower()
     op = str(p.get("operation") or "create").lower()
@@ -798,6 +803,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
     if entity == "habit":
         if op == "create":
             row = HabitDefinition(
+                tenantId=scope.tenant_id,
+                ownerId=scope.owner_id,
                 name=str(data.get("name") or data.get("title") or proposal.summary)[:140],
                 description=data.get("description"),
                 targetDays=int(data.get("targetDays") or 7),
@@ -843,7 +850,13 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 await db.execute(select(HabitDefinition).where(HabitDefinition.name == habit_name))
             ).scalar_one_or_none()
             if hdef is None:
-                db.add(HabitDefinition(name=habit_name))
+                db.add(
+                    HabitDefinition(
+                        tenantId=scope.tenant_id,
+                        ownerId=scope.owner_id,
+                        name=habit_name,
+                    )
+                )
             db.add(
                 HabitLog(
                     habitName=habit_name,
@@ -973,7 +986,13 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             existing.monthlyLimitPaise = paise
             existing.isActive = True
             return {"entity": "finance_budget", "operation": "update", "id": existing.id}
-        row = FinanceBudget(category=cat, monthlyLimitPaise=paise, isActive=True)
+        row = FinanceBudget(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
+            category=cat,
+            monthlyLimitPaise=paise,
+            isActive=True,
+        )
         db.add(row)
         await db.flush()
         return {"entity": "finance_budget", "operation": "create", "id": row.id}

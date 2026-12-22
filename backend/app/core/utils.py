@@ -106,8 +106,17 @@ def resolve_account_scope(admin: Any | None = None) -> AccountScope:
     tid = str(raw_tid).strip() or "default"
     raw_sub = getattr(admin, "sub", None)
     role = str(getattr(admin, "role", "") or "").strip().lower()
-    if raw_sub == "admin" and tid == "default" and role == "owner":
-        oid = "default"
+    email = str(getattr(admin, "email", "") or "").strip().lower()
+    if tid == "default" and role == "owner":
+        from app.core.config import get_settings
+
+        admin_email = get_settings().admin_email.strip().lower()
+        if raw_sub == "admin" or (admin_email and email == admin_email):
+            oid = "default"
+        elif isinstance(raw_sub, str) and raw_sub.strip():
+            oid = raw_sub.strip()
+        else:
+            oid = "default"
     elif isinstance(raw_sub, str) and raw_sub.strip():
         oid = raw_sub.strip()
     else:

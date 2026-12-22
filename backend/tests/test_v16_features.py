@@ -79,8 +79,11 @@ async def test_encrypted_secret_vault_roundtrip_and_env_fallback(monkeypatch: An
     # Falls back to .env when DB empty
     assert await resolve_secret(db, "groq") == "gsk_env_fallback_1234"  # type: ignore[arg-type]
 
+    from app.core.utils import account_context
+
     # DB encrypted override takes precedence
-    saved = await upsert_secret(db, "groq", "gsk_db_override_9999")  # type: ignore[arg-type]
+    with account_context("default", "default"):
+        saved = await upsert_secret(db, "groq", "gsk_db_override_9999")  # type: ignore[arg-type]
     assert saved["source"] == "db"
     assert saved["lastFour"] == "9999"
     assert await resolve_secret(db, "groq") == "gsk_db_override_9999"  # type: ignore[arg-type]

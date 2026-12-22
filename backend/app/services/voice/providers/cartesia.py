@@ -14,6 +14,12 @@ from app.services.voice.types import TTSRequest, TTSResponse, VoiceProviderError
 class CartesiaVoiceProvider(BaseVoiceProvider):
     """Use the bytes endpoint so existing MP3 browser playback remains compatible."""
 
+    def _auth_header(self) -> str:
+        key = (self.config.api_key or "").strip()
+        if key.lower().startswith("bearer "):
+            return key
+        return f"Bearer {key}"
+
     def _payload(self, request: TTSRequest) -> dict[str, Any]:
         return {
             "model_id": request.model or self.config.default_model,
@@ -31,7 +37,10 @@ class CartesiaVoiceProvider(BaseVoiceProvider):
         async with get_http_client().stream(
             "POST",
             "https://api.cartesia.ai/tts/bytes",
-            headers={"Authorization": self.config.api_key, "Cartesia-Version": "2026-08-14"},
+            headers={
+                "Authorization": self._auth_header(),
+                "Cartesia-Version": "2026-08-14",
+            },
             json=self._payload(request),
             timeout=self._timeout(),
         ) as response:

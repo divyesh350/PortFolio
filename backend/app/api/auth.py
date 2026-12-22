@@ -141,8 +141,25 @@ def _get_request_origin(request: Request, settings: Settings) -> str:
     host_header = _extract_request_host(request, settings)
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     if not proto:
-        proto = request.url.scheme or ("https" if _is_https_request(request, settings) else "http")
+        proto = "https" if _is_https_request(request, settings) else (request.url.scheme or "http")
     return f"{proto}://{host_header}"
+
+
+def _normalize_return_to_url(url: str, settings: Settings) -> str:
+    """Force HTTPS for known production hosts when building OAuth return targets."""
+    if not url or not _is_allowed_redirect_url(url, settings):
+        return url
+    parsed = urlsplit(url)
+    hostname = (parsed.hostname or "").lower()
+    if _is_local_hostname(hostname):
+        return url
+    allowed = {
+        _extract_hostname(settings.public_host),
+        _extract_hostname(settings.jarvis_host),
+    }
+    if hostname in allowed and parsed.scheme == "http":
+        return parsed._replace(scheme="https").geturl()
+    return url
 
 
 def _is_allowed_redirect_url(url: str, settings: Settings) -> bool:
@@ -236,7 +253,7 @@ def _decode_oauth_state(state: str | None, settings: Settings) -> tuple[str | No
         ret = decoded.get("return_to")
         ws = bool(decoded.get("workspace", False))
         if isinstance(ret, str) and _is_allowed_redirect_url(ret, settings):
-            return ret, ws
+            return _normalize_return_to_url(ret, settings), ws
         return None, ws
     except jwt.PyJWTError:
         return None, False
@@ -543,8 +560,10 @@ async def google_callback(
 
     if is_workspace:
         linked_admin = await get_current_admin(request)
-        if not linked_admin or getattr(linked_admin, "role", None) != "owner":
-            return error_redirect("unauthorized_email")
+        if not linked_admin:
+            return error_redirect("session_required")
+        if getattr(linked_admin, "role", None) != "owner":
+            return error_redirect("session_not_owner")
         settings = await workspace_settings(settings)
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
@@ -572,8 +591,11 @@ async def google_callback(
         userinfo = userinfo_response.json()
 
     user_email = str(userinfo.get("email", "")).strip().lower()
+    verified = userinfo.get("verified_email")
+    if verified is False:
+        return error_redirect("admin_email_mismatch")
     if not user_email or user_email != settings.admin_email.strip().lower():
-        return error_redirect("unauthorized_email")
+        return error_redirect("admin_email_mismatch")
 
     if is_workspace:
         import logging
@@ -605,7 +627,9 @@ async def google_callback(
             return error_redirect("workspace_token_save_failed")
 
     if is_workspace:
-        response = RedirectResponse(url=return_to, status_code=302)
+        response = RedirectResponse(
+            url=_normalize_return_to_url(return_to, settings), status_code=302
+        )
         response.delete_cookie(
             key=OAUTH_STATE_COOKIE, path="/", domain=_resolve_cookie_domain(request, settings)
         )

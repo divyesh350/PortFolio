@@ -38,6 +38,7 @@ VOICE = {
     "murf": MurfVoiceProvider,
     "cartesia": CartesiaVoiceProvider,
 }
+WHISPER_TTS_ORDER = ("fish_audio_tts", "elevenlabs", "murf", "cartesia")
 SEARCH = ("firecrawl", "tavily")
 MODEL_LIST = {
     "mistral": "https://api.mistral.ai/v1/models",
@@ -168,15 +169,33 @@ async def probe(name, keys):
     if name == "local":
         return await local_browser(), "Filled and submitted an offline sample form", {}
     if name == "whisper":
-        voice = next(v for v in VOICE if v in keys)
-        audio = await synth(voice, keys[voice])
+        audio = None
+        voice_used = None
+        for voice in WHISPER_TTS_ORDER:
+            if voice not in keys:
+                continue
+            try:
+                audio = await asyncio.wait_for(synth(voice, keys[voice]), timeout=8.0)
+                voice_used = voice
+                break
+            except (TimeoutError, ValueError, httpx.HTTPError):
+                continue
+        if audio is None or voice_used is None:
+            raise ValueError("No speech provider generated a transcription sample")
+        is_wav = audio.startswith(b"RIFF")
+        filename = "sample.wav" if is_wav else "sample.mp3"
+        content_type = "audio/wav" if is_wav else "audio/mpeg"
         out = await STTService(None)._transcribe_groq(
             keys["groq"],
-            STTRequest(audio_bytes=audio, filename="sample.mp3", content_type="audio/mpeg"),
+            STTRequest(
+                audio_bytes=audio,
+                filename=filename,
+                content_type=content_type,
+            ),
             language="en",
         )
         ok = {"blue", "train", "arrives"}.issubset(re.findall("[a-z]+", out.text.lower()))
-        return ok, "Recognized sample words using " + voice, {}
+        return ok, f"Recognized sample words using {voice_used}", {}
     key = keys[name]
     if name in VOICE:
         audio = await synth(name, key)
@@ -237,6 +256,8 @@ async def report(name, keys):
         ok, detail = False, f"HTTP {exc.response.status_code}"
     except TimeoutError:
         ok, detail = False, "Timed out"
+    except ValueError as exc:
+        ok, detail = False, str(exc) or "Invalid probe configuration"
     except Exception:
         ok, detail = False, "Check credentials, quota and service availability"
     return dict(ok=ok, detail=detail, ms=round((time.monotonic() - start) * 1000), **extra)
