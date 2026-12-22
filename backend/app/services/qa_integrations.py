@@ -168,11 +168,27 @@ async def probe(name, keys):
     if name == "local":
         return await local_browser(), "Filled and submitted an offline sample form", {}
     if name == "whisper":
-        voice = next(v for v in VOICE if v in keys)
-        audio = await synth(voice, keys[voice])
+        # Prefer the known working sample provider, but isolate TTS failures
+        # from transcription failures and bound each sample attempt.
+        audio = None
+        for voice in ("fish_audio_tts", "elevenlabs", "murf", "cartesia"):
+            if voice not in keys:
+                continue
+            try:
+                audio = await asyncio.wait_for(synth(voice, keys[voice]), timeout=8)
+                break
+            except Exception:
+                continue
+        if audio is None:
+            return False, "No speech provider generated a transcription sample", {}
+        is_wav = audio.startswith(b"RIFF")
         out = await STTService(None)._transcribe_groq(
             keys["groq"],
-            STTRequest(audio_bytes=audio, filename="sample.mp3", content_type="audio/mpeg"),
+            STTRequest(
+                audio_bytes=audio,
+                filename="sample.wav" if is_wav else "sample.mp3",
+                content_type="audio/wav" if is_wav else "audio/mpeg",
+            ),
             language="en",
         )
         ok = {"blue", "train", "arrives"}.issubset(re.findall("[a-z]+", out.text.lower()))
@@ -231,7 +247,7 @@ async def report(name, keys):
     extra = {}
     try:
         ok, detail, extra = await asyncio.wait_for(probe(name, keys), timeout=45)
-        if not ok and not detail.startswith("HTTP "):
+        if not ok and not detail.startswith(("HTTP ", "No speech provider")):
             detail = "Expected result missing"
     except httpx.HTTPStatusError as exc:
         ok, detail = False, f"HTTP {exc.response.status_code}"
