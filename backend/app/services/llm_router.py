@@ -353,9 +353,10 @@ async def select_candidate_models(
     task_type: str = "chat",
     min_context_window: int = 0,
     require_streaming: bool = False,
+    isolated_keys: dict[str, str] | None = None,
 ) -> tuple[list[ModelSpec], dict[str, str]]:
     """Rank candidate models using free-first policy, capability filters, and task health."""
-    keys = await get_configured_provider_keys(db)
+    keys = await get_configured_provider_keys(db) if isolated_keys is None else isolated_keys
     if not keys:
         return [], {}
 
@@ -777,6 +778,7 @@ async def call_llm(
     task_type: str | None = None,
     min_context_window: int = 0,
     free_only: bool = False,
+    isolated_keys: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
@@ -800,7 +802,17 @@ async def call_llm(
         task_type=eff_task,
         min_context_window=min_context_window,
         require_streaming=bool(on_token is not None and not is_tool_hop),
+        **({"isolated_keys": isolated_keys} if isolated_keys is not None else {}),
     )
+    if isolated_keys is not None:
+        candidates = [
+            m
+            for m in candidates
+            if m.provider in {"groq", "openrouter", "nvidia"}
+            and not m.model_id.startswith("google/")
+            and m.model_id != "openrouter/free"
+            and m.tier == "free"
+        ]
     if free_only:
         candidates = [spec for spec in candidates if spec.tier == "free"]
     if not candidates:

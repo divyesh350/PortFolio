@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ProviderChecks } from "./provider-checks";
 import { TestVoice } from "./test-voice";
 
 const modes = {
@@ -14,6 +15,7 @@ const modes = {
   calendar: ["Calendar", "Add a demo event with its date and time"],
   chat: ["Chat", "Ask JARVIS"],
   memory: ["Memory", "Remember a synthetic preference"],
+  web: ["Web search", "Enter a synthetic search query for Firecrawl or Tavily"],
   research: [
     "Research",
     "Paste source excerpts and a question. No web access.",
@@ -24,20 +26,21 @@ const modes = {
   telegram: ["Telegram", "Draft a message"],
 } as const;
 type Kind = keyof typeof modes;
-type Tab = Kind | "today" | "profile";
+type Tab = Kind | "today" | "profile" | "checks";
 type Item = {
   id: string;
   kind: Kind;
   text: string;
   status: "open" | "done" | "failed" | "running";
   answer?: string;
+  source?: string;
   ms?: number;
   model?: string;
   attempts?: number;
 };
 const kinds = Object.keys(modes) as Kind[];
 const remote = ["job", "gmail", "telegram"];
-const ai = ["chat", "research", "resume"];
+const ai = ["chat", "research", "resume", "web"];
 const endpoint = "/api/auth/test/workspace";
 export function TestWorkspace({
   children,
@@ -118,11 +121,12 @@ export function TestWorkspace({
     };
   }, [active, busy, request]);
   const list = rows ?? [];
-  const mode = tab === "today" || tab === "profile" ? null : tab;
+  const mode =
+    tab === "checks" || tab === "today" || tab === "profile" ? null : tab;
   const visible = list.filter((r) =>
     mode ? r.kind === mode : r.kind !== "memory",
   );
-  const tabs: Tab[] = ["today", ...kinds, "profile"];
+  const tabs: Tab[] = ["today", "checks", ...kinds, "profile"];
   return (
     <section className="space-y-5 [&_button]:rounded-xl [&_button]:border [&_button]:border-cd-line [&_button]:px-3 [&_button]:py-2 [&_button]:text-sm [&_button:disabled]:opacity-50">
       <nav aria-label="Test tools" className="flex flex-wrap gap-2">
@@ -135,9 +139,11 @@ export function TestWorkspace({
           >
             {t === "today"
               ? "Today"
-              : t === "profile"
-                ? "Candidate profile"
-                : modes[t][0]}
+              : t === "checks"
+                ? "Provider checks"
+                : t === "profile"
+                  ? "Candidate profile"
+                  : modes[t][0]}
           </button>
         ))}
       </nav>
@@ -164,7 +170,9 @@ export function TestWorkspace({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
-      {tab === "profile" ? (
+      {tab === "checks" ? (
+        <ProviderChecks />
+      ) : tab === "profile" ? (
         children
       ) : (
         <>
@@ -175,7 +183,9 @@ export function TestWorkspace({
                 <p className="text-sm text-cd-muted">
                   Live AI · Sends synthetic text, saved notes and recent chat or
                   research to configured free-tier models. Up to three runs at
-                  once.
+                  once.{" "}
+                  {mode === "web" &&
+                    "The first 300 characters are sent to Firecrawl or Tavily."}
                 </p>
               )}
               {remote.includes(mode) && (
@@ -254,6 +264,7 @@ export function TestWorkspace({
                   )}
                   {r.model && (
                     <p className="text-xs text-cd-muted">
+                      {r.source && r.source + " · "}
                       {r.model} · {r.ms} ms · {r.attempts} attempts
                     </p>
                   )}

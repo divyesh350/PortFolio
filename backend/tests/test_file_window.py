@@ -91,6 +91,12 @@ WORK = "/api/auth/test/workspace"
 
 @pytest.fixture
 def workspace(qa, monkeypatch):
+    from app.services import qa_integrations
+
+    async def fake_keys(names):
+        return {name: "dummy" for name in names}
+
+    monkeypatch.setattr(qa_integrations, "admin_keys", fake_keys)
     from contextlib import nullcontext
 
     monkeypatch.setattr(FakeRedis, "lock", lambda *a, **kw: nullcontext(), raising=False)
@@ -188,3 +194,137 @@ def test_agent_failure_is_sanitized(workspace, monkeypatch):
     result = c.get(WORK)
     assert result.json()[0]["status"] == "failed"
     assert "private-provider-detail" not in result.text
+
+
+CHECKS = WORK + "/checks"
+
+
+def test_checks_are_scoped_and_sanitized(workspace, monkeypatch):
+    from app.services import qa_integrations as api
+
+    path, c = workspace
+
+    async def keys(names):
+        assert not set(names) & {"gemini", "google", "google_tts", "google_places"}
+        return {"groq": "private-demo-key"} if "groq" in names else {}
+
+    async def broken(name, values):
+        raise RuntimeError(values[name])
+
+    monkeypatch.setattr(api, "admin_keys", keys)
+    monkeypatch.setattr(api, "probe", broken)
+    catalog = c.get(CHECKS)
+    assert len(catalog.json()) == 18 and "private-demo-key" not in catalog.text
+    assert all(not item["ready"] for item in catalog.json() if item["id"] not in {"local", "groq"})
+    assert c.post(CHECKS + "/gemini").status_code == 404
+    assert c.post(CHECKS + "/whisper").status_code == 409
+    assert c.post(CHECKS + "/groq", headers={"origin": "https://example.com"}).status_code == 403
+    for _ in range(3):
+        result = c.post(CHECKS + "/groq")
+        assert not result.json()["ok"] and "private-demo-key" not in result.text
+    assert c.post(CHECKS + "/groq").status_code == 429
+    path.unlink()
+    assert c.get(CHECKS).status_code == 401 and c.post(CHECKS + "/local").status_code == 401
+
+
+def test_web_search_fallback(workspace, monkeypatch):
+    import httpx
+
+    from app.api import qa_workspace
+    from app.services import qa_integrations as api
+
+    _, c = workspace
+    calls = []
+
+    async def search(name, key, query):
+        calls.append(name)
+        if name == "firecrawl":
+            raise httpx.TimeoutException("timeout")
+        return [{"url": "https://example.org/demo"}]
+
+    async def model(*args, **kw):
+        assert set(kw["isolated_keys"]) == set(api.CHAT)
+        assert "example.org/demo" in kw["user_prompt"]
+        return {"text": "summary"}
+
+    monkeypatch.setattr(api, "search", search)
+    monkeypatch.setattr(qa_workspace, "call_llm", model)
+    c.post(WORK, json={"kind": "web", "text": "sample"})
+    row = c.get(WORK).json()[0]
+    assert row["source"] == "tavily" and row["answer"] == "summary"
+    assert calls == ["firecrawl", "tavily"]
+
+
+@pytest.mark.asyncio
+async def test_test_router_has_no_ambient_fallback(monkeypatch):
+    import httpx
+
+    from app.services import llm_router as llm
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("unexpected default credential access or Google call")
+
+    monkeypatch.setattr(llm, "get_configured_provider_keys", forbidden)
+    monkeypatch.setattr(llm, "_invoke_gemini", forbidden)
+    calls = []
+
+    async def invoke(**kw):
+        calls.append(kw["api_key"])
+        assert not kw["model_id"].startswith("google/")
+        if len(calls) == 1:
+            httpx.Response(
+                429, request=httpx.Request("POST", "https://example.org")
+            ).raise_for_status()
+        return {"text": "ready"}
+
+    monkeypatch.setattr(llm, "_invoke_openai_compatible", invoke)
+
+    async def ask(keys):
+        return await llm.call_llm(
+            None, None, system_prompt="test", user_prompt="test", isolated_keys=keys, free_only=True
+        )
+
+    assert (await ask({}))["providerUnavailable"]
+    assert (await ask({"groq": "a", "openrouter": "b", "gemini": "c", "openai": "d"}))[
+        "text"
+    ] == "ready"
+    assert set(calls) == {"a", "b"}
+
+
+@pytest.mark.asyncio
+async def test_admin_key_resolution_is_narrow(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.services import qa_integrations as api
+
+    marker = object()
+
+    class Manager:
+        def get_active_session_maker(self):
+            return lambda: nullcontext(marker)
+
+    async def resolve(db, names):
+        assert db is marker and names == ["groq"]
+        return {"groq": "secret", "gemini": "unrelated"}
+
+    monkeypatch.setattr(api, "get_db_manager", Manager)
+    monkeypatch.setattr(api, "resolve_many_secrets", resolve)
+    assert await api.admin_keys(["groq"]) == {"groq": "secret"}
+
+
+@pytest.mark.asyncio
+async def test_speech_roundtrip(monkeypatch):
+    from app.services import qa_integrations as api
+
+    async def synth(voice, key):
+        assert voice == "cartesia" and key == "tts"
+        return b"mock-speech"
+
+    async def transcript(self, key, request, language):
+        assert language == "en" and key == "stt" and request.audio_bytes == b"mock-speech"
+        return SimpleNamespace(text=api.PHRASE)
+
+    monkeypatch.setattr(api, "synth", synth)
+    monkeypatch.setattr(api.STTService, "_transcribe_groq", transcript)
+    result = await api.report("whisper", {"cartesia": "tts", "groq": "stt"})
+    assert result["ok"] and "audio" not in result

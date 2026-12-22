@@ -53,7 +53,8 @@ export default function TestProfile() {
       </header>
       <p className="text-sm text-cd-muted">
         Use synthetic data only. This profile is saved separately from the
-        owner’s profile. Job submission and external integrations are disabled.
+        owner’s profile. Live checks use server quota. Job submissions and
+        messaging are simulated.
       </p>
       <TestWorkspace
         candidate={[
