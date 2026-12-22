@@ -23,12 +23,13 @@ from typing import Any
 
 import httpx
 from cryptography.exceptions import InvalidTag
-from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import and_, or_, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
+from app.core.utils import AccountScope, owned, resolve_account_scope
 from app.db.models.jarvis import ProviderSecret
 
 logger = logging.getLogger(__name__)
@@ -324,22 +325,53 @@ def _get_auth_secret() -> str | None:
     return secret if len(secret) >= 32 else None
 
 
-async def _load_db_secret_row(db: AsyncSession | None, key_name: str) -> ProviderSecret | None:
+def _global_fallback_clause(key_name: str):
+    return (
+        ProviderSecret.keyName == key_name,
+        ProviderSecret.isActive.is_(True),
+        ProviderSecret.isGlobalFallback.is_(True),
+        ProviderSecret.ownerId.is_(None),
+        ProviderSecret.quarantineReason.is_(None),
+    )
+
+
+async def _load_db_secret_row(
+    db: AsyncSession | None,
+    key_name: str,
+    *,
+    scope: AccountScope | None = None,
+) -> ProviderSecret | None:
     if db is None:
         return None
+    resolved = scope or resolve_account_scope()
     try:
         res = await db.execute(
             select(ProviderSecret).where(
                 ProviderSecret.keyName == key_name,
                 ProviderSecret.isActive.is_(True),
+                ProviderSecret.quarantineReason.is_(None),
+                *owned(ProviderSecret, resolved),
             )
         )
         row = res.scalar_one_or_none()
         if isinstance(row, ProviderSecret):
             return row
+        fallback = await db.execute(
+            select(ProviderSecret).where(*_global_fallback_clause(key_name))
+        )
+        fb_row = fallback.scalar_one_or_none()
+        if isinstance(fb_row, ProviderSecret):
+            return fb_row
     except (SQLAlchemyError, AttributeError, TypeError):
         return None
     return None
+
+
+def _row_tenant_for_crypto(row: ProviderSecret | None) -> str | None:
+    if row is None or row.tenantId is None:
+        return None
+    tid = str(row.tenantId).strip()
+    return tid or None
 
 
 async def resolve_secret(
@@ -349,12 +381,14 @@ async def resolve_secret(
     tenant_id: str | None = None,
 ) -> str | None:
     """Resolve a secret by key_name from encrypted DB vault first, falling back to .env."""
-    del tenant_id
+    scope = resolve_account_scope()
+    if tenant_id and tenant_id.strip() and tenant_id != scope.tenant_id:
+        raise ValueError("Tenant mismatch")
     norm = _normalize_key(key_name)
     if norm in _DIRECT_ENV_ONLY:
         return os.getenv(_DIRECT_ENV_ONLY[norm], "").strip() or None
 
-    row = await _load_db_secret_row(db, norm)
+    row = await _load_db_secret_row(db, norm, scope=scope)
     if row is not None:
         auth_secret = _get_auth_secret()
         if auth_secret:
@@ -364,6 +398,7 @@ async def resolve_secret(
                     row.iv,
                     row.authTag,
                     secret_override=auth_secret,
+                    tenant_id=_row_tenant_for_crypto(row),
                 ).strip()
                 if val:
                     return val
@@ -387,10 +422,9 @@ async def resolve_many_secrets(
     tenant_id: str | None = None,
 ) -> dict[str, str | None]:
     """Batch-resolve multiple secrets from DB vault + .env fallback."""
-    del tenant_id
     if not key_names:
         return {}
-    return {name: await resolve_secret(db, name) for name in key_names}
+    return {name: await resolve_secret(db, name, tenant_id=tenant_id) for name in key_names}
 
 
 async def upsert_secret(
@@ -412,9 +446,19 @@ async def upsert_secret(
     if not auth_secret:
         raise ValueError("AUTH_SECRET (>= 32 chars) is required in .env to encrypt API keys.")
 
-    encrypted = encrypt_secret(trimmed, secret_override=auth_secret)
+    scope = resolve_account_scope()
+    encrypted = encrypt_secret(
+        trimmed,
+        secret_override=auth_secret,
+        tenant_id=scope.tenant_id,
+    )
     existing = (
-        await db.execute(select(ProviderSecret).where(ProviderSecret.keyName == norm))
+        await db.execute(
+            select(ProviderSecret).where(
+                ProviderSecret.keyName == norm,
+                *owned(ProviderSecret, scope),
+            )
+        )
     ).scalar_one_or_none()
 
     if existing is not None:
@@ -423,11 +467,15 @@ async def upsert_secret(
         existing.authTag = encrypted.auth_tag
         existing.lastFour = encrypted.last_four
         existing.isActive = True
+        existing.isGlobalFallback = False
         existing.lastTestStatus = None
         existing.lastTestedAt = None
         row = existing
     else:
         row = ProviderSecret(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
+            isGlobalFallback=False,
             keyName=norm,
             category=spec.category,
             label=spec.label,
@@ -439,7 +487,11 @@ async def upsert_secret(
         )
         db.add(row)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise ValueError("Could not store secret for this account (database constraint).") from exc
     await db.refresh(row)
     return {
         "keyName": row.keyName,
@@ -453,8 +505,14 @@ async def upsert_secret(
 async def delete_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
     """Delete a DB-stored secret override (reverts to .env if set there)."""
     norm = _normalize_key(key_name)
+    scope = resolve_account_scope()
     row = (
-        await db.execute(select(ProviderSecret).where(ProviderSecret.keyName == norm))
+        await db.execute(
+            select(ProviderSecret).where(
+                ProviderSecret.keyName == norm,
+                *owned(ProviderSecret, scope),
+            )
+        )
     ).scalar_one_or_none()
     if row is not None:
         await db.delete(row)
@@ -470,19 +528,37 @@ async def get_secret_status_map(
     tenant_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Return masked configuration status for admin settings UI."""
-    del tenant_id
+    scope = resolve_account_scope()
+    if tenant_id and tenant_id.strip() and tenant_id != scope.tenant_id:
+        raise ValueError("Tenant mismatch")
     names = key_names or [s.key_name for s in SECRET_CATALOG]
     db_rows: dict[str, ProviderSecret] = {}
     if db is not None:
         try:
             rows = (
-                (await db.execute(select(ProviderSecret).where(ProviderSecret.isActive.is_(True))))
+                (
+                    await db.execute(
+                        select(ProviderSecret).where(
+                            ProviderSecret.isActive.is_(True),
+                            ProviderSecret.quarantineReason.is_(None),
+                            or_(
+                                and_(*owned(ProviderSecret, scope)),
+                                and_(
+                                    ProviderSecret.isGlobalFallback.is_(True),
+                                    ProviderSecret.ownerId.is_(None),
+                                ),
+                            ),
+                        )
+                    )
+                )
                 .scalars()
                 .all()
             )
             for r in rows:
                 if isinstance(r, ProviderSecret):
-                    db_rows[r.keyName] = r
+                    prior = db_rows.get(r.keyName)
+                    if prior is None or (prior.isGlobalFallback and not r.isGlobalFallback):
+                        db_rows[r.keyName] = r
         except (SQLAlchemyError, AttributeError, TypeError):
             db_rows = {}
 
@@ -710,9 +786,19 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 ok = r.is_success
                 detail = "Fish Audio key verified" if ok else f"HTTP {r.status_code}"
             elif norm == "elevenlabs":
-                from app.services.voice.providers.elevenlabs import probe_elevenlabs_key
+                from app.services.voice.providers.elevenlabs import (
+                    probe_elevenlabs_key,
+                    probe_elevenlabs_synthesis,
+                )
 
                 ok, detail = await probe_elevenlabs_key(client, value)
+                if ok:
+                    syn_ok, syn_detail = await probe_elevenlabs_synthesis(client, value)
+                    if not syn_ok:
+                        ok = False
+                        detail = f"Credential OK; synthesis failed: {syn_detail}"
+                    else:
+                        detail = syn_detail
             elif norm == "azure_speech":
                 region = (await resolve_secret(db, "azure_speech_region")) or "eastus"
                 r = await client.get(
@@ -728,6 +814,29 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 )
                 ok = r.is_success
                 detail = "Google Cloud TTS verified" if ok else f"HTTP {r.status_code}"
+            elif norm == "cartesia":
+                api_key = value.strip()
+                auth = api_key if api_key.lower().startswith("bearer ") else f"Bearer {api_key}"
+                r = await client.post(
+                    "https://api.cartesia.ai/tts/bytes",
+                    headers={
+                        "Authorization": auth,
+                        "Cartesia-Version": "2026-08-14",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model_id": "sonic-3.6",
+                        "transcript": "ok",
+                        "voice": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
+                        "output_format": {
+                            "container": "mp3",
+                            "sample_rate": 44100,
+                            "bit_rate": 128000,
+                        },
+                    },
+                )
+                ok = r.status_code in (200, 400)
+                detail = "Cartesia API authenticated" if ok else f"Cartesia HTTP {r.status_code}"
             else:
                 ok = True
                 detail = "Key present (no ping endpoint)"
@@ -735,8 +844,8 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
         ok = False
         detail = f"Network error: {exc}"
 
-    row = await _load_db_secret_row(db, norm)
-    if row is not None:
+    row = await _load_db_secret_row(db, norm, scope=resolve_account_scope())
+    if row is not None and not row.isGlobalFallback:
         row.lastTestedAt = datetime.now(UTC)
         row.lastTestStatus = "ok" if ok else f"error:{detail[:80]}"
         await db.commit()

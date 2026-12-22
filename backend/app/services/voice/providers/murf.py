@@ -114,8 +114,8 @@ class MurfVoiceProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "GEN2"
-        if model == "falcon-2.1":
-            model = "FALCON"
+        if str(model).lower() in ("falcon", "falcon-2.1"):
+            model = "GEN2"
         default_voice = self.config.default_voice_id or "en-US-ken"
         voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)

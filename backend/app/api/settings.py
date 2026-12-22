@@ -324,7 +324,6 @@ async def save_secret_key(
         saved = await upsert_secret(db, key_name, payload.value)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     norm_key = str(saved.get("keyName") or key_name).lower()
     provider_for_key = {
         "elevenlabs": "elevenlabs",

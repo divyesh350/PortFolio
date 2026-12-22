@@ -55,6 +55,10 @@ export function useSettingsWorkspace() {
       oauth_failed:
         "Google OAuth failed — verify GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.",
       unauthorized_email: "Google account email does not match ADMIN_EMAIL.",
+      admin_email_mismatch: "Google account email does not match ADMIN_EMAIL.",
+      session_required: "Sign in to JARVIS before connecting Google Workspace.",
+      session_not_owner:
+        "Only the workspace owner can connect Google Workspace.",
       workspace_scopes_missing:
         "Google did not grant Workspace access. Reconnect and select the services you need.",
       workspace_token_save_failed:

@@ -20,23 +20,22 @@ Close the window with `rm data/test-window/.env.staging`. No restart is needed. 
 - Add a candidate profile, then autofill a demo job draft. Gmail, Telegram and job approvals only change local demo state. These drafts do not trigger external actions. Google accounts, Gemini and Google Workspace are excluded.
 - The latest demo notes and recent conversations can be included in AI prompts. Use fictional data. Reset replaces workspace items, leaving the separate candidate profile intact. Redis records expire after 24 hours of inactivity. Closing the file cuts off access but cannot recall requests already sent.
 
-
 ## Live provider checks
 
 Keep only JARVIS_TEST_EMAIL and JARVIS_TEST_PASSWORD in the tester file. Rotate any password that was shared in chat before deployment. No API key belongs in the tester file. The server reads credentials using the same resolver as the main app. Never share the main environment file.
 
 Open Provider checks and run a single check or the configured set. Each check is limited to three starts per clock hour across testers. Calls use real quota and can incur costs under the provider account's plan. Stopping the sequence cannot recall an in-flight call. An unavailable check indicates a missing dependency. Ready means a credential was found or the local worker check can be attempted. Only a completed check verifies a response.
 
-| Service | Operation |
-| --- | --- |
-| Groq, OpenRouter, NVIDIA | Short inference through the free-tier router |
-| Mistral, OpenAI, Anthropic, DeepSeek | Authenticated model list only, no paid inference |
-| Cartesia, ElevenLabs, Fish Audio, Murf | Generate a fixed phrase and play the sample in the browser. Time measures full response, not first playback |
-| Groq Whisper | Transcribe the first configured speech provider's synthetic sample and check the words |
-| Firecrawl, Tavily | Search for Python documentation. Web search also accepts a synthetic query and tries Firecrawl then Tavily before asking a model to summarize |
-| Telegram | Verify bot identity without sending or reading messages |
-| Browserless | Render fixed HTML |
-| Anchor | Verify session API access without returning session data or launching a session |
-| Local Chromium | Existing worker fills and submits an offline form in a fresh browser |
+| Service                                | Operation                                                                                                                                     |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Groq, OpenRouter, NVIDIA               | Short inference through the free-tier router                                                                                                  |
+| Mistral, OpenAI, Anthropic, DeepSeek   | Authenticated model list only, no paid inference                                                                                              |
+| Cartesia, ElevenLabs, Fish Audio, Murf | Generate a fixed phrase and play the sample in the browser. Time measures full response, not first playback                                   |
+| Groq Whisper                           | Transcribe the first configured speech provider's synthetic sample and check the words                                                        |
+| Firecrawl, Tavily                      | Search for Python documentation. Web search also accepts a synthetic query and tries Firecrawl then Tavily before asking a model to summarize |
+| Telegram                               | Verify bot identity without sending or reading messages                                                                                       |
+| Browserless                            | Render fixed HTML                                                                                                                             |
+| Anchor                                 | Verify session API access without returning session data or launching a session                                                               |
+| Local Chromium                         | Existing worker fills and submits an offline form in a fresh browser                                                                          |
 
 The tester workspace does not exercise every production workflow. PDF ingestion, microphone streaming to the backend, personal browser sessions, real applications, outbound delivery, owner dashboard records and long-term owner memory stay outside the test window.

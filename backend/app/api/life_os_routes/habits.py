@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.life_os import (
     HabitDefinition,
     HabitLog,
@@ -87,7 +88,12 @@ async def list_habits(
     goal_id: str | None = None,
     active_only: bool = True,
 ) -> list[dict[str, Any]]:
-    query = select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc())
+    scope = resolve_account_scope()
+    query = (
+        select(HabitDefinition)
+        .where(*owned(HabitDefinition, scope))
+        .order_by(HabitDefinition.sortOrder.asc())
+    )
     if area_id:
         query = query.where(HabitDefinition.areaId == area_id)
     if goal_id:
@@ -104,12 +110,20 @@ async def create_habit(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     existing = (
-        await db.execute(select(HabitDefinition).where(HabitDefinition.name == payload.name))
+        await db.execute(
+            select(HabitDefinition).where(
+                HabitDefinition.name == payload.name,
+                *owned(HabitDefinition, scope),
+            )
+        )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=409, detail=f"Habit '{payload.name}' already exists")
     habit = HabitDefinition(
+        tenantId=scope.tenant_id,
+        ownerId=scope.owner_id,
         name=payload.name,
         description=payload.description,
         targetDays=payload.targetDays,
@@ -132,8 +146,14 @@ async def update_habit(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     habit = (
-        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+        await db.execute(
+            select(HabitDefinition).where(
+                HabitDefinition.id == habit_id,
+                *owned(HabitDefinition, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
@@ -150,8 +170,14 @@ async def delete_habit(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     habit = (
-        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+        await db.execute(
+            select(HabitDefinition).where(
+                HabitDefinition.id == habit_id,
+                *owned(HabitDefinition, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")

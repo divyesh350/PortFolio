@@ -138,12 +138,15 @@ async def test_db_vault_secrets_without_env_vars(monkeypatch: Any) -> None:
     ):
         monkeypatch.delenv(env_key, raising=False)
 
+    from app.core.utils import account_context
+
     db = _InMemVoiceSession()
-    await upsert_secret(db, "fish_audio_tts", "fish_db_key_1111")  # type: ignore[arg-type]
-    await upsert_secret(db, "murf", "murf_db_key_2222")  # type: ignore[arg-type]
-    await upsert_secret(db, "elevenlabs", "el_db_key_3333")  # type: ignore[arg-type]
-    await upsert_secret(db, "azure_speech", "az_db_key_4444")  # type: ignore[arg-type]
-    await upsert_secret(db, "azure_speech_region", "westeurope")  # type: ignore[arg-type]
+    with account_context("default", "default"):
+        await upsert_secret(db, "fish_audio_tts", "fish_db_key_1111")  # type: ignore[arg-type]
+        await upsert_secret(db, "murf", "murf_db_key_2222")  # type: ignore[arg-type]
+        await upsert_secret(db, "elevenlabs", "el_db_key_3333")  # type: ignore[arg-type]
+        await upsert_secret(db, "azure_speech", "az_db_key_4444")  # type: ignore[arg-type]
+        await upsert_secret(db, "azure_speech_region", "westeurope")  # type: ignore[arg-type]
 
     assert await resolve_secret(db, "fish_audio_tts") == "fish_db_key_1111"  # type: ignore[arg-type]
     assert await resolve_secret(db, "murf") == "murf_db_key_2222"  # type: ignore[arg-type]

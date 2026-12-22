@@ -7,8 +7,10 @@ import re
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.utils import account_context
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.obsidian.vault_service import (
     render_markdown_note,
@@ -59,7 +61,25 @@ async def sync_next_research_note(db: AsyncSession, vault_root: str | Path) -> b
         return False
     relative, path = await asyncio.to_thread(_materialize_note, root, artifact)
     artifact.obsidianPath = relative.as_posix()
-    await index_single_note(db, relative, path)
-    # The indexer can return early when a watcher already indexed the file.
-    await db.commit()
+    with account_context(artifact.tenantId, artifact.ownerId):
+        try:
+            await index_single_note(
+                db,
+                relative,
+                path,
+                tenant_id=artifact.tenantId,
+                owner_id=artifact.ownerId,
+                commit=False,
+            )
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise
     return True
+
+
+def classify_archive_error(exc: BaseException) -> str:
+    """Safe scheduler diagnostic without leaking SQL or secrets."""
+    if isinstance(exc, IntegrityError):
+        return "integrity"
+    return exc.__class__.__name__

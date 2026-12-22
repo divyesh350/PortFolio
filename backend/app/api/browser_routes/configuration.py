@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import owned, resolve_account_scope
 from app.db.models.jarvis import (
     BrowserProviderConfig,
     BrowserSiteConfig,
@@ -85,8 +86,15 @@ async def list_site_configs(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope()
     rows = (
-        (await db.execute(select(BrowserSiteConfig).order_by(BrowserSiteConfig.site.asc())))
+        (
+            await db.execute(
+                select(BrowserSiteConfig)
+                .where(*owned(BrowserSiteConfig, scope))
+                .order_by(BrowserSiteConfig.site.asc())
+            )
+        )
         .scalars()
         .all()
     )
@@ -99,14 +107,25 @@ async def upsert_site_config(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     config = (
-        await db.execute(select(BrowserSiteConfig).where(BrowserSiteConfig.site == payload.site))
+        await db.execute(
+            select(BrowserSiteConfig).where(
+                BrowserSiteConfig.site == payload.site,
+                *owned(BrowserSiteConfig, scope),
+            )
+        )
     ).scalar_one_or_none()
     if config:
         for field, val in payload.model_dump(exclude_unset=True).items():
             setattr(config, field, val)
     else:
-        config = BrowserSiteConfig(**payload.model_dump())
+        data = payload.model_dump()
+        config = BrowserSiteConfig(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
+            **data,
+        )
         db.add(config)
     await db.commit()
     await db.refresh(config)

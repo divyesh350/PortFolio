@@ -187,10 +187,20 @@ async def index_single_note(
     db: AsyncSession,
     relative_path: Path,
     full_path: Path,
+    *,
+    tenant_id: str | None = None,
+    owner_id: str | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """Index or update a single Obsidian Markdown note into ObsidianNoteIndex & KnowledgeEmbedding."""
     raw_bytes = full_path.read_bytes()  # noqa: ASYNC240
     content_hash = hashlib.sha256(raw_bytes).hexdigest()
+    from app.core.utils import AccountScope, owned, resolve_account_scope
+
+    scope = AccountScope(
+        tenant_id=(tenant_id or resolve_account_scope().tenant_id),
+        owner_id=(owner_id or resolve_account_scope().owner_id),
+    )
     norm_rel = str(relative_path).replace("\\", "/").lstrip("/")
     folder_str = relative_path.parent.as_posix()
     if folder_str in (".", ""):
@@ -200,6 +210,7 @@ async def index_single_note(
         await db.execute(
             select(ObsidianNoteIndex).where(
                 ObsidianNoteIndex.relativePath == norm_rel,
+                *owned(ObsidianNoteIndex, scope),
             )
         )
     ).scalar_one_or_none()
@@ -229,6 +240,8 @@ async def index_single_note(
     for chunk in chunks:
         embedding = await generate_gemini_embedding(db, chunk)
         kb = KnowledgeEmbedding(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
             title=parsed.title,
             autoTitle=parsed.title,
             content=chunk,
@@ -261,6 +274,8 @@ async def index_single_note(
     else:
         db.add(
             ObsidianNoteIndex(
+                tenantId=scope.tenant_id,
+                ownerId=scope.owner_id,
                 relativePath=norm_rel,
                 folder=folder_str,
                 title=parsed.title,
@@ -275,7 +290,10 @@ async def index_single_note(
         )
         status = "synced"
 
-    await db.commit()
+    if commit:
+        await db.commit()
+    else:
+        await db.flush()
     return {"status": status, "relative_path": norm_rel, "chunks": len(chunks)}
 
 

@@ -210,13 +210,29 @@ async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None
         logger.error("Scheduled memory compactor failed: %s", exc)
 
 
-async def _scheduled_research_archive() -> None:
+async def _scheduled_research_archive(redis_client: Redis | None = None) -> None:
+    from app.services.research_archive import classify_archive_error
+
     maker = get_db_manager().get_active_session_maker()
+    settings = get_settings()
     try:
         async with maker() as session:
-            await sync_next_research_note(session, get_settings().obsidian_vault_path)
+            await sync_next_research_note(session, settings.obsidian_vault_path)
     except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
-        logger.warning("Research archive pending: %s", type(exc).__name__)
+        kind = classify_archive_error(exc)
+        logger.warning("Research archive pending: %s", kind)
+        if redis_client is not None and kind == "integrity":
+            backoff_key = "jarvis:research_archive:integrity_backoff"
+            try:
+                count = await redis_client.incr(backoff_key)
+                if count == 1:
+                    await redis_client.expire(backoff_key, 300)
+                if count > 8:
+                    logger.error(
+                        "Research archive integrity failures exceeded backoff; check Obsidian index scope"
+                    )
+            except (OSError, RuntimeError):
+                pass
 
 
 async def _scheduled_gmail_delivery(redis_client: Redis | None = None) -> None:
@@ -326,6 +342,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     scheduler.add_job(
         _scheduled_research_archive,
         IntervalTrigger(seconds=30),
+        args=[redis_client],
         id="research_archive",
         replace_existing=True,
     )
@@ -353,11 +370,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     """Construct the FastAPI application instance."""
+    from app.core.request_middleware import RedactingAccessLogFilter, RequestIdMiddleware
+
+    logging.getLogger("uvicorn.access").addFilter(RedactingAccessLogFilter())
     application = FastAPI(
         title="JARVIS Platform API",
         version="1.0.0",
         lifespan=lifespan,
     )
+    application.add_middleware(RequestIdMiddleware)
     # Core
     application.include_router(health_router)
     application.include_router(auth_router)
