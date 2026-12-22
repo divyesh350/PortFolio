@@ -234,6 +234,38 @@ class DurableTaskStep(Base):
     run: Mapped[DurableTaskRun] = relationship(back_populates="steps")
 
 
+class JarvisDecisionEvent(Base):
+    """Prompt-free decision intelligence telemetry (no user message text)."""
+
+    __tablename__ = "JarvisDecisionEvent"
+    __table_args__ = (
+        Index("JarvisDecisionEvent_tenant_owner_created_idx", "tenantId", "ownerId", "createdAt"),
+        Index("JarvisDecisionEvent_runId_idx", "runId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    runId: Mapped[str | None] = mapped_column("runId", String, nullable=True)
+    purpose: Mapped[str] = mapped_column(String, nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
+    confidence: Mapped[float | None] = mapped_column("confidence", Float, nullable=True)
+    selectedAgent: Mapped[str | None] = mapped_column("selectedAgent", String, nullable=True)
+    fallbackReason: Mapped[str | None] = mapped_column("fallbackReason", String, nullable=True)
+    cacheHit: Mapped[bool] = mapped_column("cacheHit", Boolean, default=False, nullable=False)
+    shadowDisagreement: Mapped[bool] = mapped_column(
+        "shadowDisagreement", Boolean, default=False, nullable=False
+    )
+    inputTokens: Mapped[int | None] = mapped_column("inputTokens", Integer, nullable=True)
+    outputTokens: Mapped[int | None] = mapped_column("outputTokens", Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="ok", nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
 class LlmUsageEvent(Base):
     """Prompt-free per-call LLM telemetry comparing estimated vs reported usage.
 

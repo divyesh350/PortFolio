@@ -131,7 +131,9 @@ export function ExecutionTracePanel({
                           )}
                         </div>
                         <p className="mt-0.5 text-2xs/snug text-cd-text">
-                          {ev.summary}
+                          {ev.eventType === "decision" && ev.payload
+                            ? `Decider ${String((ev.payload as { provider?: string }).provider ?? "")} · ${String(((ev.payload as { selectedAgents?: string[] }).selectedAgents ?? []).join(", ") || "conversation")}`
+                            : ev.summary}
                         </p>
                       </div>
                     </div>

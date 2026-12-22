@@ -14,6 +14,16 @@ export interface SecretItem {
   lastFour: string | null;
   lastTestStatus: string | null;
 }
+export interface DecisionIntelligenceSettings {
+  mode: string;
+  choiceConfidenceThreshold: number;
+  noulThreshold: number;
+  scoreMinThreshold: number;
+  timeoutSec: number;
+  enableFlashBenchmark: boolean;
+  lowConfidenceEscalate: boolean;
+}
+
 export interface SettingsData {
   assistantName: string;
   activeVoiceProvider: string;
@@ -53,6 +63,7 @@ export interface SettingsData {
   reserveMurfForLiveCall: boolean;
   pairedEdgeVoiceId: string;
   voiceFallbackConfig: FallbackConfig;
+  decisionIntelligence: DecisionIntelligenceSettings;
 }
 export const DEFAULT_SETTINGS: SettingsData = {
   assistantName: "JARVIS",
@@ -92,6 +103,15 @@ export const DEFAULT_SETTINGS: SettingsData = {
   reserveMurfForLiveCall: false,
   pairedEdgeVoiceId: "en-US-ChristopherNeural",
   voiceFallbackConfig: DEFAULT_FALLBACK_CONFIG,
+  decisionIntelligence: {
+    mode: "shadow",
+    choiceConfidenceThreshold: 0.72,
+    noulThreshold: 0.78,
+    scoreMinThreshold: 1.5,
+    timeoutSec: 2.5,
+    enableFlashBenchmark: false,
+    lowConfidenceEscalate: true,
+  },
 };
 export const SECRET_CATEGORIES = [
   { id: "all", label: "All Keys" },

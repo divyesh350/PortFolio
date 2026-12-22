@@ -15,6 +15,7 @@ from app.db.models.jarvis import (
     PersonaConfig,
 )
 from app.db.models.settings import AppSettings
+from app.services.decision.types import DecisionSettings
 from app.services.voice.types import merge_voice_fallback_config
 
 router = APIRouter()
@@ -79,6 +80,9 @@ async def get_settings(
         "voiceFallbackConfig": merge_voice_fallback_config(
             (settings.modelPreferences or {}).get("voice")
         ),
+        "decisionIntelligence": DecisionSettings.from_preferences(
+            settings.modelPreferences if isinstance(settings.modelPreferences, dict) else None
+        ).to_preferences_fragment(),
     }
 
 
@@ -151,6 +155,18 @@ async def update_settings(
                 else {}
             )
             existing_prefs["voice"] = merge_voice_fallback_config(val)
+            settings.modelPreferences = existing_prefs
+        elif field == "decisionIntelligence" and isinstance(val, dict):
+            existing_prefs = (
+                dict(settings.modelPreferences)
+                if isinstance(settings.modelPreferences, dict)
+                else {}
+            )
+            merged = {
+                **DecisionSettings.from_preferences(existing_prefs).to_preferences_fragment(),
+                **val,
+            }
+            existing_prefs["decision"] = merged
             settings.modelPreferences = existing_prefs
 
     if assistant_name_updated is not None:
