@@ -27,13 +27,15 @@ function LoginHostFallback({ variant }: OwnerLoginPageProps) {
 
 async function OwnerLoginWithHost({ variant }: OwnerLoginPageProps) {
   const reqHeaders = await headers();
+  const testLogin = process.env.ISOLATED_QA_STACK === "true";
   const host =
     reqHeaders.get("x-forwarded-host") || reqHeaders.get("host") || "";
 
   return (
     <OwnerLogin
       variant={variant}
-      passwordLogin={prefersLocalPasswordLogin(host)}
+      testLogin={testLogin}
+      passwordLogin={testLogin || prefersLocalPasswordLogin(host)}
     />
   );
 }

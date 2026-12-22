@@ -1,8 +1,9 @@
 # Isolated JARVIS staging
 
-This stack stages the application at `e9e10a2` with staging-only deployment
-files. Run it from a checkout of the staging checkpoint to avoid rebuilding
-from unrelated development changes.
+Run this stack from the same Git commit as the production release you want to test.
+It exposes a separate password sign-in page. Production Google login stays unchanged.
+A staging login can modify staging data. Never copy production data, passwords,
+provider keys, session secrets or volumes into this stack.
 
 Production runs Caddy in front of Next.js and FastAPI, with a Prisma migration
 job, PostgreSQL with pgvector, Redis, and a separate ARQ worker. Staging uses the
@@ -28,9 +29,23 @@ record, which is useful for checking state transitions.
 
 ## Start, verify, and stop
 
-Copy `.env.staging.example` to `.env.staging`, protect it with `chmod 600`,
-and fill in independent credentials. Use a hex database password and an auth
-secret of at least 32 characters. Then run from the repository root.
+For a fresh install, run `python3 scripts/init-qa.py` from the repository root.
+It creates a private `.env.staging` file without overwriting an existing file.
+This is the dotenv file for the test stack. Keep it out of Git. Do not use
+the production `.env` or reuse its signing key. To configure manually, copy
+`.env.staging.example` instead, chmod it to 600, and use independent random values.
+Use hex for the database password and at least 32 random characters for the signing key.
+Use plain unquoted single-line values (letters, numbers, hyphens and underscores for passwords).
+
+The login takes `JARVIS_TEST_EMAIL` and `JARVIS_TEST_PASSWORD` (16+ characters).
+A partial pair disables sign-in. Existing staging setups can use the legacy
+`STAGING_ADMIN_EMAIL` and `STAGING_ADMIN_PASSWORD` pair only when both new
+values are empty. These credentials now issue a staging tester session, so
+older admin-scoped staging records may no longer appear. No production user is created.
+Sessions last one hour. The limit is ten attempts per minute across this single test stack.
+To invalidate sessions, rotate STAGING_AUTH_SECRET and recreate the stack. Keep the
+database password unchanged for existing volumes. Stop the stack when finished.
+Keep the listener private. If using a remote server, forward the port over SSH.
 
 ```sh
 docker compose --env-file .env.staging -f docker-compose.staging.yml up -d --build --wait
@@ -43,7 +58,7 @@ docker compose --env-file .env.staging -f docker-compose.staging.yml down
 
 The migration container applies the complete Prisma history before the API or
 worker starts. Open [staging login](http://localhost:3330/login) and use the
-staging admin values. For testing on a remote server, run
+test credentials from `.env.staging`. For testing on a remote server, run
 `ssh -N -L 3330:127.0.0.1:3330 user@server` and open the same local URL.
 
 Before an upgrade, take a staging-only backup while the schema is healthy.

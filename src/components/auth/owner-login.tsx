@@ -22,6 +22,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 interface OwnerLoginProps {
   variant: "admin" | "jarvis";
   passwordLogin: boolean;
+  testLogin?: boolean;
 }
 
 function GoogleMark() {
@@ -47,7 +48,11 @@ function GoogleMark() {
   );
 }
 
-function OwnerLoginContent({ variant, passwordLogin }: OwnerLoginProps) {
+function OwnerLoginContent({
+  variant,
+  passwordLogin,
+  testLogin,
+}: OwnerLoginProps) {
   const searchParams = useSearchParams();
   const error = searchParams.get("error");
   const errorMessage = error
@@ -64,18 +69,24 @@ function OwnerLoginContent({ variant, passwordLogin }: OwnerLoginProps) {
               {isAdmin ? "Divyesh · Command Deck" : "JARVIS · Personal AI OS"}
             </span>
             <Badge dot tone="signal">
-              {passwordLogin ? "Admin password" : "Google SSO"}
+              {testLogin
+                ? "Test workspace"
+                : passwordLogin
+                  ? "Admin password"
+                  : "Google SSO"}
             </Badge>
           </div>
           <h1 className="font-serif-editorial text-4xl tracking-tight text-cd-text">
             {isAdmin ? "Portfolio & JARVIS Access" : "Sign in to JARVIS"}
           </h1>
           <p className="text-sm text-cd-muted">
-            {passwordLogin
-              ? "Sign in with the admin email and password for this dev server."
-              : isAdmin
-                ? "Sign in once with your authorized Google account to manage portfolio content and launch JARVIS OS seamlessly."
-                : "Continue with your authorized Google account. Signing in once shares your session with Portfolio Admin."}
+            {testLogin
+              ? "Use the test email and password configured for this isolated workspace."
+              : passwordLogin
+                ? "Sign in with the admin email and password for this dev server."
+                : isAdmin
+                  ? "Sign in once with your authorized Google account to manage portfolio content and launch JARVIS OS seamlessly."
+                  : "Continue with your authorized Google account. Signing in once shares your session with Portfolio Admin."}
           </p>
         </div>
 
@@ -96,18 +107,22 @@ function OwnerLoginContent({ variant, passwordLogin }: OwnerLoginProps) {
             />
             <div className="space-y-1 text-xs">
               <p className="font-medium text-cd-text">
-                {passwordLogin
-                  ? "Owner credentials only"
-                  : isAdmin
-                    ? "Single Sign-On across domains"
-                    : "Authorized Owner Session"}
+                {testLogin
+                  ? "Test data only"
+                  : passwordLogin
+                    ? "Owner credentials only"
+                    : isAdmin
+                      ? "Single Sign-On across domains"
+                      : "Authorized Owner Session"}
               </p>
               <p className="text-cd-muted">
-                {passwordLogin
-                  ? "Google sign-in is off here. Only the configured admin email and password can open this session."
-                  : isAdmin
-                    ? "Authenticating here automatically unlocks both Portfolio Admin and JARVIS without signing in twice."
-                    : "Only the configured Google owner account can access JARVIS."}
+                {testLogin
+                  ? "Sessions last one hour. Google and external integrations are disconnected."
+                  : passwordLogin
+                    ? "Google sign-in is off here. Only the configured admin email and password can open this session."
+                    : isAdmin
+                      ? "Authenticating here automatically unlocks both Portfolio Admin and JARVIS without signing in twice."
+                      : "Only the configured Google owner account can access JARVIS."}
               </p>
             </div>
           </div>

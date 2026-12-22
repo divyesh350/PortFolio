@@ -16,6 +16,8 @@ def main() -> None:
         for line in Path(".env.staging").read_text().splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     )
+    test_login = bool(env.get("JARVIS_TEST_EMAIL") or env.get("JARVIS_TEST_PASSWORD"))
+    prefix = "JARVIS_TEST" if test_login else "STAGING_ADMIN"
     origin = f"http://localhost:{int(env.get('STAGING_PORT', '3330'))}"
     client = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
@@ -51,10 +53,13 @@ def main() -> None:
     request(
         "/api/auth/login",
         {
-            "email": env["STAGING_ADMIN_EMAIL"],
-            "password": env["STAGING_ADMIN_PASSWORD"],
+            "email": env[f"{prefix}_EMAIL"],
+            "password": env[f"{prefix}_PASSWORD"],
         },
     )
+    identity = request("/api/auth/me")["user"]
+    if identity["sub"] != "qa-tester" or identity["role"] != "user":
+        raise RuntimeError("Expected an isolated test session")
     for path in (
         "/today",
         "/chat",

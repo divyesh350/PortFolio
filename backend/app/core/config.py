@@ -73,6 +73,9 @@ class Settings(BaseSettings):
     google_redirect_uri: str = Field(default="", alias="GOOGLE_REDIRECT_URI")
 
     # Admin credentials (for portfolio email/password login)
+    isolated_qa_stack: bool = Field(default=False, alias="ISOLATED_QA_STACK")
+    qa_login_email: str = Field(default="", alias="QA_LOGIN_EMAIL")
+    qa_login_password: str = Field(default="", alias="QA_LOGIN_PASSWORD", repr=False)
     admin_email: str = Field(default="", alias="ADMIN_EMAIL")
     admin_password: str = Field(default="", alias="ADMIN_PASSWORD")
 
