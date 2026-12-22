@@ -222,6 +222,8 @@ def verify_password_constant_time(password: str, stored_hash: str | None) -> boo
 def create_session_token(
     payload: AdminSessionPayload,
     secret_override: str | None = None,
+    *,
+    max_age_seconds: int = SESSION_MAX_AGE_SECONDS,
 ) -> str:
     """Issue HS256 JWT matching `portfolio_admin_session` cookie contract."""
     secret = _resolve_auth_secret(secret_override)
@@ -232,7 +234,7 @@ def create_session_token(
         "name": payload.name,
         "tenantId": payload.tenant_id or "default",
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(seconds=SESSION_MAX_AGE_SECONDS)).timestamp()),
+        "exp": int((now + timedelta(seconds=max_age_seconds)).timestamp()),
     }
     return jwt.encode(claims, secret, algorithm="HS256")
 

@@ -14,9 +14,8 @@ x-backend-env: &backend-env
   DATABASE_URL_SYNC: postgresql://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
   REDIS_URL: redis://redis:6379/0
   OBSIDIAN_VAULT_PATH: /vault
-  AUTH_SECRET: ${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
-  ADMIN_EMAIL: ${STAGING_ADMIN_EMAIL:?Set STAGING_ADMIN_EMAIL}
-  ADMIN_PASSWORD: ${STAGING_ADMIN_PASSWORD:?Set STAGING_ADMIN_PASSWORD}
+  AUTH_SECRET: qa-v1-${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
+  ISOLATED_QA_STACK: "true"
   PUBLIC_HOST: localhost
   JARVIS_HOST: localhost
   NEON_BACKUP_URL: ""
@@ -49,7 +48,8 @@ services:
       dockerfile: infra/staging/Web.Dockerfile
     container_name: jarvis-staging-web
     environment:
-      AUTH_SECRET: ${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
+      AUTH_SECRET: qa-v1-${STAGING_AUTH_SECRET:?Set STAGING_AUTH_SECRET}
+      ISOLATED_QA_STACK: "true"
       FASTAPI_INTERNAL_URL: http://api:8000
       DATABASE_URL: postgresql://staging:${STAGING_POSTGRES_PASSWORD:?Set STAGING_POSTGRES_PASSWORD}@postgres:5432/jarvis_staging
       PUBLIC_HOST: localhost
@@ -74,7 +74,12 @@ services:
       context: ./backend
       dockerfile: ../infra/staging/Backend.Dockerfile
     container_name: jarvis-staging-api
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      QA_LOGIN_EMAIL: ${JARVIS_TEST_EMAIL:-}
+      QA_LOGIN_PASSWORD: ${JARVIS_TEST_PASSWORD:-}
+      ADMIN_EMAIL: ${STAGING_ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${STAGING_ADMIN_PASSWORD:-}
     volumes: ["vault:/vault"]
     healthcheck:
       test:

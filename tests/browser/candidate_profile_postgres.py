@@ -38,11 +38,13 @@ def main() -> None:
                 for line in Path(staging_env).read_text().splitlines()
                 if line.strip() and not line.lstrip().startswith("#")
             )
+            test_login = bool(env.get("JARVIS_TEST_EMAIL") or env.get("JARVIS_TEST_PASSWORD"))
+            prefix = "JARVIS_TEST" if test_login else "STAGING_ADMIN"
             login = context.request.post(
                 ORIGIN + "/api/auth/login",
                 data={
-                    "email": env["STAGING_ADMIN_EMAIL"],
-                    "password": env["STAGING_ADMIN_PASSWORD"],
+                    "email": env[f"{prefix}_EMAIL"],
+                    "password": env[f"{prefix}_PASSWORD"],
                 },
             )
             assert login.ok, f"Staging login returned HTTP {login.status}"

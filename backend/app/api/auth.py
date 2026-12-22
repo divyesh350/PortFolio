@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.core.auth import get_current_admin
+from app.core.auth import check_distributed_rate_limit, get_current_admin
 from app.core.config import Settings, get_settings
 from app.core.security import (
     OWNER_SESSION_COOKIE_NAME,
@@ -269,27 +269,58 @@ async def portfolio_login(
     email = payload.email.strip().lower()
     password = payload.password
 
-    # Verify against .env ADMIN_EMAIL and ADMIN_PASSWORD
-    if email != settings.admin_email.lower() or password != settings.admin_password:
+    account = settings.admin_email.strip().lower()
+    expected = settings.admin_password
+    subject, name = "admin", "Admin"
+    lifetime = SESSION_MAX_AGE_SECONDS
+    qa = settings.isolated_qa_stack
+    if qa:
+        # Only the isolated Compose stack maps JARVIS_TEST_* into these settings.
+        # Never fall back to a different account for a partial pair.
+        if settings.qa_login_email or settings.qa_login_password:
+            account = settings.qa_login_email.strip().lower()
+            expected = settings.qa_login_password
+        db = urlsplit(settings.database_url)
+        if (
+            db.hostname != "postgres"
+            or db.path != "/jarvis_staging"
+            or db.username != "staging"
+            or settings.redis_url != "redis://redis:6379/0"
+            or len(settings.auth_secret.strip()) < 32
+            or not account
+            or "@" not in account
+            or len(expected.strip()) < 16
+        ):
+            return JSONResponse(status_code=503, content={"error": "Test login is not configured."})
+        allowed, _ = await check_distributed_rate_limit(
+            request, "qa-login", limit=10, window_ms=60000
+        )
+        if not allowed:
+            return JSONResponse(status_code=429, content={"error": "Try again in one minute."})
+        subject, name = "qa-tester", "JARVIS Tester"
+        lifetime = 3600
+
+    password_ok = secrets.compare_digest(password.encode(), expected.encode())
+    if not account or not expected or email != account or not password_ok:
         return JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
             content={"error": "Invalid email or password"},
         )
 
-    cookie_domain = _resolve_cookie_domain(request, settings)
+    cookie_domain = None if qa else _resolve_cookie_domain(request, settings)
     is_https = _is_https_request(request, settings)
+    if qa and not _is_loopback_dev_host(
+        _extract_hostname(_extract_request_host(request, settings))
+    ):
+        is_https = True
     token = create_session_token(
-        AdminSessionPayload(
-            sub="admin",
-            email=settings.admin_email,
-            name="Admin",
-            role="owner",
-        ),
+        AdminSessionPayload(sub=subject, email=account, name=name, role="user" if qa else "owner"),
         secret_override=settings.auth_secret or None,
+        max_age_seconds=lifetime,
     )
     response = JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"user": {"id": "admin", "email": settings.admin_email, "name": "Admin"}},
+        content={"user": {"id": subject, "email": account, "name": name}},
     )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -297,7 +328,7 @@ async def portfolio_login(
         httponly=True,
         secure=is_https,
         samesite="lax",
-        max_age=SESSION_MAX_AGE_SECONDS,
+        max_age=lifetime,
         path="/",
         domain=cookie_domain,
     )
