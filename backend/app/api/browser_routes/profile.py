@@ -39,6 +39,8 @@ async def profile_identity(
     request: Request, admin: Annotated[AdminSessionPayload | None, Depends(get_current_admin)]
 ) -> AsyncIterator[AdminSessionPayload]:
     if admin:
+        if request.query_params.get("workspace") == "test":
+            raise HTTPException(403, "Use a separate browser for testing.")
         yield admin
         return
     session = await tester(request)

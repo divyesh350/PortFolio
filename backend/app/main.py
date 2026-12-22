@@ -42,6 +42,7 @@ from app.api.jarvis import router as jarvis_router
 from app.api.life_os import router as life_os_router
 from app.api.obsidian import router as obsidian_router
 from app.api.portfolio import router as portfolio_router
+from app.api.qa_workspace import router as qa_router
 from app.api.recruiter import router as recruiter_router
 from app.api.resume import router as resume_router
 from app.api.settings import router as settings_router
@@ -360,6 +361,7 @@ def create_app() -> FastAPI:
     # Core
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(qa_router)
     # Portfolio CMS
     application.include_router(cms_router)
     application.include_router(portfolio_router)

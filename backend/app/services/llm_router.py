@@ -776,6 +776,7 @@ async def call_llm(
     context_builder: Callable[[ModelSpec], tuple[str, str, list[dict[str, str]]]] | None = None,
     task_type: str | None = None,
     min_context_window: int = 0,
+    free_only: bool = False,
 ) -> dict[str, Any]:
     """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
@@ -800,6 +801,8 @@ async def call_llm(
         min_context_window=min_context_window,
         require_streaming=bool(on_token is not None and not is_tool_hop),
     )
+    if free_only:
+        candidates = [spec for spec in candidates if spec.tier == "free"]
     if not candidates:
         return {
             "text": None,
