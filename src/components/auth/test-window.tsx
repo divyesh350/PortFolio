@@ -30,8 +30,8 @@ export function TestWindowLogin() {
     <details className="border-t border-cd-line pt-4">
       <summary className="cursor-pointer text-sm">Sign in as a tester</summary>
       <p className="my-3 text-xs text-cd-muted">
-        Candidate profile testing only. Use synthetic data. Your session lasts
-        up to one hour.
+        Use synthetic data in the test workspace. Your session lasts up to one
+        hour.
       </p>
       <LoginForm testWindow redirectTo="/browser/test" />
     </details>

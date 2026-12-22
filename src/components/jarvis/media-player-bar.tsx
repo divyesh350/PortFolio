@@ -88,6 +88,7 @@ function formatSec(sec: number): string {
 export function MediaPlayerBar() {
   const pathname = usePathname();
   const hiddenRoute =
+    pathname === "/browser/test" ||
     !pathname ||
     Array.from(SKIP_PATHS).some(
       (p) => pathname === p || pathname.startsWith(`${p}/`),

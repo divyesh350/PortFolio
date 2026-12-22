@@ -10,7 +10,12 @@ type Task = AgentTaskItem;
 const active = (t: Task) => ["Running", "Queued"].includes(t.state);
 export function AgentInbox() {
   const path = usePathname();
-  return path === "/today" || path === "/chat" ? null : <ExecutionConsole />;
+  return path === "/browser/test" ||
+    path === "/login" ||
+    path === "/today" ||
+    path === "/chat" ? null : (
+    <ExecutionConsole />
+  );
 }
 export function ExecutionConsole({
   children,

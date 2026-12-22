@@ -142,12 +142,32 @@ async def distill_turn_memory_job(
         )
 
 
+async def qa_form_job(ctx: dict[str, Any]) -> bool:
+    """No session, credentials, owner state or external navigation."""
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(offline=True)
+            page.set_default_timeout(5000)
+            await page.set_content(
+                """<form onsubmit="event.preventDefault();document.querySelector('output').textContent=this.elements.candidate.value"><input name="candidate"><button>Apply</button></form><output></output>"""
+            )
+            await page.get_by_role("textbox").fill("Demo Candidate")
+            await page.get_by_role("button").click()
+            return await page.locator("output").inner_text() == "Demo Candidate"
+        finally:
+            await browser.close()
+
+
 def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(get_settings().redis_url)
 
 
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [
+        qa_form_job,
         run_specialist,
         execute_browser_session_job,
         suggest_skill_from_turn_job,

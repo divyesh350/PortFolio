@@ -5,11 +5,17 @@ import { CandidateProfile, ResumeReview } from "./browser-model";
 import type { useBrowserState } from "./use-browser-state";
 import type { useTrackedJobs } from "./use-tracked-jobs";
 export function useCandidateProfile({
+  testWindow = false,
   setJobRoleQuery,
   fetchJobs,
   setNotice,
 }: Pick<ReturnType<typeof useTrackedJobs>, "setJobRoleQuery" | "fetchJobs"> &
-  Pick<ReturnType<typeof useBrowserState>, "setNotice">) {
+  Pick<ReturnType<typeof useBrowserState>, "setNotice"> & {
+    testWindow?: boolean;
+  }) {
+  const endpoint = testWindow
+    ? "/api/browser/candidate-profile?workspace=test"
+    : "/api/browser/candidate-profile";
   const [profileMessage, setProfileMessage] =
     useState<JarvisBannerNotice | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
@@ -46,7 +52,7 @@ export function useCandidateProfile({
     const controller = new AbortController();
     const loadProfile = async () => {
       try {
-        const res = await fetch("/api/browser/candidate-profile", {
+        const res = await fetch(endpoint, {
           cache: "no-store",
           signal: controller.signal,
         });
@@ -107,7 +113,7 @@ export function useCandidateProfile({
     };
     void loadProfile();
     return () => controller.abort();
-  }, [profileAttempt]);
+  }, [profileAttempt, endpoint]);
   const [resumeReview, setResumeReview] = useState<ResumeReview | null>(null);
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumeError, setResumeError] = useState("");
@@ -185,7 +191,7 @@ export function useCandidateProfile({
     setProfileSaving(true);
     setProfileMessage(null);
     try {
-      const res = await fetch("/api/browser/candidate-profile", {
+      const res = await fetch(endpoint, {
         method: "PUT",
         signal: AbortSignal.timeout(20_000),
         headers: { "Content-Type": "application/json" },
@@ -193,7 +199,7 @@ export function useCandidateProfile({
       });
       if (res.ok) {
         const data = await res.json();
-        const check = await fetch("/api/browser/candidate-profile", {
+        const check = await fetch(endpoint, {
           cache: "no-store",
           signal: AbortSignal.timeout(10000),
         });

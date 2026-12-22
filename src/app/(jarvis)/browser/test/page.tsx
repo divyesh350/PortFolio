@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
+import { TestWorkspace } from "@/components/jarvis/test-workspace";
 import ProfilePanel from "@/components/jarvis/browser/profile-panel";
 import { useCandidateProfile } from "@/components/jarvis/browser/use-candidate-profile";
 
 export default function TestProfile() {
   const profile = useCandidateProfile({
+    testWindow: true,
     setJobRoleQuery: () => {},
     fetchJobs: async () => {},
     setNotice: () => {},
@@ -32,9 +34,9 @@ export default function TestProfile() {
     };
   }, []);
   return (
-    <main className="mx-auto max-w-3xl space-y-5 px-4 py-8 text-cd-text">
+    <main className="mx-auto max-w-5xl space-y-5 px-4 py-8 text-cd-text">
       <header className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">JARVIS · Test session</h1>
+        <h1 className="text-xl font-semibold">JARVIS · Test workspace</h1>
         <button
           type="button"
           className="underline"
@@ -51,9 +53,20 @@ export default function TestProfile() {
       </header>
       <p className="text-sm text-cd-muted">
         Use synthetic data only. This profile is saved separately from the
-        owner’s profile. Job submission and external integrations are disabled.
+        owner’s profile. Live checks use server quota. Job submissions and
+        messaging are simulated.
       </p>
-      <ProfilePanel {...profile} testWindow />
+      <TestWorkspace
+        candidate={[
+          profile.profile.fullName,
+          profile.profile.email,
+          profile.profile.skills,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      >
+        <ProfilePanel {...profile} testWindow />
+      </TestWorkspace>
     </main>
   );
 }
