@@ -32,6 +32,8 @@ from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.settings import AppSettings
 from app.db.session import get_db_session
+from app.services.decision.telemetry import decision_provider_health
+from app.services.decision.types import DecisionSettings
 from app.services.secrets import (
     delete_secret,
     get_secret_catalog,
@@ -84,6 +86,7 @@ class SettingsUpdate(BaseModel):
     proactiveJobFollowupEnabled: bool | None = None
     proactiveTelegramEnabled: bool | None = None
     voiceFallbackConfig: dict[str, Any] | None = None
+    decisionIntelligence: dict[str, Any] | None = None
 
 
 class AssistantNameUpdate(BaseModel):
@@ -167,6 +170,11 @@ async def get_settings(
         "voiceFallbackConfig": merge_voice_fallback_config(
             (jarvis_settings.modelPreferences or {}).get("voice")
         ),
+        "decisionIntelligence": DecisionSettings.from_preferences(
+            jarvis_settings.modelPreferences
+            if isinstance(jarvis_settings.modelPreferences, dict)
+            else None
+        ).to_preferences_fragment(),
         "appAssistantName": app_settings.assistantName,
     }
 
@@ -244,12 +252,33 @@ async def update_settings(
             )
             existing_prefs["voice"] = merge_voice_fallback_config(val)
             jarvis_settings.modelPreferences = existing_prefs
+        elif field == "decisionIntelligence" and isinstance(val, dict):
+            existing_prefs = (
+                dict(jarvis_settings.modelPreferences)
+                if isinstance(jarvis_settings.modelPreferences, dict)
+                else {}
+            )
+            merged = {
+                **DecisionSettings.from_preferences(existing_prefs).to_preferences_fragment(),
+                **val,
+            }
+            existing_prefs["decision"] = merged
+            jarvis_settings.modelPreferences = existing_prefs
         elif field == "assistantName":
             setattr(jarvis_settings, field, val)
             setattr(app_settings, field, val)
 
     await db.commit()
     return {"success": True}
+
+
+@router.get("/decision-health")
+async def get_decision_health(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Reachability for decision provider chain."""
+    return {"providers": await decision_provider_health(db)}
 
 
 @router.get("/assistant-name")

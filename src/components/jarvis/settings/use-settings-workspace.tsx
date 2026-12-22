@@ -35,6 +35,10 @@ export function useSettingsWorkspace() {
     null,
   );
   const [voiceTesting, setVoiceTesting] = useState(false);
+  const [decisionHealth, setDecisionHealth] = useState<Record<
+    string,
+    boolean
+  > | null>(null);
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailEmail, setGmailEmail] = useState<string | null>(null);
   const [googleServices, setGoogleServices] = useState<{
@@ -88,7 +92,7 @@ export function useSettingsWorkspace() {
   const loadAll = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const [setRes, toolsRes, secRes, amRes, gmRes, vhRes] =
+        const [setRes, toolsRes, secRes, amRes, gmRes, vhRes, dhRes] =
           await Promise.all([
             fetch("/api/jarvis/settings", { signal, cache: "no-store" }),
             fetch("/api/jarvis/tools", { signal, cache: "no-store" }),
@@ -99,6 +103,10 @@ export function useSettingsWorkspace() {
             }),
             fetch("/api/jarvis/gmail/attention", { signal, cache: "no-store" }),
             fetch("/api/voice/health", { signal, cache: "no-store" }),
+            fetch("/api/settings/decision-health", {
+              signal,
+              cache: "no-store",
+            }),
           ]);
         if (signal?.aborted) return;
         if (setRes.ok) {
@@ -117,7 +125,17 @@ export function useSettingsWorkspace() {
                 ...data.voiceFallbackConfig?.liveCall,
               },
             },
+            decisionIntelligence: {
+              ...prev.decisionIntelligence,
+              ...(data.decisionIntelligence ?? {}),
+            },
           }));
+        }
+        if (dhRes.ok) {
+          const dh = (await dhRes.json()) as {
+            providers?: Record<string, boolean>;
+          };
+          setDecisionHealth(dh.providers ?? null);
         }
         if (vhRes.ok) {
           setVoiceHealth((await vhRes.json()) as VoiceHealthResponse);
@@ -451,6 +469,7 @@ export function useSettingsWorkspace() {
     voiceCatalog,
     voiceCatalogError,
     voiceHealth,
+    decisionHealth,
     saving,
   };
 }

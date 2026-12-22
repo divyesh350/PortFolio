@@ -56,6 +56,9 @@ from app.services.agent_registry import (
 )
 from app.services.assistant_requests import browser_request, detail_request
 from app.services.datetime_parser import resolve_settings_timezone
+from app.services.decision import decision_engine, should_skip_decision_api
+from app.services.decision.telemetry import record_decision_event
+from app.services.decision.types import DecisionSettings
 from app.services.gmail_monitor import (
     queue_gmail_send_proposal,
     sync_and_triage_gmail,
@@ -1497,6 +1500,78 @@ async def run_neural_turn(
             clean_prompt = lead_prompt
             active_agents = route_prompt_to_agents(clean_prompt, agent_id)
 
+        decision_rec = None
+        decision_tool_names: tuple[str, ...] | None = None
+        decision_rag_hint: bool | None = None
+        pre_settings = (
+            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        ).scalar_one_or_none()
+        decision_settings = DecisionSettings.from_preferences(
+            pre_settings.modelPreferences
+            if pre_settings and isinstance(pre_settings.modelPreferences, dict)
+            else None
+        )
+        routing_prompt = effective_prompt or clean_prompt
+        if decision_settings.mode != "off" and not should_skip_decision_api(
+            routing_prompt, ack_active=ack_active, requested_agent=agent_id
+        ):
+            try:
+                det_agents = tuple(active_agents)
+                tool_cands = tuple(
+                    t["function"]["name"]
+                    for t in (select_tools_for_agents(list(active_agents), max_tools=6) or [])
+                )
+                dec_result, decision_rec = await decision_engine.evaluate_turn_routing(
+                    db,
+                    redis_client,
+                    scope=active_scope,
+                    prompt=routing_prompt,
+                    agent_hint=agent_id,
+                    settings=decision_settings,
+                    deterministic_agents=det_agents,
+                    tool_candidates=tool_cands,
+                )
+                await record_decision_event(
+                    db,
+                    scope=active_scope,
+                    run_id=handle.run.id,
+                    purpose="turn_routing",
+                    result=dec_result,
+                    recommendation=decision_rec,
+                )
+                await handle.emit(
+                    "decision",
+                    "router",
+                    (
+                        f"Decision {decision_rec.provider}/{decision_rec.model} "
+                        f"→ {decision_rec.selected_agents or ('conversation',)} "
+                        f"(conf {decision_rec.confidence:.2f})"
+                    ),
+                    status="ok",
+                    latency_ms=decision_rec.latency_ms,
+                    payload={
+                        "provider": decision_rec.provider,
+                        "model": decision_rec.model,
+                        "confidence": decision_rec.confidence,
+                        "selectedAgents": list(decision_rec.selected_agents),
+                        "fallbackReason": decision_rec.fallback_reason,
+                        "shadowDisagreement": decision_rec.shadow_disagreement,
+                        "mode": decision_settings.mode,
+                    },
+                )
+                if decision_settings.mode == "auto" and (
+                    decision_rec.confidence >= decision_settings.choice_confidence_threshold
+                ):
+                    if decision_rec.selected_agents:
+                        active_agents = list(decision_rec.selected_agents)
+                    if decision_rec.selected_tools:
+                        decision_tool_names = decision_rec.selected_tools
+                    decision_rag_hint = decision_rec.needs_rag
+                    primary_agent = active_agents[0] if active_agents else "auto"
+                    primary_region = AGENT_MAP.get(primary_agent, AGENT_MAP["auto"]).region_id
+            except Exception:
+                logger.exception("Decision routing hop failed; continuing with deterministic route")
+
         await handle.emit(
             "pre_route",
             "router",
@@ -1516,8 +1591,11 @@ async def run_neural_turn(
             )
         ).scalar_one_or_none()
         settings_row = (
-            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
-        ).scalar_one_or_none()
+            pre_settings
+            or (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
+        )
         assistant_name = (
             (settings_row.assistantName or "JARVIS").strip() if settings_row else "JARVIS"
         ) or "JARVIS"
@@ -2119,11 +2197,16 @@ async def run_neural_turn(
         else:
             # Gate RAG embeddings on short greetings & single-entity mutations,
             # while keeping structured private facts available even without embeddings.
+            skip_rag = _should_skip_rag(effective_prompt, active_agents) and not done_signal
+            if decision_rag_hint is False:
+                skip_rag = True
+            elif decision_rag_hint is True:
+                skip_rag = False
             if (
                 is_temporary
                 or not memory_enabled
                 or memory_lookup.status == "lookup_failed"
-                or (_should_skip_rag(effective_prompt, active_agents) and not done_signal)
+                or skip_rag
             ):
                 session_chunks = []
                 rag_chunks = []
@@ -2210,11 +2293,18 @@ async def run_neural_turn(
                 and not bg_notice_prefix
                 and agent_id == "auto"
             ) or is_recall_summary
-            sliced_tools = (
-                None
-                if (is_info_or_plan or not active_agents)
-                else select_tools_for_agents(active_agents, max_tools=6)
-            )
+            if decision_tool_names is not None:
+                sliced_tools = [
+                    _TOOL_DECLARATIONS_BY_NAME[name]
+                    for name in decision_tool_names
+                    if name in _TOOL_DECLARATIONS_BY_NAME
+                ] or None
+            else:
+                sliced_tools = (
+                    None
+                    if (is_info_or_plan or not active_agents)
+                    else select_tools_for_agents(active_agents, max_tools=6)
+                )
             if sliced_tools is not None and not sliced_tools:
                 sliced_tools = None
             if sliced_tools:

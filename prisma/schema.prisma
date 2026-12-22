@@ -1175,6 +1175,30 @@ model LlmUsageEvent {
   @@index([runId])
 }
 
+model JarvisDecisionEvent {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  ownerId            String
+  runId              String?
+  purpose            String
+  provider           String
+  model              String
+  latencyMs          Int?
+  confidence         Float?
+  selectedAgent      String?
+  fallbackReason     String?
+  cacheHit           Boolean  @default(false)
+  shadowDisagreement Boolean  @default(false)
+  inputTokens        Int?
+  outputTokens       Int?
+  status             String   @default("ok")
+  createdAt          DateTime @default(now())
+
+  // Prompt-free invariant: no user message or decision state text.
+  @@index([tenantId, ownerId, createdAt])
+  @@index([runId])
+}
+
 model ActionOperation {
   id                  String    @id @default(cuid())
   tenantId            String

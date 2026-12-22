@@ -9,6 +9,7 @@ import { Save } from "lucide-react";
 
 import ChannelsPanel from "@/components/jarvis/settings/channels-panel";
 import ConnectorsPanel from "@/components/jarvis/settings/connectors-panel";
+import DecisionIntelligencePanel from "@/components/jarvis/settings/decision-intelligence-panel";
 import ModelsPanel from "@/components/jarvis/settings/models-panel";
 import PreferencesPanel from "@/components/jarvis/settings/preferences-panel";
 import SecretsPanel from "@/components/jarvis/settings/secrets-panel";
@@ -34,6 +35,8 @@ export default function SettingsPage() {
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Multi-Agent Model Matrix & Browser Default */}
         <ModelsPanel {...workspace} />
+
+        <DecisionIntelligencePanel {...workspace} />
 
         {/* Google Workspace & Gmail Monitor */}
         <WorkspacePanel {...workspace} />

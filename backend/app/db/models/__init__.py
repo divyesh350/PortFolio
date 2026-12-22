@@ -62,6 +62,7 @@ from app.db.models.workflow import (
     ActionOperation,
     DurableTaskRun,
     DurableTaskStep,
+    JarvisDecisionEvent,
     LlmUsageEvent,
 )
 
@@ -84,6 +85,7 @@ __all__ = [
     "HabitLog",
     "JarvisArtifact",
     "JarvisChatSession",
+    "JarvisDecisionEvent",
     "JarvisExecutionRun",
     "JarvisMessage",
     "JarvisNotification",

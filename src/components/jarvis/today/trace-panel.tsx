@@ -86,7 +86,11 @@ export default function TracePanel({
                     {ev.toolName ? ` · ${ev.toolName}` : ` · ${ev.regionId}`}
                   </em>
                   <span className="block truncate text-xs text-cd-text">
-                    {ev.summary}
+                    {ev.eventType === "decision" &&
+                    ev.payload &&
+                    typeof ev.payload === "object"
+                      ? `${String((ev.payload as { provider?: string }).provider ?? "")}/${String((ev.payload as { model?: string }).model ?? "")} · conf ${Number((ev.payload as { confidence?: number }).confidence ?? 0).toFixed(2)}`
+                      : ev.summary}
                   </span>
                 </span>
               </button>

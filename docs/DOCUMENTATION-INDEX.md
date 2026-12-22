@@ -1,18 +1,19 @@
 # JARVIS & Portfolio — documentation index
 
-How the product works **today (16 Dec 2026)** is [jarvis-system-design.md §22](./jarvis-system-design.md#22-current-product-how-every-feature-works). Alembic head: **`0015_jarvis_chat_sessions`**.
+How the product works **today (22 Dec 2026)** is [jarvis-system-design.md §22](./jarvis-system-design.md#22-current-product-how-every-feature-works). Alembic head: **`0022_jarvis_decision`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 
 ## Read this first
 
-| Document                                                         | Purpose                                                                               |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [jarvis-system-design.md](./jarvis-system-design.md)             | **Current** feature behavior in §22. Sections 1–21 are the v1–v15 lineage.            |
-| [two-host-production-layout.md](./two-host-production-layout.md) | **Current** hosts: `divyesh` portfolio + CMS, `jarvis` JARVIS OS. One API on `:8000`. |
-| [../README.md](../README.md)                                     | Product overview, quick start, commands                                               |
-| [../backend/README.md](../backend/README.md)                     | FastAPI layout, routes, scheduler, worker                                             |
-| [../AGENTS.md](../AGENTS.md)                                     | Agent map and invariants                                                              |
+| Document                                                             | Purpose                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [jarvis-system-design.md](./jarvis-system-design.md)                 | **Current** feature behavior in §22. Sections 1–21 are the v1–v15 lineage.            |
+| [two-host-production-layout.md](./two-host-production-layout.md)     | **Current** hosts: `divyesh` portfolio + CMS, `jarvis` JARVIS OS. One API on `:8000`. |
+| [../README.md](../README.md)                                         | Product overview, quick start, commands                                               |
+| [../backend/README.md](../backend/README.md)                         | FastAPI layout, routes, scheduler, worker                                             |
+| [../AGENTS.md](../AGENTS.md)                                         | Agent map and invariants                                                              |
+| [jarvis-decision-intelligence.md](./jarvis-decision-intelligence.md) | Perplexity Decider V1.3 routing layer (shadow default)                                |
 
 ## Historical PRDs (newest snapshot first)
 
@@ -48,3 +49,4 @@ Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` stay aligned
 | `0013_neural_core_telemetry`       | `JarvisExecutionRun`, `JarvisToolCallEvent`                               |
 | `0014_jarvis_v16_multiagent_vault` | Provider-secret reshape, Gmail triage, rotation policy, candidate profile |
 | **`0015_jarvis_chat_sessions`**    | `JarvisChatSession`, `JarvisMessage.sessionId`                            |
+| `0022_jarvis_decision`             | `JarvisDecisionEvent`; `modelPreferences.decision` settings               |

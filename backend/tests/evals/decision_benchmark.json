@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "description": "Realistic JARVIS routing prompts with gold labels for shadow evaluation",
+  "cases": [
+    {
+      "id": "browser_apply_assist",
+      "prompt": "Open this LinkedIn job and summarize requirements but do not apply",
+      "gold_agent": "browser",
+      "gold_intent": "action_request"
+    },
+    {
+      "id": "career_recall",
+      "prompt": "Summarize my career background from what you know about me",
+      "gold_agent": "conversation",
+      "gold_intent": "recall"
+    },
+    {
+      "id": "research_news",
+      "prompt": "Research the latest Gemini model releases and key capabilities",
+      "gold_agent": "research",
+      "gold_intent": "research"
+    },
+    {
+      "id": "gmail_inbox",
+      "prompt": "Check my Gmail for urgent recruiter replies from today",
+      "gold_agent": "gmail",
+      "gold_intent": "action_request"
+    },
+    {
+      "id": "calendar_schedule",
+      "prompt": "What meetings do I have on my Google Calendar tomorrow morning?",
+      "gold_agent": "workspace",
+      "gold_intent": "action_request"
+    },
+    {
+      "id": "memory_note",
+      "prompt": "Remember that I prefer remote-only roles above 25 LPA",
+      "gold_agent": "obsidian",
+      "gold_intent": "memory_input"
+    },
+    {
+      "id": "life_os_task",
+      "prompt": "Add a task to review the design doc by Friday",
+      "gold_agent": "life_os",
+      "gold_intent": "action_request"
+    },
+    {
+      "id": "compound_bg",
+      "prompt": "Search remote Rust jobs in India and meanwhile list my open Life OS tasks",
+      "gold_agent": "browser",
+      "gold_deterministic": "life_os",
+      "gold_intent": "job_discovery",
+      "needs_background": true
+    },
+    {
+      "id": "tutoring",
+      "prompt": "Teach me how vector databases work like I'm new to RAG",
+      "gold_agent": "conversation",
+      "gold_intent": "tutoring"
+    },
+    {
+      "id": "skills_run",
+      "prompt": "Run my weekly portfolio audit skill and report gaps",
+      "gold_agent": "skills",
+      "gold_intent": "action_request"
+    }
+  ]
+}
