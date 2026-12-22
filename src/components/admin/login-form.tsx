@@ -8,9 +8,13 @@ import { Input } from "@/components/ui/input";
 
 interface LoginFormProps {
   redirectTo?: string;
+  testWindow?: boolean;
 }
 
-export function LoginForm({ redirectTo = "/admin" }: LoginFormProps) {
+export function LoginForm({
+  redirectTo = "/admin",
+  testWindow = false,
+}: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -23,11 +27,14 @@ export function LoginForm({ redirectTo = "/admin" }: LoginFormProps) {
     setIsPending(true);
 
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
+      const response = await fetch(
+        testWindow ? "/api/auth/test/login" : "/api/auth/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        },
+      );
 
       if (!response.ok) {
         const data = (await response.json().catch(() => null)) as {
@@ -37,6 +44,10 @@ export function LoginForm({ redirectTo = "/admin" }: LoginFormProps) {
         return;
       }
 
+      if (testWindow) {
+        window.location.assign(redirectTo);
+        return;
+      }
       router.push(redirectTo);
       router.refresh();
     } catch {
@@ -63,7 +74,7 @@ export function LoginForm({ redirectTo = "/admin" }: LoginFormProps) {
           onChange={(event) => setEmail(event.target.value)}
           required
           autoComplete="username"
-          autoFocus
+          autoFocus={!testWindow}
         />
       </div>
       <div>
