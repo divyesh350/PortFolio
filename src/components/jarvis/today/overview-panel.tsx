@@ -2,10 +2,12 @@ import { cn } from "@/lib/cn";
 import Link from "next/link";
 import { DailyBrief } from "./today-model";
 import type { TodayWorkspace } from "./use-today-workspace";
+import { SwarmPanel } from "@/components/jarvis/shared/swarm-panel";
 import ExecutionPanel from "./execution-panel";
 import { FocusList } from "./workspace";
 export default function OverviewPanel({
   backgroundVersion,
+  swarmVersion,
   mobilePane,
   pulse,
   proactiveItems,
@@ -29,6 +31,7 @@ export default function OverviewPanel({
         )}
       >
         <ExecutionPanel version={backgroundVersion} />
+        <SwarmPanel version={swarmVersion} compact />
         {/* Micro Apps */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">

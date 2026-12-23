@@ -231,6 +231,8 @@ async def stream_telemetry_events(
                         evt_name = "skill_suggestion"
                     elif kind == "background_update":
                         evt_name = "background_update"
+                    elif kind == "swarm_update":
+                        evt_name = "swarm_update"
                     else:
                         evt_name = "telemetry"
                     yield f"event: {evt_name}\ndata: {raw_data}\n\n"

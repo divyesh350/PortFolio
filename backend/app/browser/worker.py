@@ -28,6 +28,7 @@ from app.db.session import get_db_manager
 from app.rag.session_memory import distill_turn_memory
 from app.services.background_agents import run_specialist
 from app.services.skill_architect import maybe_suggest_skill_from_turn
+from app.services.swarm.runner import run_swarm
 from app.services.telemetry_bus import _publish_live_frame
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ class WorkerSettings:
     functions: ClassVar[list[Any]] = [
         qa_form_job,
         run_specialist,
+        run_swarm,
         execute_browser_session_job,
         suggest_skill_from_turn_job,
         distill_turn_memory_job,

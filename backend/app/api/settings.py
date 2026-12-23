@@ -50,6 +50,7 @@ from app.services.secrets import (
     test_secret,
     upsert_secret,
 )
+from app.services.swarm.types import SwarmSettings
 from app.services.voice import VoiceService
 from app.services.voice.types import merge_voice_fallback_config
 
@@ -107,6 +108,7 @@ class SettingsUpdate(BaseModel):
     proactiveTelegramEnabled: bool | None = None
     voiceFallbackConfig: dict[str, Any] | None = None
     decisionIntelligence: dict[str, Any] | None = None
+    swarm: dict[str, Any] | None = None
 
 
 class AssistantNameUpdate(BaseModel):
@@ -191,6 +193,11 @@ async def get_settings(
             (jarvis_settings.modelPreferences or {}).get("voice")
         ),
         "decisionIntelligence": DecisionSettings.from_preferences(
+            jarvis_settings.modelPreferences
+            if isinstance(jarvis_settings.modelPreferences, dict)
+            else None
+        ).to_preferences_fragment(),
+        "swarm": SwarmSettings.from_preferences(
             jarvis_settings.modelPreferences
             if isinstance(jarvis_settings.modelPreferences, dict)
             else None
@@ -283,6 +290,20 @@ async def update_settings(
                 **val,
             }
             existing_prefs["decision"] = merged
+            jarvis_settings.modelPreferences = existing_prefs
+        elif field == "swarm" and isinstance(val, dict):
+            existing_prefs = (
+                dict(jarvis_settings.modelPreferences)
+                if isinstance(jarvis_settings.modelPreferences, dict)
+                else {}
+            )
+            merged = {
+                **SwarmSettings.from_preferences(existing_prefs).to_preferences_fragment(),
+                **val,
+            }
+            existing_prefs["swarm"] = SwarmSettings.from_preferences(
+                {"swarm": merged}
+            ).to_preferences_fragment()
             jarvis_settings.modelPreferences = existing_prefs
         elif field == "assistantName":
             setattr(jarvis_settings, field, val)

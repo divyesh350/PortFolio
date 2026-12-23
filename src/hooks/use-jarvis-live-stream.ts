@@ -19,7 +19,12 @@ import type {
 
 export interface TelemetryFrame {
   kind:
-    "event" | "run_status" | "token" | "skill_suggestion" | "background_update";
+    | "event"
+    | "run_status"
+    | "token"
+    | "skill_suggestion"
+    | "background_update"
+    | "swarm_update";
   event?: ToolCallEventDto;
   run: ExecutionRunDto;
   runId?: string;
@@ -51,6 +56,13 @@ export interface BackgroundUpdateFrame {
   sessionId?: string | null;
   title?: string;
   state: string;
+}
+
+export interface SwarmUpdateFrame {
+  kind: "swarm_update";
+  swarmId: string;
+  sessionId?: string | null;
+  status: string;
 }
 
 export interface SkillSuggestionFrame {
@@ -134,6 +146,7 @@ export function useJarvisLiveStream(
     Record<string, SkillSuggestionDto>
   >({});
   const [backgroundVersion, setBackgroundVersion] = useState(0);
+  const [swarmVersion, setSwarmVersion] = useState(0);
   const [connected, setConnected] = useState(false);
   const listenersRef = useRef<Set<SignalListener>>(new Set());
   const tokenListenersRef = useRef<Set<TokenListener>>(new Set());
@@ -324,6 +337,11 @@ export function useJarvisLiveStream(
         }
       };
 
+      const handleSwarmFrame = (_frame: SwarmUpdateFrame) => {
+        if (closed) return;
+        setSwarmVersion((v) => v + 1);
+      };
+
       const handleSkillFrame = (frame: SkillSuggestionFrame) => {
         if (closed || !frame.skillSuggestion) return;
         const suggestion = frame.skillSuggestion;
@@ -363,6 +381,15 @@ export function useJarvisLiveStream(
         }
       });
 
+      source.addEventListener("swarm_update", (msg: MessageEvent) => {
+        if (closed) return;
+        try {
+          handleSwarmFrame(JSON.parse(msg.data) as SwarmUpdateFrame);
+        } catch {
+          // Ignore malformed swarm frame
+        }
+      });
+
       source.addEventListener("telemetry", (msg: MessageEvent) => {
         if (closed) return;
         try {
@@ -373,6 +400,10 @@ export function useJarvisLiveStream(
           }
           if (frame.kind === "skill_suggestion") {
             handleSkillFrame(frame as unknown as SkillSuggestionFrame);
+            return;
+          }
+          if (frame.kind === "swarm_update") {
+            handleSwarmFrame(frame as unknown as SwarmUpdateFrame);
             return;
           }
           const event = frame.kind === "event" ? frame.event : undefined;
@@ -452,6 +483,7 @@ export function useJarvisLiveStream(
     streamingReplies,
     skillSuggestions,
     backgroundVersion,
+    swarmVersion,
     connected,
     activeToolIds,
     activeOrbitIds,

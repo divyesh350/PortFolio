@@ -14,6 +14,9 @@ export interface SecretItem {
   lastFour: string | null;
   lastTestStatus: string | null;
 }
+export interface SwarmSettings {
+  mode: string;
+}
 export interface DecisionIntelligenceSettings {
   mode: string;
   choiceConfidenceThreshold: number;
@@ -64,6 +67,7 @@ export interface SettingsData {
   pairedEdgeVoiceId: string;
   voiceFallbackConfig: FallbackConfig;
   decisionIntelligence: DecisionIntelligenceSettings;
+  swarm: SwarmSettings;
 }
 export const DEFAULT_SETTINGS: SettingsData = {
   assistantName: "JARVIS",
@@ -111,6 +115,9 @@ export const DEFAULT_SETTINGS: SettingsData = {
     timeoutSec: 2.5,
     enableFlashBenchmark: false,
     lowConfidenceEscalate: true,
+  },
+  swarm: {
+    mode: "off",
   },
 };
 export const SECRET_CATEGORIES = [

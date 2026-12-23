@@ -19,6 +19,7 @@ import {
 import { ExecutionTracePanel } from "@/components/jarvis/chat/execution-trace-panel";
 import { RequestActions } from "@/components/jarvis/request-actions";
 import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
+import { SwarmPanel } from "@/components/jarvis/shared/swarm-panel";
 import { TurnActionCards } from "@/components/jarvis/turn-action-cards";
 import { EmptyState } from "@/components/ui/empty-state";
 import { cn } from "@/lib/cn";
@@ -454,6 +455,7 @@ export default function TranscriptPanel({
   streamingReplies,
   activeRuns,
   sseConnected,
+  swarmVersion,
   turnEventOffset,
   messagesEndRef,
   scrollContainerRef,
@@ -546,6 +548,7 @@ export default function TranscriptPanel({
                   </button>
                 </div>
               ) : null}
+              <SwarmPanel sessionId={activeSessionId} version={swarmVersion} />
               {visible.map((msg, idx) => {
                 const prevUserPrompt =
                   idx > 0 && visible[idx - 1]?.role === "user"

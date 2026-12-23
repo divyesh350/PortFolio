@@ -6,9 +6,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.utils import AccountScope
 from app.db.models.workflow import JarvisDecisionEvent
 from app.services.decision.deterministic import DeterministicDecisionProvider
+from app.services.decision.gemini import GeminiDecisionProvider
 from app.services.decision.groq_structured import GroqStructuredDecisionProvider
 from app.services.decision.nvidia import NvidiaDecisionProvider
 from app.services.decision.openrouter import OpenRouterDecisionProvider
@@ -57,8 +59,12 @@ async def record_decision_event(
 
 
 async def decision_provider_health(db: AsyncSession) -> dict[str, Any]:
-    keys = await resolve_many_secrets(db, ["nvidia", "openrouter", "groq"])
+    keys = await resolve_many_secrets(db, ["gemini", "nvidia", "openrouter", "groq"])
     out: dict[str, Any] = {}
+    if keys.get("gemini") and get_settings().allows_private("gemini"):
+        out["gemini"] = await GeminiDecisionProvider(keys["gemini"]).health_check()
+    else:
+        out["gemini"] = False
     if keys.get("nvidia"):
         out["nvidia"] = await NvidiaDecisionProvider(keys["nvidia"]).health_check()
     else:

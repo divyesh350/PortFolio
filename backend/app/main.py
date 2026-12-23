@@ -252,6 +252,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     from app.rag.backfill import backfill_embeddings
     from app.services.background_agents import sweep_tasks
+    from app.services.swarm.runner import sweep_swarms
 
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
     scheduler.add_job(
@@ -259,6 +260,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "interval",
         seconds=30,
         id="agent_heartbeat_sweep",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        sweep_swarms,
+        "interval",
+        seconds=30,
+        id="swarm_heartbeat_sweep",
         max_instances=1,
         coalesce=True,
     )

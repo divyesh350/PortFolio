@@ -61,6 +61,31 @@ async def test_deterministic_provider_returns_answers() -> None:
     assert "primary_agent" in result.answers
 
 
+def test_confidence_is_per_question_not_sibling_max() -> None:
+    from app.services.decision.engine import _confidence_from_result
+
+    result = DecisionResult(
+        provider="nvidia",
+        model="pplx",
+        answers={
+            "primary_agent": DecisionAnswer(
+                question_id="primary_agent",
+                qtype="choice",
+                choice="research",
+                confidence=0.41,
+            ),
+            "intent": DecisionAnswer(
+                question_id="intent",
+                qtype="choice",
+                choice="research",
+                confidence=0.99,
+            ),
+        },
+        latency_ms=10,
+    )
+    assert _confidence_from_result(result, question_id="primary_agent") == 0.41
+
+
 def test_recommendation_shadow_disagreement() -> None:
     result = DecisionResult(
         provider="openrouter",

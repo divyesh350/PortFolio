@@ -17,6 +17,28 @@ export default function DecisionIntelligencePanel({
         Groq fallbacks. Shadow mode logs recommendations without changing
         routing.
       </p>
+      <div className="mb-4">
+        <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+          Swarm
+        </label>
+        <select
+          value={formData.swarm.mode}
+          onChange={(e) =>
+            setFormData({
+              ...formData,
+              swarm: { ...formData.swarm, mode: e.target.value },
+            })
+          }
+          className="w-full rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none md:w-64"
+        >
+          <option value="off">Off (default)</option>
+          <option value="auto">Auto (gate may start a swarm)</option>
+        </select>
+        <p className="mt-1 text-xs text-cd-text-soft">
+          `/swarm` still forces a swarm while this stays off. Auto stays off
+          until evals show a win.
+        </p>
+      </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div>
           <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">

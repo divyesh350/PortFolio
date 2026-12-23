@@ -171,6 +171,7 @@ export function useChatWorkspace() {
     streamingReplies,
     skillSuggestions,
     backgroundVersion,
+    swarmVersion,
     clearStreamingReply,
     connected: sseConnected,
     subscribeBackground,
@@ -343,6 +344,10 @@ export function useChatWorkspace() {
     loadMessages,
     refreshBackgroundTasks,
   ]);
+
+  useEffect(() => {
+    if (swarmVersion > 0 && activeSessionId) void loadMessages(activeSessionId);
+  }, [activeSessionId, loadMessages, swarmVersion]);
 
   // Smart scroll: never yank the user down while reviewing earlier messages.
   useEffect(() => {
@@ -783,6 +788,8 @@ export function useChatWorkspace() {
           contextBudget?: Record<string, unknown> | null;
           memoryReceipt?: MemoryReceiptDto | null;
           backgroundQueued?: number;
+          swarmRunId?: string;
+          swarmPending?: boolean;
           needsClarification?: boolean;
           clarificationOptions?: string[];
           proposals?: TurnProposalDto[];
@@ -852,6 +859,8 @@ export function useChatWorkspace() {
                 contextBudget: data.contextBudget,
                 memoryReceipt: data.memoryReceipt,
                 backgroundQueued: data.backgroundQueued,
+                swarmRunId: data.swarmRunId,
+                swarmPending: data.swarmPending,
                 needsClarification: data.needsClarification,
                 clarificationOptions: data.clarificationOptions,
                 proposals: data.proposals,
@@ -1046,6 +1055,7 @@ export function useChatWorkspace() {
     setSaveDialogTarget,
     streamingReplies,
     sseConnected,
+    swarmVersion,
     turnEventOffset,
     messagesEndRef,
     scrollContainerRef,

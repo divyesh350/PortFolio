@@ -73,6 +73,43 @@ class DeterministicDecisionProvider:
                     confidence=0.45,
                     raw={"deterministic": True},
                 )
+            elif q.question_id == "execution_mode" and q.qtype == "choice":
+                low = prompt.lower()
+                swarmish = (
+                    len(prompt) > 60
+                    and (" and " in low or ";" in prompt or "compare" in low)
+                    and any(w in low for w in ("research", "compare", "find", "analyze", "review"))
+                )
+                choice = "swarm" if swarmish else ("single" if agents else "direct")
+                answers[q.question_id] = DecisionAnswer(
+                    question_id=q.question_id,
+                    qtype="choice",
+                    choice=choice,
+                    confidence=0.58 if swarmish else 0.5,
+                    raw={"deterministic": True},
+                )
+            elif q.question_id.startswith("model_") and q.qtype == "choice":
+                options = list(q.criteria.keys()) if isinstance(q.criteria, dict) else []
+                pick = next(
+                    (opt for opt in options if opt != "fallback"), options[0] if options else ""
+                )
+                answers[q.question_id] = DecisionAnswer(
+                    question_id=q.question_id,
+                    qtype="choice",
+                    choice=pick,
+                    confidence=0.5,
+                    raw={"deterministic": True},
+                )
+            elif q.question_id in {"meets_done_when", "grounded"} and q.qtype == "noul":
+                body = state.lower()
+                weak = any(w in body for w in ("i don't know", "unavailable", "failed", "todo"))
+                answers[q.question_id] = DecisionAnswer(
+                    question_id=q.question_id,
+                    qtype="noul",
+                    noul=0.2 if weak else 0.82,
+                    confidence=0.55,
+                    raw={"deterministic": True},
+                )
         latency_ms = int((time.perf_counter() - started) * 1000)
         # Stash routing hints on a synthetic meta answer for engine parsing
         answers["_routing_meta"] = DecisionAnswer(

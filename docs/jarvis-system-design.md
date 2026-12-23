@@ -1005,15 +1005,15 @@ This section describes the tree as it runs on 16 Dec 2026. Alembic head is **`00
 
 `docker-compose.yml` runs one application API, not a separate Owner HQ process.
 
-| Service    | Role                                                                                                                                                                                     |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `caddy`    | Internal reverse proxy. `PUBLIC_HOST` (`divyesh.mezudion.com`) and `JARVIS_HOST` (`jarvis.mezudion.com`) both send `/api/*` and `/ws/*` to `api:8000` and everything else to `web:3000`. |
-| `web`      | Next.js 16 standalone UI.                                                                                                                                                                |
-| `api`      | `app.main:app` on port 8000. Portfolio CMS, JARVIS, voice, browser, Life OS, Obsidian, Telegram, recruiter.                                                                              |
-| `worker`   | `arq app.browser.worker.WorkerSettings` with Playwright installed. Jobs: browser sessions, skill suggestions, turn-memory distillation.                                                  |
-| `migrate`  | One-shot Prisma migrate before `api` and `worker` start.                                                                                                                                 |
-| `postgres` | `pgvector/pgvector:0.8.7-pg17` (`jarvis-postgres`) on network `jarvis-network`. `storage_guard` enforces the 1 GB cap.                                                                   |
-| `redis`    | Sessions, cooldowns, voice usage, live event pub/sub, ARQ.                                                                                                                               |
+| Service    | Role                                                                                                                                                                                                  |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caddy`    | Internal reverse proxy. `PUBLIC_HOST` (`divyesh.mezudion.com`) and `JARVIS_HOST` (`jarvis.mezudion.com`) both send `/api/*` and `/ws/*` to `api:8000` and everything else to `web:3000`.              |
+| `web`      | Next.js 16 standalone UI.                                                                                                                                                                             |
+| `api`      | `app.main:app` on port 8000. Portfolio CMS, JARVIS, voice, browser, Life OS, Obsidian, Telegram, recruiter.                                                                                           |
+| `worker`   | `arq app.browser.worker.WorkerSettings` with Playwright installed. Jobs: browser sessions, skill suggestions, turn-memory distillation, `run_swarm`. `max_jobs` is 4, so one swarm occupies one slot. |
+| `migrate`  | One-shot Prisma migrate before `api` and `worker` start.                                                                                                                                              |
+| `postgres` | `pgvector/pgvector:0.8.7-pg17` (`jarvis-postgres`) on network `jarvis-network`. `storage_guard` enforces the 1 GB cap.                                                                                |
+| `redis`    | Sessions, cooldowns, voice usage, live event pub/sub, ARQ.                                                                                                                                            |
 
 `./data/obsidian-vault` is mounted at `/vault` on `api` and `worker`. There is no Obsidian desktop container and no `owner_api` service in this compose file. `backend/app/owner_main.py` is a health-only stub (`GET /api/owner/health`) and is not started by Compose. `src/server/jarvis/`, `scripts/job-runner/`, and `packages/jarvis-obsidian-plugin/` are not in this tree. `pnpm jarvis:apply` and `pnpm jarvis:worker` exit immediately.
 
@@ -1091,6 +1091,7 @@ flowchart TD
 5. **Tools.** `get_tool_names_for_agents()` keeps at most six tools. The tool-selection hop sets `prefer_fast_non_reasoning` so `llm_router` tries the fast tool-capable models first (`_FAST_TOOL_MODEL_IDS` in `llm_router.py`).
 6. **Writes wait.** `propose_crud`, `gmail_propose_send`, and `browser_open_or_apply` queue a `JarvisProposal`. `decide_approval()` (`POST /api/jarvis/proposals/{id}/decide`, also batch) takes a 60-second Redis lock and applies the side effect once. `JarvisSettings.requireApprovalForCrud` defaults to true.
 7. **After the reply.** The assistant message stores run id, agents, model, proposals, browser cards, and saved notes. `distill_turn_memory_job` writes session memory off the request path. If the prompt is at least 18 characters and the turn used two or more agents or a substantial tool result, `suggest_skill_from_turn_job` asks the Skill Architect and, when it finds a repeatable workflow, attaches `skillSuggestion` to that message and publishes a `skill_suggestion` frame.
+8. **Swarm (optional).** After background-task routing, `maybe_start_swarm()` may queue a durable swarm. Default Swarm mode is **off**; `/swarm` still forces one. Voice turns never swarm. The lead writes 2–5 read-only steps onto `DurableTaskRun` / `DurableTaskStep`, the decision API assigns a free model per step, workers run at most 3 at a time with one retry, and the lead writes one final answer. Invalid plans fall back to the single-agent flow. Chat and Today show the shared swarm panel. Workers publish `swarm_update` SSE frames and do not write into the chat run’s numbered event sequence. Cancel: `POST /api/jarvis/swarms/{id}/cancel`. Retry a failed step: `POST /api/jarvis/swarms/{id}/steps/{stepKey}/retry`.
 
 ### 22.4 Agents and the tools they can call
 
@@ -1120,6 +1121,8 @@ Defined in `backend/app/services/agent_registry.py`.
 - A per-agent override in `agentModelOverrides`, or a picker choice on `/chat`, pins provider and model for that turn.
 - Models that recently returned 429 sit behind Redis cooldown keys `jarvis:llm:cooldown:*`. Healthy models are preferred; cooled models are the fallback.
 - Tool hops drop reasoning-only models. Write tools require `write_safe` on the `ModelSpec`.
+- Planning and synthesis use longer timeouts (`plan`, `synth`, `swarm_worker`). `list_eligible_models()` hides providers over their per-minute token cap so parallel workers do not all land on Groq’s 8K TPM budget.
+- Gemini stays blocked until `GEMINI_BILLING_CONFIRMED=true`.
 
 Catalog providers: Gemini, Groq, OpenRouter, Mistral, NVIDIA NIM, and, when those keys exist, OpenAI, Anthropic, and DeepSeek. Embeddings for Brain recall stay on the existing 768-d Gemini embedding path in `app/rag/`.
 
@@ -1144,7 +1147,7 @@ Hands-free turns use server VAD (`silenceDurationMs` 700, `prefixPaddingMs` 300)
 
 ### 22.8 Today, Brain, and Obsidian
 
-`/today` renders `TodayHudClient` from `GET /api/jarvis/today` plus the live event stream. Each orbit in `tool_registry.py` reports status from real configuration (keys present, browser sessions running, Gmail linked, skills count).
+`/today` renders `TodayHudClient` from `GET /api/jarvis/today` plus the live event stream. Each orbit in `tool_registry.py` reports status from real configuration (keys present, browser sessions running, Gmail linked, skills count). Active swarms appear in the same overview panel as background tasks, and the planner region pulses on `swarm_update`.
 
 `/brain` reads `GET /api/brain/graph` and node detail. `POST /api/brain/retrieve` and `POST /api/brain/memories` are the manual memory API. Nightly compaction is the 02:30 job.
 
@@ -1200,6 +1203,7 @@ The signed-in owner can delete personal JARVIS data from the Settings danger zon
 
 - Portfolio pages cannot read Life OS, vault notes, proposals, or secrets. Resume download and `/u/[username]` use published CMS rows.
 - Money, goals, schedules, Gmail send, and browser submit go through `JarvisProposal` when they originate from a model.
+- Swarm workers are read-only. User prohibitions such as “don’t apply” are copied into every step. Worker output and web content are treated as data.
 - Browser live URLs and vault cookies stay out of logs and out of Telegram text.
 - Postgres stays under the 1 GB guard. Resume bytes and proof images belong in B2 (`b2_storage.py`), not as large blobs in Postgres.
 - `/admin` and JARVIS surfaces stay on the monochrome command-deck tokens. Portfolio motion and the Iron Man scene stay on `/`.

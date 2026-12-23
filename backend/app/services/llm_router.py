@@ -42,7 +42,14 @@ logger = logging.getLogger(__name__)
 
 COOLDOWN_PREFIX = "jarvis:llm:cooldown:"
 HEALTH_PREFIX = "jarvis:llm:health:"
+TPM_PREFIX = "jarvis:llm:tpm:"
 RR_CURSOR_KEY = "jarvis:llm:rr_cursor"
+PROVIDER_TPM_CAPS = {
+    "groq": 8_000,
+    "gemini": 50_000,
+    "nvidia": 40_000,
+    "openrouter": 20_000,
+}
 _MIN_HEALTH_SAMPLES = 3
 WRITE_TOOL_NAMES = frozenset(
     {"workspace_propose", "propose_crud", "gmail_propose_send", "browser_open_or_apply"}
@@ -75,10 +82,13 @@ REASONING_ORDER = (HELIUM, "gemini-4-hydrogen", "gemini-3.8-flash", "openai/gpt-
 TASK_PROFILES = {
     "classify": (("gemini-3.5-flash-lite", "openai/gpt-oss-20b"), 600),
     "tool_select": (("gemini-3.8-flash", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"), 400),
-    "plan": ((HELIUM, "gemini-4-hydrogen", "z-ai/glm-5.3:free"), 4000),
+    "plan": ((HELIUM, "gemini-4-hydrogen", "openai/gpt-oss-120b"), 4000),
+    "synth": ((HELIUM, "gemini-4-hydrogen", "openai/gpt-oss-120b"), 2400),
+    "swarm_worker": (("gemini-3.8-flash", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"), 1200),
     "voice": (("openai/gpt-oss-20b", "gemini-3.5-flash-lite"), 400),
     "public": (("nvidia/nemotron-3.5-bolt-e4b",), 300),
 }
+LONG_TASK_TYPES = frozenset({"plan", "synth", "swarm_worker"})
 AGENT_PREFERENCES = {
     "auto": REASONING_ORDER,
     "voice": ("openai/gpt-oss-20b", "gemini-3.5-flash-lite", "nvidia/nemotron-3.5-bolt-e4b"),
@@ -171,9 +181,49 @@ def _http_timeout_for(provider: str, remaining_s: float) -> float:
     return DEFAULT_HTTP_TIMEOUT_S
 
 
-def _attempt_timeout_for(provider: str, remaining_s: float) -> float:
+def _attempt_timeout_for(provider: str, remaining_s: float, *, task_type: str = "chat") -> float:
     cap = NVIDIA_ATTEMPT_TIMEOUT_S if provider == "nvidia" else DEFAULT_ATTEMPT_TIMEOUT_S
+    if task_type in LONG_TASK_TYPES:
+        cap = max(cap, 18.0)
     return min(cap, max(0.1, remaining_s))
+
+
+def _tpm_key(provider: str, model_id: str) -> str:
+    minute = int(time.time() // 60)
+    return f"{TPM_PREFIX}{provider}:{model_id}:{minute}"
+
+
+async def record_token_usage(
+    redis_client: Redis | None, provider: str, model_id: str, tokens: int
+) -> None:
+    if redis_client is None or tokens <= 0:
+        return
+    key = _tpm_key(provider, model_id)
+    with contextlib.suppress(RedisError, OSError, ValueError, TypeError):
+        await redis_client.incrby(key, int(tokens))
+        await redis_client.expire(key, 120)
+
+
+async def tokens_used_this_minute(redis_client: Redis | None, provider: str, model_id: str) -> int:
+    if redis_client is None:
+        return 0
+    try:
+        raw = await redis_client.get(_tpm_key(provider, model_id))
+        return int(raw or 0)
+    except (RedisError, OSError, ValueError, TypeError):
+        return 0
+
+
+async def provider_has_tpm_headroom(
+    redis_client: Redis | None, provider: str, model_id: str, *, need: int = 800
+) -> bool:
+    cap = PROVIDER_TPM_CAPS.get(provider)
+    if cap is None:
+        return True
+    used = await tokens_used_this_minute(redis_client, provider, model_id)
+    if provider == "groq":
+        used = max(used, await tokens_used_this_minute(redis_client, provider, "*"))
+    return used + max(0, need) <= cap
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
@@ -559,6 +609,35 @@ async def select_candidate_models(
     return ordered, keys
 
 
+async def list_eligible_models(
+    db: AsyncSession | None,
+    redis_client: Redis | None,
+    *,
+    require_tools: bool = False,
+    free_only: bool = True,
+    task_type: str = "chat",
+) -> list[ModelSpec]:
+    """Return healthy, permitted models for decision-time assignment."""
+    ordered, _keys = await select_candidate_models(
+        db,
+        redis_client,
+        require_tools=require_tools,
+        task_type=task_type,
+    )
+    from app.core.config import get_settings
+
+    out: list[ModelSpec] = []
+    for spec in ordered:
+        if free_only and spec.tier != "free":
+            continue
+        if not get_settings().allows_private(spec.provider):
+            continue
+        if not await provider_has_tpm_headroom(redis_client, spec.provider, spec.model_id):
+            continue
+        out.append(spec)
+    return out
+
+
 async def _invoke_openai_compatible(
     *,
     base_url: str,
@@ -572,6 +651,7 @@ async def _invoke_openai_compatible(
     temperature: float = 0.25,
     on_token: Callable[[str], Awaitable[None]] | None = None,
     timeout_s: float = DEFAULT_HTTP_TIMEOUT_S,
+    json_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
     groq_request = "api.groq.com" in base_url
@@ -591,6 +671,11 @@ async def _invoke_openai_compatible(
             payload["tool_choice"] = tool_choice
         else:
             payload["tool_choice"] = "auto"
+    if json_schema and not tools:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "jarvis_json", "strict": True, "schema": json_schema},
+        }
 
     if "openrouter.ai" in base_url and (
         model_id.endswith(":free") or model_id == "openrouter/free"
@@ -681,6 +766,7 @@ async def _invoke_gemini(
     max_tokens: int = 1200,
     temperature: float = 0.25,
     on_token: Callable[[str], Awaitable[None]] | None = None,
+    json_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     contents: list[dict[str, Any]] = []
     for m in messages:
@@ -690,6 +776,9 @@ async def _invoke_gemini(
             contents.append({"role": role, "parts": [{"text": text}]})
 
     gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_tokens}
+    if json_schema and not tools:
+        gen_cfg["responseMimeType"] = "application/json"
+        gen_cfg["responseSchema"] = json_schema
     if model_id == HELIUM:
         gen_cfg["thinkingConfig"] = {"thinkingLevel": "low"}
     elif tools and "2.5-flash" in model_id:
@@ -876,6 +965,7 @@ async def call_llm(
     min_context_window: int = 0,
     free_only: bool = False,
     isolated_keys: dict[str, str] | None = None,
+    json_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
@@ -949,7 +1039,7 @@ async def call_llm(
     last_http_status: int | None = None
     last_error_detail = ""
 
-    deadline = time.monotonic() + 24
+    deadline = time.monotonic() + (40 if eff_task in LONG_TASK_TYPES else 24)
     emitted: list[str] = []
 
     async def track_token(delta: str) -> None:
@@ -1021,8 +1111,12 @@ async def call_llm(
                 attempts.append(_format_model_ref(spec.provider, spec.model_id))
             attempt_started = time.monotonic()
             http_timeout = _http_timeout_for(spec.provider, remaining)
+            if eff_task in LONG_TASK_TYPES:
+                http_timeout = min(18.0, max(http_timeout, remaining - 0.25))
             try:
-                async with asyncio.timeout(_attempt_timeout_for(spec.provider, remaining)):
+                async with asyncio.timeout(
+                    _attempt_timeout_for(spec.provider, remaining, task_type=eff_task)
+                ):
                     if spec.provider == "gemini":
                         res = await _invoke_gemini(
                             api_key=api_key,
@@ -1034,6 +1128,7 @@ async def call_llm(
                             max_tokens=eff_max_tokens,
                             temperature=eff_temp,
                             on_token=track_token if on_token else None,
+                            json_schema=json_schema,
                         )
                     elif spec.provider == "anthropic":
                         res = await _invoke_anthropic(
@@ -1064,6 +1159,7 @@ async def call_llm(
                             temperature=eff_temp,
                             on_token=track_token if on_token else None,
                             timeout_s=http_timeout,
+                            json_schema=json_schema,
                         )
 
                     if res.get("text") or res.get("tool_calls"):
@@ -1076,6 +1172,23 @@ async def call_llm(
                             ok=True,
                             latency_ms=elapsed_ms,
                         )
+                        from app.services.neural.context_assembler import estimate_tokens
+
+                        await record_token_usage(
+                            redis_client,
+                            spec.provider,
+                            spec.model_id,
+                            estimate_tokens(eff_system)
+                            + estimate_tokens(eff_user)
+                            + estimate_tokens(str(res.get("text") or "")),
+                        )
+                        if spec.provider == "groq":
+                            await record_token_usage(
+                                redis_client,
+                                spec.provider,
+                                "*",
+                                estimate_tokens(eff_system) + estimate_tokens(eff_user),
+                            )
                         reason = (
                             "explicit_override"
                             if (provider_override or model_override)

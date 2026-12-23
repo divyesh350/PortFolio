@@ -105,6 +105,9 @@ class FakeRedis:
         self.kv[key] = str(nxt)
         return nxt
 
+    async def exists(self, key: str) -> int:
+        return 1 if key in self.kv else 0
+
     async def expire(self, key: str, seconds: int) -> bool:
         self.ttls[key] = seconds
         return True

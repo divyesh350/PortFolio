@@ -1513,6 +1513,29 @@ async def run_neural_turn(
             clean_prompt = lead_prompt
             active_agents = route_prompt_to_agents(clean_prompt, agent_id)
 
+        if not tasks:
+            from app.services.swarm.gate import maybe_start_swarm
+
+            swarm_settings_row = await get_jarvis_settings(db)
+            swarm_payload = await maybe_start_swarm(
+                db,
+                redis_client,
+                prompt=clean_prompt,
+                scope=active_scope,
+                session_id=session_id,
+                handle=handle,
+                user_message_id=user_msg_id,
+                settings_row=swarm_settings_row,
+                voice_mode=voice_mode,
+                ack_active=ack_active,
+                agent_id=agent_id,
+                save_messages=save_messages,
+            )
+            if swarm_payload is not None:
+                if on_reply_ready:
+                    await on_reply_ready(str(swarm_payload.get("reply") or ""))
+                return swarm_payload
+
         decision_rec = None
         decision_tool_names: tuple[str, ...] | None = None
         decision_rag_hint: bool | None = None

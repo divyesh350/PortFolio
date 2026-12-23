@@ -21,12 +21,22 @@ from app.core.utils import (
 )
 from app.services.agent_registry import get_tool_names_for_agents
 from app.services.decision.deterministic import DeterministicDecisionProvider
+from app.services.decision.gemini import (
+    DECISION_1_MODEL,
+    DECISION_2_MODEL,
+    GeminiDecisionProvider,
+)
 from app.services.decision.groq_structured import GroqStructuredDecisionProvider
 from app.services.decision.nvidia import DEFAULT_MODEL as NVIDIA_MODEL
 from app.services.decision.nvidia import NvidiaDecisionProvider
 from app.services.decision.openrouter import DEFAULT_MODEL as OR_MODEL
 from app.services.decision.openrouter import OpenRouterDecisionProvider
-from app.services.decision.questions import build_turn_routing_questions
+from app.services.decision.questions import (
+    build_model_assign_questions,
+    build_output_check_questions,
+    build_swarm_gate_questions,
+    build_turn_routing_questions,
+)
 from app.services.decision.redact import build_decision_state
 from app.services.decision.types import (
     DecisionQuestion,
@@ -131,14 +141,24 @@ def should_skip_decision_api(
     }
 
 
-def _confidence_from_result(result: DecisionResult) -> float:
-    scores: list[float] = []
-    for ans in result.answers.values():
-        if ans.confidence is not None:
-            scores.append(float(ans.confidence))
-        elif ans.noul is not None:
-            scores.append(max(float(ans.noul), 1.0 - float(ans.noul)))
-    return max(scores) if scores else 0.0
+def answer_confidence(result: DecisionResult, question_id: str) -> float:
+    """Return confidence for the question being acted on, never a sibling max."""
+    ans = result.answers.get(question_id)
+    if ans is None:
+        return 0.0
+    if ans.confidence is not None:
+        return float(ans.confidence)
+    if ans.noul is not None:
+        return max(float(ans.noul), 1.0 - float(ans.noul))
+    return 0.0
+
+
+def _confidence_from_result(result: DecisionResult, *, question_id: str = "primary_agent") -> float:
+    """Prefer the acted-on question; fall back to intent only when that answer is missing."""
+    acted = answer_confidence(result, question_id)
+    if acted > 0.0 or question_id in result.answers:
+        return acted
+    return answer_confidence(result, "intent")
 
 
 def recommendation_from_result(
@@ -169,7 +189,7 @@ def recommendation_from_result(
     )
     needs_bg = bool(bg_ans and bg_ans.noul is not None and bg_ans.noul >= settings.noul_threshold)
     priority = float(pri_ans.score) if pri_ans and pri_ans.score is not None else 0.5
-    conf = _confidence_from_result(result)
+    conf = _confidence_from_result(result, question_id="primary_agent")
     intent = intent_ans.choice if intent_ans and intent_ans.choice else None
 
     det_set = set(deterministic_agents)
@@ -206,9 +226,11 @@ class DecisionEngine:
     ) -> DecisionResult:
         from app.core.config import get_settings
 
-        keys = await resolve_many_secrets(db, ["nvidia", "openrouter", "groq"]) if db else {}
+        keys = (
+            await resolve_many_secrets(db, ["gemini", "nvidia", "openrouter", "groq"]) if db else {}
+        )
         keys = {name: key for name, key in keys.items() if get_settings().allows_private(name)}
-        model = request.model_override or NVIDIA_MODEL
+        model = request.model_override or (DECISION_2_MODEL if keys.get("gemini") else NVIDIA_MODEL)
         cache_key = _cache_key(
             scope,
             purpose=request.purpose,
@@ -236,6 +258,14 @@ class DecisionEngine:
                 pass
 
         chain: list[tuple[str, Any, str]] = []
+        if keys.get("gemini") and not await _is_in_cooldown(redis_client, "gemini"):
+            gemini = GeminiDecisionProvider(keys["gemini"])
+            preferred = request.model_override
+            if preferred in {DECISION_2_MODEL, DECISION_1_MODEL}:
+                chain.append(("gemini", gemini, preferred))
+            else:
+                chain.append(("gemini", gemini, DECISION_2_MODEL))
+                chain.append(("gemini", gemini, DECISION_1_MODEL))
         if keys.get("nvidia") and not await _is_in_cooldown(redis_client, "nvidia"):
             chain.append(("nvidia", NvidiaDecisionProvider(keys["nvidia"]), NVIDIA_MODEL))
         if keys.get("openrouter") and not await _is_in_cooldown(redis_client, "openrouter"):
@@ -344,6 +374,54 @@ class DecisionEngine:
             result, settings=settings, deterministic_agents=deterministic_agents
         )
         return result, rec
+
+    async def evaluate_swarm_gate(
+        self,
+        db: AsyncSession | None,
+        redis_client: Redis | None,
+        *,
+        scope: AccountScope,
+        prompt: str,
+        settings: DecisionSettings,
+    ) -> tuple[DecisionResult, str, float]:
+        """Choose direct, single, or swarm for this request."""
+        state = build_decision_state(user_prompt=prompt, agent_hint="auto")
+        questions = build_swarm_gate_questions()
+        req = DecisionRequest(purpose="swarm_gate", state=state, questions=questions)
+        result = await self.decide(db, redis_client, scope=scope, request=req, settings=settings)
+        choice_ans = result.answers.get("execution_mode")
+        choice = choice_ans.choice if choice_ans and choice_ans.choice else "single"
+        if choice not in {"direct", "single", "swarm"}:
+            choice = "single"
+        return result, choice, answer_confidence(result, "execution_mode")
+
+    async def evaluate_model_assignment(
+        self,
+        db: AsyncSession | None,
+        redis_client: Redis | None,
+        *,
+        scope: AccountScope,
+        state: str,
+        step_briefs: tuple[tuple[str, str], ...],
+        eligible_models: tuple[tuple[str, str], ...],
+        settings: DecisionSettings,
+    ) -> DecisionResult:
+        questions = build_model_assign_questions(step_briefs, eligible_models)
+        req = DecisionRequest(purpose="swarm_assign", state=state, questions=questions)
+        return await self.decide(db, redis_client, scope=scope, request=req, settings=settings)
+
+    async def evaluate_output_check(
+        self,
+        db: AsyncSession | None,
+        redis_client: Redis | None,
+        *,
+        scope: AccountScope,
+        state: str,
+        settings: DecisionSettings,
+    ) -> DecisionResult:
+        questions = build_output_check_questions()
+        req = DecisionRequest(purpose="swarm_check", state=state, questions=questions)
+        return await self.decide(db, redis_client, scope=scope, request=req, settings=settings)
 
 
 decision_engine = DecisionEngine()

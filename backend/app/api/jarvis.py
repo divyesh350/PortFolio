@@ -13,6 +13,7 @@ from app.api.jarvis_routes.preferences import router as preferences_router
 from app.api.jarvis_routes.proposals import router as proposals_router
 from app.api.jarvis_routes.runs import router as runs_router
 from app.api.jarvis_routes.skills import router as skills_router
+from app.api.jarvis_routes.swarms import router as swarms_router
 from app.api.jarvis_routes.today import router as today_router
 from app.api.jarvis_routes.workspace import router as workspace_router
 
@@ -23,6 +24,7 @@ router.include_router(mail_router)
 router.include_router(today_router)
 router.include_router(chats_router)
 router.include_router(skills_router)
+router.include_router(swarms_router)
 router.include_router(artifacts_router)
 router.include_router(proposals_router)
 router.include_router(preferences_router)

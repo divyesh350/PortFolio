@@ -120,6 +120,7 @@ export function useTodayWorkspace() {
     subscribeSignals,
     seedSnapshot,
     backgroundVersion,
+    swarmVersion,
     subscribeBackground,
   } = useJarvisLiveStream();
 
@@ -472,6 +473,11 @@ export function useTodayWorkspace() {
     coreRef.current?.setVoiceMode(voice.voiceState);
   }, [voice.voiceState]);
 
+  useEffect(() => {
+    if (swarmVersion > 0)
+      coreRef.current?.pulseRegion("planner", "router", 1800);
+  }, [swarmVersion]);
+
   const handleSyncGmail = async () => {
     setGmailSyncing(true);
     coreRef.current?.pulseRegion("voice", "router", 2000);
@@ -786,6 +792,7 @@ export function useTodayWorkspace() {
     budgetPct,
     memPct,
     backgroundVersion,
+    swarmVersion,
     memCount,
     currentIstMinutes,
     decisionError,

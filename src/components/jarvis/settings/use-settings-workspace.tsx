@@ -129,6 +129,10 @@ export function useSettingsWorkspace() {
               ...prev.decisionIntelligence,
               ...(data.decisionIntelligence ?? {}),
             },
+            swarm: {
+              ...prev.swarm,
+              ...(data.swarm ?? {}),
+            },
           }));
         }
         if (dhRes.ok) {

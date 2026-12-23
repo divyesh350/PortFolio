@@ -83,6 +83,8 @@ export interface MessageMetadata {
   contextBudget?: Record<string, unknown> | null;
   memoryReceipt?: MemoryReceiptDto | null;
   backgroundQueued?: number;
+  swarmRunId?: string;
+  swarmPending?: boolean;
   needsClarification?: boolean;
   clarificationOptions?: string[];
   proposals?: TurnProposalDto[];
