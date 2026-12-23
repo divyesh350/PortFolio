@@ -527,11 +527,11 @@ export function useJarvisVoice({
   );
 
   const streamSpeechPlayback = useCallback(
-    async (cleanText: string, signal?: AbortSignal) => {
+    async (cleanText: string, signal?: AbortSignal): Promise<boolean> => {
       const clean = stripMarkdownForSpeech(cleanText).slice(0, 600);
       if (!clean) {
         setVState("idle");
-        return;
+        return false;
       }
       const resumeAfterPlayback = shouldResumeListenRef.current;
       stopPlayback();
@@ -624,7 +624,7 @@ export function useJarvisVoice({
             text: clean,
             signal,
           })) {
-            if (cancelledRef.current || signal?.aborted) return;
+            if (cancelledRef.current || signal?.aborted) return false;
             if (frame.type === "meta" && frame.provider) {
               streamMetaReceived = true;
               setVoiceEngineLabel(frame.provider);
@@ -648,7 +648,7 @@ export function useJarvisVoice({
               throw new Error(frame.detail || "TTS stream error");
             }
           }
-          if (audioElRef.current !== audio || signal?.aborted) return;
+          if (audioElRef.current !== audio || signal?.aborted) return false;
           if (
             !msePlayFailed &&
             playbackStart &&
@@ -656,8 +656,8 @@ export function useJarvisVoice({
           ) {
             mediaSource.endOfStream();
             await playbackStart;
-            if (audioElRef.current !== audio || signal?.aborted) return;
-            if (!msePlayFailed) return;
+            if (audioElRef.current !== audio || signal?.aborted) return false;
+            if (!msePlayFailed) return true;
           }
           audio.pause();
           if (objectUrlRef.current) {
@@ -675,7 +675,7 @@ export function useJarvisVoice({
             text: clean,
             signal,
           })) {
-            if (cancelledRef.current || signal?.aborted) return;
+            if (cancelledRef.current || signal?.aborted) return false;
             if (frame.type === "meta" && frame.provider) {
               setVoiceEngineLabel(frame.provider);
             } else if (frame.type === "audio" && frame.chunk) {
@@ -700,7 +700,7 @@ export function useJarvisVoice({
           audio.onerror = finishPlayback;
           await audio.play();
           void startBargeInMonitor();
-          return;
+          return true;
         }
       } catch (err) {
         if (
@@ -708,7 +708,7 @@ export function useJarvisVoice({
           signal?.aborted ||
           (err instanceof Error && err.name === "AbortError")
         ) {
-          return;
+          return false;
         }
         if (collectedChunks.length > 0) {
           try {
@@ -724,7 +724,7 @@ export function useJarvisVoice({
             audio.onerror = finishPlayback;
             await audio.play();
             void startBargeInMonitor();
-            return;
+            return true;
           } catch {
             // Fall through to client TTS fallback
           }
@@ -739,6 +739,7 @@ export function useJarvisVoice({
       if (!played) {
         setVState("idle");
       }
+      return Boolean(played);
     },
     [
       setVState,
@@ -1120,34 +1121,42 @@ export function useJarvisVoice({
           }
           if (mType === "error") {
             const detail = String(msg.detail ?? "Live voice error");
+            // Never replay a reply after receiving partial audio.
+            if (collectedChunks.length > 0) {
+              setError(
+                "Voice playback was interrupted. The text reply is available in chat.",
+              );
+              finishPlayback();
+              finishAll(true);
+              return;
+            }
+            const fallbackReply =
+              typeof msg.reply === "string" && msg.reply
+                ? msg.reply
+                : lastReplyText;
+            // TTS can fail before turn_result. Fall through to HTTP/Edge/browser
+            // speech whenever a reply is already available.
+            if (fallbackReply && speakEnabled) {
+              void streamSpeechPlayback(fallbackReply, signal).then(
+                (played) => {
+                  if (!played) {
+                    setError(detail);
+                  }
+                },
+              );
+              finishAll(true);
+              return;
+            }
             if (!receivedResult) {
               setError(detail);
               // A server error after dispatch may follow a successful tool call.
               // Do not replay the entire command via HTTP.
               setVState("idle");
               finishAll(true);
-            } else {
-              // Never replay a reply after receiving partial audio.
-              if (collectedChunks.length > 0) {
-                setError(
-                  "Voice playback was interrupted. The text reply is available in chat.",
-                );
-                finishPlayback();
-                finishAll(true);
-                return;
-              }
-              // Turn succeeded but TTS failed before audio; fall back to HTTP TTS.
-              const fallbackReply =
-                typeof msg.reply === "string" && msg.reply
-                  ? msg.reply
-                  : lastReplyText;
-              if (fallbackReply && speakEnabled) {
-                void streamSpeechPlayback(fallbackReply, signal);
-              } else {
-                finishPlayback();
-              }
-              finishAll(true);
+              return;
             }
+            finishPlayback();
+            finishAll(true);
           }
         };
 

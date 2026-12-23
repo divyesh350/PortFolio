@@ -7,6 +7,8 @@ Routes:
     - PATCH /api/settings                   - Update settings
     - GET  /api/settings/assistant-name     - Get assistant name
     - PATCH /api/settings/assistant-name    - Update assistant name
+    - GET  /api/settings/data/preview       - Count deletable personal data
+    - POST /api/settings/data/delete        - Selectively delete personal data
 
 Dependencies:
     - fastapi
@@ -32,6 +34,12 @@ from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.settings import AppSettings
 from app.db.session import get_db_session
+from app.services.data_delete import (
+    CONFIRMATION_PHRASE,
+    delete_personal_data,
+    is_owner_session,
+    preview_personal_data,
+)
 from app.services.decision.telemetry import decision_provider_health
 from app.services.decision.types import DecisionSettings
 from app.services.secrets import (
@@ -45,6 +53,17 @@ from app.services.voice import VoiceService
 from app.services.voice.types import merge_voice_fallback_config
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+
+class DataDeleteRequest(BaseModel):
+    categories: list[str] = Field(min_length=1)
+    confirmationPhrase: str = Field(min_length=1)
+
+
+def _require_owner_session(admin: AdminSessionPayload) -> AdminSessionPayload:
+    if not is_owner_session(admin):
+        raise HTTPException(status_code=403, detail="Owner session required")
+    return admin
 
 
 class SettingsUpdate(BaseModel):
@@ -394,3 +413,36 @@ async def test_secret_key(
 ) -> dict[str, Any]:
     """Verify connectivity of a configured API key."""
     return await test_secret(db, key_name)
+
+
+@router.get("/data/preview")
+async def preview_data_delete(
+    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Return live counts for personal data categories the owner can delete."""
+    _require_owner_session(admin)
+    return await preview_personal_data(db, admin)
+
+
+@router.post("/data/delete")
+async def delete_selected_data(
+    payload: DataDeleteRequest,
+    request: Request,
+    admin: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Delete selected personal JARVIS data after typed confirmation."""
+    _require_owner_session(admin)
+    if payload.confirmationPhrase != CONFIRMATION_PHRASE:
+        raise HTTPException(status_code=400, detail="Type DELETE MY DATA to confirm.")
+    try:
+        return await delete_personal_data(
+            db,
+            categories=payload.categories,
+            confirmation_phrase=payload.confirmationPhrase,
+            admin=admin,
+            redis_client=get_redis(request),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -104,7 +104,7 @@ DEFAULT_PROVIDER_VOICES: dict[str, str] = {
 
 DEFAULT_PROVIDER_MODELS: dict[str, str] = {
     "cartesia": "sonic-3.6",
-    "fish-audio": "s3-pro-free",
+    "fish-audio": "s2.1-pro-free",
     "murf": "falcon-2.1",
     "elevenlabs": "eleven_flash_v2_5",
     "openai": "tts-1",
@@ -308,7 +308,10 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         for k, v in raw["providerModels"].items():
             norm = normalize_provider_name(str(k))
             if norm and isinstance(v, str) and v.strip():
-                base["providerModels"][norm] = v.strip()
+                model = v.strip()
+                if norm == "fish-audio" and model == "s3-pro-free":
+                    model = "s2.1-pro-free"
+                base["providerModels"][norm] = model
     base["liveCall"] = merge_live_call_config(
         raw.get("liveCall") if isinstance(raw.get("liveCall"), dict) else None
     )

@@ -27,7 +27,7 @@ const USE_CASE_OPTIONS: Record<
     { id: "auto", label: "Auto (Fallback Chain)", capNote: "Priority order" },
     {
       id: "fish-audio",
-      label: "Fish Audio (s3-pro)",
+      label: "Fish Audio (s2.1-pro-free)",
       capNote: "Cloning + Low Latency",
     },
     {

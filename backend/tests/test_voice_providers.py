@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -931,3 +932,87 @@ async def test_gemini_auth_fallback(monkeypatch: Any, policy: dict) -> None:
         assert result.provider == "groq" and result.fallback_count == 1
     assert "?" not in client.post.call_args.args[0]
     assert client.post.call_args.kwargs["headers"]["x-goog-api-key"] == "rejected_test_secret"
+
+
+@pytest.mark.asyncio
+async def test_fish_audio_uses_free_model_and_retries_402(monkeypatch):
+    from app.services.voice.providers.fish_audio import FishAudioProvider
+    from app.services.voice.types import merge_voice_fallback_config
+
+    seen_models: list[str] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        seen_models.append(req.headers.get("model", ""))
+        if req.headers.get("model") == "s3-pro":
+            return httpx.Response(
+                402,
+                json={"message": "Payment required. Use header model: s2.1-pro-free"},
+            )
+        return httpx.Response(200, content=b"x" * 128)
+
+    merged = merge_voice_fallback_config({"providerModels": {"fish-audio": "s3-pro-free"}})
+    assert merged["providerModels"]["fish-audio"] == "s2.1-pro-free"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False) as client:
+        monkeypatch.setattr(
+            "app.services.voice.providers.fish_audio.get_http_client", lambda: client
+        )
+        provider = FishAudioProvider(
+            VoiceProviderConfig(
+                name="fish-audio",
+                api_key="fake",
+                default_model="s3-pro-free",
+                default_voice_id="",
+                priority=1,
+                enabled=True,
+            )
+        )
+        result = await provider.synthesize(TTSRequest(text="Hello", model="s3-pro"))
+        assert result.audio == b"x" * 128
+        assert result.model == "s2.1-pro-free"
+        assert seen_models == ["s3-pro", "s2.1-pro-free"]
+
+        seen_models.clear()
+        free = await provider.synthesize(TTSRequest(text="Hello"))
+        assert free.model == "s2.1-pro-free"
+        assert seen_models == ["s2.1-pro-free"]
+
+
+@pytest.mark.asyncio
+async def test_elevenlabs_probe_skips_library_voice(monkeypatch):
+    from app.services.voice.providers.elevenlabs import probe_elevenlabs_synthesis
+
+    probed: list[str] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/v1/voices"):
+            return httpx.Response(
+                200,
+                json={
+                    "voices": [
+                        {
+                            "voice_id": "21m00Tcm4TlvDq8ikWAM",
+                            "name": "Rachel",
+                            "category": "premade",
+                        },
+                        {
+                            "voice_id": "cloneVoice1234567890",
+                            "name": "Mine",
+                            "category": "cloned",
+                        },
+                    ]
+                },
+            )
+        probed.append(req.url.path.rsplit("/", 1)[-1])
+        if req.url.path.endswith("/21m00Tcm4TlvDq8ikWAM"):
+            return httpx.Response(
+                402,
+                json={"detail": {"message": "Free users cannot use library voices via the API"}},
+            )
+        return httpx.Response(200, content=b"x" * 300)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False) as client:
+        ok, detail = await probe_elevenlabs_synthesis(client, "fake")
+    assert ok is True
+    assert "verified" in detail.lower()
+    assert probed[0] == "cloneVoice1234567890"

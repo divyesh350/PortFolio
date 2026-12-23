@@ -3,7 +3,7 @@ File: fish_audio.py
 Description: Fish Audio TTS, streaming, voice cloning, and Voice Agents adapter.
 
 Responsibilities:
-    - Synthesize and stream audio via Fish Audio HTTP TTS API (`s3-pro`, `live-3`, etc.).
+    - Synthesize and stream audio via Fish Audio HTTP TTS API (`s2.1-pro-free`, `s3-pro`, etc.).
     - Support voice listing, voice cloning, and hosted Voice Agent lifecycle.
     - Propagate W3C traceparent headers and capture `x-fish-trace-id`.
 
@@ -18,6 +18,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -43,6 +44,49 @@ from app.services.voice.types import (
     VoiceProviderError,
     VoiceProviderHealth,
 )
+
+FREE_FISH_TTS_MODEL = "s2.1-pro-free"
+_LEGACY_FREE_FISH_MODELS = frozenset({"s3-pro-free"})
+_FREE_MODEL_IN_ERROR = re.compile(r"s2\.1-pro-free|s3-pro-free", re.IGNORECASE)
+
+
+def normalize_fish_tts_model(model: str | None, default: str = FREE_FISH_TTS_MODEL) -> str:
+    """Map saved Fish Audio model ids onto the current free synthesis header."""
+    raw = (model or default).strip() or default
+    if raw in _LEGACY_FREE_FISH_MODELS:
+        return FREE_FISH_TTS_MODEL
+    return raw
+
+
+def fish_free_model_from_402(body: str) -> str | None:
+    """Return the free model named in a Fish Audio 402 body, if any."""
+    match = _FREE_MODEL_IN_ERROR.search(body or "")
+    if not match:
+        return None
+    return normalize_fish_tts_model(match.group(0).lower())
+
+
+async def probe_fish_audio_synthesis(
+    client: httpx.AsyncClient,
+    api_key: str,
+    *,
+    base_url: str = "https://api.fish.audio",
+) -> tuple[bool, str]:
+    """Verify Fish Audio can synthesize with the free TTS model."""
+    resp = await client.post(
+        f"{base_url}/v1/tts",
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "model": FREE_FISH_TTS_MODEL,
+        },
+        json={"text": "ok", "format": "mp3", "latency": "normal"},
+        timeout=12.0,
+    )
+    if resp.is_success and resp.content and len(resp.content) > 64:
+        return True, "Fish Audio free synthesis verified"
+    snippet = (resp.text or "").strip()[:180]
+    return False, f"HTTP {resp.status_code}: {snippet}" if snippet else f"HTTP {resp.status_code}"
 
 
 class FishAudioProvider(BaseVoiceProvider):
@@ -82,22 +126,33 @@ class FishAudioProvider(BaseVoiceProvider):
             "traceparent": traceparent,
         }
 
-    async def synthesize(self, request: TTSRequest) -> TTSResponse:
-        t0 = time.monotonic()
-        trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "s3-pro-free"
-        voice_id = request.voice_id or self.config.default_voice_id
-        clean = clean_speech_text(request.text, max_chars=4000)
+    def _resolve_tts_model(self, request: TTSRequest) -> str:
+        return normalize_fish_tts_model(request.model or self.config.default_model)
 
+    def _tts_payload(self, request: TTSRequest, model: str, clean: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "text": clean,
             "format": request.format or "mp3",
-            "latency": "normal" if model == "s3-pro-free" else (request.latency or "normal"),
+            "latency": (
+                "normal"
+                if model in {FREE_FISH_TTS_MODEL, "s3-pro-free"}
+                else (request.latency or "normal")
+            ),
         }
+        voice_id = request.voice_id or self.config.default_voice_id
         if voice_id:
             payload["reference_id"] = voice_id
         if request.speed != 1.0:
             payload["prosody"] = {"speed": max(0.5, min(2.0, request.speed))}
+        return payload
+
+    async def synthesize(self, request: TTSRequest) -> TTSResponse:
+        t0 = time.monotonic()
+        trace_id, traceparent = make_traceparent()
+        model = self._resolve_tts_model(request)
+        voice_id = request.voice_id or self.config.default_voice_id
+        clean = clean_speech_text(request.text, max_chars=4000)
+        payload = self._tts_payload(request, model, clean)
 
         base_url = self.config.base_url or "https://api.fish.audio"
         client = get_http_client()
@@ -107,6 +162,17 @@ class FishAudioProvider(BaseVoiceProvider):
             json=payload,
             timeout=self._timeout(),
         )
+        if resp.status_code == 402:
+            retry_model = fish_free_model_from_402(resp.text)
+            if retry_model and retry_model != model:
+                model = retry_model
+                payload = self._tts_payload(request, model, clean)
+                resp = await client.post(
+                    f"{base_url}/v1/tts",
+                    headers=self._tts_headers(model, traceparent),
+                    json=payload,
+                    timeout=self._timeout(),
+                )
         if not resp.is_success:
             raise self._classify_response_error(resp, trace_id=trace_id)
 
@@ -122,33 +188,36 @@ class FishAudioProvider(BaseVoiceProvider):
 
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         trace_id, traceparent = make_traceparent()
-        model = request.model or self.config.default_model or "s3-pro-free"
-        voice_id = request.voice_id or self.config.default_voice_id
+        model = self._resolve_tts_model(request)
         clean = clean_speech_text(request.text, max_chars=4000)
-
-        payload: dict[str, Any] = {
-            "text": clean,
-            "format": request.format or "mp3",
-            "latency": "normal" if model == "s3-pro-free" else (request.latency or "normal"),
-        }
-        if voice_id:
-            payload["reference_id"] = voice_id
+        payload = self._tts_payload(request, model, clean)
 
         base_url = self.config.base_url or "https://api.fish.audio"
         client = get_http_client()
-        async with client.stream(
-            "POST",
-            f"{base_url}/v1/tts",
-            headers=self._tts_headers(model, traceparent),
-            json=payload,
-            timeout=self._timeout(),
-        ) as resp:
-            if not resp.is_success:
-                await resp.aread()
-                raise self._classify_response_error(resp, trace_id=trace_id)
-            async for chunk in resp.aiter_bytes():
-                if chunk:
-                    yield chunk
+        retried = False
+        while True:
+            async with client.stream(
+                "POST",
+                f"{base_url}/v1/tts",
+                headers=self._tts_headers(model, traceparent),
+                json=payload,
+                timeout=self._timeout(),
+            ) as resp:
+                if not resp.is_success:
+                    await resp.aread()
+                    retry_model = (
+                        fish_free_model_from_402(resp.text) if resp.status_code == 402 else None
+                    )
+                    if retry_model and retry_model != model and not retried:
+                        model = retry_model
+                        payload = self._tts_payload(request, model, clean)
+                        retried = True
+                        continue
+                    raise self._classify_response_error(resp, trace_id=trace_id)
+                async for chunk in resp.aiter_bytes():
+                    if chunk:
+                        yield chunk
+                return
 
     async def list_voices(self) -> list[VoiceInfo]:
         if not self.config.api_key:

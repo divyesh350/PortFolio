@@ -1132,7 +1132,7 @@ Two HTTP surfaces share one provider registry (`backend/app/services/voice/`).
 | JARVIS voice  | `POST /api/jarvis/voice/transcribe`, `/speak`, `/live-token`, `/turn`, `/audio-turn`                                                                                     | Today orb and Chat voice stage. `/turn` and `/audio-turn` run a Neural Core turn and can speak the reply. |
 | Unified voice | `POST /api/voice/tts`, `/stream`, `WS /api/voice/realtime/ws`, `GET /voices`, `POST /clone`, `/agent`, `/agent/session`, `POST /transcribe`, `GET /health`, `GET /usage` | Settings voice picker, cloning, hosted voice agents.                                                      |
 
-TTS fallback order: Fish Audio → Murf → ElevenLabs → OpenAI → Azure → Google → Edge TTS. Voice-agent sessions only use Fish Audio and ElevenLabs. A provider that fails three times opens a two-minute circuit. Monthly usage and error counters live in Redis.
+TTS fallback order: Fish Audio → Murf → ElevenLabs → OpenAI → Azure → Google → Edge TTS. Free policies force Fish Audio `s2.1-pro-free` (saved `s3-pro-free` is aliased) and keep Murf/ElevenLabs behind `JARVIS_CONFIRMED_FREE_TTS`. A Fish Audio 402 retries once with the free model named in the error, then the chain continues to Edge TTS. Live-call playback falls through to `/api/voice/stream` and browser speech if websocket TTS fails. Voice-agent sessions only use Fish Audio and ElevenLabs. A provider that fails three times opens a two-minute circuit. Monthly usage and error counters live in Redis.
 
 STT default order: ElevenLabs → Fish Audio → Groq Whisper → Gemini. **Hinglish** (`speechLocale` `hinglish` or `hi`) uses Groq → Gemini → Fish Audio → ElevenLabs. Browser captions stay on `en-IN`. Whisper is prompted in English so Indian English is not pulled into Hindi. If a Hinglish transcript comes back in Devanagari for an English utterance, or in Arabic script, the service tries the next provider. `speechLocale` defaults to `en-IN` inside `JarvisSettings.modelPreferences.voice`.
 
@@ -1184,7 +1184,11 @@ Scopes are readonly Gmail, compose, calendar readonly, and tasks. Sending is `gm
 
 `/settings` and `/api/settings` plus `/api/jarvis/settings` edit assistant name, rotation policy, agent model overrides, Gmail polling, CRUD approval, and the default browser provider.
 
-`ProviderSecret` (`0014`) is keyed by `keyName` with `category`, `label`, `encryptedValue`, `iv`, `authTag`, `lastFour`, and last test status. The older `provider` / `ciphertext` columns were migrated in place. Categories in the UI: AI / LLM, Research & Search, Browser Cloud, Voice, Google OAuth, Telegram, Backblaze B2. `PUT /api/settings/secrets/{key}` writes a value; `POST .../test` probes it (Fish Audio and ElevenLabs probes hit their account APIs). Values are not returned to the client after save.
+`ProviderSecret` (`0014`) is keyed by `keyName` with `category`, `label`, `encryptedValue`, `iv`, `authTag`, `lastFour`, and last test status. The older `provider` / `ciphertext` columns were migrated in place. Categories in the UI: AI / LLM, Research & Search, Browser Cloud, Voice, Google OAuth, Telegram, Backblaze B2. `PUT /api/settings/secrets/{key}` writes a value; `POST .../test` probes it (Fish Audio synthesizes with `s2.1-pro-free`; ElevenLabs probes a voice the key can use; Murf lists voices with `model=GEN2`). Values are not returned to the client after save.
+
+Private model access stays deny-by-default. Settings shows **Blocked** until `JARVIS_TRUSTED_PRIVATE_PROVIDERS` lists the saved providers. Gemini also needs `GEMINI_BILLING_CONFIRMED=true`. Changing Strict Free in the UI cannot override that allowlist.
+
+The signed-in owner can delete personal JARVIS data from the Settings danger zone. `GET /api/settings/data/preview` returns live counts. `POST /api/settings/data/delete` requires `{ categories, confirmationPhrase: "DELETE MY DATA" }` and removes only the selected categories: chat, brain, Life OS, Gmail triage cache, skills/artifacts, browser vault, career, and persona (then reseeds the default persona). Login, API keys, Google OAuth, settings, Obsidian vault Markdown, and public portfolio CMS stay in place.
 
 ### 22.14 Portfolio CMS, resume, Telegram
 

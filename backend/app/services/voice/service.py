@@ -269,7 +269,17 @@ class VoiceService:
                 api_key=secrets.get("fish_audio_tts"),
                 agents_api_key=secrets.get("fish_audio_agents"),
                 base_url="https://api.fish.audio",
-                models=["s3-pro", "s3-pro-free", "drama-3", "live-3", "realtime-1-mini"],
+                models=[
+                    "s1",
+                    "s2-pro",
+                    "s2.1-pro",
+                    "s2.1-pro-free",
+                    "s3-pro",
+                    "s3-pro-free",
+                    "drama-3",
+                    "live-3",
+                    "realtime-1-mini",
+                ],
                 default_model=provider_models.get("fish-audio")
                 or DEFAULT_PROVIDER_MODELS["fish-audio"],
                 default_voice_id=_voice_for("fish-audio", ""),
@@ -459,11 +469,20 @@ class VoiceService:
             if request.model in provider.config.models
             else provider.config.default_model
         )
-        if (
-            getattr(settings_row, "llmRotationPolicy", None) not in PAID_POLICIES
-            and pname == "fish-audio"
-        ):
-            model = "s3-pro-free"
+        if pname == "fish-audio":
+            from app.services.voice.providers.fish_audio import (
+                FREE_FISH_TTS_MODEL,
+                normalize_fish_tts_model,
+            )
+
+            if request.model:
+                aliased = normalize_fish_tts_model(request.model)
+                if aliased in provider.config.models or aliased == FREE_FISH_TTS_MODEL:
+                    model = aliased
+            else:
+                model = normalize_fish_tts_model(model)
+            if getattr(settings_row, "llmRotationPolicy", None) not in PAID_POLICIES:
+                model = FREE_FISH_TTS_MODEL
         return replace(request, voice_id=chosen, provider=pname, model=model)
 
     @staticmethod

@@ -745,6 +745,7 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 r = await client.get(
                     "https://api.murf.ai/v1/speech/voices",
                     headers={"api-key": murf_key},
+                    params={"model": "GEN2"},
                 )
                 ok = r.is_success
                 if ok:
@@ -773,18 +774,9 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 ok = r.is_success
                 detail = "Fish Audio Agents key verified" if ok else f"HTTP {r.status_code}"
             elif norm == "fish_audio_tts":
-                r = await client.get(
-                    "https://api.fish.audio/wallet/self/api-credit",
-                    headers={"Authorization": f"Bearer {value}"},
-                )
-                if r.status_code in (404, 405):
-                    r = await client.get(
-                        "https://api.fish.audio/model",
-                        headers={"Authorization": f"Bearer {value}"},
-                        params={"page_size": 1},
-                    )
-                ok = r.is_success
-                detail = "Fish Audio key verified" if ok else f"HTTP {r.status_code}"
+                from app.services.voice.providers.fish_audio import probe_fish_audio_synthesis
+
+                ok, detail = await probe_fish_audio_synthesis(client, value)
             elif norm == "elevenlabs":
                 from app.services.voice.providers.elevenlabs import (
                     probe_elevenlabs_synthesis,

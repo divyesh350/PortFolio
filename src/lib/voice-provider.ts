@@ -306,7 +306,7 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
   },
   providerModels: {
     cartesia: "sonic-3.6",
-    "fish-audio": "s3-pro-free",
+    "fish-audio": "s2.1-pro-free",
     murf: "GEN2",
     elevenlabs: "eleven_flash_v2_5",
     openai: "tts-1",

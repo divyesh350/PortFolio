@@ -104,26 +104,80 @@ async def probe_elevenlabs_key(
     return False, f"HTTP {r.status_code}: {message}" if message else f"HTTP {r.status_code}"
 
 
+_ELEVENLABS_ACCOUNT_VOICE_CATEGORIES = frozenset({"cloned", "generated", "professional"})
+_ELEVENLABS_LIBRARY_VOICE_IDS = frozenset({"21m00Tcm4TlvDq8ikWAM"})
+
+
+async def _elevenlabs_probe_voice_ids(
+    client: httpx.AsyncClient,
+    api_key: str,
+    *,
+    base_url: str,
+) -> list[str]:
+    resp = await client.get(
+        f"{base_url}/v1/voices",
+        headers={"xi-api-key": api_key},
+        timeout=8.0,
+    )
+    if not resp.is_success:
+        return []
+    items = resp.json().get("voices", []) if isinstance(resp.json(), dict) else []
+    preferred: list[str] = []
+    rest: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        voice_id = str(item.get("voice_id") or "").strip()
+        if not voice_id:
+            continue
+        category = str(item.get("category") or "").strip().lower()
+        if category in _ELEVENLABS_ACCOUNT_VOICE_CATEGORIES:
+            preferred.append(voice_id)
+        elif voice_id not in _ELEVENLABS_LIBRARY_VOICE_IDS:
+            rest.append(voice_id)
+    ordered = preferred + rest
+    if not ordered:
+        ordered = ["21m00Tcm4TlvDq8ikWAM"]
+    return ordered
+
+
 async def probe_elevenlabs_synthesis(
     client: httpx.AsyncClient,
     api_key: str,
     *,
     base_url: str = "https://api.elevenlabs.io",
 ) -> tuple[bool, str]:
-    """Verify text-to-speech works, not only account metadata."""
+    """Verify text-to-speech works with a voice this key can actually use."""
     hdrs = {"xi-api-key": api_key, "Content-Type": "application/json"}
-    voice_id = "21m00Tcm4TlvDq8ikWAM"
-    synth = await client.post(
-        f"{base_url}/v1/text-to-speech/{voice_id}",
-        headers=hdrs,
-        params={"output_format": "mp3_44100_128"},
-        json={"text": "ok", "model_id": "eleven_turbo_v2_5"},
-        timeout=12.0,
-    )
-    if synth.is_success and synth.content and len(synth.content) > 256:
-        return True, "ElevenLabs synthesis verified"
-    status, message = _parse_elevenlabs_error(synth)
-    return False, f"HTTP {synth.status_code}: {message or status or 'synthesis failed'}"
+    voice_ids = await _elevenlabs_probe_voice_ids(client, api_key, base_url=base_url)
+    last_status = 0
+    last_message = ""
+    library_blocked = False
+    for voice_id in voice_ids[:8]:
+        synth = await client.post(
+            f"{base_url}/v1/text-to-speech/{voice_id}",
+            headers=hdrs,
+            params={"output_format": "mp3_44100_128"},
+            json={"text": "ok", "model_id": "eleven_turbo_v2_5"},
+            timeout=12.0,
+        )
+        if synth.is_success and synth.content and len(synth.content) > 256:
+            return True, "ElevenLabs synthesis verified"
+        status, message = _parse_elevenlabs_error(synth)
+        last_status = synth.status_code
+        last_message = message or status
+        if synth.status_code == 402 and "library voices" in (message or "").lower():
+            library_blocked = True
+            continue
+        if synth.status_code in (401, 403):
+            break
+    if library_blocked:
+        return (
+            False,
+            "ElevenLabs free plan cannot use library voices via the API. "
+            "Add a cloned or generated voice, or upgrade the plan.",
+        )
+    return False, f"HTTP {last_status}: {last_message or 'synthesis failed'}"
 
 
 class ElevenLabsProvider(BaseVoiceProvider):

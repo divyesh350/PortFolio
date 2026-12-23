@@ -9,6 +9,7 @@ import { Save } from "lucide-react";
 
 import ChannelsPanel from "@/components/jarvis/settings/channels-panel";
 import ConnectorsPanel from "@/components/jarvis/settings/connectors-panel";
+import DataDeletePanel from "@/components/jarvis/settings/data-delete-panel";
 import DecisionIntelligencePanel from "@/components/jarvis/settings/decision-intelligence-panel";
 import ModelsPanel from "@/components/jarvis/settings/models-panel";
 import PreferencesPanel from "@/components/jarvis/settings/preferences-panel";
@@ -59,6 +60,8 @@ export default function SettingsPage() {
           </Button>
         </div>
       </form>
+
+      <DataDeletePanel />
     </JarvisPageShell>
   );
 }

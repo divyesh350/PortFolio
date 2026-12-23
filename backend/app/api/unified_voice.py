@@ -414,7 +414,9 @@ async def realtime_tts_ws(
                 return cancel_event.is_set()
 
             async def _start_speech(reply: str) -> None:
-                nonlocal speech_task
+                nonlocal speech_task, last_reply
+                if reply:
+                    last_reply = reply
                 if speech_task is not None or not bool(msg.get("speakReply", True)):
                     return
                 speak_text = clean_speech_text(reply, max_chars=700)
@@ -488,6 +490,7 @@ async def realtime_tts_ws(
                             "detail": str(exc),
                             "reply": last_reply,
                             "turnId": turn_id,
+                            "ttsFailed": True,
                         }
                     )
         except Exception as exc:
@@ -499,6 +502,7 @@ async def realtime_tts_ws(
                             "detail": str(exc),
                             "reply": last_reply,
                             "turnId": turn_id,
+                            "ttsFailed": True,
                         }
                     )
 

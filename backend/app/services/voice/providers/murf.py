@@ -222,6 +222,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
         resp = await client.get(
             f"{base_url}/v1/speech/voices",
             headers={"api-key": self.config.api_key},
+            params={"model": "GEN2"},
             timeout=self._timeout(),
         )
         if not resp.is_success:
@@ -259,6 +260,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
             r = await client.get(
                 f"{base_url}/v1/speech/voices",
                 headers={"api-key": self.config.api_key or ""},
+                params={"model": "GEN2"},
                 timeout=5.0,
             )
             detail = (

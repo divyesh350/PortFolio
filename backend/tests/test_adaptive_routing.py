@@ -99,6 +99,51 @@ async def test_partial_stream_is_not_replayed(monkeypatch):
     backup.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_free_policy_forces_fish_s2_1_pro_free(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services.voice.providers.fish_audio import FishAudioProvider
+
+    provider = FishAudioProvider(
+        VoiceProviderConfig(
+            name="fish-audio",
+            api_key="fake",
+            default_model="s3-pro",
+            models=["s3-pro", "s2.1-pro-free"],
+            priority=1,
+            enabled=True,
+        )
+    )
+    from app.services.voice.types import VoiceInfo
+
+    monkeypatch.setattr(
+        provider,
+        "list_voices",
+        AsyncMock(
+            return_value=[
+                VoiceInfo(
+                    id="fish-female",
+                    name="Fish",
+                    provider="fish-audio",
+                    gender="female",
+                )
+            ]
+        ),
+    )
+    scoped = await VoiceService(None, FakeRedis())._scoped_tts_request(  # type: ignore[arg-type]
+        provider,
+        TTSRequest(text="Hello", model="s3-pro-free"),
+        SimpleNamespace(
+            llmRotationPolicy="free_first_best",
+            modelPreferences={},
+            activeVoiceProvider=None,
+            activeVoiceId="",
+        ),
+    )
+    assert scoped.model == "s2.1-pro-free"
+
+
 def test_voice_policy_requires_confirmation_for_metered_tts(monkeypatch):
     monkeypatch.delenv("JARVIS_CONFIRMED_FREE_TTS", raising=False)
     result = VoiceService._cost_safe_fallback(FallbackConfig(), None)
