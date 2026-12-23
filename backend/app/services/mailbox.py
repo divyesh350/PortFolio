@@ -1,7 +1,10 @@
 """Scoped thread reads for review and optimistic reply checks."""
 
+import base64
+import binascii
 import re
 from email.utils import parseaddr
+from html.parser import HTMLParser
 
 from fastapi import HTTPException
 
@@ -58,3 +61,106 @@ async def thread_snapshot(token, thread):
         "canReply": can,
         "excerpts": [m.get("snippet", "")[:500] for m in msgs[-5:]],
     }
+
+
+class _BodyText(HTMLParser):
+    """Extract readable text only. No external fetches, URLs, or active markup."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("style", "script", "head"):
+            self.hidden += 1
+        if tag in ("p", "div", "br", "li", "tr"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("style", "script", "head"):
+            self.hidden = max(0, self.hidden - 1)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def readable_body(payload: dict) -> str:
+    stack = [payload]
+    fallback = ""
+    while stack:
+        part = stack.pop()
+        if part.get("filename"):
+            continue
+        mime = part.get("mimeType", "")
+        if mime.startswith("multipart/"):
+            stack.extend(reversed(part.get("parts", [])))
+            continue
+        raw = part.get("body", {}).get("data", "")
+        if not raw or mime not in ("text/plain", "text/html"):
+            continue
+        try:
+            value = base64.urlsafe_b64decode(raw[:524288] + "===").decode("utf-8", errors="replace")
+        except (ValueError, binascii.Error):
+            continue
+        if mime == "text/plain" and value.strip():
+            return value.strip()[:100000]
+        if not fallback:
+            parser = _BodyText()
+            parser.feed(value)
+            fallback = "".join(parser.parts).strip()
+    return fallback[:100000]
+
+
+async def latest_body(headers, thread: str, version: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,256}", version):
+        raise HTTPException(422, "Invalid message")
+    message = checked(
+        await get_http_client().get(
+            f"{ROOT}/messages/{version}", headers=headers, params={"format": "full"}
+        )
+    )
+    if message.get("threadId") != thread:
+        raise HTTPException(409, "Thread changed")
+    return readable_body(message.get("payload", {}))
+
+
+def can_modify(cred) -> bool:
+    return bool(
+        {"https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"}
+        & set(cred.scopes or [])
+    )
+
+
+async def execute_message_action(db, cred, headers, data):
+    from app.db.models.jarvis import GmailTriageItem
+    from app.services.gmail_monitor import inbox_query
+
+    action = data["operation"]
+    if action not in ("archive", "read", "trash") or not can_modify(cred):
+        raise HTTPException(409, "Reconnect Gmail with message permissions.")
+    snap = await thread_snapshot(headers["Authorization"][7:], data["thread"])
+    version = snap["version"]
+    if version != data["version"] or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", version):
+        raise HTTPException(409, "Conversation changed. Review again.")
+    base = f"{ROOT}/messages/{version}"
+    if action == "trash":
+        response = await get_http_client().post(base + "/trash", headers=headers)
+    else:
+        response = await get_http_client().post(
+            base + "/modify",
+            headers=headers,
+            json={"removeLabelIds": ["UNREAD" if action == "read" else "INBOX"]},
+        )
+    result = checked(response)
+    if result.get("id") != version:
+        raise HTTPException(502, "Message change could not be confirmed. Check Gmail.")
+    item = await db.scalar(
+        inbox_query().where(
+            GmailTriageItem.googleCredentialId == cred.id, GmailTriageItem.gmailMessageId == version
+        )
+    )
+    if item:
+        item.status = "resolved"
+    return {"ok": True, "operation": action, "messageId": version}

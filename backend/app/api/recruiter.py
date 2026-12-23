@@ -122,6 +122,8 @@ async def ask_recruiter(
         ),
         user_prompt=f"Published context:\n{full_context}\n\nQuestion: {payload.question}",
         agent_id="auto",
+        task_type="public",
+        free_only=True,
     )
     llm_answer = str(llm_res.get("text") or "").strip()
     if llm_answer and str(llm_res.get("model") or "") != "deterministic":

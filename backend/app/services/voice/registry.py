@@ -279,7 +279,8 @@ class VoiceProviderRegistry:
         *,
         primary_provider: str | None = None,
         fallback_config: FallbackConfig | None = None,
-        scope_request: Callable[[BaseVoiceProvider, TTSRequest], TTSRequest] | None = None,
+        scope_request: Callable[[BaseVoiceProvider, TTSRequest], Awaitable[TTSRequest]]
+        | None = None,
     ) -> AsyncIterator[tuple[bytes, str, int]]:
         """Yield `(chunk_bytes, provider_name, fallback_count)` with fallback on pre-stream failure."""
         fb = fallback_config or FallbackConfig()
@@ -307,7 +308,7 @@ class VoiceProviderRegistry:
         for idx, provider in enumerate(ordered):
             emitted_any = False
             try:
-                scoped = scope_request(provider, request) if scope_request else request
+                scoped = await scope_request(provider, request) if scope_request else request
                 async for chunk in provider.stream_synthesize(scoped):
                     if chunk:
                         emitted_any = True

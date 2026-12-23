@@ -200,6 +200,7 @@ export interface SavedNoteDto {
 }
 
 export interface GmailTriageDto {
+  threadId?: string;
   id: string;
   gmailMessageId: string;
   sender: string;
@@ -223,6 +224,8 @@ export interface AgentSpecDto {
 }
 
 export interface ProviderModelGroupDto {
+  privateAllowed?: boolean;
+  billingConfirmed?: boolean | null;
   id: string;
   label: string;
   configured: boolean;

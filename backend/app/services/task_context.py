@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import owned
@@ -47,8 +47,13 @@ def task_query(prompt: str, now: datetime, *, tz_name: str = DEFAULT_TIMEZONE, l
     """Build SQLAlchemy query for open/completed/overdue/today/tomorrow tasks."""
     zone = resolve_timezone(tz_name)
     task = JarvisTask
-    stmt = select(task, WorkspaceProject.title, func.count().over()).outerjoin(
-        WorkspaceProject, task.workspaceProjectId == WorkspaceProject.id
+    stmt = (
+        select(task, WorkspaceProject.title, func.count().over())
+        .outerjoin(
+            WorkspaceProject,
+            and_(task.workspaceProjectId == WorkspaceProject.id, *owned(WorkspaceProject)),
+        )
+        .where(*owned(task))
     )
     if "completed" in prompt or "done" in prompt:
         stmt = stmt.where(task.status.in_(("completed", "done")))
@@ -127,7 +132,9 @@ async def task_move(
             }
         }
 
-    task = await db.get(JarvisTask, key)
+    task = (
+        await db.execute(select(JarvisTask).where(*owned(JarvisTask), JarvisTask.id == key))
+    ).scalar_one_or_none()
     if not task or task.status in ("done", "completed", "cancelled", "canceled"):
         return {
             "clarification": {
@@ -197,15 +204,20 @@ async def read_tasks(
 
         stmt = (
             select(JarvisTask, WorkspaceProject.title)
-            .outerjoin(WorkspaceProject, JarvisTask.workspaceProjectId == WorkspaceProject.id)
-            .where(JarvisTask.id.in_(selected))
+            .outerjoin(
+                WorkspaceProject,
+                and_(
+                    JarvisTask.workspaceProjectId == WorkspaceProject.id, *owned(WorkspaceProject)
+                ),
+            )
+            .where(*owned(JarvisTask), JarvisTask.id.in_(selected))
         )
         records = {task.id: (task, project) for task, project in (await db.execute(stmt)).all()}
         subtasks = (
             (
                 await db.execute(
                     select(TaskSubtask)
-                    .where(TaskSubtask.taskId.in_(selected))
+                    .where(TaskSubtask.taskId.in_(list(records)))
                     .order_by(TaskSubtask.sortOrder, TaskSubtask.id)
                 )
             )
@@ -256,6 +268,7 @@ async def read_tasks(
             open_due_rows = (
                 await db.execute(
                     select(JarvisTask.dueDate).where(
+                        *owned(JarvisTask),
                         JarvisTask.status.not_in(("completed", "done", "cancelled", "canceled")),
                         JarvisTask.dueDate.is_not(None),
                     )

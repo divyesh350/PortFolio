@@ -94,12 +94,12 @@ PROVIDER_ALIASES: dict[str, str] = {
 DEFAULT_PROVIDER_VOICES: dict[str, str] = {
     "cartesia": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
     "fish-audio": "",
-    "murf": "en-US-ken",
+    "murf": "",
     "elevenlabs": "21m00Tcm4TlvDq8ikWAM",
-    "openai": "onyx",
-    "azure": "en-US-GuyNeural",
-    "google": "en-US-Standard-D",
-    "edge-tts": "en-US-ChristopherNeural",
+    "openai": "nova",
+    "azure": "en-US-JennyNeural",
+    "google": "en-US-Standard-C",
+    "edge-tts": "en-IN-NeerjaNeural",
 }
 
 DEFAULT_PROVIDER_MODELS: dict[str, str] = {
@@ -216,6 +216,10 @@ def normalize_provider_name(raw: str | None) -> str | None:
 def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     """Merge persisted user voice fallback settings with safe defaults."""
     base = {
+        "gender": "female",
+        "presence": "silent",
+        "quietStart": 22,
+        "quietEnd": 7,
         "enabled": DEFAULT_VOICE_FALLBACK_CONFIG["enabled"],
         "maxFallbacks": DEFAULT_VOICE_FALLBACK_CONFIG["maxFallbacks"],
         "timeoutMs": DEFAULT_VOICE_FALLBACK_CONFIG["timeoutMs"],
@@ -233,6 +237,13 @@ def merge_voice_fallback_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return base
 
+    if raw.get("presence") in ("silent", "essential", "companion"):
+        base["presence"] = raw["presence"]
+    for key in ("quietStart", "quietEnd"):
+        if type(raw.get(key)) is int and 0 <= raw[key] < 24:
+            base[key] = raw[key]
+    if raw.get("gender") in ("female", "male"):
+        base["gender"] = raw["gender"]
     if isinstance(raw.get("enabled"), bool):
         base["enabled"] = raw["enabled"]
     if isinstance(raw.get("maxFallbacks"), int) and 0 <= raw["maxFallbacks"] <= 10:

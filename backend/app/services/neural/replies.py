@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.assistant_requests import task_reply
+from app.services.neural.intent import review_entities
 
 
 def _build_deterministic_reply(
@@ -64,6 +65,41 @@ def _build_deterministic_reply(
         if (k == "life_os" or k.startswith("life_os_read_")) and isinstance(v, dict)
     ]
     for snap in life_os_results:
+        if review_entities(prompt):
+            focus = []
+            for key in ("goals", "projects"):
+                if key[:-1] not in prompt.lower():
+                    continue
+                rows = snap.get(key) or []
+                lines.append(f"**{key.title()}**" if rows else f"No {key} found.")
+                for item in rows:
+                    title = item.get("title") or "Untitled"
+                    status = item.get("status") or "unspecified"
+                    lines.append(f"- {title} ({status})")
+                    if status.lower() not in {"completed", "done", "cancelled", "archived"}:
+                        linked = next(
+                            (
+                                t["title"]
+                                for t in snap.get("tasks", [])
+                                if item.get("id")
+                                and t.get("goalId" if key == "goals" else "workspaceProjectId")
+                                == item["id"]
+                                and t.get("status") not in {"completed", "done", "cancelled"}
+                            ),
+                            None,
+                        )
+                        focus.append(
+                            f"{title} — "
+                            + (
+                                f"start with {linked}"
+                                if linked
+                                else "define one measurable milestone and its first task"
+                            )
+                        )
+            if focus and "plan" in prompt.lower():
+                lines.append("**Suggested plan**")
+                lines.extend(f"{n}. {item}" for n, item in enumerate(focus[:5], 1))
+            continue
         if "task" in prompt.lower():
             lines.append(task_reply(snap, prompt, detailed=True))
             continue

@@ -1924,3 +1924,43 @@ async def test_separate_accounts_strictly_isolated(monkeypatch: pytest.MonkeyPat
     assert "design systems" in low_b or "accessibility" in low_b
     for leak in DIVYESH_FORBIDDEN_FOR_OTHERS:
         assert leak not in low_b
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "prompt,expected",
+    [
+        ("2 + 2", "4"),
+        ("Create a task to update portfolio, no reminder", "Create task: update portfolio"),
+        ("Review my goals and projects by name and give me a plan", "Suggested plan"),
+        (
+            "Scheduling puzzle: suppose three tasks take 20, 30 and 45 minutes. Which tasks fit in an hour?",
+            "Puzzle answer",
+        ),
+    ],
+)
+async def test_dec23_turn(monkeypatch, prompt, expected):
+    scope = AccountScope()
+    db = _InMemListeningDb(
+        {
+            JarvisSettings: [JarvisSettings(id="singleton")],
+            JarvisChatSession: [_make_session(session_id="dec23", scope=scope)],
+        }
+    )
+    _install_spies(monkeypatch, llm_mode="mock", llm_responder=lambda _: "Puzzle answer")
+
+    async def snapshot(*args, **kwargs):
+        assert expected == "Suggested plan"
+        return {"goals": [{"title": "Save"}], "projects": [{"title": "Moon"}], "tasks": []}
+
+    monkeypatch.setattr(orchestrator, "read_life_os_snapshot", snapshot)
+    result = await run_neural_turn(
+        db, FakeRedis(), prompt=prompt, session_id="dec23", save_messages=True, scope=scope
+    )
+    assert expected in result["reply"], result["reply"]
+    if expected == "4":
+        assert result["reply"] == "4"
+    if expected.startswith("Create task"):
+        assert [p["entity"] for p in result["proposals"]] == ["task"]
+    else:
+        assert not result["proposals"]

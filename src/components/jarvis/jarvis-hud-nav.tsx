@@ -11,23 +11,40 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
 import { LogoutButton } from "@/components/admin/logout-button";
 import { cn } from "@/lib/cn";
 
-export const JARVIS_NAV_ITEMS = [
-  { href: "/today", label: "Today" },
-  { href: "/brain", label: "Brain" },
-  { href: "/chat", label: "Chat" },
-  { href: "/life-os", label: "Life OS" },
-  { href: "/obsidian", label: "Obsidian" },
-  { href: "/skills", label: "Skills" },
-  { href: "/career", label: "Career" },
-  { href: "/browser", label: "Browser" },
-  { href: "/artifacts", label: "Artifacts" },
-  { href: "/settings", label: "Settings" },
-] as const;
+const groups = [
+  { label: "Today", links: [{ href: "/today", label: "Today" }] },
+  { label: "Chat", links: [{ href: "/chat", label: "Chat" }] },
+  { label: "Inbox", links: [{ href: "/mail", label: "Mail and approvals" }] },
+  {
+    label: "Plan",
+    links: [
+      { href: "/life-os", label: "Life OS" },
+      { href: "/career", label: "Career" },
+    ],
+  },
+  {
+    label: "Knowledge",
+    links: [
+      { href: "/brain", label: "Brain" },
+      { href: "/obsidian", label: "Obsidian" },
+      { href: "/artifacts", label: "Drive and artifacts" },
+    ],
+  },
+  {
+    label: "Automate",
+    links: [
+      { href: "/skills", label: "Skills" },
+      { href: "/browser", label: "Browser" },
+    ],
+  },
+  { label: "Settings", links: [{ href: "/settings", label: "Settings" }] },
+];
+export const JARVIS_NAV_ITEMS = groups.flatMap((group) => group.links);
 
 interface JarvisHudNavProps {
   compact?: boolean;
@@ -40,6 +57,8 @@ export function JarvisHudNav({
 }: JarvisHudNavProps) {
   const pathname = usePathname();
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [selection, select] = useState<(typeof groups)[number]>();
   return (
     <nav
       aria-label="JARVIS navigation"
@@ -48,25 +67,72 @@ export function JarvisHudNav({
         className,
       )}
     >
-      {JARVIS_NAV_ITEMS.map((item) => {
-        const active =
-          pathname === item.href || pathname.startsWith(`${item.href}/`);
+      {groups.map((group) => {
+        const active = group.links.some(
+          (link) =>
+            pathname === link.href || pathname.startsWith(link.href + "/"),
+        );
+        const style = cn(
+          "shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline transition-colors",
+          active
+            ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
+            : "text-cd-muted hover:text-cd-text",
+        );
+        const first = group.links[0];
+        if (group.links.length === 1 && first)
+          return (
+            <Link
+              key={group.label}
+              href={first.href}
+              aria-current={active ? "page" : undefined}
+              className={style}
+            >
+              {group.label}
+            </Link>
+          );
         return (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "shrink-0 rounded-full px-2.5 py-1 font-mono text-3xs tracking-label uppercase no-underline transition-colors",
-              active
-                ? "bg-cd-btn-bg font-semibold text-cd-btn-ink"
-                : "text-cd-muted hover:text-cd-text",
-            )}
+          <button
+            key={group.label}
+            type="button"
+            aria-haspopup="dialog"
+            className={style}
+            onClick={() => {
+              select(group);
+              dialog.current?.showModal();
+            }}
           >
-            {item.label}
-          </Link>
+            {group.label}
+          </button>
         );
       })}
+      <dialog
+        ref={dialog}
+        aria-label={selection?.label ?? "Workspaces"}
+        className="m-auto w-[min(24rem,92vw)] space-y-2 rounded-2xl border border-cd-line bg-cd-surface p-4 text-cd-text backdrop:bg-black/70"
+      >
+        <header className="flex items-center justify-between">
+          <h2 className="font-semibold">{selection?.label}</h2>
+          <button
+            type="button"
+            className="grid size-11 place-items-center"
+            aria-label="Close navigation"
+            onClick={() => dialog.current?.close()}
+          >
+            <X className="size-5" />
+          </button>
+        </header>
+        {selection?.links.map((link) => (
+          <Link
+            key={link.href}
+            className="block rounded-lg bg-cd-surface-2 p-3 text-sm no-underline aria-[current=page]:font-bold"
+            href={link.href}
+            aria-current={pathname === link.href ? "page" : undefined}
+            onClick={() => dialog.current?.close()}
+          >
+            {link.label}
+          </Link>
+        ))}
+      </dialog>
       {!compact ? (
         <span className="ml-1 shrink-0 border-l border-cd-line pl-1.5">
           <LogoutButton redirectTo="/login" compact />

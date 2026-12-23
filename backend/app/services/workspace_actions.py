@@ -121,7 +121,6 @@ async def private_sheet(headers, sid):
 
 async def propose(db, change: Change):
     cred, headers = await connection(db)
-    scope = resolve_account_scope()
     action = change.action
     data = {"action": action, "credential": cred.id, "account": cred.email}
     if change.spreadsheetId and action != "create_sheet":
@@ -196,6 +195,11 @@ async def propose(db, change: Change):
                 summary += f" · {key} {e.get('summary', 'Busy')} {e['start']['dateTime']} to {e['end']['dateTime']}"
         if data.get("overlaps"):
             summary += " · Conflicts: " + ", ".join(data["overlaps"])
+    return await queue_workspace_write(db, cred, data, summary)
+
+
+async def queue_workspace_write(db, cred, data, summary):
+    scope = resolve_account_scope()
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     prop = JarvisProposal(
         ownerId=scope.owner_id,
@@ -227,6 +231,35 @@ async def execute(db, proposal):
         return {"ok": False, "error": "Account changed."}
     client = get_http_client()
     action = data["action"]
+    if action == "sheet_edit":
+        sid = file_id(data["spreadsheetId"])
+        if await private_sheet(headers, sid) != data["destination"]:
+            raise HTTPException(409, "Spreadsheet changed. Review again.")
+        url = f"{SHEETS}/{sid}/values/{quote(data['range'], safe='')}"
+        params = {"valueInputOption": "RAW"}
+        if data["operation"] == "append":
+            result = checked(
+                await client.post(
+                    url + ":append",
+                    headers=headers,
+                    params={**params, "insertDataOption": "INSERT_ROWS"},
+                    json={"values": data["rows"]},
+                )
+            ).get("updates", {})
+        elif data["operation"] == "update":
+            result = checked(
+                await client.put(url, headers=headers, params=params, json={"values": data["rows"]})
+            )
+        else:
+            raise HTTPException(422, "Unknown sheet edit.")
+        return {
+            "ok": result.get("updatedRows") == len(data["rows"]),
+            "range": result.get("updatedRange"),
+        }
+    if action == "mail_message":
+        from app.services.mailbox import execute_message_action
+
+        return await execute_message_action(db, cred, headers, data)
     if action == "create_sheet":
         rows = [
             {"values": [{"userEnteredValue": {"stringValue": v}} for v in r]} for r in data["rows"]
@@ -295,3 +328,99 @@ async def execute(db, proposal):
     if result.get("id") != data["eventId"]:
         raise RuntimeError("Calendar receipt missing")
     return {"ok": True, "url": result.get("htmlLink"), "eventId": result["id"]}
+
+
+class SheetEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["append", "update"]
+    version: str = Field(min_length=1, max_length=128)
+    rows: list[list[str]] = Field(min_length=1, max_length=100)
+
+
+def file_id(value: str) -> str:
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value):
+        raise HTTPException(422, "Invalid file ID.")
+    return value
+
+
+async def file_preview(db, sid: str):
+    file_id(sid)
+    _, headers = await connection(db)
+    client = get_http_client()
+    meta = checked(
+        await client.get(
+            f"{DRIVE}/{sid}",
+            headers=headers,
+            params={"fields": "name,mimeType,trashed,version,size"},
+        )
+    )
+    if meta.get("trashed"):
+        raise HTTPException(410, "File removed.")
+    mime = meta.get("mimeType")
+    if mime == "application/vnd.google-apps.spreadsheet":
+        data = checked(await client.get(f"{SHEETS}/{sid}/values/A1:P100", headers=headers))
+        return {
+            "version": meta["version"],
+            "rows": data.get("values", []),
+            "range": data.get("range"),
+        }
+    if mime == "application/vnd.google-apps.document":
+        response = await client.get(
+            f"{DRIVE}/{sid}/export", headers=headers, params={"mimeType": "text/plain"}
+        )
+    elif mime == "text/plain" and int(meta.get("size") or 0) <= 1_000_000:
+        response = await client.get(f"{DRIVE}/{sid}", headers=headers, params={"alt": "media"})
+    else:
+        raise HTTPException(422, "Preview supports Docs, Sheets and small text files.")
+    if not response.is_success:
+        raise HTTPException(502, "Drive preview unavailable.")
+    return {"text": response.text[:50000], "truncated": len(response.text) > 50000}
+
+
+async def propose_sheet_edit(db, sid: str, edit: SheetEdit):
+    file_id(sid)
+    cred, headers = await connection(db)
+    dest = await private_sheet(headers, sid)
+    if dest["version"] != edit.version:
+        raise HTTPException(409, "Spreadsheet changed. Preview again.")
+    width = len(edit.rows[0])
+    if (
+        not 1 <= width <= 16
+        or any(len(row) != width or any(len(v) > 500 for v in row) for row in edit.rows)
+        or len(json.dumps(edit.rows)) > 24000
+    ):
+        raise HTTPException(422, "Use a rectangular range of up to 16 columns and 100 rows.")
+    a1 = f"A1:{chr(64 + width)}{len(edit.rows)}"
+    if edit.operation == "append":
+        a1 = "A:P"
+    before = []
+    if edit.operation == "update":
+        prior = checked(
+            await get_http_client().get(
+                f"{SHEETS}/{sid}/values/{quote(a1, safe='')}",
+                headers=headers,
+                params={"valueRenderOption": "FORMULA"},
+            )
+        )
+        before = prior.get("values", [])
+        if len(json.dumps(before)) > 24000:
+            raise HTTPException(422, "Select fewer cells.")
+    data = {
+        "action": "sheet_edit",
+        "credential": cred.id,
+        "account": cred.email,
+        "spreadsheetId": sid,
+        "destination": dest,
+        "operation": edit.operation,
+        "range": a1,
+        "before": before,
+        "rows": edit.rows,
+    }
+    return await queue_workspace_write(
+        db,
+        cred,
+        data,
+        f"{edit.operation.title()} {len(edit.rows)} rows · {dest['name']} · first tab {a1} · {sid}",
+    )

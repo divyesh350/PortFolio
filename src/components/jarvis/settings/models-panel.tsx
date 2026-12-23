@@ -12,6 +12,32 @@ export default function ModelsPanel({
         <h2 className="mb-4 font-mono text-3xs tracking-label text-cd-muted uppercase">
           Multi-Agent Orchestrator &amp; Model Rotation
         </h2>
+        <div className="mb-5 space-y-2 text-xs text-cd-muted">
+          <h3 className="text-cd-text">Private model access</h3>
+          {configuredProviders.map((provider) => (
+            <div
+              key={provider.id}
+              className="flex flex-wrap justify-between gap-2"
+            >
+              <span>{provider.label}</span>
+              <span>
+                {provider.privateAllowed ? "Allowed" : "Blocked"}
+                {provider.billingConfirmed === false &&
+                  " · Gemini billing unconfirmed"}
+              </span>
+            </div>
+          ))}
+          {!configuredProviders.some((provider) => provider.privateAllowed) && (
+            <p>
+              No approved model is available for private requests. Check API
+              keys and the server allowlist.
+            </p>
+          )}
+          <p>
+            Changing model rotation cannot override the server allowlist. Gemini
+            also requires billing confirmation by the operator.
+          </p>
+        </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
             <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
@@ -121,7 +147,15 @@ export default function ModelsPanel({
                     >
                       <option value="">Auto (Rotate Free Best)</option>
                       {configuredProviders.map((prov) => (
-                        <optgroup key={prov.id} label={prov.label}>
+                        <optgroup
+                          key={prov.id}
+                          label={
+                            prov.privateAllowed
+                              ? prov.label
+                              : prov.label + " (blocked)"
+                          }
+                          disabled={!prov.privateAllowed}
+                        >
                           {prov.models.map((m) => (
                             <option
                               key={`${m.provider}::${m.modelId}`}

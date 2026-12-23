@@ -29,6 +29,15 @@ class Settings(BaseSettings):
     node_env: str = Field(default="development", alias="NODE_ENV")
     auth_secret: str = Field(default="", alias="AUTH_SECRET")
 
+    trusted_private_providers: str | None = Field(
+        default=None, alias="JARVIS_TRUSTED_PRIVATE_PROVIDERS"
+    )
+    gemini_billing_confirmed: bool = Field(default=False, alias="GEMINI_BILLING_CONFIRMED")
+
+    def allows_private(self, provider: str) -> bool:
+        allowed = {p.strip().lower() for p in (self.trusted_private_providers or "").split(",")}
+        return provider in allowed and (provider != "gemini" or self.gemini_billing_confirmed)
+
     # Database (Local PG17 + optional Neon Singapore DR)
     database_url: str = Field(
         default="postgresql+asyncpg://jarvis:jarvis@postgres:5432/jarvis",

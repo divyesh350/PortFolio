@@ -112,17 +112,7 @@ async def probe_elevenlabs_synthesis(
 ) -> tuple[bool, str]:
     """Verify text-to-speech works, not only account metadata."""
     hdrs = {"xi-api-key": api_key, "Content-Type": "application/json"}
-    voice_resp = await client.get(f"{base_url}/v1/voices", headers=hdrs, timeout=8.0)
-    if not voice_resp.is_success:
-        return False, f"voices HTTP {voice_resp.status_code}"
-    data = voice_resp.json()
-    voices = data.get("voices") if isinstance(data, dict) else None
-    voice_id = None
-    if isinstance(voices, list) and voices:
-        first = voices[0]
-        if isinstance(first, dict) and isinstance(first.get("voice_id"), str):
-            voice_id = first["voice_id"]
-    voice_id = voice_id or "JBFqnCBsd6RMkjVDRZzb"
+    voice_id = "21m00Tcm4TlvDq8ikWAM"
     synth = await client.post(
         f"{base_url}/v1/text-to-speech/{voice_id}",
         headers=hdrs,
@@ -145,12 +135,6 @@ class ElevenLabsProvider(BaseVoiceProvider):
             return None
         return raw.strip().split("-")[0].lower()
 
-    async def _pick_account_voice_id(self) -> str:
-        voices = await self.list_voices()
-        if voices:
-            return voices[0].id
-        return "21m00Tcm4TlvDq8ikWAM"
-
     def _resolve_voice_id(self, request_voice: str | None) -> str:
         for candidate in (
             request_voice,
@@ -160,12 +144,6 @@ class ElevenLabsProvider(BaseVoiceProvider):
             if is_plausible_elevenlabs_voice_id(candidate):
                 return str(candidate).strip()
         return "21m00Tcm4TlvDq8ikWAM"
-
-    async def _resolve_voice_id_async(self, request_voice: str | None) -> str:
-        resolved = self._resolve_voice_id(request_voice)
-        if is_plausible_elevenlabs_voice_id(resolved):
-            return resolved
-        return await self._pick_account_voice_id()
 
     @property
     def is_configured(self) -> bool:
@@ -215,7 +193,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "eleven_turbo_v2_5"
-        voice_id = await self._resolve_voice_id_async(request.voice_id)
+        voice_id = self._resolve_voice_id(request.voice_id)
         clean = clean_speech_text(request.text, max_chars=4000)
         if not clean:
             raise VoiceProviderError(
@@ -233,7 +211,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
             trace_id=trace_id,
         )
         if resp.status_code == 400:
-            retry_voice = await self._pick_account_voice_id()
+            retry_voice = voice_id
             retry_model = "eleven_multilingual_v2"
             resp = await self._post_tts(
                 voice_id=retry_voice,
@@ -262,7 +240,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "eleven_turbo_v2_5"
-        voice_id = await self._resolve_voice_id_async(request.voice_id)
+        voice_id = self._resolve_voice_id(request.voice_id)
         clean = clean_speech_text(request.text, max_chars=4000)
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         headers = self._headers(traceparent=traceparent)
@@ -612,7 +590,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
         base_url = self.config.base_url or "https://api.elevenlabs.io"
         try:
             client = get_http_client()
-            ok, probe_detail = await probe_elevenlabs_key(
+            ok, probe_detail = await probe_elevenlabs_synthesis(
                 client,
                 self.config.api_key or "",
                 base_url=base_url,
@@ -626,7 +604,7 @@ class ElevenLabsProvider(BaseVoiceProvider):
                 supports_realtime=True,
                 supports_voice_cloning=True,
                 supports_voice_agents=True,
-                detail="ElevenLabs TTS, Scribe & ConvAI ready" if ok else probe_detail,
+                detail=probe_detail,
             )
         except httpx.HTTPError as exc:
             return VoiceProviderHealth(

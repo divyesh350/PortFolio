@@ -179,6 +179,7 @@ class FishAudioProvider(BaseVoiceProvider):
                         language=",".join(item.get("languages", ["en"]))
                         if isinstance(item.get("languages"), list)
                         else "en",
+                        gender=item.get("gender") if isinstance(item.get("gender"), str) else None,
                         cloned=item.get("visibility") == "private",
                     )
                 )

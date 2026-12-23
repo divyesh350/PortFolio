@@ -242,12 +242,16 @@ async def update_memory_node(
     ).scalar_one_or_none()
     if not mem:
         raise HTTPException(status_code=404, detail="Memory not found")
+    if mem.status == "forgotten":
+        raise HTTPException(409, "Forgotten memories cannot be reactivated.")
     updates = payload.model_dump(exclude_unset=True)
     if "factType" in updates and updates["factType"] not in VALID_FACT_TYPES:
         updates.pop("factType")
     if "status" in updates and updates["status"] not in VALID_STATUSES:
         updates.pop("status")
-    content_changed = "content" in updates and updates["content"] != mem.content
+    content_changed = any(
+        key in updates and updates[key] != getattr(mem, key) for key in ("content", "title")
+    )
     for field, val in updates.items():
         setattr(mem, field, val)
     if updates.get("status") == "confirmed":
@@ -322,3 +326,102 @@ async def trigger_memory_compaction(
     )
     await handle.finish("completed", "Compaction finished")
     return res
+
+
+@router.get("/index")
+async def index_health(admin: SignedInAdmin, db: DatabaseSession) -> dict[str, Any]:
+    from sqlalchemy import func, or_
+
+    k = KnowledgeEmbedding
+    scope = resolve_account_scope(admin)
+    filters = (k.tenantId == scope.tenant_id, k.ownerId == scope.owner_id, k.isActive.is_(True))
+    pending = or_(k.embedding.is_(None), k.embeddingVersion < 2, k.embeddingError.is_not(None))
+    total, embedded, waiting = (
+        await db.execute(
+            select(
+                func.count(k.id), func.count(k.embedding), func.count(k.id).filter(pending)
+            ).where(*filters)
+        )
+    ).one()
+    rows = (
+        await db.execute(
+            select(
+                k.id, k.sourceType, k.title, k.embeddingError, k.ingestStatus, k.embeddingRetryAt
+            )
+            .where(*filters, pending)
+            .order_by(k.embeddingError.is_(None), k.id)
+            .limit(100)
+        )
+    ).all()
+    return {
+        "total": total,
+        "embedded": embedded,
+        "pending": waiting,
+        "rows": [
+            {
+                "id": r.id,
+                "source": r.sourceType,
+                "title": r.title,
+                "error": r.embeddingError
+                or ("Pending upgrade" if r.ingestStatus == "ready" else r.ingestStatus),
+                "retry": r.embeddingRetryAt,
+            }
+            for r in rows
+        ],
+    }
+
+
+@router.post("/index/rebuild")
+async def rebuild_index(admin: SignedInAdmin, db: DatabaseSession) -> dict[str, int]:
+    from sqlalchemy import update
+
+    from app.rag.backfill import eligible
+
+    scope = resolve_account_scope(admin)
+    k = KnowledgeEmbedding
+    result = await db.execute(
+        update(k)
+        .where(*eligible(), k.tenantId == scope.tenant_id, k.ownerId == scope.owner_id)
+        .values(
+            embeddingVersion=1,
+            embeddingAttempts=0,
+            embeddingError=None,
+            embeddingRetryAt=None,
+            ingestStatus="pending",
+        )
+    )
+    await db.commit()
+    return {"queued": result.rowcount}
+
+
+class ClearSelection(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=100)
+    confirm: str = ""
+
+
+@router.post("/memories/clear")
+async def clear_selection(
+    payload: ClearSelection, request: Request, admin: SignedInAdmin, db: DatabaseSession
+):
+    scope = resolve_account_scope(admin)
+    k = KnowledgeEmbedding
+    ids = list(
+        await db.scalars(
+            select(k.id)
+            .where(
+                k.tenantId == scope.tenant_id,
+                k.ownerId == scope.owner_id,
+                k.isActive.is_(True),
+                k.sourceType.in_(("private_fact", "private_import", "major_memory", "manual")),
+                k.id.in_(payload.ids),
+            )
+            .with_for_update()
+        )
+    )
+    if len(ids) != len(set(payload.ids)):
+        raise HTTPException(409, "Selection changed. Refresh and review.")
+    if not payload.confirm:
+        return {"count": len(ids)}
+    if payload.confirm != "DELETE":
+        raise HTTPException(422, "Type DELETE to confirm")
+    return await forget_memories(db, get_redis(request), scope=scope, memory_ids=ids)

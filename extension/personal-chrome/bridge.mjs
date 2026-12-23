@@ -20,8 +20,8 @@ export async function binding() {
 export async function call(pair, action, jobUrl) {
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: pair.tab },
-    args: [home, pair.device || "", action, jobUrl || ""],
-    func: async (origin, device, op, url) => {
+    args: [home, pair.device || "", action, jobUrl || "", pair.code || ""],
+    func: async (origin, device, op, url, code) => {
       if (
         location.origin !== origin ||
         !/^\/browser\/?$/.test(location.pathname)
@@ -78,7 +78,7 @@ export async function call(pair, action, jobUrl) {
             skills,
           };
         }
-        return await request("personal-chrome", { action: op, device });
+        return await request("personal-chrome", { action: op, device, code });
       } catch (err) {
         return {
           error: ["401", "403"].includes(err.message)

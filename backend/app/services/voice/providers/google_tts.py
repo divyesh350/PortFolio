@@ -55,7 +55,7 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
             )
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-Standard-D"
+        voice_id = request.voice_id or self.config.default_voice_id or "en-US-Standard-C"
         lang_code = "-".join(voice_id.split("-")[:2]) if "-" in voice_id else "en-US"
         clean = clean_speech_text(request.text, max_chars=4000)
 
@@ -71,8 +71,11 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
         client = get_http_client()
         resp = await client.post(
             f"{base_url}/v1/text:synthesize",
-            params={"key": self.config.api_key},
-            headers={"Content-Type": "application/json", "traceparent": traceparent},
+            headers={
+                "x-goog-api-key": self.config.api_key,
+                "Content-Type": "application/json",
+                "traceparent": traceparent,
+            },
             json=payload,
             timeout=self._timeout(),
         )
@@ -105,7 +108,7 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
         client = get_http_client()
         resp = await client.get(
             f"{base_url}/v1/voices",
-            params={"key": self.config.api_key, "languageCode": "en-US"},
+            headers={"x-goog-api-key": self.config.api_key},
             timeout=self._timeout(),
         )
         if not resp.is_success:
@@ -137,7 +140,8 @@ class GoogleCloudTTSProvider(BaseVoiceProvider):
             client = get_http_client()
             r = await client.get(
                 f"{base_url}/v1/voices",
-                params={"key": self.config.api_key or "", "languageCode": "en-US"},
+                headers={"x-goog-api-key": self.config.api_key or ""},
+                params={"languageCode": "en-US"},
                 timeout=5.0,
             )
             return VoiceProviderHealth(

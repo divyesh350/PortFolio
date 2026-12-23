@@ -346,7 +346,12 @@ class STTService:
             )
 
         settings_row = await get_jarvis_settings(self.db, create_if_missing=False)
+        from app.core.config import get_settings
+
         secrets = await resolve_many_secrets(self.db, STT_SECRET_KEYS)
+        for provider in ("gemini", "groq"):
+            if not get_settings().allows_private(provider):
+                secrets.pop(provider, None)
         raw_prefs = (
             settings_row.modelPreferences.get("voice")
             if settings_row and isinstance(settings_row.modelPreferences, dict)

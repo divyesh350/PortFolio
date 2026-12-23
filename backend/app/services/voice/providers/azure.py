@@ -60,7 +60,7 @@ class AzureSpeechProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         region = self._region()
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-GuyNeural"
+        voice_id = request.voice_id or self.config.default_voice_id or "en-US-JennyNeural"
         clean = html.escape(clean_speech_text(request.text, max_chars=3000))
         rate_pct = int((max(0.5, min(2.0, request.speed)) - 1.0) * 100)
         rate_attr = f"{rate_pct:+d}%"

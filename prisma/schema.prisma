@@ -117,6 +117,10 @@ model KnowledgeEmbedding {
   sourceType      String                      @default("chat")
   sourceRef       String?
   b2ObjectKey     String?
+  embeddingVersion Int @default(1)
+  embeddingError String?
+  embeddingAttempts Int @default(0)
+  embeddingRetryAt DateTime? @db.Timestamptz(6)
   ingestStatus    String                      @default("ready")
   isPublic        Boolean                     @default(false)
   embeddingModel  String                      @default("gemini-embedding-2")
@@ -399,7 +403,24 @@ model ScheduleWindow {
   @@index([tenantId, ownerId, name])
 }
 
+model TaskDependency {
+  tenantId String
+  ownerId String
+  taskId String
+  dependsOnId String
+  task JarvisTask @relation("Prerequisites", fields: [taskId], references: [id], onDelete: Cascade)
+  prerequisite JarvisTask @relation("Dependents", fields: [dependsOnId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, dependsOnId])
+  @@index([tenantId, ownerId])
+}
+
 model JarvisTask {
+  startAt DateTime? @db.Timestamptz(6)
+  recurrenceRule String?
+  position Float @default(0)
+  dependencies TaskDependency[] @relation("Prerequisites")
+  dependents TaskDependency[] @relation("Dependents")
   id                 String            @id @default(cuid())
   tenantId           String?
   ownerId            String?
@@ -584,7 +605,7 @@ model JarvisSettings {
   ragTopK                 Int      @default(4)
   murfMonthlyCharCap      Int      @default(100000)
   reserveMurfForLiveCall  Boolean  @default(false)
-  pairedEdgeVoiceId       String   @default("en-US-ChristopherNeural")
+  pairedEdgeVoiceId       String   @default("en-IN-NeerjaNeural")
   systemJobStates         Json?
   jobScoutConfig          Json?
   preferredAddress        String?

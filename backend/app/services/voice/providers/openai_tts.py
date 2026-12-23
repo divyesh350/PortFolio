@@ -60,9 +60,9 @@ class OpenAITTSProvider(BaseVoiceProvider):
         t0 = time.monotonic()
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "tts-1"
-        voice_id = request.voice_id or self.config.default_voice_id or "onyx"
+        voice_id = request.voice_id or self.config.default_voice_id or "nova"
         if voice_id not in OPENAI_VOICES:
-            voice_id = "onyx"
+            voice_id = "nova"
         clean = clean_speech_text(request.text, max_chars=4096)
 
         base_url = self.config.base_url or "https://api.openai.com"
@@ -109,9 +109,9 @@ class OpenAITTSProvider(BaseVoiceProvider):
             )
         trace_id, traceparent = make_traceparent()
         model = request.model or self.config.default_model or "tts-1"
-        voice_id = request.voice_id or self.config.default_voice_id or "onyx"
+        voice_id = request.voice_id or self.config.default_voice_id or "nova"
         if voice_id not in OPENAI_VOICES:
-            voice_id = "onyx"
+            voice_id = "nova"
         clean = clean_speech_text(request.text, max_chars=4096)
 
         base_url = self.config.base_url or "https://api.openai.com"
@@ -136,7 +136,17 @@ class OpenAITTSProvider(BaseVoiceProvider):
 
     async def list_voices(self) -> list[VoiceInfo]:
         return [
-            VoiceInfo(id=v, name=v.capitalize(), provider=self.name, language="en-US")
+            VoiceInfo(
+                id=v,
+                name=v.capitalize(),
+                provider=self.name,
+                language="en-US",
+                gender="female"
+                if v in ("nova", "shimmer")
+                else "male"
+                if v in ("onyx", "echo")
+                else None,
+            )
             for v in OPENAI_VOICES
         ]
 

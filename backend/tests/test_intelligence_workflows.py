@@ -205,7 +205,12 @@ async def test_partial_batch_counts_only_accepted_work(flow):
     flow.queue.side_effect = [True, False]
     result = await flow.send("Research compiler design; research language models")
     assert result["backgroundQueued"] == 1
-    assert [row.summary for row in flow.db.rows[JarvisArtifact]] == ["Queued", "Queue unavailable"]
+    children = [row for row in flow.db.rows[JarvisArtifact] if row.sourceType == "agent_task"]
+    assert [row.summary for row in children] == ["Queued", "Queue unavailable"]
+    (parent,) = [row for row in flow.db.rows[JarvisArtifact] if row.sourceType == "agent_group"]
+    assert parent.summary == "Running"
+    assert all(agents.parent_of(child) == parent.id for child in children)
+    assert flow.queue.await_count == 2
 
 
 @pytest.mark.parametrize(("count", "other_chat"), [(5, False), (3, False), (5, True)])

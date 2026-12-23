@@ -117,6 +117,41 @@ _NEURAL_VOICE_PATTERN = re.compile(
 )
 
 
+async def select_voice(
+    provider: BaseVoiceProvider, preferred: str | None, gender: str, locale: str
+) -> str:
+    """Fallback never crosses the requested gender, even for old saved IDs."""
+    from app.services.voice.providers.edge import COMMON_EDGE_VOICES
+
+    name = provider.name
+    if name == "edge-tts":
+        matches = [(vid, lang) for vid, _, lang, g in COMMON_EDGE_VOICES if g.lower() == gender]
+    elif name == "openai":
+        matches = [
+            (vid, "en-US")
+            for vid in (("nova", "shimmer") if gender == "female" else ("onyx", "echo"))
+        ]
+    else:
+        voices = await provider.list_voices()
+        matches = [
+            (v.id, v.language or "")
+            for v in voices
+            if v.id and not v.cloned and (v.gender or "").lower() == gender
+        ]
+    if not matches:
+        raise VoiceProviderError("No verified voice for this preference", provider=name)
+
+    def score(item: tuple[str, str]) -> tuple[bool, bool, bool]:
+        vid, language = item
+        return (
+            language.lower() == locale.lower(),
+            language.lower().split("-")[0] == locale.lower().split("-")[0],
+            vid == preferred,
+        )
+
+    return max(matches, key=score)[0]
+
+
 class VoiceService:
     """Unified voice service resolving DB-backed secrets and fallback policies dynamically."""
 
@@ -179,7 +214,7 @@ class VoiceService:
 
         paired_edge_voice = (
             settings_row.pairedEdgeVoiceId if settings_row else None
-        ) or "en-US-ChristopherNeural"
+        ) or "en-IN-NeerjaNeural"
         active_voice_id = settings_row.activeVoiceId if settings_row else None
         active_provider = normalize_provider_name(
             settings_row.activeVoiceProvider if settings_row else "edge"
@@ -253,7 +288,7 @@ class VoiceService:
                 base_url="https://api.murf.ai",
                 models=["GEN2", "FALCON", "falcon-2.1"],
                 default_model=provider_models.get("murf") or DEFAULT_PROVIDER_MODELS["murf"],
-                default_voice_id=_voice_for("murf", "en-US-ken"),
+                default_voice_id=_voice_for("murf", ""),
                 supports_streaming=True,
                 supports_realtime=False,
                 timeout_ms=timeout_ms,
@@ -288,7 +323,7 @@ class VoiceService:
                 base_url="https://api.openai.com",
                 models=["tts-1", "tts-1-hd", "gpt-4o-mini-tts"],
                 default_model=provider_models.get("openai") or DEFAULT_PROVIDER_MODELS["openai"],
-                default_voice_id=_voice_for("openai", "onyx"),
+                default_voice_id=_voice_for("openai", "nova"),
                 supports_streaming=True,
                 timeout_ms=timeout_ms,
             ),
@@ -300,7 +335,7 @@ class VoiceService:
                 region=secrets.get("azure_speech_region") or "eastus",
                 models=["neural"],
                 default_model="neural",
-                default_voice_id=_voice_for("azure", "en-US-GuyNeural"),
+                default_voice_id=_voice_for("azure", "en-US-JennyNeural"),
                 timeout_ms=timeout_ms,
             ),
             VoiceProviderConfig(
@@ -311,7 +346,7 @@ class VoiceService:
                 base_url="https://texttospeech.googleapis.com",
                 models=["standard", "wavenet", "studio"],
                 default_model=provider_models.get("google") or DEFAULT_PROVIDER_MODELS["google"],
-                default_voice_id=_voice_for("google", "en-US-Standard-D"),
+                default_voice_id=_voice_for("google", "en-US-Standard-C"),
                 timeout_ms=timeout_ms,
             ),
             VoiceProviderConfig(
@@ -342,7 +377,9 @@ class VoiceService:
 
         return registry, fallback_cfg, active_provider, secret_statuses, settings_row
 
-    def _cache_key(self, request: TTSRequest, active_provider: str | None) -> str:
+    def _cache_key(
+        self, request: TTSRequest, active_provider: str | None, settings_row: Any = None
+    ) -> str:
         digest = hashlib.sha256(
             json.dumps(
                 {
@@ -352,7 +389,10 @@ class VoiceService:
                     "format": request.format,
                     "speed": request.speed,
                     "provider": normalize_provider_name(request.provider) or active_provider or "",
-                    "version": 2,
+                    "version": 3,
+                    "profile": (getattr(settings_row, "modelPreferences", None) or {}).get("voice"),
+                    "activeVoice": getattr(settings_row, "activeVoiceId", None),
+                    "edgeVoice": getattr(settings_row, "pairedEdgeVoiceId", None),
                 },
                 sort_keys=True,
             ).encode("utf-8")
@@ -383,7 +423,7 @@ class VoiceService:
             )
         return True
 
-    def _scoped_tts_request(
+    async def _scoped_tts_request(
         self,
         provider: BaseVoiceProvider,
         request: TTSRequest,
@@ -411,6 +451,9 @@ class VoiceService:
             elif self._voice_id_matches_provider(pname, provider.config.default_voice_id):
                 chosen = (provider.config.default_voice_id or "").strip()
 
+        prefs = getattr(settings_row, "modelPreferences", None) or {}
+        profile = merge_voice_fallback_config(prefs.get("voice"))
+        chosen = await select_voice(provider, chosen, profile["gender"], profile["speechLocale"])
         model = (
             request.model
             if request.model in provider.config.models
@@ -463,7 +506,7 @@ class VoiceService:
         if cache_ttl is None:
             cache_ttl = 3600
         if self.redis is not None and cache_ttl > 0 and len(request.text) <= 2000:
-            ckey = self._cache_key(request, primary)
+            ckey = self._cache_key(request, primary, settings_row)
             cached_raw = await redis_get_str(self.redis, ckey)
             if cached_raw:
                 try:
@@ -492,7 +535,7 @@ class VoiceService:
         provider_voices = merged_voice.get("providerVoices") or {}
 
         async def _synthesize_scoped(p: BaseVoiceProvider) -> TTSResponse:
-            scoped = self._scoped_tts_request(
+            scoped = await self._scoped_tts_request(
                 p, request, settings_row, provider_voices=provider_voices
             )
             return await p.synthesize(scoped)
@@ -507,7 +550,7 @@ class VoiceService:
         await self._record_usage(resp.provider, len(request.text))
 
         if self.redis is not None and cache_ttl > 0 and resp.audio and len(request.text) <= 2000:
-            ckey = self._cache_key(request, primary)
+            ckey = self._cache_key(request, primary, settings_row)
             payload = json.dumps(
                 {
                     "provider": resp.provider,
@@ -539,8 +582,10 @@ class VoiceService:
         merged_voice = merge_voice_fallback_config(raw_prefs)
         provider_voices = merged_voice.get("providerVoices") or {}
 
-        def _scope_stream(p: BaseVoiceProvider, req: TTSRequest) -> TTSRequest:
-            return self._scoped_tts_request(p, req, settings_row, provider_voices=provider_voices)
+        async def _scope_stream(p: BaseVoiceProvider, req: TTSRequest) -> TTSRequest:
+            return await self._scoped_tts_request(
+                p, req, settings_row, provider_voices=provider_voices
+            )
 
         used_provider: str | None = None
         async for chunk, provider_name, fallback_count in registry.stream_with_fallback(
@@ -743,9 +788,9 @@ class VoiceService:
                 merged_voice = merge_voice_fallback_config(raw_prefs)
                 speech_loc = str(merged_voice.get("speechLocale") or "en-IN")
                 if norm == "elevenlabs" and isinstance(prov, ElevenLabsProvider):
-                    voice_id = prov._resolve_voice_id(prov.config.default_voice_id)
-                    if not is_plausible_elevenlabs_voice_id(voice_id):
-                        voice_id = await prov._pick_account_voice_id()
+                    voice_id = await select_voice(
+                        prov, prov.config.default_voice_id, merged_voice["gender"], speech_loc
+                    )
                     selected_id = await prov.create_voice_agent(
                         VoiceAgentConfig(
                             name=f"{assistant_name} Recruiter AI",
@@ -759,13 +804,8 @@ class VoiceService:
                         )
                     )
                 else:
-                    active_pv = (
-                        normalize_provider_name(settings_row.activeVoiceProvider)
-                        if settings_row
-                        else None
-                    )
-                    voice_id = prov.config.default_voice_id or (
-                        settings_row.activeVoiceId if settings_row and active_pv == norm else ""
+                    voice_id = await select_voice(
+                        prov, prov.config.default_voice_id, merged_voice["gender"], speech_loc
                     )
                     selected_id = await prov.create_voice_agent(
                         VoiceAgentConfig(
@@ -853,76 +893,36 @@ class VoiceService:
             fallback_config=fallback_cfg,
             use_case="voice-agent",
         )
+        profile = merge_voice_fallback_config(
+            (getattr(settings_row, "modelPreferences", None) or {}).get("voice")
+        )
         for cand in candidates:
-            if cand.name == "fish-audio" and cand.is_configured:
-                try:
-                    saved_fish = str(cand.config.extra.get("agent_id") or "").strip()
-                    if not saved_fish:
-                        ensured = await self.ensure_provider_agent_id("fish-audio")
-                        saved_fish = str(ensured.get("agentId") or "").strip()
-                    if not saved_fish:
-                        saved_fish = await cand.create_voice_agent(
-                            VoiceAgentConfig(
-                                name=f"Recruiter AI - {username}",
-                                system_prompt=RECRUITER_SYSTEM_PROMPT,
-                                voice_id=(settings_row.activeVoiceId if settings_row else "") or "",
-                                model="live-3",
-                            )
-                        )
-                    session: VoiceAgentSession = await cand.create_agent_session(saved_fish)
-                    return {
-                        "mode": "voice-agent",
-                        "provider": session.provider,
-                        "sessionId": session.session_id,
-                        "agentId": session.agent_id,
-                        "token": session.token,
-                        "expiresAt": session.expires_at,
-                        "websocketUrl": session.websocket_url,
-                    }
-                except VoiceProviderError:
+            agent_id = str(cand.config.extra.get("agent_id") or "").strip()
+            if not agent_id or not cand.is_configured:
+                continue
+            try:
+                agents = await cand.list_voice_agents()
+                selected = next((a for a in agents if a.get("agent_id") == agent_id), None)
+                voice_id = selected.get("voice_id") if selected else None
+                if not voice_id or not any(
+                    v.id == voice_id
+                    and not v.cloned
+                    and (v.gender or "").lower() == profile["gender"]
+                    for v in await cand.list_voices()
+                ):
                     continue
-
-            if cand.name == "elevenlabs" and isinstance(cand, ElevenLabsProvider):
-                try:
-                    saved_agent = str(cand.config.extra.get("agent_id") or "").strip()
-                    if not saved_agent:
-                        ensured = await self.ensure_provider_agent_id("elevenlabs")
-                        saved_agent = str(ensured.get("agentId") or "").strip()
-                    if not saved_agent:
-                        raw_prefs = (
-                            settings_row.modelPreferences.get("voice")
-                            if settings_row and isinstance(settings_row.modelPreferences, dict)
-                            else None
-                        )
-                        merged_voice = merge_voice_fallback_config(raw_prefs)
-                        speech_loc = str(merged_voice.get("speechLocale") or "en-IN")
-                        el_voice = cand._resolve_voice_id(cand.config.default_voice_id)
-                        if not is_plausible_elevenlabs_voice_id(el_voice):
-                            el_voice = await cand._pick_account_voice_id()
-                        saved_agent = await cand.create_voice_agent(
-                            VoiceAgentConfig(
-                                name=f"Recruiter AI - {username}",
-                                system_prompt=RECRUITER_SYSTEM_PROMPT,
-                                voice_id=el_voice,
-                                model="eleven_flash_v2_5",
-                                metadata={
-                                    "language": elevenlabs_agent_language(speech_loc),
-                                    "speechLocale": speech_loc,
-                                },
-                            )
-                        )
-                    session = await cand.create_agent_session(saved_agent)
-                    return {
-                        "mode": "voice-agent",
-                        "provider": session.provider,
-                        "sessionId": session.session_id,
-                        "agentId": session.agent_id,
-                        "token": session.token,
-                        "expiresAt": session.expires_at,
-                        "websocketUrl": session.websocket_url,
-                    }
-                except VoiceProviderError:
-                    continue
+                session: VoiceAgentSession = await cand.create_agent_session(agent_id)
+                return {
+                    "mode": "voice-agent",
+                    "provider": session.provider,
+                    "sessionId": session.session_id,
+                    "agentId": session.agent_id,
+                    "token": session.token,
+                    "expiresAt": session.expires_at,
+                    "websocketUrl": session.websocket_url,
+                }
+            except VoiceProviderError:
+                continue
 
         best = await registry.get_best_provider("tts", fallback_config=fallback_cfg)
         return {

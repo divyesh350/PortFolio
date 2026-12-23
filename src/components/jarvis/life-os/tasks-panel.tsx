@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { TaskViews } from "./task-views";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -8,6 +10,8 @@ import { PRIORITY_OPTIONS } from "./life-os-model";
 import type { LifeOsWorkspace } from "./use-life-os-workspace";
 export default function TasksPanel({
   createTask,
+  fetchData,
+  setNotice,
   newTaskTitle,
   setNewTaskTitle,
   newTaskDescription,
@@ -30,9 +34,23 @@ export default function TasksPanel({
   updateTask,
   deleteTask,
 }: LifeOsWorkspace) {
+  const [view, setView] = useState("List");
   return (
     <>
       <div className="space-y-4">
+        <div className="flex flex-wrap gap-2">
+          {["List", "Board", "Table", "Calendar", "Capacity"].map((item) => (
+            <button
+              key={item}
+              type="button"
+              aria-pressed={view === item}
+              className="min-h-10 rounded-lg border border-cd-line px-3 text-xs aria-pressed:bg-cd-btn-bg aria-pressed:text-cd-btn-ink"
+              onClick={() => setView(item)}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
         <form
           onSubmit={createTask}
           className="flex flex-wrap gap-2 rounded-xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md"
@@ -137,6 +155,17 @@ export default function TasksPanel({
                 <div className="p-8 text-center font-mono text-xs text-cd-muted">
                   Loading tasks…
                 </div>
+              );
+            if (view !== "List")
+              return (
+                <TaskViews
+                  view={view}
+                  visible={filteredTasks}
+                  tasks={tasks}
+                  updateTask={updateTask}
+                  fetchData={fetchData}
+                  setNotice={setNotice}
+                />
               );
             if (filteredTasks.length === 0)
               return (

@@ -61,6 +61,13 @@ _FAST_TOOL_MODEL_IDS = frozenset(
 PAID_POLICIES = frozenset({"best_quality", "hybrid"})
 HELIUM = "gemini-helium"
 REASONING_ORDER = (HELIUM, "gemini-4-hydrogen", "gemini-3.8-flash", "openai/gpt-oss-120b")
+TASK_PROFILES = {
+    "classify": (("gemini-3.5-flash-lite", "openai/gpt-oss-20b"), 600),
+    "tool_select": (("gemini-3.8-flash", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"), 400),
+    "plan": ((HELIUM, "gemini-4-hydrogen", "z-ai/glm-5.3:free"), 4000),
+    "voice": (("openai/gpt-oss-20b", "gemini-3.5-flash-lite"), 400),
+    "public": (("nvidia/nemotron-3.5-bolt-e4b",), 300),
+}
 AGENT_PREFERENCES = {
     "auto": REASONING_ORDER,
     "voice": ("openai/gpt-oss-20b", "gemini-3.5-flash-lite", "nvidia/nemotron-3.5-bolt-e4b"),
@@ -216,6 +223,9 @@ async def get_configured_provider_keys(db: AsyncSession | None) -> dict[str, str
 async def list_available_models(db: AsyncSession | None) -> dict[str, Any]:
     """Return dynamically unlocked providers & models based on configured API keys."""
     keys = await get_configured_provider_keys(db)
+    from app.core.config import get_settings
+
+    policy = get_settings()
     providers_out: list[dict[str, Any]] = []
     for pid, label in PROVIDER_LABELS.items():
         configured = pid in keys
@@ -237,6 +247,8 @@ async def list_available_models(db: AsyncSession | None) -> dict[str, Any]:
                 "id": pid,
                 "label": label,
                 "configured": configured,
+                "privateAllowed": policy.allows_private(pid),
+                "billingConfirmed": policy.gemini_billing_confirmed if pid == "gemini" else None,
                 "models": models,
             }
         )
@@ -399,7 +411,11 @@ async def select_candidate_models(
         if not await _is_in_cooldown(redis_client, m.provider, m.model_id)
         and not await _is_in_cooldown(redis_client, m.provider, "*")
     ]
-    prefs = AGENT_PREFERENCES.get(agent_id, AGENT_PREFERENCES["auto"])
+    prefs = (
+        TASK_PROFILES[task_type][0]
+        if task_type in TASK_PROFILES
+        else AGENT_PREFERENCES.get(agent_id, AGENT_PREFERENCES["auto"])
+    )
     # Load optional time-bounded health adjustments (require >= _MIN_HEALTH_SAMPLES before adjusting).
     health_bonus: dict[tuple[str, str], float] = {}
     for m in healthy:
@@ -782,12 +798,17 @@ async def call_llm(
 ) -> dict[str, Any]:
     """Execute an LLM call with free-first rotation, model-aware re-budgeting, and 429 failover."""
     is_tool_hop = bool(tools)
-    eff_task = task_type or ("tool_select" if is_tool_hop else "chat")
+    eff_task = task_type or (
+        "tool_select" if is_tool_hop else "voice" if agent_id == "voice" else "chat"
+    )
     has_write_tools = bool(
         tools and any((t.get("function") or {}).get("name") in WRITE_TOOL_NAMES for t in tools)
     )
     # Keep tool-hop token cap strictly separate so final explanations are never truncated.
     eff_max_tokens = max_tokens if max_tokens is not None else (400 if is_tool_hop else 1600)
+    if eff_task in TASK_PROFILES:
+        cap = TASK_PROFILES[eff_task][1]
+        eff_max_tokens = min(cap, max_tokens) if max_tokens is not None else cap
     eff_temp = temperature if temperature is not None else (0.15 if is_tool_hop else 0.25)
 
     candidates, keys = await select_candidate_models(
@@ -812,6 +833,14 @@ async def call_llm(
             and not m.model_id.startswith("google/")
             and m.model_id != "openrouter/free"
             and m.tier == "free"
+        ]
+    if isolated_keys is None:
+        from app.core.config import get_settings
+
+        candidates = [m for m in candidates if get_settings().allows_private(m.provider)]
+    if eff_task == "public":
+        candidates = [
+            m for m in candidates if m.model_id in TASK_PROFILES["public"][0] and m.tier == "free"
         ]
     if free_only:
         candidates = [spec for spec in candidates if spec.tier == "free"]

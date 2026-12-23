@@ -1,3 +1,4 @@
+import PairChrome from "../browser/pair-chrome";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Mail } from "lucide-react";
@@ -66,11 +67,18 @@ export default function WorkspacePanel({
               ? "Reconnect Google Workspace"
               : "Connect Gmail & Workspace"}
           </a>
+          <PairChrome revokeOnly />
           <a
             className="text-xs underline"
             href="/api/auth/google/connect-workspace?extended=true&amp;next=/settings"
           >
             Enable Calendar edits and selected Drive files
+          </a>
+          <a
+            className="text-xs underline"
+            href="/api/auth/google/connect-workspace?mail_actions=true&amp;next=/settings"
+          >
+            Enable approved Gmail archive, mark read and trash actions
           </a>
         </div>
         <div className="flex flex-wrap items-center gap-6 border-t border-cd-line pt-3">

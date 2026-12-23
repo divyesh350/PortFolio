@@ -433,6 +433,10 @@ async def test_parallel_read_tools_and_payload_projection(
 async def test_llm_router_filters_reasoning_and_write_unsafe_and_pins_tool_choice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     monkeypatch.setenv("GEMINI_API_KEY", "AIza_test")
     monkeypatch.setenv("OPENAI_API_KEY", "sk_test")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi_test")

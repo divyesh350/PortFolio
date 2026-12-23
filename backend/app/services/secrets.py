@@ -787,18 +787,10 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 detail = "Fish Audio key verified" if ok else f"HTTP {r.status_code}"
             elif norm == "elevenlabs":
                 from app.services.voice.providers.elevenlabs import (
-                    probe_elevenlabs_key,
                     probe_elevenlabs_synthesis,
                 )
 
-                ok, detail = await probe_elevenlabs_key(client, value)
-                if ok:
-                    syn_ok, syn_detail = await probe_elevenlabs_synthesis(client, value)
-                    if not syn_ok:
-                        ok = False
-                        detail = f"Credential OK; synthesis failed: {syn_detail}"
-                    else:
-                        detail = syn_detail
+                ok, detail = await probe_elevenlabs_synthesis(client, value)
             elif norm == "azure_speech":
                 region = (await resolve_secret(db, "azure_speech_region")) or "eastus"
                 r = await client.get(
@@ -810,7 +802,7 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
             elif norm == "google_tts":
                 r = await client.get(
                     "https://texttospeech.googleapis.com/v1/voices",
-                    params={"key": value},
+                    headers={"x-goog-api-key": value},
                 )
                 ok = r.is_success
                 detail = "Google Cloud TTS verified" if ok else f"HTTP {r.status_code}"

@@ -1,6 +1,6 @@
 # JARVIS & Portfolio — documentation index
 
-How the product works **today (22 Dec 2026)** is [jarvis-system-design.md §22](./jarvis-system-design.md#22-current-product-how-every-feature-works). Alembic head: **`0022_jarvis_decision`**.
+See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0024_task_dependencies`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 

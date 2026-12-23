@@ -30,9 +30,11 @@ from app.core.config import get_settings
 from app.core.utils import (
     AccountScope,
     enqueue_arq_job,
+    get_jarvis_settings,
     owned,
     redis_get_str,
     redis_set_str,
+    resolve_account_scope,
 )
 from app.db.models.jarvis import (
     JarvisChatSession,
@@ -55,7 +57,7 @@ from app.services.agent_registry import (
     route_prompt_to_agents,
 )
 from app.services.assistant_requests import browser_request, detail_request
-from app.services.datetime_parser import resolve_settings_timezone
+from app.services.datetime_parser import resolve_settings_timezone, resolve_timezone
 from app.services.decision import decision_engine, should_skip_decision_api
 from app.services.decision.telemetry import record_decision_event
 from app.services.decision.types import DecisionSettings
@@ -98,9 +100,11 @@ from app.services.neural.intent import (
     detect_language_preference,
     extract_done_override,
     extract_prohibitions,
+    hypothetical_schedule,
     is_done_signal,
     is_non_action_finance_statement,
     is_profile_recall_question,
+    review_entities,
 )
 from app.services.neural.listening import (
     ListeningNote,
@@ -947,7 +951,7 @@ async def _run_deterministic_fallback(
                 prompt=prompt,
                 scope=scope,
             )
-        elif "remind" in low:
+        elif _REMINDER_CREATE_RE.match(prompt):
             title = (
                 re.sub(r".*?\bremind(?:er)?(?:\s+me)?(?:\s+to)?\s+", "", prompt, flags=re.I).strip(
                     " .,!"
@@ -1285,14 +1289,18 @@ async def run_neural_turn(
             carried_prohibitions=carried_listening_prohibitions,
         )
         # Listening mode can accept profile sections. Explicit opt-outs survive completion.
+        puzzle = hypothetical_schedule(clean_prompt)
         no_write = (
-            "no_write" in extract_prohibitions(prompt)
+            puzzle
+            or "no_write" in extract_prohibitions(prompt)
             or "no_write" in carried_listening_prohibitions
             or "no_memory_write" in listening_state.privacy_limits
         )
         no_browser_action = no_write or "no_apply" in turn_decision.prohibitions
 
         def allowed_tool(name: str) -> bool:
+            if puzzle:
+                return False
             if no_write and name not in _READ_ONLY_TOOLS:
                 return False
             if name == "browser_open_or_apply" and no_browser_action:
@@ -2066,6 +2074,8 @@ async def run_neural_turn(
                 tz_name=tz_name,
             )
             if not ack_active
+            and not puzzle
+            and not review_entities(clean_prompt)
             and not listening_closing_reply
             and not listening_completing
             and not media_res
@@ -2117,6 +2127,12 @@ async def run_neural_turn(
                 await save_session_context(db, redis_client, session_id, session_ctx)
             if jobs_action.get("needsInput"):
                 tool_outputs["clarification"] = {"question": reply_text}
+        elif arithmetic := re.fullmatch(
+            r"(?i)(?:what(?: is|'s)\s+)?(-?\d{1,15})\s*([+*-])\s*(-?\d{1,15})\s*[?=]?", clean_prompt
+        ):
+            left, op, right = arithmetic.groups()
+            x, y = int(left), int(right)
+            reply_text = str({"+": x + y, "-": x - y, "*": x * y}[op])
         elif briefing_hit:
             reply_text = briefing_hit["reply"]
         elif direct:
@@ -2364,21 +2380,17 @@ async def run_neural_turn(
             initial_assembled = assemble_turn_context(initial_ctx_inputs)
             context_budget = initial_assembled.budget
             synth_region = "synth" if len(regions) > 1 else primary_region
-            token_stream_idx = 0
+            # Hold model text until action claims have been checked.
+            from app.services.neural.verification import needs_live_search
 
-            async def _on_first_token(delta: str) -> None:
-                nonlocal token_stream_idx, tokens_already_streamed
-                tokens_already_streamed = True
-                await handle.emit_token(
-                    delta,
-                    region_id=synth_region,
-                    model=model_used,
-                    session_id=session_id,
-                    index=token_stream_idx,
-                    is_final=False,
-                    streamed=True,
-                )
-                token_stream_idx += 1
+            fresh = (
+                needs_live_search(clean_prompt)
+                and not turn_decision.prohibitions
+                and not is_recall_summary
+                and not listening_completing
+                and allowed_tool("web_search")
+                and (decision_tool_names is None or "web_search" in decision_tool_names)
+            )
 
             def _build_for_spec(spec: ModelSpec) -> tuple[str, str, list[dict[str, str]]]:
                 nonlocal context_budget
@@ -2391,38 +2403,34 @@ async def run_neural_turn(
                 return assembled.system_prompt, assembled.user_prompt, assembled.history
 
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
-            llm_res = await call_llm(
-                db,
-                redis_client,
-                system_prompt=initial_assembled.system_prompt,
-                user_prompt=initial_assembled.user_prompt,
-                history=initial_assembled.history,
-                tools=sliced_tools,
-                tool_choice=pinned_tool,
-                agent_id=(
-                    "voice"
-                    if voice_mode and (not active_agents or active_agents[0] == "auto")
-                    else (active_agents[0] if active_agents else "auto")
-                ),
-                provider_override=provider_override,
-                model_override=model_override,
-                on_token=_on_first_token if not sliced_tools else None,
-                context_builder=_build_for_spec,
-            )
+            if fresh:
+                # Supply the read directly. Search content never gets access to write tools.
+                sliced_tools = None
+                llm_res = {
+                    "model": "web_search",
+                    "tool_calls": [{"name": "web_search", "arguments": {"query": clean_prompt}}],
+                }
+            else:
+                llm_res = await call_llm(
+                    db,
+                    redis_client,
+                    system_prompt=initial_assembled.system_prompt,
+                    user_prompt=initial_assembled.user_prompt,
+                    history=initial_assembled.history,
+                    tools=sliced_tools,
+                    tool_choice=pinned_tool,
+                    agent_id=(
+                        "voice"
+                        if voice_mode and (not active_agents or active_agents[0] == "auto")
+                        else (active_agents[0] if active_agents else "auto")
+                    ),
+                    provider_override=provider_override,
+                    model_override=model_override,
+                    context_builder=_build_for_spec,
+                )
             model_used = str(llm_res.get("model") or "deterministic")
             reply_text = str(llm_res.get("text") or "").strip()
             provider_unavailable = bool(llm_res.get("providerUnavailable"))
-            if tokens_already_streamed:
-                await handle.emit_token(
-                    "",
-                    region_id=synth_region,
-                    model=model_used,
-                    session_id=session_id,
-                    index=token_stream_idx,
-                    is_final=True,
-                    streamed=True,
-                )
-
             if model_used == "deterministic":
                 if listening_completing and not reply_text:
                     reply_text = synthesize_listening_answer(
@@ -2442,7 +2450,8 @@ async def run_neural_turn(
                         agents=[
                             a
                             for a in active_agents
-                            if not (a == "obsidian" and (is_temporary or not memory_enabled))
+                            if not puzzle
+                            and not (a == "obsidian" and (is_temporary or not memory_enabled))
                             and not (no_write and a in {"life_os", "obsidian"})
                             and not (no_browser_action and a == "browser")
                         ],
@@ -2455,26 +2464,20 @@ async def run_neural_turn(
                 all_called_tools: set[str] = set()
                 max_rounds = 4
 
-                async def _on_synth_token(delta: str) -> None:
-                    nonlocal token_stream_idx, tokens_already_streamed
-                    tokens_already_streamed = True
-                    await handle.emit_token(
-                        delta,
-                        region_id=synth_region,
-                        model=model_used,
-                        session_id=session_id,
-                        index=token_stream_idx,
-                        is_final=False,
-                        streamed=True,
-                    )
-                    token_stream_idx += 1
-
                 for step_idx in range(max_rounds):
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)
                     calls = [
                         call
                         for call in (llm_res.get("tool_calls") or [])
                         if allowed_tool(str(call.get("name") or ""))
+                        and not (
+                            call.get("name") == "propose_crud"
+                            and str((call.get("arguments") or {}).get("entity", "")).lower()
+                            == "reminder"
+                            and re.search(
+                                r"\b(?:no|without(?: a)?) reminders?\b", clean_prompt, re.I
+                            )
+                        )
                     ]
                     if not calls:
                         break
@@ -2511,9 +2514,13 @@ async def run_neural_turn(
                         break
 
                     await _assert_not_cancelled(redis_client, handle, disconnect_check)
-                    allow_more_tools = step_idx < (max_rounds - 1)
+                    if fresh and not any(
+                        isinstance(out, dict) and out.get("results") for _, _, out in batch_results
+                    ):
+                        reply_text = "I couldn't verify this with live sources."
+                        break
+                    allow_more_tools = not fresh and step_idx < (max_rounds - 1)
                     next_tools = sliced_tools if allow_more_tools else None
-                    token_stream_idx = 0
                     tokens_already_streamed = False
                     follow_instructions = (
                         (
@@ -2581,22 +2588,11 @@ async def run_neural_turn(
                         ),
                         provider_override=provider_override,
                         model_override=model_override,
-                        on_token=_on_synth_token if next_tools is None else None,
                         context_builder=_build_follow_for_spec,
                     )
                     if llm_res.get("text"):
                         reply_text = str(llm_res["text"]).strip()
                         model_used = str(llm_res.get("model") or model_used)
-                    if tokens_already_streamed:
-                        await handle.emit_token(
-                            "",
-                            region_id=synth_region,
-                            model=model_used,
-                            session_id=session_id,
-                            index=token_stream_idx,
-                            is_final=True,
-                            streamed=True,
-                        )
                     if not (llm_res.get("tool_calls") or []):
                         break
 
@@ -2616,6 +2612,9 @@ async def run_neural_turn(
             reply_text = _build_deterministic_reply(
                 assistant_name, clean_prompt, regions, tool_outputs
             )
+        from app.services.neural.verification import verify_reply
+
+        reply_text = verify_reply(reply_text, pending=bool(queued_proposals))
         if bg_notice_prefix:
             reply_text = f"{bg_notice_prefix}\n\n{reply_text}"
 
@@ -2903,6 +2902,20 @@ async def run_neural_turn(
         raise
 
 
+def skill_query_args(name, args, day, today_skill):
+    if not today_skill or name not in {"web_search", "research", "search_news"}:
+        return args
+    q = str(args.get("query") or "")
+    months = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+    q = re.sub(
+        rf"\b(?:{months}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+\d{{4}})?|\d{{1,2}}\s+{months}(?:\s+\d{{4}})?|\d{{4}}-\d{{2}}-\d{{2}})\b",
+        "",
+        q,
+        flags=re.I,
+    )
+    return {**args, "query": f"{q.strip()} {day}".strip()}
+
+
 async def execute_skill_run(
     db: AsyncSession,
     redis_client: Redis | None,
@@ -2947,8 +2960,17 @@ async def execute_skill_run(
             payload={"slug": skill.slug, "effort": effort},
         )
 
+        skill_scope = resolve_account_scope()
+        tz = resolve_timezone(resolve_settings_timezone(await get_jarvis_settings(db)))
+        local_run_time = datetime.now(tz)
+        day = local_run_time.date().isoformat()
+        today_skill = bool(
+            re.search(r"\btoday\b", skill.name, re.I)
+            and re.search(r"\bevents?\b", skill.name, re.I)
+        ) and not (input_params or {}).get("date")
+        date_context = f"Today is {day} in {tz}. Resolve relative dates at run time. Ignore stale example dates in instructions and memories. "
         skill_md = ""
-        if skill.vaultPath:
+        if skill.vaultPath and skill_scope == AccountScope():
             try:
                 p = vault_service.resolve_safe_vault_path(
                     get_settings().obsidian_vault_path, skill.vaultPath
@@ -2969,7 +2991,8 @@ async def execute_skill_run(
         llm_res = await call_llm(
             db,
             redis_client,
-            system_prompt=f"Execute JARVIS skill '{skill.name}'. {skill.description}",
+            system_prompt=date_context
+            + f"Execute JARVIS skill '{skill.name}'. {skill.description}",
             user_prompt=(
                 f"Skill instructions:\n{skill_md or skill.description}\n"
                 f"Input parameters: {json.dumps(input_params or {})}\n"
@@ -2991,15 +3014,18 @@ async def execute_skill_run(
                     redis_client,
                     handle,
                     name=str(tc.get("name") or ""),
-                    args=dict(tc.get("arguments") or {}),
+                    args=skill_query_args(
+                        tc.get("name"), dict(tc.get("arguments") or {}), day, today_skill
+                    ),
                     prompt=skill.description,
+                    scope=skill_scope,
                 )
                 tool_results.append({"tool": tc.get("name"), "result": res})
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             synth = await call_llm(
                 db,
                 redis_client,
-                system_prompt=f"Summarize execution of skill '{skill.name}'.",
+                system_prompt=date_context + f"Summarize execution of skill '{skill.name}'.",
                 user_prompt=json.dumps(tool_results, default=str)[:5000],
                 agent_id="skills",
             )
@@ -3017,7 +3043,9 @@ async def execute_skill_run(
         if handle.run.status == "cancelled":
             raise RunCancelledError("Execution cancelled before publication")
         artifact = JarvisArtifact(
-            title=f"{skill.name} · {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')}",
+            tenantId=skill_scope.tenant_id,
+            ownerId=skill_scope.owner_id,
+            title=f"{skill.name} · {local_run_time.strftime('%Y-%m-%d %H:%M %Z')}",
             kind=skill.outputKind or "markdown",
             sourceType="skill",
             sourceRefId=run.id,
@@ -3061,6 +3089,7 @@ async def execute_skill_run(
             "skillId": skill.id,
             "artifactId": artifact.id,
             "status": "completed",
+            "output": output_text,
             "summary": output_text[:300],
             "latencyMs": dt,
         }
@@ -3252,6 +3281,8 @@ async def decide_proposal_with_side_effect(
     result: dict[str, Any] = {}
     status = "rejected"
     if action == "approve":
+        local_task = kind == "life_os_crud" and payload.get("entity") == "task"
+        committing = False
         try:
             if kind == "finance_expense":
                 entry = FinanceEntry(
@@ -3280,6 +3311,7 @@ async def decide_proposal_with_side_effect(
                 "runId": handle.run.id,
                 "result": result,
             }
+            committing = True
             await db.commit()
         except Exception as error:
             # Commit or transport errors may leave the outcome ambiguous. Preserve a
@@ -3292,8 +3324,18 @@ async def decide_proposal_with_side_effect(
             await db.refresh(handle.run)
             status = proposal.status
             if status == "executing":
-                status = "unknown"
-                result = {"ok": False, "error": "Execution outcome requires reconciliation."}
+                if local_task and not committing:
+                    status = "failed"
+                    code = getattr(getattr(error, "orig", None), "sqlstate", None)
+                    result = {
+                        "ok": False,
+                        "error": "Task write rolled back. Check database migrations through 0024."
+                        if code in ("42703", "42P01")
+                        else "Task write rolled back. No task changes were committed.",
+                    }
+                else:
+                    status = "unknown"
+                    result = {"ok": False, "error": "Execution outcome requires reconciliation."}
                 proposal.status = status
                 proposal.executionReceipt = {
                     "action": action,

@@ -35,6 +35,10 @@ async def test_free_policy_rejects_paid_override_and_mistral(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_429_switches_provider_and_records_retry_after(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     monkeypatch.setattr(
         llm_router,
         "get_configured_provider_keys",
@@ -70,6 +74,10 @@ async def test_429_switches_provider_and_records_retry_after(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_partial_stream_is_not_replayed(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     monkeypatch.setattr(
         llm_router,
         "get_configured_provider_keys",

@@ -32,11 +32,17 @@ async function init() {
     selected.origin === board &&
     /^\/job-listings-[a-z0-9-]+\/?$/i.test(selected.pathname);
   const send = async (type) => {
-    const result = await chrome.runtime.sendMessage({ type, tab: tab.id });
+    const result = await chrome.runtime.sendMessage({
+      type,
+      tab: tab.id,
+      code: el("code").value.trim().toUpperCase(),
+    });
     if (!result?.ok) throw Error(result?.error || "Reconnect to JARVIS.");
   };
   button("open", () => chrome.tabs.create({ url: home + "/browser" }));
   button("connect", async () => {
+    if (!/^[A-F0-9]{10}$/.test(el("code").value.trim().toUpperCase()))
+      throw Error("Enter the code shown in Browser Copilot.");
     await send("connect");
     location.reload();
   });
@@ -55,8 +61,10 @@ async function init() {
   el("hint").textContent =
     "Sign in on the JARVIS Browser tab, then click this extension there.";
   if (pair) show("stop");
-  if (isJarvis) show("connect");
-  else if (!pair) show("open");
+  if (isJarvis) {
+    show("connect");
+    show("pairing");
+  } else if (!pair) show("open");
   if (!pair) return;
   try {
     await call(pair, "check");
@@ -65,7 +73,8 @@ async function init() {
     throw e;
   }
   el("state").textContent = "Connected";
-  if (isJarvis) el("connect").hidden = pair.tab === tab.id;
+  if (isJarvis)
+    el("pairing").hidden = el("connect").hidden = pair.tab === tab.id;
   if (!isJob) {
     el("hint").textContent =
       "Keep the connected JARVIS tab open. Select a Naukri job listing and click the extension to review it.";

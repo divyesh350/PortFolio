@@ -262,3 +262,36 @@ def format_verification_badge(
     if excluded_count:
         parts.append(f"{excluded_count} excluded")
     return " · ".join(parts)
+
+
+_FRESH = re.compile(
+    r"\b(latest|today|tonight|this (week|month|year)|current(ly)?|news|price|score|released?|as of|who is the)\b",
+    re.I,
+)
+_PRIVATE = re.compile(
+    r"@|\d{8,}|\b(my|mine|our|me|inbox|gmail|calendar|habits?|tasks?|password|secret|token|otp|vault|salary|bank|balance|finances?|personal|private|offline|without searching|don.t search|do not search|no search)\b",
+    re.I,
+)
+_ACTION = re.compile(
+    r"(?im)(?:^|[.!?]\s+)(?:\*\*)?(?:done\b|(?:(?:i|we)(?:['\u2019]ve| have| just)?\s+)?(?:successfully\s+)?(?:sent|created|deleted|archived|scheduled|submitted|paid|updated|cancelled|booked)\b|(?:the |your )?(?:email|message|task|event|appointment|payment|application) (?:has been |was |is )?(?:sent|created|scheduled|deleted|submitted|updated|paid)\b)"
+)
+
+
+def needs_live_search(prompt: str) -> bool:
+    return bool(
+        len(prompt) <= 240
+        and _FRESH.search(prompt)
+        and not _PRIVATE.search(prompt)
+        and re.search(
+            r"\b(what|who|when|where|how|news|price|score|weather|latest|current)\b", prompt, re.I
+        )
+    )
+
+
+def verify_reply(reply: str, *, pending: bool) -> str:
+    """Ordinary chat proposes external writes. Only the approval executor may attest them."""
+    if not _ACTION.search(reply):
+        return reply
+    if pending:
+        return "The request is awaiting approval. No action has been confirmed."
+    return "I can't confirm that action. I have no execution receipt for it."

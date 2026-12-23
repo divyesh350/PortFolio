@@ -20,13 +20,14 @@ Created: 2026-12-07
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import AccountScope
+from app.core.utils import AccountScope, resolve_account_scope
 from app.services.resume_service import generate_gemini_embedding
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ COSINE_SIMILARITY_FLOOR = 0.65
 
 _SOURCE_PRIORITY: dict[str, float] = {
     "major_memory": 1.30,
+    "obsidian": 1.22,
     "obsidian_note": 1.22,
     "chat_session": 1.18,
     "manual": 1.12,
@@ -78,11 +80,14 @@ async def hybrid_retrieve(
 
     where_clauses = ['"isActive" = true', "\"status\" IN ('saved', 'confirmed', 'ready')"]
     params: dict[str, object] = {"q": clean_query, "limit": max(1, top_k) * 3}
+    params["terms"] = " OR ".join(re.findall(r"[^\W_]+", clean_query)[:32])
+    where_clauses.append('("expiresAt" IS NULL OR "expiresAt" > CURRENT_TIMESTAMP)')
     if public_only:
         where_clauses.append('"isPublic" = true')
     else:
-        eff_tid = scope.tenant_id if scope else (tenant_id or "default")
-        eff_oid = scope.owner_id if scope else (owner_id or "default")
+        current = resolve_account_scope()
+        eff_tid = scope.tenant_id if scope else (tenant_id or current.tenant_id)
+        eff_oid = scope.owner_id if scope else (owner_id or current.owner_id)
         where_clauses.append('"tenantId" = :tenant_id')
         where_clauses.append('"ownerId" = :owner_id')
         params["tenant_id"] = eff_tid
@@ -104,25 +109,26 @@ async def hybrid_retrieve(
     records: dict[str, RetrievedChunk] = {}
 
     # 1. Vector search (if embedding key configured)
-    vec = await generate_gemini_embedding(db, clean_query)
+    vec = await generate_gemini_embedding(db, clean_query, query=True)
     if vec is not None:
         vec_lit = "[" + ",".join(f"{v:.8f}" for v in vec) + "]"
         try:
-            vec_rows = (
-                await db.execute(
-                    text(
-                        f"""
-                        SELECT id, title, content, category, "sourceType", "sourceRef", "isPublic",
-                               1 - (embedding <=> CAST(:vec AS vector)) AS sim
-                        FROM "KnowledgeEmbedding"
-                        WHERE {where_sql} AND embedding IS NOT NULL
-                        ORDER BY embedding <=> CAST(:vec AS vector) ASC
-                        LIMIT :limit
-                        """
-                    ),
-                    {**params, "vec": vec_lit},
-                )
-            ).fetchall()
+            async with db.begin_nested():
+                vec_rows = (
+                    await db.execute(
+                        text(
+                            f"""
+                            SELECT id, title, content, category, "sourceType", "sourceRef", "isPublic",
+                                   1 - (embedding <=> CAST(:vec AS vector)) AS sim
+                            FROM "KnowledgeEmbedding"
+                            WHERE {where_sql} AND embedding IS NOT NULL
+                            ORDER BY embedding <=> CAST(:vec AS vector) ASC
+                            LIMIT :limit
+                            """
+                        ),
+                        {**params, "vec": vec_lit},
+                    )
+                ).fetchall()
             for rank, row in enumerate(vec_rows, start=1):
                 sim = float(row.sim or 0.0)
                 if sim < COSINE_SIMILARITY_FLOOR:
@@ -140,7 +146,7 @@ async def hybrid_retrieve(
                     is_public=bool(row.isPublic),
                 )
         except (SQLAlchemyError, OSError) as exc:
-            logger.debug("Vector query skipped: %s", exc)
+            logger.warning("Vector query skipped: %s", type(exc).__name__)
 
     # 2. Weighted title + content full-text + trigram lexical search
     try:
@@ -153,7 +159,7 @@ async def hybrid_retrieve(
                                ts_rank(
                                    setweight(to_tsvector('english', COALESCE(title, '')), 'A')
                                    || setweight(to_tsvector('english', content), 'B'),
-                                   plainto_tsquery('english', :q)
+                                   websearch_to_tsquery('english', :terms)
                                ),
                                COALESCE(similarity(COALESCE(title, '') || ' ' || content, :q), 0)
                            ) AS lex_score
@@ -163,7 +169,7 @@ async def hybrid_retrieve(
                           (
                               setweight(to_tsvector('english', COALESCE(title, '')), 'A')
                               || setweight(to_tsvector('english', content), 'B')
-                          ) @@ plainto_tsquery('english', :q)
+                          ) @@ websearch_to_tsquery('english', :terms)
                           OR content ILIKE :like_q
                           OR COALESCE(title, '') ILIKE :like_q
                       )
@@ -189,7 +195,7 @@ async def hybrid_retrieve(
                     is_public=bool(row.isPublic),
                 )
     except (SQLAlchemyError, OSError) as exc:
-        logger.debug("Lexical query skipped: %s", exc)
+        logger.warning("Lexical query skipped: %s", type(exc).__name__)
 
     ranked_ids = sorted(scores.keys(), key=lambda cid: scores[cid], reverse=True)
     return [records[cid] for cid in ranked_ids[:top_k]]

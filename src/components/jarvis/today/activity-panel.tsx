@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ResultDialog, MailPreview } from "./result-dialog";
 import CalendarPanel from "./calendar-panel";
 import { cn } from "@/lib/cn";
 import { Mail, Play, RefreshCw, Sparkles } from "lucide-react";
@@ -8,12 +10,36 @@ export default function ActivityPanel({
   handleSyncGmail,
   snapshot,
   handleRunSkill,
+  skillResult,
+  closeSkill,
+  voice,
   handleTriggerAction,
   routinesWithState,
   handleRunRoutine,
 }: TodayWorkspace) {
+  const [thread, setThread] = useState<string | null>(null);
   return (
     <>
+      {thread && <MailPreview thread={thread} close={() => setThread(null)} />}
+      {skillResult && (
+        <ResultDialog title={skillResult.title} close={closeSkill}>
+          <p role="status" className="wrap-anywhere whitespace-pre-wrap">
+            {skillResult.text}
+          </p>
+          {!skillResult.running && (
+            <div className="flex flex-wrap gap-3">
+              <button
+                disabled={voice.voiceState !== "idle"}
+                onClick={() => void voice.speakText(skillResult.text)}
+              >
+                Play excerpt
+              </button>
+              <button onClick={voice.stopPlayback}>Stop audio</button>
+              <Link href="/artifacts">Open artifacts</Link>
+            </div>
+          )}
+        </ResultDialog>
+      )}
       <CalendarPanel />
       <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
         <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -44,7 +70,16 @@ export default function ActivityPanel({
                 className="rounded-md border border-cd-line bg-cd-bg/60 px-2 py-1"
               >
                 <div className="truncate font-medium text-cd-text">
-                  {gm.subject}
+                  {gm.threadId ? (
+                    <button
+                      className="w-full truncate text-left underline"
+                      onClick={() => setThread(gm.threadId ?? null)}
+                    >
+                      {gm.subject}
+                    </button>
+                  ) : (
+                    gm.subject
+                  )}
                 </div>
                 <div className="truncate font-mono text-3xs text-cd-muted">
                   [{gm.urgency}] {gm.sender}

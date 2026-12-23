@@ -542,6 +542,25 @@ def classify_turn_intent(prompt: str) -> str:
     return "conversation"
 
 
+def hypothetical_schedule(prompt: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:puzzle|hypothetical(?:ly)?|imagine|suppose|assume|thought experiment|scheduling problem)\b",
+            prompt,
+            re.I,
+        )
+        and re.search(r"\b(?:tasks?|schedul\w*|jobs?|minutes?|hours?)\b", prompt, re.I)
+    )
+
+
+def review_entities(prompt: str) -> bool:
+    return bool(
+        re.search(r"\b(?:projects?|goals?)\b", prompt, re.I)
+        and re.search(r"\b(?:review|show|list|names?|plan|summarize|prioriti[sz]e)\b", prompt, re.I)
+        and not re.search(r"\b(?:create|add|update|delete|remove|change|rename)\b", prompt, re.I)
+    )
+
+
 def _match_high_confidence_intent(
     prompt: str,
     *,
@@ -551,6 +570,25 @@ def _match_high_confidence_intent(
     """Return a single deterministic tool action for unambiguous high-confidence prompts."""
     clean = prompt.strip()
     low = clean.lower()
+    if hypothetical_schedule(clean):
+        return None
+    if (
+        requested_agent in ("auto", "life_os")
+        and review_entities(clean)
+        and re.search(r"\b(?:my|our|life os)\b", low)
+    ):
+        return {"tool": "life_os_read", "output_key": "life_os", "args": {}}
+    task_only = False
+    if _TASK_CREATE_RE.match(clean):
+        original = clean
+        clean = re.sub(
+            r"""[\s,;.(—-]+(?:no|without(?:\s+a)?)\s+reminders?(?:\s+please)?[.!)]*$""",
+            "",
+            clean,
+            flags=re.I,
+        )
+        task_only = clean != original
+        low = clean.lower()
     if not clean or len(clean) > 220:
         return None
     if requested_agent not in ("auto", "life_os", "research", "gmail"):
@@ -709,22 +747,25 @@ def _match_high_confidence_intent(
                     }
 
         # 6. Single task create -> propose_crud(task, create)
-        if "task" in low and not any(
-            w in low
-            for w in (
-                "project",
-                "subtask",
-                "budget",
-                "habit",
-                "goal",
-                "remind",
-                "expense",
-                "list",
-                "show",
-                "what",
-                "delete",
-                "remove",
-                "update",
+        if task_only or (
+            "task" in low
+            and not any(
+                w in low
+                for w in (
+                    "project",
+                    "subtask",
+                    "budget",
+                    "habit",
+                    "goal",
+                    "remind",
+                    "expense",
+                    "list",
+                    "show",
+                    "what",
+                    "delete",
+                    "remove",
+                    "update",
+                )
             )
         ):
             task_m = _TASK_CREATE_RE.match(clean)

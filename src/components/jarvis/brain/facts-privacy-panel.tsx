@@ -33,6 +33,41 @@ export function FactsPrivacyPanel({
   const [editingText, setEditingText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
 
+  const [query, search] = useState("");
+  const [category, chooseCategory] = useState("");
+  const [source, chooseSource] = useState("");
+  const [since, setSince] = useState("");
+  const [selected, select] = useState<string[]>([]);
+  const visible = facts.filter(
+    (f) =>
+      (!category || category === f.category) &&
+      (!source || source === f.sourceType) &&
+      (!since || (f.createdAt ?? "").slice(0, 10) >= since) &&
+      [f.title, f.content]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+  const chosen = visible.filter((f) => selected.includes(f.id) && f.isActive);
+  function download(format: "json" | "md") {
+    const rows = chosen.length ? chosen : visible;
+    const body =
+      format === "json"
+        ? JSON.stringify(rows, null, 2)
+        : rows
+            .map(
+              (f) => `## ${f.title}\n\n${f.content}\n\nSource: ${f.sourceType}`,
+            )
+            .join("\n\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([body], { type: "text/plain;charset=utf-8" }),
+    );
+    a.download = "jarvis-facts." + format;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -143,6 +178,41 @@ export function FactsPrivacyPanel({
     }
   };
 
+  async function forgetSelected() {
+    const ids = chosen.map((f) => f.id);
+    setBusy("selection");
+    try {
+      const post = async (confirm: string) => {
+        const response = await fetch("/api/brain/memories/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids, confirm }),
+        });
+        if (!response.ok) throw Error();
+        return response.json();
+      };
+      const { count } = await post("");
+      if (
+        window.prompt(
+          `Forget ${count} selected facts? Original messages, notes, resumes and backups may retain copies. Type DELETE to confirm.`,
+        ) !== "DELETE"
+      )
+        return;
+      const result = await post("DELETE");
+      select([]);
+      await load();
+      onChanged?.();
+      onNotice({ tone: "ok", text: `Forgot ${result.forgottenCount} facts.` });
+    } catch {
+      onNotice({
+        tone: "bad",
+        text: "Could not confirm removal. Refresh before retrying.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <div className="mx-auto flex size-full max-w-4xl flex-col gap-4 overflow-y-auto px-4 pt-6 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cd-line pb-3">
@@ -214,14 +284,74 @@ export function FactsPrivacyPanel({
         </p>
       </form>
 
+      <div className="flex flex-wrap gap-2 text-xs [&_button]:min-h-9 [&_button]:rounded-lg [&_button]:border [&_button]:border-cd-line [&_button]:px-3 [&_input]:rounded-lg [&_input]:bg-cd-surface [&_input]:p-2 [&_select]:rounded-lg [&_select]:bg-cd-surface [&_select]:p-2">
+        <input
+          aria-label="Search loaded facts"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+          placeholder="Search loaded facts"
+        />
+        <select
+          value={category}
+          aria-label="Category"
+          onChange={(e) => chooseCategory(e.target.value)}
+        >
+          <option value="">All categories</option>
+          {Array.from(new Set(facts.map((f) => f.category))).map((value) => (
+            <option key={value}>{value}</option>
+          ))}
+        </select>
+        <select
+          value={source}
+          aria-label="Source"
+          onChange={(e) => chooseSource(e.target.value)}
+        >
+          <option value="">All sources</option>
+          {Array.from(new Set(facts.map((f) => f.sourceType))).map((value) => (
+            <option key={value}>{value}</option>
+          ))}
+        </select>
+        <input
+          aria-label="Created since"
+          type="date"
+          value={since}
+          onChange={(e) => setSince(e.target.value)}
+        />
+        <button
+          onClick={() =>
+            select(
+              chosen.length
+                ? []
+                : visible.filter((f) => f.isActive).map((f) => f.id),
+            )
+          }
+        >
+          {chosen.length ? "Clear selection" : "Select visible active facts"}
+        </button>
+        <button disabled={!visible.length} onClick={() => download("json")}>
+          Export JSON
+        </button>
+        <button disabled={!visible.length} onClick={() => download("md")}>
+          Export Markdown
+        </button>
+        {chosen.length > 0 && (
+          <button disabled={!!busy} onClick={forgetSelected}>
+            Forget selected ({chosen.length})
+          </button>
+        )}
+      </div>
+      <p className="text-xs text-cd-muted">
+        Showing {visible.length} of {facts.length} loaded facts (up to 100).
+        Exports include {chosen.length ? "selected" : "visible"} facts.
+      </p>
       {/* Fact Cards */}
       <div className="space-y-2.5">
-        {facts.length === 0 ? (
+        {visible.length === 0 ? (
           <p className="rounded-xl border border-cd-line bg-cd-surface/60 p-6 text-center text-xs text-cd-muted">
             {loading ? "Loading saved facts…" : "No facts match this view."}
           </p>
         ) : (
-          facts.map((fact) => (
+          visible.map((fact) => (
             <div
               key={fact.id}
               className="space-y-2 rounded-xl border border-cd-line bg-cd-surface/85 p-3.5"
@@ -229,6 +359,21 @@ export function FactsPrivacyPanel({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-medium text-cd-text">
+                    {fact.isActive && (
+                      <input
+                        className="mr-2"
+                        type="checkbox"
+                        checked={selected.includes(fact.id)}
+                        aria-label={"Select " + fact.title}
+                        onChange={(e) =>
+                          select(
+                            e.target.checked
+                              ? [...selected, fact.id]
+                              : selected.filter((id) => id !== fact.id),
+                          )
+                        }
+                      />
+                    )}
                     {fact.title}
                   </h3>
                   <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-3xs text-cd-muted uppercase">

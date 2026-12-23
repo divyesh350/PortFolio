@@ -416,6 +416,7 @@ export function TurnActionCards({
         const data = (await res.json()) as {
           status?: string;
           success?: boolean;
+          execution?: { ok?: boolean; error?: string };
         };
         if (!data.status)
           throw new Error("The server did not confirm a proposal status.");
@@ -424,8 +425,12 @@ export function TurnActionCards({
           ...prev,
           [proposalId]: status,
         }));
-        if (data.success === false)
-          setErrorMsg(`Proposal execution is ${status}.`);
+        if (data.success === false || data.execution?.ok === false)
+          setErrorMsg(
+            typeof data.execution?.error === "string"
+              ? data.execution.error
+              : "The approval was not confirmed. Check Activity before retrying.",
+          );
         onStateUpdated?.();
         return;
       }

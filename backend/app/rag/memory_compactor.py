@@ -46,11 +46,17 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 
 async def run_memory_compactor(db: AsyncSession) -> dict[str, Any]:
     """Merge near-duplicate active chat/manual embeddings within each `(category, isPublic)` partition."""
+    from app.core.utils import resolve_account_scope
+
+    scope = resolve_account_scope()
+
     rows = (
         (
             await db.execute(
                 select(KnowledgeEmbedding)
                 .where(
+                    KnowledgeEmbedding.tenantId == scope.tenant_id,
+                    KnowledgeEmbedding.ownerId == scope.owner_id,
                     KnowledgeEmbedding.isActive.is_(True),
                     KnowledgeEmbedding.sourceType.in_(["chat", "manual"]),
                     KnowledgeEmbedding.embedding.is_not(None),
@@ -90,8 +96,12 @@ async def run_memory_compactor(db: AsyncSession) -> dict[str, Any]:
             for c in cluster:
                 consumed.add(c.id)
             merged_text = "\n".join(dict.fromkeys(c.content.strip() for c in cluster))[:2400]
-            new_vec = await generate_gemini_embedding(db, merged_text) or anchor.embedding
+            new_vec = await generate_gemini_embedding(db, merged_text)
+            if new_vec is None:
+                continue
             merged_row = KnowledgeEmbedding(
+                tenantId=anchor.tenantId,
+                ownerId=anchor.ownerId,
                 title=anchor.title,
                 content=merged_text,
                 category=category,

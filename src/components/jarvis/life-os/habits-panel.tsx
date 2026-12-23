@@ -31,6 +31,9 @@ export default function HabitsPanel({
         >
           <input
             type="text"
+            id="habitName"
+            name="habitName"
+            aria-label="Habit name"
             value={newHabitName}
             onChange={(e) => setNewHabitName(e.target.value)}
             placeholder="New habit (e.g. Gym, Reading 30m)…"
@@ -38,12 +41,18 @@ export default function HabitsPanel({
           />
           <input
             type="text"
+            id="habitDescription"
+            name="habitDescription"
+            aria-label="Description"
             value={newHabitDescription}
             onChange={(e) => setNewHabitDescription(e.target.value)}
             placeholder="Description (optional)"
             className="min-w-[150px] flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           <select
+            id="habitCadence"
+            name="habitCadence"
+            aria-label="Cadence"
             value={newHabitCadence}
             onChange={(e) => setNewHabitCadence(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -54,24 +63,38 @@ export default function HabitsPanel({
               </option>
             ))}
           </select>
-          <input
-            type="number"
-            min="1"
-            max="30"
-            value={newHabitTargetDays}
-            onChange={(e) => setNewHabitTargetDays(e.target.value)}
-            className="w-20 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-            aria-label="Target days"
-          />
-          <input
-            type="number"
-            min="1"
-            max="7"
-            value={newHabitTargetPerWeek}
-            onChange={(e) => setNewHabitTargetPerWeek(e.target.value)}
-            className="w-20 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
-            aria-label="Target per week"
-          />
+          <label
+            className="flex flex-col gap-1 text-xs text-cd-muted"
+            htmlFor="habitTargetDays"
+          >
+            Target days
+            <input
+              type="number"
+              min="1"
+              max="30"
+              id="habitTargetDays"
+              name="habitTargetDays"
+              value={newHabitTargetDays}
+              onChange={(e) => setNewHabitTargetDays(e.target.value)}
+              className="w-20 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+            />
+          </label>
+          <label
+            className="flex flex-col gap-1 text-xs text-cd-muted"
+            htmlFor="habitTargetPerWeek"
+          >
+            Target per week
+            <input
+              type="number"
+              min="1"
+              max="7"
+              id="habitTargetPerWeek"
+              name="habitTargetPerWeek"
+              value={newHabitTargetPerWeek}
+              onChange={(e) => setNewHabitTargetPerWeek(e.target.value)}
+              className="w-20 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
+            />
+          </label>
           <Button type="submit" variant="primary" size="default">
             <Plus className="size-3.5" />
             <span>Add Habit</span>

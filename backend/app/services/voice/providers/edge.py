@@ -45,6 +45,7 @@ COMMON_EDGE_VOICES = (
     ("en-IN-NeerjaNeural", "Neerja (IN Female)", "en-IN", "Female"),
     ("en-IN-NeerjaExpressiveNeural", "Neerja Expressive (IN Female)", "en-IN", "Female"),
     ("hi-IN-MadhurNeural", "Madhur (Hindi Male)", "hi-IN", "Male"),
+    ("gu-IN-DhwaniNeural", "Dhwani (Gujarati Female)", "gu-IN", "Female"),
     ("hi-IN-SwaraNeural", "Swara (Hindi Female)", "hi-IN", "Female"),
 )
 
@@ -62,7 +63,7 @@ class EdgeTTSProvider(BaseVoiceProvider):
 
     async def synthesize(self, request: TTSRequest) -> TTSResponse:
         t0 = time.monotonic()
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-ChristopherNeural"
+        voice_id = request.voice_id or self.config.default_voice_id or "en-IN-NeerjaNeural"
         clean = clean_speech_text(request.text, max_chars=2400)
         try:
             comm = edge_tts.Communicate(clean, voice_id, rate=self._rate_str(request.speed))
@@ -96,7 +97,7 @@ class EdgeTTSProvider(BaseVoiceProvider):
         )
 
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
-        voice_id = request.voice_id or self.config.default_voice_id or "en-US-ChristopherNeural"
+        voice_id = request.voice_id or self.config.default_voice_id or "en-IN-NeerjaNeural"
         clean = clean_speech_text(request.text, max_chars=2400)
         try:
             comm = edge_tts.Communicate(clean, voice_id, rate=self._rate_str(request.speed))

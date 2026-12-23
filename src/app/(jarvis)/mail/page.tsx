@@ -28,9 +28,11 @@ type Inbox = {
 type Detail = {
   threadId: string;
   subject: string;
+  body?: string;
   excerpts: string[];
   to: string;
   canReply: boolean;
+  canModify: boolean;
   version: string;
 };
 const btn =
@@ -82,7 +84,11 @@ export default function Mail() {
   async function view(id: string) {
     open(undefined);
     edit("");
-    open(await workspace<Detail>("mail/" + encodeURIComponent(id)));
+    open(
+      await workspace<Detail>(
+        "mail/" + encodeURIComponent(id) + "?includeBody=true",
+      ),
+    );
   }
   async function reply(body: string) {
     if (!detail) return;
@@ -200,11 +206,54 @@ export default function Mail() {
                   Full thread in Gmail
                 </a>
               </p>
+              {detail.body && (
+                <details open>
+                  <summary>Latest message · plain text preview</summary>
+                  <p className="max-h-96 overflow-y-auto text-sm wrap-anywhere whitespace-pre-wrap">
+                    {detail.body}
+                  </p>
+                </details>
+              )}
               {detail.excerpts.map((s, i) => (
                 <p key={i} className="border-l border-cd-line pl-3 text-sm">
                   {s}
                 </p>
               ))}
+              {detail.canModify ? (
+                <div className="flex flex-wrap gap-2">
+                  {(["read", "archive", "trash"] as const).map((operation) => (
+                    <button
+                      key={operation}
+                      disabled={busy}
+                      className={btn}
+                      onClick={() =>
+                        action(async () => {
+                          await workspace(
+                            "mail/" +
+                              encodeURIComponent(detail.threadId) +
+                              "/actions",
+                            { action: operation, version: detail.version },
+                          );
+                          say("Message change queued for approval in Today.");
+                        })
+                      }
+                    >
+                      {operation === "read"
+                        ? "Mark read"
+                        : operation === "archive"
+                          ? "Archive"
+                          : "Move to trash"}
+                    </button>
+                  ))}
+                  <Link href="/today" className="self-center underline">
+                    Review in Today
+                  </Link>
+                </div>
+              ) : (
+                <Link href="/settings" className="underline">
+                  Enable Gmail actions in Settings
+                </Link>
+              )}
               {detail.canReply && (
                 <>
                   <p className="text-sm">Reply to {detail.to}</p>

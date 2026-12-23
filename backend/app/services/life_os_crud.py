@@ -31,7 +31,7 @@ from app.core.utils import (
     redis_get_str,
     redis_set_str,
     resolve_account_scope,
-    tenant_redis_key,
+    scope_redis_key,
 )
 from app.db.models.jarvis import JarvisProposal, JarvisSettings
 from app.db.models.life_os import (
@@ -62,7 +62,7 @@ LIFE_OS_SNAPSHOT_TTL_SEC = 60
 
 
 def _life_os_cache_key() -> str:
-    return tenant_redis_key(None, LIFE_OS_SNAPSHOT_CACHE_KEY)
+    return scope_redis_key(None, LIFE_OS_SNAPSHOT_CACHE_KEY)
 
 
 async def invalidate_life_os_snapshot_cache(redis_client: Redis | None) -> None:
@@ -128,7 +128,11 @@ async def read_life_os_snapshot(
     due_clean = (due or "").strip().lower()
     want = (entity or "all").strip().lower()
 
-    projects_stmt = select(WorkspaceProject).order_by(desc(WorkspaceProject.updatedAt))
+    projects_stmt = (
+        select(WorkspaceProject)
+        .where(*owned(WorkspaceProject))
+        .order_by(desc(WorkspaceProject.updatedAt))
+    )
     if search_clean:
         projects_stmt = projects_stmt.where(WorkspaceProject.title.ilike(f"%{search_clean}%"))
     if status_clean:
@@ -137,8 +141,10 @@ async def read_life_os_snapshot(
         (await db.execute(projects_stmt.offset(page_offset).limit(page_limit))).scalars().all()
     )
 
-    tasks_stmt = select(JarvisTask).order_by(
-        JarvisTask.dueDate.asc().nullslast(), desc(JarvisTask.createdAt)
+    tasks_stmt = (
+        select(JarvisTask)
+        .where(*owned(JarvisTask))
+        .order_by(JarvisTask.dueDate.asc().nullslast(), desc(JarvisTask.createdAt))
     )
     if search_clean:
         tasks_stmt = tasks_stmt.where(JarvisTask.title.ilike(f"%{search_clean}%"))
@@ -192,23 +198,32 @@ async def read_life_os_snapshot(
                     {"id": sub.id, "title": sub.title, "isCompleted": sub.isCompleted}
                 )
 
-    habits_stmt = select(HabitDefinition).order_by(HabitDefinition.sortOrder.asc())
+    habits_stmt = (
+        select(HabitDefinition)
+        .where(*owned(HabitDefinition))
+        .order_by(HabitDefinition.sortOrder.asc())
+    )
     if search_clean:
         habits_stmt = habits_stmt.where(HabitDefinition.name.ilike(f"%{search_clean}%"))
     habits = (await db.execute(habits_stmt.offset(page_offset).limit(page_limit))).scalars().all()
 
-    goals_stmt = select(LifeGoal).order_by(desc(LifeGoal.updatedAt))
+    goals_stmt = select(LifeGoal).where(*owned(LifeGoal)).order_by(desc(LifeGoal.updatedAt))
     if search_clean:
         goals_stmt = goals_stmt.where(LifeGoal.title.ilike(f"%{search_clean}%"))
     if status_clean:
         goals_stmt = goals_stmt.where(LifeGoal.status == status_clean)
     goals = (await db.execute(goals_stmt.offset(page_offset).limit(page_limit))).scalars().all()
 
-    budgets = (await db.execute(select(FinanceBudget).limit(50))).scalars().all()
+    budgets = (
+        (await db.execute(select(FinanceBudget).where(*owned(FinanceBudget)).limit(50)))
+        .scalars()
+        .all()
+    )
     entries = (
         (
             await db.execute(
                 select(FinanceEntry)
+                .where(*owned(FinanceEntry))
                 .where(FinanceEntry.voidedAt.is_(None))
                 .order_by(desc(FinanceEntry.date))
                 .limit(page_limit)
@@ -217,9 +232,13 @@ async def read_life_os_snapshot(
         .scalars()
         .all()
     )
-    commitments = (await db.execute(select(RecurringCommitment).limit(50))).scalars().all()
+    commitments = (
+        (await db.execute(select(RecurringCommitment).where(*owned(RecurringCommitment)).limit(50)))
+        .scalars()
+        .all()
+    )
 
-    rem_stmt = select(Reminder).order_by(Reminder.dueAt.asc())
+    rem_stmt = select(Reminder).where(*owned(Reminder)).order_by(Reminder.dueAt.asc())
     if status_clean != "all":
         rem_stmt = rem_stmt.where(Reminder.isCompleted.is_(False))
     if search_clean:
@@ -233,13 +252,16 @@ async def read_life_os_snapshot(
     schedules = (
         (
             await db.execute(
-                select(ScheduleWindow).order_by(ScheduleWindow.startTime.asc()).limit(50)
+                select(ScheduleWindow)
+                .where(*owned(ScheduleWindow))
+                .order_by(ScheduleWindow.startTime.asc())
+                .limit(50)
             )
         )
         .scalars()
         .all()
     )
-    areas = (await db.execute(select(LifeArea).limit(30))).scalars().all()
+    areas = (await db.execute(select(LifeArea).where(*owned(LifeArea)).limit(30))).scalars().all()
 
     # Exact totals so LLMs never mistake a paginated slice for the complete count
     async def _count(stmt: Any) -> int:
@@ -248,32 +270,42 @@ async def read_life_os_snapshot(
         except Exception:
             return 0
 
-    total_projects = await _count(select(func.count(WorkspaceProject.id)))
-    total_tasks = await _count(select(func.count(JarvisTask.id)))
+    total_projects = await _count(
+        select(func.count(WorkspaceProject.id)).where(*owned(WorkspaceProject))
+    )
+    total_tasks = await _count(select(func.count(JarvisTask.id)).where(*owned(JarvisTask)))
     open_tasks_count = await _count(
-        select(func.count(JarvisTask.id)).where(
-            JarvisTask.status.not_in(("completed", "done", "cancelled"))
-        )
+        select(func.count(JarvisTask.id))
+        .where(*owned(JarvisTask))
+        .where(JarvisTask.status.not_in(("completed", "done", "cancelled")))
     )
     overdue_tasks_count = await _count(
-        select(func.count(JarvisTask.id)).where(
+        select(func.count(JarvisTask.id))
+        .where(*owned(JarvisTask))
+        .where(
             JarvisTask.status.not_in(("completed", "done", "cancelled")),
             JarvisTask.dueDate.is_not(None),
             JarvisTask.dueDate < now_utc,
         )
     )
     today_tasks_count = await _count(
-        select(func.count(JarvisTask.id)).where(
+        select(func.count(JarvisTask.id))
+        .where(*owned(JarvisTask))
+        .where(
             JarvisTask.status.not_in(("completed", "done", "cancelled")),
             JarvisTask.dueDate.is_not(None),
             JarvisTask.dueDate >= day_start_utc,
             JarvisTask.dueDate < day_end_utc,
         )
     )
-    total_habits = await _count(select(func.count(HabitDefinition.id)))
-    total_goals = await _count(select(func.count(LifeGoal.id)))
+    total_habits = await _count(
+        select(func.count(HabitDefinition.id)).where(*owned(HabitDefinition))
+    )
+    total_goals = await _count(select(func.count(LifeGoal.id)).where(*owned(LifeGoal)))
     total_reminders = await _count(
-        select(func.count(Reminder.id)).where(Reminder.isCompleted.is_(False))
+        select(func.count(Reminder.id))
+        .where(*owned(Reminder))
+        .where(Reminder.isCompleted.is_(False))
     )
 
     snap: dict[str, Any] = {
@@ -475,12 +507,16 @@ async def _find_target_before(
     elif entity == "task":
         if target_id:
             row = (
-                await db.execute(select(JarvisTask).where(JarvisTask.id == target_id))
+                await db.execute(
+                    select(JarvisTask).where(*owned(JarvisTask), JarvisTask.id == target_id)
+                )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
-                    select(JarvisTask).where(JarvisTask.title.ilike(f"%{match_title}%"))
+                    select(JarvisTask).where(
+                        *owned(JarvisTask), JarvisTask.title.ilike(f"%{match_title}%")
+                    )
                 )
             ).scalar_one_or_none()
         if row:
@@ -734,8 +770,15 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         return {"entity": "project", "operation": "update", "id": row.id}
 
     if entity == "task":
+        for model, field in ((WorkspaceProject, "workspaceProjectId"), (LifeGoal, "goalId")):
+            if data.get(field) is not None and not await db.scalar(
+                select(model.id).where(*owned(model, scope), model.id == data[field])
+            ):
+                return {"ok": False, "error": "Invalid project or goal"}
         if op == "create":
             row = JarvisTask(
+                tenantId=scope.tenant_id,
+                ownerId=scope.owner_id,
                 title=str(data.get("title") or proposal.summary)[:200],
                 description=data.get("description"),
                 status=str(data.get("status") or "pending"),
@@ -752,7 +795,9 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             await db.flush()
             return {"entity": "task", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(JarvisTask).where(JarvisTask.id == target_id))
+            await db.execute(
+                select(JarvisTask).where(*owned(JarvisTask, scope), JarvisTask.id == target_id)
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Task not found"}

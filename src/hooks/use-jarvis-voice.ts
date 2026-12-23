@@ -1460,6 +1460,30 @@ export function useJarvisVoice({
     finishListeningCapture("send-now");
   }, [finishListeningCapture]);
 
+  const stopLocal = useCallback(() => {
+    cancelledRef.current = true;
+    shouldResumeListenRef.current = false;
+    autoSendingRef.current = false;
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    transcriptAccRef.current = "";
+    finalTranscriptRef.current = "";
+    finalConfidenceRef.current = 0;
+    setInterimTranscript("");
+
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== "inactive") {
+      try {
+        rec.stop();
+      } catch {
+        // ignore
+      }
+    }
+    releaseMic();
+    stopPlayback();
+    setVState("idle");
+  }, [releaseMic, setVState, stopPlayback]);
+
   const startListening = useCallback(async () => {
     window.dispatchEvent(new Event("jarvis:pause-music"));
     stopPlayback();
@@ -1607,7 +1631,11 @@ export function useJarvisVoice({
           sr.interimResults = true;
           sr.lang = browserRecognitionBcp47(speechLocaleRef.current);
           sr.onresult = (ev: SpeechRecEventLike) => {
-            if (speechRecRef.current !== sr) return;
+            if (
+              speechRecRef.current !== sr ||
+              voiceStateRef.current !== "listening"
+            )
+              return;
             speechRestartRef.current.onSuccessfulResult();
             let full = "";
             let finalText = "";
@@ -1630,6 +1658,16 @@ export function useJarvisVoice({
               }
             }
             const trimmed = full.trim();
+            if (
+              allFinal &&
+              /^(stop talking|stop speaking|चुप रहो|બોલવાનું બંધ કરો)[.!]?$/i.test(
+                trimmed,
+              )
+            ) {
+              setSpeakEnabled(false);
+              stopLocal();
+              return;
+            }
             if (trimmed) {
               pauseDetectorRef.current?.markTranscriptActivity(
                 typeof performance !== "undefined" ? performance.now() : 0,
@@ -1759,6 +1797,7 @@ export function useJarvisVoice({
     ensureLiveWs,
     executeAudioBlob,
     executeTextTurn,
+    stopLocal,
     releaseMic,
     setVState,
     buildPauseDetectorOptions,
@@ -1787,30 +1826,6 @@ export function useJarvisVoice({
     },
     [executeTextTurn],
   );
-
-  const stopLocal = useCallback(() => {
-    cancelledRef.current = true;
-    shouldResumeListenRef.current = false;
-    autoSendingRef.current = false;
-    turnAbortRef.current?.abort();
-    turnAbortRef.current = null;
-    transcriptAccRef.current = "";
-    finalTranscriptRef.current = "";
-    finalConfidenceRef.current = 0;
-    setInterimTranscript("");
-
-    const rec = mediaRecorderRef.current;
-    if (rec && rec.state !== "inactive") {
-      try {
-        rec.stop();
-      } catch {
-        // ignore
-      }
-    }
-    releaseMic();
-    stopPlayback();
-    setVState("idle");
-  }, [releaseMic, setVState, stopPlayback]);
 
   const stopAll = useCallback(() => {
     const wasThinking = voiceStateRef.current === "thinking";

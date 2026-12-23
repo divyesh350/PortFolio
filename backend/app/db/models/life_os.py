@@ -17,6 +17,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -277,6 +278,9 @@ class JarvisTask(Base):
     goalId: Mapped[str | None] = mapped_column(
         "goalId", String, ForeignKey("LifeGoal.id", ondelete="SET NULL"), nullable=True
     )
+    startAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recurrenceRule: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     # v11 Google Tasks two-way sync fields
     googleTaskId: Mapped[str | None] = mapped_column("google_task_id", String, nullable=True)
     googleTaskListId: Mapped[str | None] = mapped_column(
@@ -295,6 +299,22 @@ class JarvisTask(Base):
     )
     updatedAt: Mapped[datetime] = mapped_column(
         "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class TaskDependency(Base):
+    __tablename__ = "TaskDependency"
+    __table_args__ = (
+        CheckConstraint('"taskId"<>"dependsOnId"'),
+        Index("TaskDependency_tenantId_ownerId_idx", "tenantId", "ownerId"),
+    )
+    tenantId: Mapped[str] = mapped_column(String)
+    ownerId: Mapped[str] = mapped_column(String)
+    taskId: Mapped[str] = mapped_column(
+        ForeignKey("JarvisTask.id", ondelete="CASCADE"), primary_key=True
+    )
+    dependsOnId: Mapped[str] = mapped_column(
+        ForeignKey("JarvisTask.id", ondelete="CASCADE"), primary_key=True
     )
 
 

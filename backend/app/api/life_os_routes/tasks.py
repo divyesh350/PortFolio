@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import func, select
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import AwareDatetime, BaseModel, Field
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.life_os import (
     JarvisTask,
+    LifeGoal,
+    TaskDependency,
     TaskSubtask,
+    WorkspaceProject,
 )
+from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
 
@@ -26,7 +33,8 @@ class TaskCreate(BaseModel):
     priority: str = "medium"
     projectTag: str = "personal"
     dueDate: datetime | None = None
-    estimatedMinutes: int | None = None
+    startAt: AwareDatetime | None = None
+    estimatedMinutes: int | None = Field(None, ge=1, le=525600)
     workspaceProjectId: str | None = None
     goalId: str | None = None
 
@@ -38,7 +46,8 @@ class TaskUpdate(BaseModel):
     priority: str | None = None
     projectTag: str | None = None
     dueDate: datetime | None = None
-    estimatedMinutes: int | None = None
+    startAt: AwareDatetime | None = None
+    estimatedMinutes: int | None = Field(None, ge=1, le=525600)
     workspaceProjectId: str | None = None
     goalId: str | None = None
 
@@ -65,6 +74,7 @@ def serialize_task(t: JarvisTask) -> dict[str, Any]:
         "projectTag": t.projectTag,
         "dueDate": t.dueDate.isoformat() if t.dueDate else None,
         "estimatedMinutes": t.estimatedMinutes,
+        "startAt": t.startAt,
         "workspaceProjectId": t.workspaceProjectId,
         "goalId": t.goalId,
         "googleTaskId": t.googleTaskId,
@@ -96,6 +106,7 @@ async def list_tasks(
 ) -> list[dict[str, Any]]:
     query = (
         select(JarvisTask)
+        .where(*owned(JarvisTask))
         .options(selectinload(JarvisTask.subtasks))
         .order_by(JarvisTask.priority.asc(), JarvisTask.dueDate.asc(), JarvisTask.createdAt.desc())
     )
@@ -112,16 +123,23 @@ async def list_tasks(
     if priority:
         query = query.where(JarvisTask.priority == priority)
     rows = (await db.execute(query)).scalars().all()
-    return [serialize_task(r) for r in rows]
+    deps = await dependencies(db)
+    return [{**serialize_task(r), "dependsOn": sorted(deps.get(r.id, set()))} for r in rows]
 
 
 @router.post("/tasks", status_code=201)
 async def create_task(
     payload: TaskCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
+    await validate_links(db, payload)
     task = JarvisTask(
+        tenantId=scope.tenant_id,
+        ownerId=scope.owner_id,
+        startAt=payload.startAt,
         title=payload.title,
         description=payload.description,
         status=payload.status,
@@ -133,9 +151,29 @@ async def create_task(
         goalId=payload.goalId,
     )
     db.add(task)
-    await db.commit()
-    await db.refresh(task, attribute_names=["subtasks"])
-    return serialize_task(task)
+    try:
+        await db.flush()
+        await db.refresh(task)
+        response = serialize_task(task)
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        code = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        if code in ("42703", "42P01"):
+            raise HTTPException(
+                503, "Task schema is out of date. Check database migrations through 0024."
+            ) from exc
+        if code in ("23503", "23514", "23502", "22007", "22008"):
+            raise HTTPException(422, "Check the task fields and linked project or goal.") from exc
+        raise HTTPException(503, "Task could not be saved. Database write failed.") from exc
+    try:
+        await db.commit()
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        raise HTTPException(
+            503, "Could not confirm task creation. Refresh the list before retrying."
+        ) from exc
+    await invalidate_life_os_snapshot_cache(get_redis(request))
+    return response
 
 
 @router.patch("/tasks/{task_id}")
@@ -149,11 +187,12 @@ async def update_task(
         await db.execute(
             select(JarvisTask)
             .options(selectinload(JarvisTask.subtasks))
-            .where(JarvisTask.id == task_id)
+            .where(*owned(JarvisTask), JarvisTask.id == task_id)
         )
     ).scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    await validate_links(db, payload)
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(task, field, val)
     await db.commit()
@@ -168,7 +207,7 @@ async def delete_task(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     task = (
-        await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
+        await db.execute(select(JarvisTask).where(*owned(JarvisTask), JarvisTask.id == task_id))
     ).scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -185,7 +224,7 @@ async def create_subtask(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     task = (
-        await db.execute(select(JarvisTask).where(JarvisTask.id == task_id))
+        await db.execute(select(JarvisTask).where(*owned(JarvisTask), JarvisTask.id == task_id))
     ).scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -219,7 +258,11 @@ async def update_subtask(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     subtask = (
-        await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))
+        await db.execute(
+            select(TaskSubtask)
+            .join(JarvisTask)
+            .where(*owned(JarvisTask), TaskSubtask.id == subtask_id)
+        )
     ).scalar_one_or_none()
     if not subtask:
         raise HTTPException(status_code=404, detail="Subtask not found")
@@ -242,10 +285,148 @@ async def delete_subtask(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     subtask = (
-        await db.execute(select(TaskSubtask).where(TaskSubtask.id == subtask_id))
+        await db.execute(
+            select(TaskSubtask)
+            .join(JarvisTask)
+            .where(*owned(JarvisTask), TaskSubtask.id == subtask_id)
+        )
     ).scalar_one_or_none()
     if not subtask:
         raise HTTPException(status_code=404, detail="Subtask not found")
     await db.delete(subtask)
     await db.commit()
     return {"success": True}
+
+
+async def validate_links(db, payload):
+    for model, key in ((WorkspaceProject, payload.workspaceProjectId), (LifeGoal, payload.goalId)):
+        if key is not None and not await db.scalar(
+            select(model.id).where(*owned(model), model.id == key)
+        ):
+            raise HTTPException(422, "Invalid project or goal")
+
+
+async def dependencies(db):
+    scope = resolve_account_scope()
+    deps: dict[str, set[str]] = {}
+    for edge in await db.scalars(
+        select(TaskDependency).where(
+            TaskDependency.tenantId == scope.tenant_id, TaskDependency.ownerId == scope.owner_id
+        )
+    ):
+        deps.setdefault(edge.taskId, set()).add(edge.dependsOnId)
+    return deps
+
+
+class Dependencies(BaseModel):
+    ids: list[str] = Field(max_length=100)
+
+
+@router.put("/tasks/{task_id}/dependencies")
+async def replace_dependencies(
+    task_id: str, payload: Dependencies, _: SignedInAdmin, db: DatabaseSession
+):
+    scope = resolve_account_scope()
+    # Serialize edits within one account before reading its dependency graph.
+    ids = set(
+        await db.scalars(
+            select(JarvisTask.id)
+            .where(*owned(JarvisTask))
+            .order_by(JarvisTask.id)
+            .with_for_update()
+        )
+    )
+    if task_id not in ids or not set(payload.ids) <= ids:
+        raise HTTPException(404, "Task not found")
+    deps = await dependencies(db)
+    deps[task_id] = set(payload.ids)
+    try:
+        TopologicalSorter(deps).prepare()
+    except CycleError as exc:
+        raise HTTPException(409, "Dependencies must not form a cycle") from exc
+    await db.execute(
+        delete(TaskDependency).where(
+            TaskDependency.tenantId == scope.tenant_id,
+            TaskDependency.ownerId == scope.owner_id,
+            TaskDependency.taskId == task_id,
+        )
+    )
+    for key in deps[task_id]:
+        db.add(
+            TaskDependency(
+                tenantId=scope.tenant_id, ownerId=scope.owner_id, taskId=task_id, dependsOnId=key
+            )
+        )
+    await db.commit()
+    return {"dependsOn": sorted(deps[task_id])}
+
+
+class Capacity(BaseModel):
+    start: date
+    end: date
+    daily: int = Field(ge=1, le=1440)
+    blocked: set[date] = Field(default_factory=set, max_length=730)
+
+
+def capacity_plan(tasks, deps, capacity: Capacity):
+    days = (capacity.end - capacity.start).days + 1
+    if not 1 <= days <= 730:
+        raise HTTPException(422, "Select 1 to 730 days.")
+    pending = {t.id: t for t in tasks if t.status != "completed"}
+    order = TopologicalSorter(
+        {k: sorted(deps.get(k, set()) & pending.keys()) for k in pending}
+    ).static_order()
+    available = {
+        capacity.start + timedelta(days=i): capacity.daily
+        for i in range(days)
+        if capacity.start + timedelta(days=i) not in capacity.blocked
+    }
+    total = sum(available.values())
+    plan = []
+    finish = {}
+    unscheduled = []
+    for key in order:
+        task = pending[key]
+        need = task.estimatedMinutes
+        prerequisites = deps.get(key, set()) & pending.keys()
+        if not need or need < 1 or not prerequisites <= finish.keys():
+            unscheduled.append(
+                {"id": key, "reason": "Missing estimate" if not need or need < 1 else "Blocked"}
+            )
+            continue
+        earliest = max(
+            [
+                task.startAt.date() if task.startAt else capacity.start,
+                *(finish[k] for k in prerequisites),
+            ]
+        )
+        for day, left in available.items():
+            if not left or day < earliest:
+                continue
+            used = min(need, left)
+            plan.append({"id": key, "day": day, "minutes": used})
+            need -= used
+            available[day] -= used
+            if not need:
+                finish[key] = day
+                break
+        if need:
+            unscheduled.append({"id": key, "reason": f"{need} minutes over capacity"})
+    return {
+        "capacity": total,
+        "estimated": sum(max(0, t.estimatedMinutes or 0) for t in pending.values()),
+        "plan": sorted(plan, key=lambda row: row["day"]),
+        "unscheduled": unscheduled,
+    }
+
+
+@router.post("/tasks/plan")
+async def preview_plan(payload: Capacity, _: SignedInAdmin, db: DatabaseSession):
+    tasks = (
+        await db.scalars(
+            select(JarvisTask)
+            .where(*owned(JarvisTask))
+            .order_by(JarvisTask.dueDate.asc().nullslast(), JarvisTask.id)
+        )
+    ).all()
+    return capacity_plan(tasks, await dependencies(db), payload)

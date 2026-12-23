@@ -1,4 +1,5 @@
 "use client";
+import DrivePanel from "@/components/jarvis/artifacts/drive-panel";
 import { PageHeader } from "@/components/admin/page-header";
 import {
   JarvisPageShell,
@@ -56,6 +57,7 @@ export default function ArtifactsPage() {
 
       <JarvisStatusBanner notice={notice} onDismiss={() => setNotice(null)} />
 
+      <DrivePanel />
       <StatStrip items={stats} className="mb-6" />
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">

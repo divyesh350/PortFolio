@@ -56,7 +56,6 @@ from app.db.models.jarvis import JarvisSettings
 from app.db.neon_sync import run_nightly_b2_backup
 from app.db.session import get_db_manager
 from app.obsidian.vault_watcher import ObsidianVaultWatcher
-from app.rag.memory_compactor import run_memory_compactor
 from app.services.gmail_delivery import dispatch_queued_gmail, recover_abandoned_gmail
 from app.services.gmail_monitor import sync_and_triage_gmail
 from app.services.research_archive import sync_next_research_note
@@ -173,43 +172,6 @@ async def _scheduled_b2_backup(redis_client: Redis | None = None) -> None:
         logger.error("Scheduled B2 backup failed: %s", exc)
 
 
-async def _scheduled_memory_compactor(redis_client: Redis | None = None) -> None:
-    try:
-        maker = get_db_manager().get_active_session_maker()
-        async with maker() as session:
-            handle = await start_run(
-                session,
-                redis_client,
-                trigger_type="schedule",
-                trigger_ref_id="sys-memory-compactor",
-                title="Routine · Memory Compactor",
-                active_region="rag",
-            )
-            await handle.emit(
-                "schedule_fired",
-                "rag",
-                "Compacting near-duplicate memory clusters (>= 0.82 cosine)",
-                tool_id="brain_rag",
-                tool_name="memory_compactor",
-                orbit_id="brain",
-                status="running",
-            )
-            res = await run_memory_compactor(session)
-            await handle.emit(
-                "tool_done",
-                "rag",
-                f"Merged {res.get('merged_clusters', 0)} clusters · superseded {res.get('superseded_chunks', 0)}",
-                tool_id="brain_rag",
-                tool_name="memory_compactor",
-                orbit_id="brain",
-                status="ok",
-                payload=res,
-            )
-            await handle.finish("completed", "Memory compactor finished")
-    except (SQLAlchemyError, OSError, RuntimeError) as exc:
-        logger.error("Scheduled memory compactor failed: %s", exc)
-
-
 async def _scheduled_research_archive(redis_client: Redis | None = None) -> None:
     from app.services.research_archive import classify_archive_error
 
@@ -288,7 +250,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.redis = redis_client
     app.state.http_client = get_http_client()
 
+    from app.rag.backfill import backfill_embeddings
+    from app.services.background_agents import sweep_tasks
+
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
+    scheduler.add_job(
+        sweep_tasks,
+        "interval",
+        seconds=30,
+        id="agent_heartbeat_sweep",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        backfill_embeddings,
+        "interval",
+        minutes=5,
+        id="embedding_backfill",
+        max_instances=1,
+        coalesce=True,
+    )
     scheduler.add_job(
         _scheduled_job_scout,
         CronTrigger(day_of_week="mon-fri", hour=8, minute=30, timezone="Asia/Kolkata"),
@@ -309,13 +290,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         CronTrigger(hour=3, minute=30, timezone="Asia/Kolkata"),
         args=[redis_client],
         id="nightly_b2_backup",
-        replace_existing=True,
-    )
-    scheduler.add_job(
-        _scheduled_memory_compactor,
-        CronTrigger(hour=2, minute=30, timezone="Asia/Kolkata"),
-        args=[redis_client],
-        id="memory_compactor_nightly",
         replace_existing=True,
     )
     scheduler.add_job(
@@ -394,6 +368,9 @@ def create_app() -> FastAPI:
     application.include_router(brain_router)
     application.include_router(settings_router)
     application.include_router(life_os_router)
+    from app.api.personal_chrome import browser_agent
+
+    application.add_api_websocket_route("/ws/browser-agent", browser_agent)
     application.include_router(browser_router)
     application.include_router(obsidian_router)
     application.include_router(telegram_router)

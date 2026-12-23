@@ -434,6 +434,7 @@ async def google_login(
     prompt: str | None = None,
     workspace: bool = False,
     extended: bool = False,
+    mail_actions: bool = False,
 ) -> Response:
     """Initiate Google OAuth flow (SSO or incremental Google Workspace Gmail/Calendar/Tasks)."""
     settings = get_settings()
@@ -480,6 +481,8 @@ async def google_login(
         else "openid email profile"
     )
 
+    if mail_actions and workspace:
+        scope += " https://www.googleapis.com/auth/gmail.modify"
     if extended and workspace:
         scope += " https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/drive.file"
     google_auth_url = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -519,10 +522,16 @@ async def google_connect_workspace(
     request: Request,
     next: str = "/settings",
     extended: bool = False,
+    mail_actions: bool = False,
 ) -> Response:
     """Trigger Google OAuth consent with Gmail + Calendar + Tasks scopes."""
     return await google_login(
-        request, next=next, prompt="consent", workspace=True, extended=extended
+        request,
+        next=next,
+        prompt="consent",
+        workspace=True,
+        extended=extended,
+        mail_actions=mail_actions,
     )
 
 

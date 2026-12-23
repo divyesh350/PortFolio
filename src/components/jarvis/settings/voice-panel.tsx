@@ -155,12 +155,18 @@ export default function VoicePanel({
             >
               <option value="">Auto — best configured provider</option>
               {Object.entries(
-                voiceCatalog.reduce<Record<string, VoiceInfo[]>>((acc, v) => {
-                  const key = v.provider || "edge-tts";
-                  acc[key] = acc[key] ?? [];
-                  acc[key].push(v);
-                  return acc;
-                }, {}),
+                voiceCatalog
+                  .filter(
+                    (v) =>
+                      v.gender?.toLowerCase() ===
+                      (formData.voiceFallbackConfig.gender ?? "female"),
+                  )
+                  .reduce<Record<string, VoiceInfo[]>>((acc, v) => {
+                    const key = v.provider || "edge-tts";
+                    acc[key] = acc[key] ?? [];
+                    acc[key].push(v);
+                    return acc;
+                  }, {}),
               )
                 .sort(([a], [b]) => a.localeCompare(b))
                 .map(([prov, voices]) => (
@@ -188,6 +194,82 @@ export default function VoicePanel({
             ) : null}
           </div>
           <div>
+            <label className="mb-2 block text-xs">
+              Spoken updates
+              <select
+                className="mt-1 block w-full rounded-lg border border-cd-line bg-cd-surface p-2"
+                value={formData.voiceFallbackConfig.presence ?? "silent"}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      presence:
+                        e.target.value === "companion"
+                          ? "companion"
+                          : e.target.value === "essential"
+                            ? "essential"
+                            : "silent",
+                    },
+                  })
+                }
+              >
+                <option value="silent">Silent</option>
+                <option value="essential">Essential · task results</option>
+                <option value="companion">
+                  Companion · results and greetings
+                </option>
+              </select>
+            </label>
+            <div className="mb-4 flex gap-2">
+              {(["quietStart", "quietEnd"] as const).map((key) => (
+                <label key={key} className="flex-1 text-xs">
+                  {key === "quietStart" ? "Quiet from" : "Until"}
+                  <select
+                    className="mt-1 block w-full rounded-lg border border-cd-line bg-cd-surface p-2"
+                    value={
+                      formData.voiceFallbackConfig[key] ??
+                      (key === "quietStart" ? 22 : 7)
+                    }
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        voiceFallbackConfig: {
+                          ...formData.voiceFallbackConfig,
+                          [key]: Number(e.target.value),
+                        },
+                      })
+                    }
+                  >
+                    {Array.from({ length: 24 }, (_, hour) => (
+                      <option key={hour} value={hour}>
+                        {String(hour).padStart(2, "0")}:00
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
+              Voice gender
+              <select
+                className="mt-2 block w-full rounded-lg border border-cd-line bg-cd-surface p-2 text-sm text-cd-text"
+                value={formData.voiceFallbackConfig.gender ?? "female"}
+                onChange={(e) =>
+                  setFormData({
+                    ...formData,
+                    activeVoiceId: "",
+                    voiceFallbackConfig: {
+                      ...formData.voiceFallbackConfig,
+                      gender: e.target.value === "male" ? "male" : "female",
+                    },
+                  })
+                }
+              >
+                <option value="female">Female</option>
+                <option value="male">Male</option>
+              </select>
+            </label>
             <label className="mb-1 block font-mono text-3xs text-cd-muted uppercase">
               Speech language (STT)
             </label>

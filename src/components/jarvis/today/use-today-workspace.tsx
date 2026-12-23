@@ -14,6 +14,8 @@ import type {
   TurnProposalDto,
 } from "@/components/jarvis/types";
 import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { useTaskPresence } from "@/hooks/use-task-presence";
+import type { FallbackConfig } from "@/lib/voice-provider";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -87,6 +89,7 @@ export function useTodayWorkspace() {
     "core",
   );
   const [voicePrefs, setVoicePrefs] = useState({
+    profile: {} as Partial<FallbackConfig>,
     speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
@@ -116,6 +119,8 @@ export function useTodayWorkspace() {
     activeOrbitIds,
     subscribeSignals,
     seedSnapshot,
+    backgroundVersion,
+    subscribeBackground,
   } = useJarvisLiveStream();
 
   const [dailyPlan, setDailyPlan] = useState<DailyPlan | null>(null);
@@ -231,7 +236,7 @@ export function useTodayWorkspace() {
         (
           s: {
             voiceCallAutoSend?: boolean;
-            voiceFallbackConfig?: {
+            voiceFallbackConfig?: Partial<FallbackConfig> & {
               speechLocale?: string;
               turnDetection?: { silenceDurationMs?: number };
               liveCall?: typeof DEFAULT_LIVE_CALL_CONFIG;
@@ -241,6 +246,7 @@ export function useTodayWorkspace() {
           if (!s) return;
           const vc = s.voiceFallbackConfig ?? {};
           setVoicePrefs({
+            profile: vc,
             speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
@@ -317,6 +323,7 @@ export function useTodayWorkspace() {
     const prompt = rawPrompt.trim();
     if (!prompt || turning) return;
     setTurning(true);
+    setLastReply(null);
     setPromptInput("");
     coreRef.current?.pulseRegion("router", null, 1800);
     const { providerOverride, modelOverride } = splitModelSelection(modelValue);
@@ -338,7 +345,8 @@ export function useTodayWorkspace() {
         }),
         signal: ctrl.signal,
       });
-      if (res.ok) {
+      if (!res.ok) throw new Error("Turn failed");
+      {
         const data = (await res.json()) as {
           reply: string;
           runId?: string;
@@ -394,12 +402,17 @@ export function useTodayWorkspace() {
       ) {
         return;
       }
-      console.error("Turn failed:", err);
+      setLastReply({
+        reply:
+          "Could not confirm this request. Check Activity before retrying.",
+        model: "System",
+        regions: [],
+      });
     } finally {
       if (turnAbortRef.current === ctrl) {
         turnAbortRef.current = null;
+        setTurning(false);
       }
-      setTurning(false);
     }
   };
 
@@ -453,6 +466,7 @@ export function useTodayWorkspace() {
       void fetchToday(false);
     },
   });
+  useTaskPresence(voice, voicePrefs.profile, subscribeBackground);
 
   useEffect(() => {
     coreRef.current?.setVoiceMode(voice.voiceState);
@@ -520,17 +534,46 @@ export function useTodayWorkspace() {
     }
   };
 
+  const [skillResult, setSkillResult] = useState<{
+    title: string;
+    text: string;
+    running: boolean;
+  } | null>(null);
+  const closeSkill = () => {
+    skillAbortRef.current?.abort();
+    setSkillResult(null);
+    voice.stopPlayback();
+  };
   const handleRunSkill = async (slug: string) => {
-    coreRef.current?.pulseRegion("planner", "router", 2400);
+    const title =
+      snapshot?.skills?.find((sk) => sk.slug === slug)?.name ?? slug;
+    setSkillResult({
+      title,
+      text: "Waiting for the skill result…",
+      running: true,
+    });
     skillAbortRef.current?.abort();
     const ctrl = new AbortController();
     skillAbortRef.current = ctrl;
     try {
-      await fetch(`/api/jarvis/skills/${slug}/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "auto", effort: "medium" }),
-        signal: ctrl.signal,
+      const response = await fetch(
+        `/api/jarvis/skills/${encodeURIComponent(slug)}/run`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "auto", effort: "medium" }),
+          signal: ctrl.signal,
+        },
+      );
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (ctrl.signal.aborted) return;
+      setSkillResult({
+        title,
+        text: data.cancelled
+          ? "Run cancelled."
+          : data.output || data.summary || "No output returned.",
+        running: false,
       });
       await fetchToday(false);
     } catch (err) {
@@ -540,7 +583,11 @@ export function useTodayWorkspace() {
       ) {
         return;
       }
-      console.error("Skill run failed:", err);
+      setSkillResult({
+        title,
+        text: "Could not load this skill result. Check run history before retrying.",
+        running: false,
+      });
     } finally {
       if (skillAbortRef.current === ctrl) {
         skillAbortRef.current = null;
@@ -611,7 +658,15 @@ export function useTodayWorkspace() {
         body: JSON.stringify({ action }),
       });
       if (res.ok) {
-        const { status: nextStatus } = (await res.json()) as { status: string };
+        const { status: nextStatus, success, execution } = await res.json();
+        if (typeof nextStatus !== "string")
+          throw new Error("Missing approval status");
+        if (success === false || execution?.ok === false)
+          setDecisionError(
+            typeof execution?.error === "string"
+              ? execution.error
+              : "Approval unconfirmed. Check Activity before retrying.",
+          );
         setDecidedProposals((prev) => ({ ...prev, [proposalId]: nextStatus }));
         setLastReply((prev) =>
           prev?.proposals
@@ -730,6 +785,7 @@ export function useTodayWorkspace() {
     habitPct,
     budgetPct,
     memPct,
+    backgroundVersion,
     memCount,
     currentIstMinutes,
     decisionError,
@@ -739,6 +795,8 @@ export function useTodayWorkspace() {
     gmailSyncing,
     handleSyncGmail,
     handleRunSkill,
+    skillResult,
+    closeSkill,
     handleTriggerAction,
     routinesWithState,
     handleRunRoutine,

@@ -1,3 +1,4 @@
+import PairChrome from "./pair-chrome";
 import { RequestActions } from "@/components/jarvis/request-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -116,6 +117,7 @@ export default function CopilotPanel({
             copilotMessages.length === 1 &&
             copilotMessages[0]?.id === "welcome" && (
               <div className="flex flex-wrap gap-2 pt-1">
+                <PairChrome />
                 {["Open Naukri on my Mac", "Personal Chrome status"].map(
                   (cmd) => (
                     <button

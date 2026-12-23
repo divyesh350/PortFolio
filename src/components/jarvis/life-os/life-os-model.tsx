@@ -50,6 +50,8 @@ export interface Habit {
   sortOrder: number;
 }
 export interface Task {
+  startAt?: string | null;
+  dependsOn?: string[];
   id: string;
   title: string;
   description?: string | null;

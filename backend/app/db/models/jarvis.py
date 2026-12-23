@@ -26,6 +26,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    event,
+    inspect,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -101,6 +103,10 @@ class KnowledgeEmbedding(Base):
     sourceType: Mapped[str] = mapped_column("sourceType", String, default="chat", nullable=False)
     sourceRef: Mapped[str | None] = mapped_column("sourceRef", String, nullable=True)
     b2ObjectKey: Mapped[str | None] = mapped_column("b2ObjectKey", String, nullable=True)
+    embeddingVersion: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    embeddingError: Mapped[str | None] = mapped_column(Text)
+    embeddingAttempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    embeddingRetryAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ingestStatus: Mapped[str] = mapped_column(
         "ingestStatus", String, default="ready", nullable=False
     )
@@ -118,6 +124,23 @@ class KnowledgeEmbedding(Base):
     updatedAt: Mapped[datetime] = mapped_column(
         "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
+
+
+@event.listens_for(KnowledgeEmbedding, "before_insert")
+@event.listens_for(KnowledgeEmbedding, "before_update")
+def _track_embedding(mapper: Any, connection: Any, row: KnowledgeEmbedding) -> None:
+    state = inspect(row)
+    if row.isActive is False or row.ingestStatus == "forgotten":
+        return
+    if row.embedding is not None and (state.pending or state.attrs.embedding.history.has_changes()):
+        row.embeddingVersion = 2
+        row.embeddingError = None
+        row.embeddingRetryAt = None
+        row.embeddingAttempts = 0
+        row.ingestStatus = "ready"
+    elif row.embedding is None and row.ingestStatus in (None, "ready", "embedding_failed"):
+        row.ingestStatus = "embedding_failed"
+        row.embeddingError = row.embeddingError or "No vector returned. Retry pending."
 
 
 class MemoryTombstone(Base):
@@ -357,7 +380,7 @@ class JarvisSettings(Base):
         "reserveMurfForLiveCall", Boolean, default=False, nullable=False
     )
     pairedEdgeVoiceId: Mapped[str] = mapped_column(
-        "pairedEdgeVoiceId", String, default="en-US-ChristopherNeural", nullable=False
+        "pairedEdgeVoiceId", String, default="en-IN-NeerjaNeural", nullable=False
     )
     systemJobStates: Mapped[dict[str, Any] | None] = mapped_column(
         "systemJobStates", JSONB, nullable=True

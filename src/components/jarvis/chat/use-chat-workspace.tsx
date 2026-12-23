@@ -12,6 +12,8 @@ import type {
   TurnProposalDto,
 } from "@/components/jarvis/types";
 import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
+import { useTaskPresence } from "@/hooks/use-task-presence";
+import type { FallbackConfig } from "@/lib/voice-provider";
 import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -117,6 +119,7 @@ export function useChatWorkspace() {
   const [modelValue, setModelValue] = useState("");
   const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const [voicePrefs, setVoicePrefs] = useState({
+    profile: {} as Partial<FallbackConfig>,
     speechLocale: "en-IN",
     silenceDurationMs: 700,
     voiceCallAutoSend: true,
@@ -170,6 +173,7 @@ export function useChatWorkspace() {
     backgroundVersion,
     clearStreamingReply,
     connected: sseConnected,
+    subscribeBackground,
   } = useJarvisLiveStream();
 
   const refreshFacts = useCallback(async () => {
@@ -237,29 +241,33 @@ export function useChatWorkspace() {
     }
   }, []);
 
-  const loadMessages = useCallback(
-    async (sessionIdParam?: string | null) => {
-      const sid = sessionIdParam ?? activeSessionId;
-      try {
-        const qs = new URLSearchParams({ limit: "500" });
-        if (sid) qs.set("sessionId", sid);
-        const msgRes = await fetch(`/api/jarvis/messages?${qs.toString()}`, {
-          cache: "no-store",
-        });
-        if (msgRes.ok) {
-          const persisted = (await msgRes.json()) as Message[];
-          const localFailed = Array.from(failedDraftsRef.current.values());
-          setMessages(reconcilePersistedMessages(persisted, localFailed));
-        }
-      } catch {
-        setNotice({
-          tone: "bad",
-          text: "Failed to load conversation history.",
-        });
-      }
-    },
-    [activeSessionId],
-  );
+  const historyRequest = useRef<AbortController | null>(null);
+  const loadMessages = useCallback(async (sessionIdParam?: string | null) => {
+    const sid = sessionIdParam ?? activeSessionRef.current;
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
+    try {
+      const qs = new URLSearchParams({ limit: "500" });
+      if (sid) qs.set("sessionId", sid);
+      const msgRes = await fetch(`/api/jarvis/messages?${qs.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!msgRes.ok) throw new Error(String(msgRes.status));
+      const persisted: Message[] = await msgRes.json();
+      if (!Array.isArray(persisted)) throw new Error("Invalid history");
+      if (controller.signal.aborted) return;
+      const localFailed = Array.from(failedDraftsRef.current.values());
+      setMessages(reconcilePersistedMessages(persisted, localFailed));
+    } catch {
+      if (controller.signal.aborted) return;
+      setNotice({
+        tone: "bad",
+        text: "Failed to load conversation history.",
+      });
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -273,7 +281,7 @@ export function useChatWorkspace() {
           const s = (await setRes.json()) as {
             assistantName?: string;
             voiceCallAutoSend?: boolean;
-            voiceFallbackConfig?: {
+            voiceFallbackConfig?: Partial<FallbackConfig> & {
               speechLocale?: string;
               turnDetection?: { silenceDurationMs?: number };
               liveCall?: typeof DEFAULT_LIVE_CALL_CONFIG;
@@ -282,6 +290,7 @@ export function useChatWorkspace() {
           if (s.assistantName) setAssistantName(s.assistantName);
           const vc = s.voiceFallbackConfig ?? {};
           setVoicePrefs({
+            profile: vc,
             speechLocale: vc.speechLocale ?? "en-IN",
             silenceDurationMs: vc.turnDetection?.silenceDurationMs ?? 700,
             voiceCallAutoSend: s.voiceCallAutoSend ?? true,
@@ -291,8 +300,11 @@ export function useChatWorkspace() {
             },
           });
         }
-        if (sessRes.ok) {
+        if (!active || activeSessionRef.current) return;
+        if (!sessRes.ok) throw new Error(String(sessRes.status));
+        {
           const list = (await sessRes.json()) as SessionWithListeningDto[];
+          if (!active || activeSessionRef.current) return;
           setSessions(list);
           const first = list[0];
           if (first) {
@@ -300,22 +312,9 @@ export function useChatWorkspace() {
             if (hasListeningField(first)) {
               setListeningState(normalizeListeningState(first.listeningState));
             }
-            const msgRes = await fetch(
-              `/api/jarvis/messages?limit=500&sessionId=${encodeURIComponent(first.id)}`,
-              { cache: "no-store" },
-            );
-            if (active && msgRes.ok) {
-              setMessages((await msgRes.json()) as Message[]);
-            }
-            if (active) void refreshBackgroundTasks(first.id);
-          } else {
-            const msgRes = await fetch("/api/jarvis/messages?limit=500", {
-              cache: "no-store",
-            });
-            if (active && msgRes.ok) {
-              setMessages((await msgRes.json()) as Message[]);
-            }
+            void refreshBackgroundTasks(first.id);
           }
+          await loadMessages(first?.id);
         }
         if (active) void refreshFacts();
       })
@@ -329,8 +328,9 @@ export function useChatWorkspace() {
       });
     return () => {
       active = false;
+      historyRequest.current?.abort();
     };
-  }, [refreshBackgroundTasks, refreshFacts]);
+  }, [loadMessages, refreshBackgroundTasks, refreshFacts]);
 
   useEffect(() => {
     if (backgroundVersion > 0) {
@@ -361,6 +361,7 @@ export function useChatWorkspace() {
     draftTurnIdRef.current = null;
     resetVisibleCount();
     setPinnedToBottom(true);
+    setMessages([]);
     setActiveSessionId(session.id);
     setAgentId(session.agentId || "auto");
     setMobileDrawerOpen(false);
@@ -400,6 +401,8 @@ export function useChatWorkspace() {
       }
       const created = (await res.json()) as SessionWithListeningDto;
       setSessions((prev) => [created, ...prev]);
+      historyRequest.current?.abort();
+      failedDraftsRef.current.clear();
       setActiveSessionId(created.id);
       setMessages([]);
       setBackgroundTasks([]);
@@ -509,6 +512,9 @@ export function useChatWorkspace() {
         if (activeSessionId === sessionId) {
           const next =
             (remaining[0] as SessionWithListeningDto | undefined) ?? null;
+          historyRequest.current?.abort();
+          failedDraftsRef.current.clear();
+          setMessages([]);
           setActiveSessionId(next?.id ?? null);
           setListeningState(
             next && hasListeningField(next)
@@ -621,6 +627,7 @@ export function useChatWorkspace() {
       void refreshFacts();
     },
   });
+  useTaskPresence(voice, voicePrefs.profile, subscribeBackground);
 
   const stopExecution = useCallback(() => {
     const hadTurn = Boolean(turnAbortRef.current);
@@ -682,6 +689,7 @@ export function useChatWorkspace() {
     setNotice(null);
     setPinnedToBottom(true);
 
+    historyRequest.current?.abort();
     let sid = activeSessionId;
     if (!sid) {
       sid = await handleCreateSession();

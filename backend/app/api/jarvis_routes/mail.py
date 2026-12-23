@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -12,8 +13,8 @@ from app.core.utils import get_http_client, get_redis, resolve_account_scope
 from app.db.models.jarvis import GmailTriageItem, JarvisProposal
 from app.services.gmail_monitor import inbox_query, queue_gmail_send_proposal, serialize_triage_item
 from app.services.llm_router import call_llm
-from app.services.mailbox import ROOT, thread_snapshot
-from app.services.workspace_actions import checked, connection
+from app.services.mailbox import ROOT, can_modify, latest_body, thread_snapshot
+from app.services.workspace_actions import checked, connection, queue_workspace_write
 
 router = APIRouter(prefix="/mail")
 
@@ -66,9 +67,13 @@ async def inbox(_: SignedInAdmin, db: DatabaseSession, unread: bool = False, cur
 
 
 @router.get("/{thread}")
-async def detail(thread: str, _: SignedInAdmin, db: DatabaseSession):
-    _, headers = await connection(db)
-    return await thread_snapshot(headers["Authorization"][7:], thread)
+async def detail(thread: str, _: SignedInAdmin, db: DatabaseSession, includeBody: bool = False):
+    cred, headers = await connection(db)
+    snap = await thread_snapshot(headers["Authorization"][7:], thread)
+    snap["canModify"] = can_modify(cred)
+    if includeBody:
+        snap["body"] = await latest_body(headers, thread, snap["version"])
+    return snap
 
 
 class Reply(BaseModel):
@@ -102,4 +107,33 @@ async def reply(
         body=data.body,
         thread_id=thread,
         reply_headers={"version": snap["version"]},
+    )
+
+
+class MessageAction(BaseModel):
+    action: Literal["archive", "read", "trash"]
+    version: str = Field(pattern=r"^[A-Za-z0-9_-]{1,256}$")
+
+
+@router.post("/{thread}/actions")
+async def propose_message_action(
+    thread: str, data: MessageAction, _: SignedInAdmin, db: DatabaseSession
+):
+    cred, headers = await connection(db)
+    if not can_modify(cred):
+        raise HTTPException(409, "Enable Gmail message actions in Settings.")
+    snap = await thread_snapshot(headers["Authorization"][7:], thread)
+    if snap["version"] != data.version:
+        raise HTTPException(409, "Conversation changed. Review again.")
+    payload = {
+        "action": "mail_message",
+        "credential": cred.id,
+        "account": cred.email,
+        "operation": data.action,
+        "thread": thread,
+        "version": data.version,
+    }
+    label = {"archive": "Archive", "read": "Mark read", "trash": "Move to trash"}[data.action]
+    return await queue_workspace_write(
+        db, cred, payload, f"{label} · latest message {data.version} · {snap['subject'][:120]}"
     )

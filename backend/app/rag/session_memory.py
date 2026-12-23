@@ -167,6 +167,7 @@ async def distill_turn_memory(
                     existing.embedding = vec
                     existing.ingestStatus = "ready"
                 else:
+                    existing.embedding = None
                     existing.ingestStatus = "embedding_failed"
             else:
                 vec = await generate_gemini_embedding(db, turn_snippet)

@@ -13,6 +13,14 @@ export function ProposalPreview({
   if (!Array.isArray(payload.rows)) return null;
   return (
     <div className="mt-2 max-h-56 overflow-auto">
+      {Array.isArray(payload.before) && payload.operation === "update" && (
+        <div>
+          Before
+          <pre className="whitespace-pre-wrap">
+            {JSON.stringify(payload.before, null, 2)}
+          </pre>
+        </div>
+      )}
       <table className="text-xs">
         <caption className="text-left">Exact Sheet preview</caption>
         <tbody>

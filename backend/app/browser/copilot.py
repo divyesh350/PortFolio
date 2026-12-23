@@ -540,6 +540,31 @@ async def plan_page_instruction(
     history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Generate a single- or multi-step Playwright action plan for a live page."""
+    if re.fullmatch(
+        r"(?:please\s+)?(?:(?:what(?:'s| is)|tell me|report|show me|get|read)\s+)?(?:the\s+)?(?:(?:current|page|tab|website|site|window)\s+)*title(?:\s+of\s+(?:this|the)(?:\s+current)?\s+(?:page|tab|website|site))?[?.!]*",
+        instruction.strip(),
+        re.I,
+    ):
+        return {"action": "done", "reply": page_title or "The current page has no title."}
+    click_title = re.fullmatch(
+        r"""(?:please\s+)?click\s+(?:on\s+)?["'“]?(.+?)["'”]?\s*,?\s*(?:and(?:\s+then)?|then)\s+(?:report|tell me|read|return|show me|give me)\s+(?:the\s+)?(?:(?:new|resulting|page|tab|current)\s+)*title[.!?]*""",
+        instruction.strip(),
+        re.I,
+    )
+    if click_title:
+        label = click_title.group(1).strip()
+        matches = [
+            m[1]
+            for line in elements
+            if (m := re.match(r'^\[(e\d+)\] link "([^"]+)"(?: href="[^"]*")?$', line))
+            and m[2].strip().casefold() == label.casefold()
+        ]
+        if len(matches) != 1:
+            return {
+                "action": "ask_user",
+                "reply": "I couldn't identify a single link with that label. Which link should I open?",
+            }
+        return {"action": "click", "target": matches[0], "reportTitle": True}
     safe_url = sanitize_untrusted_page_text(current_url, 300)
     safe_title = sanitize_untrusted_page_text(page_title, 200)
     safe_elements = [sanitize_untrusted_page_text(el, 220) for el in elements[:40]]
@@ -1375,6 +1400,24 @@ async def run_browser_copilot_turn(
     any_verified_change = False
     for step in steps_to_run:
         step_act = str(step.get("action") or act).lower()
+        if step_act == "takeover":
+            await send_session_command(db, redis_client, active_session.id, "takeover")
+            return {
+                "reply": "The browser needs your input. Continue in Take Over mode.",
+                "sessionId": active_session.id,
+                "sessionStatus": "takeover",
+                "needsInput": True,
+                "actionExecuted": "takeover",
+            }
+        if step_act in ("done", "ask_user"):
+            if step_act == "ask_user":
+                return {
+                    "reply": str(step.get("reply") or "What should I do next?"),
+                    "sessionId": active_session.id,
+                    "sessionStatus": active_session.status,
+                    "needsInput": True,
+                }
+            break
         last_act = step_act
         step_payload = {
             "act": step_act,
@@ -1392,7 +1435,11 @@ async def run_browser_copilot_turn(
             timeout_sec=15.0,
         )
         # Bounded retry (1x) after a fresh snapshot if an element missed transiently
-        if not last_res.get("ok") and step_act in ("click", "fill", "select_option", "check"):
+        if (
+            not plan.get("reportTitle")
+            and not last_res.get("ok")
+            and step_act in ("click", "fill", "select_option", "check")
+        ):
             await send_session_command(
                 db,
                 redis_client,
@@ -1420,7 +1467,14 @@ async def run_browser_copilot_turn(
     reply_text = str(
         plan.get("reply") or f"Executed {last_act} on {last_res.get('currentUrl') or current_url}."
     )
-    if ok and last_act in ("click", "fill", "select_option", "check") and not any_verified_change:
+    if ok and plan.get("reportTitle"):
+        title = last_res.get("title")
+        reply_text = (
+            str(title or "I could not verify a page title.")
+            if any_verified_change
+            else "I could not verify that the link opened."
+        )
+    elif ok and last_act in ("click", "fill", "select_option", "check") and not any_verified_change:
         reply_text = (
             f"Attempted {last_act} on {last_res.get('currentUrl') or current_url}, "
             "though neither the URL nor page text changed — please check the live viewport or clarify the target."

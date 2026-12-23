@@ -146,3 +146,15 @@ async def files(_: SignedInAdmin, db: DatabaseSession):
 @router.post("/workspace/propose")
 async def propose_change(_: SignedInAdmin, db: DatabaseSession, payload: workspace_actions.Change):
     return await workspace_actions.propose(db, payload)
+
+
+@router.get("/drive/files/{sid}")
+async def preview_file(sid: str, _: SignedInAdmin, db: DatabaseSession):
+    return await workspace_actions.file_preview(db, sid)
+
+
+@router.post("/drive/files/{sid}/edits")
+async def propose_edit(
+    sid: str, edit: workspace_actions.SheetEdit, _: SignedInAdmin, db: DatabaseSession
+):
+    return await workspace_actions.propose_sheet_edit(db, sid, edit)

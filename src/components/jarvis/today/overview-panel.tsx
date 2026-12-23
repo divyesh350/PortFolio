@@ -2,8 +2,10 @@ import { cn } from "@/lib/cn";
 import Link from "next/link";
 import { DailyBrief } from "./today-model";
 import type { TodayWorkspace } from "./use-today-workspace";
+import ExecutionPanel from "./execution-panel";
 import { FocusList } from "./workspace";
 export default function OverviewPanel({
+  backgroundVersion,
   mobilePane,
   pulse,
   proactiveItems,
@@ -26,6 +28,7 @@ export default function OverviewPanel({
             : "hidden lg:flex",
         )}
       >
+        <ExecutionPanel version={backgroundVersion} />
         {/* Micro Apps */}
         <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
           <div className="mb-1.5 font-mono text-3xs tracking-label text-cd-muted uppercase">

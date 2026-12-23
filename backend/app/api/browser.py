@@ -28,7 +28,13 @@ from app.api.browser_routes.shared import BROWSER_COPILOT_AGENT_ID, logger
 from app.api.browser_routes.stream import get_browser_session_frame as get_browser_session_frame
 from app.api.browser_routes.stream import router as stream_router
 from app.api.dependencies import DatabaseSession, SignedInAdmin
-from app.api.personal_chrome import DesktopRequest, desktop_request, personal_turn
+from app.api.personal_chrome import (
+    DesktopRequest,
+    desktop_request,
+    pairing_code,
+    personal_turn,
+    revoke,
+)
 from app.browser.copilot import run_browser_copilot_turn
 from app.core.utils import get_redis
 from app.db.models.jarvis import (
@@ -55,6 +61,20 @@ class CopilotTurnRequest(BaseModel):
     pendingUrl: str | None = None
     pendingInstruction: str | None = None
     history: list[dict[str, str]] = []
+
+
+@router.post("/personal-chrome/code")
+async def desktop_code(request: Request, user: SignedInAdmin):
+    if request.headers.get("sec-fetch-site") != "same-origin":
+        raise HTTPException(403, "Use JARVIS.")
+    return await pairing_code(get_redis(request), user)
+
+
+@router.post("/personal-chrome/revoke")
+async def desktop_revoke(request: Request, user: SignedInAdmin):
+    if request.headers.get("sec-fetch-site") != "same-origin":
+        raise HTTPException(403, "Use JARVIS.")
+    return await revoke(get_redis(request), user)
 
 
 @router.post("/personal-chrome")

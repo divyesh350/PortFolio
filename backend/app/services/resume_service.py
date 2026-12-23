@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import logging
+import math
 import re
 from typing import Any
 
@@ -30,7 +31,8 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import get_http_client
+from app.core.config import get_settings
+from app.core.utils import get_http_client, resolve_account_scope
 from app.db.models.cms import Experience, Project, ResumeDocument, SkillGroup
 from app.db.models.jarvis import KnowledgeEmbedding
 from app.services.secrets import resolve_secret
@@ -55,36 +57,62 @@ def compute_content_hash(parts: list[str]) -> str:
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:24]
 
 
-async def generate_gemini_embedding(db: AsyncSession, text: str) -> list[float] | None:
-    """Call locked `gemini-embedding-2` (768d) directly via Gemini REST API."""
-    api_key = await resolve_secret(db, "gemini")
-    if not api_key or not text.strip():
-        return None
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{LOCKED_EMBEDDING_MODEL}:embedContent?key={api_key}"
-    )
-    payload = {
-        "model": f"models/{LOCKED_EMBEDDING_MODEL}",
-        "content": {"parts": [{"text": text.strip()[:8000]}]},
-        "outputDimensionality": LOCKED_EMBEDDING_DIMS,
-    }
+class EmbeddingError(RuntimeError):
+    """Safe to expose in the index UI. Never include provider payloads."""
+
+
+async def embed(
+    db: AsyncSession, text: str, *, query: bool = False, title: str | None = None
+) -> list[float]:
+    if not get_settings().allows_private("gemini"):
+        raise EmbeddingError("Gemini private access or billing not confirmed")
+    key = await resolve_secret(db, "gemini")
+    if not key or not text.strip():
+        raise EmbeddingError("Missing Gemini key" if not key else "Empty document")
+    prefix = "task: search result | query: " if query else f"title: {title or 'none'} | text: "
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{LOCKED_EMBEDDING_MODEL}:embedContent"
     try:
-        client = get_http_client()
-        resp = await client.post(url, json=payload, timeout=20.0)
+        resp = await get_http_client().post(
+            url,
+            headers={"x-goog-api-key": key},
+            json={
+                "model": f"models/{LOCKED_EMBEDDING_MODEL}",
+                "content": {"parts": [{"text": prefix + text.strip()[:8000]}]},
+                "outputDimensionality": LOCKED_EMBEDDING_DIMS,
+            },
+            timeout=20,
+        )
         if not resp.is_success:
-            return None
-        data = resp.json()
-        values = data.get("embedding", {}).get("values")
-        if isinstance(values, list) and len(values) == LOCKED_EMBEDDING_DIMS:
+            raise EmbeddingError(f"Gemini HTTP {resp.status_code}")
+        values = resp.json()["embedding"]["values"]
+        if (
+            isinstance(values, list)
+            and len(values) == LOCKED_EMBEDDING_DIMS
+            and all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)
+            and any(values)
+        ):
             return [float(v) for v in values]
     except httpx.HTTPError as exc:
-        logger.warning("Gemini embedding call failed: %s", exc)
-    return None
+        raise EmbeddingError(type(exc).__name__) from None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    raise EmbeddingError("Invalid Gemini vector")
+
+
+async def generate_gemini_embedding(
+    db: AsyncSession, text: str, *, query: bool = False
+) -> list[float] | None:
+    try:
+        return await embed(db, text, query=query)
+    except EmbeddingError as exc:
+        logger.warning("Embedding unavailable: %s", exc)
+        return None
 
 
 async def parse_resume_pdf_with_gemini(db: AsyncSession, pdf_bytes: bytes) -> dict[str, Any]:
     """Parse PDF bytes via Gemini 4 Hydrogen native multimodal inlineData."""
+    if not get_settings().allows_private("gemini"):
+        raise ValueError("Gemini private access or billing not confirmed")
     api_key = await resolve_secret(db, "gemini")
     if not api_key:
         raise ValueError("GEMINI_API_KEY is required to parse uploaded resume PDFs.")
@@ -101,8 +129,7 @@ async def parse_resume_pdf_with_gemini(db: AsyncSession, pdf_bytes: bytes) -> di
         "education (list of {degree: str, institution: str, year: str|null})."
     )
     url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_4_MODEL}:generateContent?key={api_key}"
+        f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_4_MODEL}:generateContent"
     )
     body = {
         "contents": [
@@ -126,7 +153,7 @@ async def parse_resume_pdf_with_gemini(db: AsyncSession, pdf_bytes: bytes) -> di
     }
     try:
         client = get_http_client()
-        resp = await client.post(url, json=body, timeout=90.0)
+        resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=body, timeout=90.0)
     except httpx.HTTPError as exc:
         raise ValueError(f"Gemini resume extraction request failed: {exc}") from exc
 
@@ -330,9 +357,12 @@ async def apply_resume_portfolio_sync(
 
 async def embed_resume_to_brain(db: AsyncSession, resume: ResumeDocument) -> int:
     """Embed active resume summary into KnowledgeEmbedding (`isPublic=True`) and supersede old."""
+    scope = resolve_account_scope()
     await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == scope.tenant_id,
+            KnowledgeEmbedding.ownerId == scope.owner_id,
             KnowledgeEmbedding.sourceType == "resume",
             KnowledgeEmbedding.isActive.is_(True),
         )
@@ -341,6 +371,8 @@ async def embed_resume_to_brain(db: AsyncSession, resume: ResumeDocument) -> int
     vec = await generate_gemini_embedding(db, resume.summaryText)
     db.add(
         KnowledgeEmbedding(
+            tenantId=scope.tenant_id,
+            ownerId=scope.owner_id,
             title=f"Resume v{resume.version}",
             content=resume.summaryText,
             category="career",

@@ -377,6 +377,10 @@ def test_unified_voice_http_routes(monkeypatch: Any) -> None:
 
 
 async def test_stt_fallback_from_elevenlabs_scribe_to_groq(monkeypatch: Any) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     monkeypatch.setenv("AUTH_SECRET", TEST_SECRET)
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
     db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
@@ -504,7 +508,17 @@ def test_auto_discover_and_provision_agent_ids_on_secret_save(monkeypatch: Any) 
         del self
         return []
 
+    async def fake_catalog(self):
+        from app.services.voice.types import VoiceInfo
+
+        return [VoiceInfo(id="female-voice", name="Test", provider="fish-audio", gender="female")]
+
+    monkeypatch.setattr(
+        "app.services.voice.providers.fish_audio.FishAudioProvider.list_voices", fake_catalog
+    )
+
     async def fake_fish_create(self: Any, config: Any) -> str:
+        assert config.voice_id == "female-voice"
         del self, config
         return "agt_fish_created"
 
@@ -584,6 +598,10 @@ def test_speech_locale_maps_locales_safely() -> None:
 
 @pytest.mark.asyncio
 async def test_groq_stt_receives_language_hint(monkeypatch: Any) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     from app.services.voice.speech_locale import WHISPER_HINGLISH_PROMPT
 
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
@@ -636,6 +654,10 @@ async def test_groq_stt_receives_language_hint(monkeypatch: Any) -> None:
 
 @pytest.mark.asyncio
 async def test_groq_stt_retries_gemini_when_spanish_misdetected(monkeypatch: Any) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
     db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
         "voice": {"speechLocale": "hinglish", "sttOrder": ["groq", "gemini"]}
@@ -676,6 +698,10 @@ async def test_hinglish_groq_hindi_verifies_with_gemini_and_keeps_fallback(
     monkeypatch: Any,
     auth_error: bool,
 ) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
     db.rows[JarvisSettings][0].modelPreferences = {  # type: ignore[index]
         "voice": {"speechLocale": "hinglish", "sttOrder": ["groq", "gemini"]}
@@ -726,6 +752,10 @@ async def test_hinglish_groq_hindi_verifies_with_gemini_and_keeps_fallback(
 
 @pytest.mark.asyncio
 async def test_default_en_in_pins_english_and_rejects_devanagari(monkeypatch: Any) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     db = _InMemVoiceSession({JarvisSettings: [JarvisSettings(id="singleton")]})
     await upsert_secret(db, "groq", "gsk_test_lang_123")  # type: ignore[arg-type]
     await upsert_secret(db, "gemini", "gem_test_key_123")  # type: ignore[arg-type]
@@ -867,6 +897,10 @@ def test_merge_live_call_config_defaults_and_clamps() -> None:
     ],
 )
 async def test_gemini_auth_fallback(monkeypatch: Any, policy: dict) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "trusted_private_providers", "gemini,groq")
+    monkeypatch.setattr(get_settings(), "gemini_billing_confirmed", True)
     from unittest.mock import AsyncMock
 
     import httpx

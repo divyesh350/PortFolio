@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
-from app.core.utils import get_redis
+from app.core.utils import get_redis, owned, resolve_account_scope
 from app.db.models.skills_artifacts import JarvisSkill
 from app.services.orchestrator import (
     execute_skill_run,
@@ -59,7 +59,7 @@ async def list_skills(
     db: DatabaseSession,
     pinned_only: bool = False,
 ) -> list[dict[str, Any]]:
-    query = select(JarvisSkill).order_by(JarvisSkill.createdAt.desc())
+    query = select(JarvisSkill).where(*owned(JarvisSkill)).order_by(JarvisSkill.createdAt.desc())
     if pinned_only:
         query = query.where(JarvisSkill.isPinnedToDeck.is_(True))
     rows = (await db.execute(query)).scalars().all()
@@ -96,13 +96,18 @@ async def create_skill(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     existing = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == payload.slug))
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == payload.slug)
+        )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(
             status_code=409, detail=f"Skill with slug '{payload.slug}' already exists"
         )
+    scope = resolve_account_scope()
     skill = JarvisSkill(
+        tenantId=scope.tenant_id,
+        ownerId=scope.owner_id,
         slug=payload.slug,
         name=payload.name,
         description=payload.description,
@@ -129,7 +134,7 @@ async def get_skill(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
+        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -164,7 +169,7 @@ async def update_skill(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
+        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -182,7 +187,7 @@ async def delete_skill(
     db: DatabaseSession,
 ) -> dict[str, bool]:
     skill = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
+        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -200,7 +205,7 @@ async def run_skill(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     skill = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
+        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")

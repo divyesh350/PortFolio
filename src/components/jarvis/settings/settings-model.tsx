@@ -101,7 +101,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   proactiveTelegramEnabled: true,
   murfMonthlyCharCap: 100000,
   reserveMurfForLiveCall: false,
-  pairedEdgeVoiceId: "en-US-ChristopherNeural",
+  pairedEdgeVoiceId: "en-IN-NeerjaNeural",
   voiceFallbackConfig: DEFAULT_FALLBACK_CONFIG,
   decisionIntelligence: {
     mode: "shadow",

@@ -1436,6 +1436,7 @@ async def forget_memories(
     *,
     scope: AccountScope,
     memory_id: str | None = None,
+    memory_ids: list[str] | None = None,
     subject_key: str | None = None,
     session_id: str | None = None,
     topic_query: str | None = None,
@@ -1449,6 +1450,8 @@ async def forget_memories(
     filters = []
     tombstones: list[tuple[str, str]] = []
 
+    if memory_ids:
+        filters.append(KnowledgeEmbedding.id.in_(memory_ids))
     if memory_id:
         raw_id = memory_id.removeprefix("mem:")
         filters.append(KnowledgeEmbedding.id == raw_id)
@@ -1477,6 +1480,8 @@ async def forget_memories(
     forgotten_subjects: set[str] = set()
     forgotten_messages: set[str] = set()
     for row in rows:
+        if memory_ids:
+            tombstones.append(("memory", row.id))
         row.isActive = False
         row.status = "forgotten"
         row.embedding = None
@@ -1516,7 +1521,7 @@ async def forget_memories(
             .values(summaryText=None, summaryUpToCreatedAt=None)
         )
         summaries_cleared += int(sess_res.rowcount or 0)
-    elif topic_query or subject_key or memory_id:
+    elif topic_query or subject_key or memory_id or memory_ids:
         needles = [n.lower() for n in (topic_query, subject_key) if n]
         for row in rows:
             if row.title:

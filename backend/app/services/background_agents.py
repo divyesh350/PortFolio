@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import AccountScope, account_context, enqueue_arq_job
+from app.db.models.base import new_id
 from app.db.models.jarvis import JarvisMessage
 from app.db.models.skills_artifacts import JarvisArtifact
 from app.db.session import get_db_manager
@@ -294,6 +295,9 @@ async def dispatch_batch(
 ) -> DispatchResult:
     """Persist a scoped batch with revision/constraint metadata before publishing."""
     active_scope = scope or AccountScope()
+    if len(tasks) > 4:
+        raise ValueError("At most four independent tasks per batch")
+    parent_id = new_id() if len(tasks) > 1 else None
     items = []
     for kind, query in tasks:
         task_constraints = (
@@ -321,7 +325,12 @@ async def dispatch_batch(
                 kind="json",
                 sourceType="agent_task",
                 sourceRefId=session,
-                tagsJson=[TAG, kind, f"rev:{plan_revision}"],
+                tagsJson=[
+                    TAG,
+                    kind,
+                    f"rev:{plan_revision}",
+                    *([f"parent:{parent_id}"] if parent_id else []),
+                ],
                 summary="Queued",
                 contentText=json.dumps(payload, ensure_ascii=False),
             )
@@ -329,6 +338,21 @@ async def dispatch_batch(
     db.add_all(items)
     await db.flush()
     ids = [item.id for item in items]
+    if parent_id:
+        db.add(
+            JarvisArtifact(
+                id=parent_id,
+                tenantId=active_scope.tenant_id,
+                ownerId=active_scope.owner_id,
+                title="Parallel tasks",
+                kind="markdown",
+                sourceType="agent_group",
+                sourceRefId=session,
+                tagsJson=["agent-group", *[f"child:{key}" for key in ids]],
+                summary="Running",
+                contentText="",
+            )
+        )
     await db.commit()
     outcomes = await asyncio.gather(*(enqueue_arq_job("run_specialist", key) for key in ids))
     failed = []
@@ -338,6 +362,8 @@ async def dispatch_batch(
             failed.append(kind)
     if failed:
         await db.commit()
+    if parent_id and failed:
+        await reconcile_group(db, parent_id, active_scope)
     queued = [kind for (kind, _), ok in zip(tasks, outcomes, strict=True) if ok]
     reply = ", ".join(queued) + " queued. You can keep talking." if queued else ""
     if failed:
@@ -484,7 +510,10 @@ async def cancel_background_task(
                 cancelled.append(sib.id)
 
     if cancelled:
+        group_id = parent_of(target)
         await db.commit()
+        if group_id:
+            await reconcile_group(db, group_id, active_scope)
     return {"ok": True, "cancelledIds": cancelled}
 
 
@@ -524,12 +553,86 @@ async def retry_background_task(
     target.summary = "Queued"
     await db.commit()
 
+    if parent_of(target):
+        await reconcile_group(db, parent_of(target), active_scope)
     ok = await enqueue_arq_job("run_specialist", target.id)
     if not ok:
         target.summary = "Queue unavailable"
         await db.commit()
+        if parent_of(target):
+            await reconcile_group(db, parent_of(target), active_scope)
         return {"ok": False, "state": "Queue unavailable"}
     return {"ok": True, "state": "Queued", "attempts": meta["attempts"]}
+
+
+def parent_of(row: JarvisArtifact) -> str | None:
+    return next(
+        (t[7:] for t in row.tagsJson or [] if isinstance(t, str) and t.startswith("parent:")), None
+    )
+
+
+def group_state(states: list[str]) -> str:
+    if any(state in ACTIVE for state in states):
+        return "Running"
+    if states and all(state == "Ready" for state in states):
+        return "Ready"
+    if states and all(state == "Cancelled" for state in states):
+        return "Cancelled"
+    if "Needs profile" in states:
+        return "Needs profile"
+    return "Failed"
+
+
+async def reconcile_group(db: AsyncSession, group_id: str, scope: AccountScope) -> None:
+    parent = await db.get(JarvisArtifact, group_id, with_for_update=True, populate_existing=True)
+    if (
+        not parent
+        or parent.sourceType != "agent_group"
+        or parent.isArchived
+        or (parent.tenantId, parent.ownerId) != (scope.tenant_id, scope.owner_id)
+    ):
+        return
+    ids = [tag[6:] for tag in parent.tagsJson if tag.startswith("child:")]
+    children = list(
+        await db.scalars(
+            select(JarvisArtifact)
+            .where(
+                JarvisArtifact.tenantId == scope.tenant_id,
+                JarvisArtifact.ownerId == scope.owner_id,
+                JarvisArtifact.id.in_(ids),
+                JarvisArtifact.isArchived.is_(False),
+                JarvisArtifact.tagsJson.contains([f"parent:{group_id}"]),
+            )
+            .order_by(JarvisArtifact.id)
+            .execution_options(populate_existing=True)
+        )
+    )
+    children = [child for child in children if child.id in ids and parent_of(child) == group_id]
+    states = [child.summary for child in children] + ["Missing"] * (len(ids) - len(children))
+    parent.summary = group_state(states)
+    lines = []
+    for child in children:
+        preview = result_preview(child) if child.summary == "Ready" else ""
+        lines.append(f"{child.tagsJson[1]} · {child.summary} {preview or ''}".strip())
+    parent.contentText = "\n\n".join(lines)
+    parent.sizeBytes = len(parent.contentText.encode())
+    await db.commit()
+
+
+async def heartbeat(maker, task_id: str, attempt: int):
+    while True:
+        await asyncio.sleep(20)
+        async with maker() as db:
+            item = await db.get(JarvisArtifact, task_id, with_for_update=True)
+            if (
+                not item
+                or item.summary != "Running"
+                or item.isArchived
+                or json.loads(item.contentText or "{}").get("attempts", 0) != attempt
+            ):
+                return
+            item.updatedAt = datetime.now(UTC)
+            await db.commit()
 
 
 async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
@@ -556,6 +659,19 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
         item.summary = "Running"
         await db.commit()
 
+    await _publish_live_frame(
+        ctx.get("redis"),
+        {
+            "kind": "background_update",
+            "taskId": task_id,
+            "state": "Running",
+            "tenantId": tenant,
+            "ownerId": owner,
+            "sessionId": item.sourceRefId,
+        },
+        cache_in_recent=False,
+    )
+    pulse = asyncio.create_task(heartbeat(maker, task_id, attempt))
     state = "Failed"
     result = ""
     summary_badge = ""
@@ -654,6 +770,9 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
     except Exception:
         # Never publish provider exceptions or private request details.
         state = "Failed"
+    finally:
+        pulse.cancel()
+        await asyncio.gather(pulse, return_exceptions=True)
 
     async with maker() as db:
         item = await db.get(JarvisArtifact, task_id, with_for_update=True)
@@ -689,7 +808,10 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
         tenant_id = getattr(item, "tenantId", "default") or "default"
         session_ref = item.sourceRefId
         title_out = item.title
+        parent_id = parent_of(item)
         await db.commit()
+        if parent_id:
+            await reconcile_group(db, parent_id, AccountScope(tenant, owner))
     if not already_notified and ctx.get("redis") is not None:
         await _publish_live_frame(
             ctx.get("redis"),
@@ -708,22 +830,50 @@ async def run_specialist(ctx: dict[str, Any], task_id: str) -> None:
 
 
 async def recover_abandoned_tasks(db: AsyncSession) -> int:
-    """Mark stuck Queued/Running background tasks older than 16 minutes as Interrupted."""
-    cutoff = datetime.now(UTC) - timedelta(minutes=16)
+    """Fail lost workers while leaving queued tasks their full queue timeout."""
+    from sqlalchemy import and_, or_
+
+    now = datetime.now(UTC)
     rows = list(
         await db.scalars(
-            select(JarvisArtifact).where(
+            select(JarvisArtifact)
+            .where(
                 JarvisArtifact.tagsJson.contains([TAG]),
-                JarvisArtifact.summary.in_(ACTIVE),
-                JarvisArtifact.updatedAt < cutoff,
+                or_(
+                    and_(
+                        JarvisArtifact.summary == "Running",
+                        JarvisArtifact.updatedAt < now - timedelta(seconds=90),
+                    ),
+                    and_(
+                        JarvisArtifact.summary == "Queued",
+                        JarvisArtifact.updatedAt < now - timedelta(minutes=16),
+                    ),
+                ),
             )
+            .with_for_update(skip_locked=True)
         )
     )
     for row in rows:
-        row.summary = "Interrupted"
+        row.summary = "Failed" if row.summary == "Running" else "Interrupted"
     if rows:
         await db.commit()
+    groups = list(
+        await db.scalars(
+            select(JarvisArtifact).where(
+                JarvisArtifact.sourceType == "agent_group",
+                JarvisArtifact.summary == "Running",
+                JarvisArtifact.isArchived.is_(False),
+            )
+        )
+    )
+    for group in groups:
+        await reconcile_group(db, group.id, AccountScope(group.tenantId, group.ownerId))
     return len(rows)
+
+
+async def sweep_tasks():
+    async with get_db_manager().get_active_session_maker()() as db:
+        await recover_abandoned_tasks(db)
 
 
 def task_summary(row: JarvisArtifact) -> str | None:
@@ -745,20 +895,38 @@ async def recent_tasks(
     scope: AccountScope | None = None,
     session_id: str | None = None,
 ) -> list[dict[str, Any]]:
+    scope = scope or AccountScope()
     stmt = select(JarvisArtifact).where(
         JarvisArtifact.tagsJson.contains([TAG]),
         JarvisArtifact.isArchived.is_(False),
     )
-    if scope is not None:
-        stmt = stmt.where(
-            JarvisArtifact.tenantId == scope.tenant_id,
-            JarvisArtifact.ownerId == scope.owner_id,
-        )
+    stmt = stmt.where(
+        JarvisArtifact.tenantId == scope.tenant_id, JarvisArtifact.ownerId == scope.owner_id
+    )
     if session_id:
         stmt = stmt.where(JarvisArtifact.sourceRefId == session_id)
     rows = await db.scalars(stmt.order_by(JarvisArtifact.createdAt.desc()).limit(25))
+    rows = list(rows)
+    parent_ids = {parent_of(row) for row in rows if parent_of(row)}
+    groups = {}
+    if parent_ids:
+        groups = {
+            g.id: g
+            for g in await db.scalars(
+                select(JarvisArtifact).where(
+                    JarvisArtifact.id.in_(parent_ids),
+                    JarvisArtifact.tenantId == scope.tenant_id,
+                    JarvisArtifact.ownerId == scope.owner_id,
+                    JarvisArtifact.sourceType == "agent_group",
+                    JarvisArtifact.isArchived.is_(False),
+                )
+            )
+        }
     return [
         {
+            "parentId": parent_of(row) if parent_of(row) in groups else None,
+            "parentState": groups[parent_of(row)].summary if parent_of(row) in groups else None,
+            "updated": row.updatedAt.isoformat(),
             "id": row.id,
             "title": row.title,
             "state": task_state(row),

@@ -229,6 +229,10 @@ export interface VoiceUsageResponse {
 }
 
 export interface FallbackConfig {
+  presence?: "silent" | "essential" | "companion";
+  quietStart?: number;
+  quietEnd?: number;
+  gender?: "female" | "male";
   enabled: boolean;
   maxFallbacks: number;
   timeoutMs: number;
@@ -287,17 +291,18 @@ export const DEFAULT_FALLBACK_CONFIG: FallbackConfig = {
     prefixPaddingMs: 300,
     silenceDurationMs: 700,
   },
+  gender: "female",
   speechLocale: "en-IN",
   liveCall: { ...DEFAULT_LIVE_CALL_CONFIG },
   excludedProviders: ["browser-speech-synthesis", "kokoro"],
   providerVoices: {
     "fish-audio": "",
-    murf: "en-US-ken",
+    murf: "",
     elevenlabs: "21m00Tcm4TlvDq8ikWAM",
-    openai: "onyx",
-    azure: "en-US-GuyNeural",
-    google: "en-US-Standard-D",
-    "edge-tts": "en-US-ChristopherNeural",
+    openai: "nova",
+    azure: "en-US-JennyNeural",
+    google: "en-US-Standard-C",
+    "edge-tts": "en-IN-NeerjaNeural",
   },
   providerModels: {
     cartesia: "sonic-3.6",

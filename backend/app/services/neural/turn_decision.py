@@ -29,6 +29,7 @@ from app.services.neural.intent import (
     extract_done_override,
     extract_job_constraints,
     extract_prohibitions,
+    hypothetical_schedule,
     is_ack_only_request,
     is_constraint_amendment,
     is_done_signal,
@@ -205,6 +206,17 @@ def analyze_turn_request(
         override = extract_done_override(clean)
         clean = override if override else "\n".join(pending_tuple)
 
+    if hypothetical_schedule(clean):
+        return TurnDecision(
+            primary_intent="conversation",
+            lead_prompt=clean,
+            selected_agents=(),
+            selected_tools=(),
+            language_code=lang_code,
+            language_instruction=lang_instruction,
+            prohibitions=tuple(sorted(set((*prohibitions, "no_write")))),
+            routing_reason="hypothetical_schedule",
+        )
     # Stop/cancel background search without disturbing the active conversation/practice session.
     if is_stop_search_signal(clean) and not ack_active:
         return TurnDecision(

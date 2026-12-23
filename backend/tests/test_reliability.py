@@ -30,10 +30,17 @@ async def test_ordered_task_context():
         now = datetime(2026, 1, 1, 18, 30, tzinfo=UTC)
         session.add_all(
             [
-                JarvisTask(id=str(i), title=f"Task {i}", dueDate=now + timedelta(hours=i - 1))
+                JarvisTask(
+                    tenantId="default",
+                    ownerId="default",
+                    id=str(i),
+                    title=f"Task {i}",
+                    dueDate=now + timedelta(hours=i - 1),
+                )
                 for i in range(40)
             ]
         )
+        session.add(JarvisTask(tenantId="default", ownerId="other", title="Other", dueDate=now))
         session.flush()
         assert session.execute(task_query("overdue", now)).one()[0].id == "0"
         assert session.execute(task_query("today", now)).first()[2] == 24

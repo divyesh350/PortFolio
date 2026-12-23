@@ -50,15 +50,11 @@ _STREAM_FALLBACK_STATUSES = frozenset({400, 404, 405, 422})
 
 
 def _resolve_murf_voice_id(raw: str | None, default: str) -> str:
-    candidate = (raw or default or "en-US-ken").strip()
-    if _NON_MURF_VOICE_RE.search(candidate):
-        candidate = (default or "en-US-ken").strip()
-    if _MURF_VOICE_RE.fullmatch(candidate) and not _NON_MURF_VOICE_RE.search(candidate):
-        return candidate
-    fallback = (default or "en-US-ken").strip()
-    if _MURF_VOICE_RE.fullmatch(fallback):
-        return fallback
-    return "en-US-ken"
+    for value in (raw, default):
+        candidate = (value or "").strip()
+        if _MURF_VOICE_RE.fullmatch(candidate) and not _NON_MURF_VOICE_RE.search(candidate):
+            return candidate
+    raise VoiceProviderError("No matching Murf voice", provider="murf")
 
 
 def _murf_error_snippet(response: httpx.Response, *, max_len: int = 200) -> str:
@@ -116,7 +112,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
         model = request.model or self.config.default_model or "GEN2"
         if str(model).lower() in ("falcon", "falcon-2.1"):
             model = "GEN2"
-        default_voice = self.config.default_voice_id or "en-US-ken"
+        default_voice = self.config.default_voice_id or ""
         voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)
 
@@ -177,7 +173,7 @@ class MurfVoiceProvider(BaseVoiceProvider):
     async def stream_synthesize(self, request: TTSRequest) -> AsyncIterator[bytes]:
         self._check_policy_guardrails(request)
         trace_id, traceparent = make_traceparent()
-        default_voice = self.config.default_voice_id or "en-US-ken"
+        default_voice = self.config.default_voice_id or ""
         voice_id = _resolve_murf_voice_id(request.voice_id, default_voice)
         clean = clean_speech_text(request.text, max_chars=3000)
 

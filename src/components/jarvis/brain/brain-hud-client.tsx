@@ -9,11 +9,14 @@ import { FactsPrivacyPanel } from "./facts-privacy-panel";
 import FiltersPanel from "./filters-panel";
 import HeaderPanel from "./header-panel";
 import HistoryPanel from "./history-panel";
+import IndexPanel from "./index-panel";
 import MemoryPanel from "./memory-panel";
 import RecallPanel from "./recall-panel";
 import { useBrainWorkspace } from "./use-brain-workspace";
 export function BrainHudClient() {
-  const [viewMode, setViewMode] = useState<"graph" | "facts">("graph");
+  const [viewMode, setViewMode] = useState<"graph" | "facts" | "index">(
+    "graph",
+  );
   const workspace = useBrainWorkspace();
   const {
     canvasRef,
@@ -67,9 +70,18 @@ export function BrainHudClient() {
         >
           Facts &amp; Privacy
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={viewMode === "index"}
+          onClick={() => setViewMode("index")}
+          className="min-h-8 rounded-full px-3 font-mono text-3xs uppercase aria-selected:bg-cd-btn-bg aria-selected:text-cd-btn-ink"
+        >
+          Index
+        </button>
       </div>
 
-      {viewMode === "facts" ? (
+      {viewMode !== "graph" ? (
         <div className="flex h-full flex-col overflow-hidden">
           <header className="flex shrink-0 justify-center border-b border-cd-line bg-cd-bg/95 p-3 backdrop-blur-md">
             <JarvisHudNav compact />
@@ -83,7 +95,11 @@ export function BrainHudClient() {
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <FactsPrivacyPanel onNotice={(n) => setStatusBanner(n)} />
+            {viewMode === "index" ? (
+              <IndexPanel />
+            ) : (
+              <FactsPrivacyPanel onNotice={(n) => setStatusBanner(n)} />
+            )}
           </div>
         </div>
       ) : (

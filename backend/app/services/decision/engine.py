@@ -204,7 +204,10 @@ class DecisionEngine:
         request: DecisionRequest,
         settings: DecisionSettings,
     ) -> DecisionResult:
+        from app.core.config import get_settings
+
         keys = await resolve_many_secrets(db, ["nvidia", "openrouter", "groq"]) if db else {}
+        keys = {name: key for name, key in keys.items() if get_settings().allows_private(name)}
         model = request.model_override or NVIDIA_MODEL
         cache_key = _cache_key(
             scope,

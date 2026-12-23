@@ -67,11 +67,16 @@ async def delete_note_index(
     tenant_id: str | None = None,
 ) -> int:
     """Soft-delete old vectors and remove ObsidianNoteIndex row for deleted/moved notes."""
-    del tenant_id  # Single-user platform
+    from app.core.utils import AccountScope, owned, resolve_account_scope
+
+    current = resolve_account_scope()
+    scope = AccountScope(tenant_id=tenant_id or current.tenant_id, owner_id=current.owner_id)
     norm_rel = relative_path.replace("\\", "/").lstrip("/")
     res = await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == scope.tenant_id,
+            KnowledgeEmbedding.ownerId == scope.owner_id,
             KnowledgeEmbedding.sourceType == "obsidian",
             KnowledgeEmbedding.sourceRef == norm_rel,
             KnowledgeEmbedding.isActive.is_(True),
@@ -80,6 +85,7 @@ async def delete_note_index(
     )
     await db.execute(
         delete(ObsidianNoteIndex).where(
+            *owned(ObsidianNoteIndex, scope),
             ObsidianNoteIndex.relativePath == norm_rel,
         )
     )
@@ -230,6 +236,8 @@ async def index_single_note(
     await db.execute(
         update(KnowledgeEmbedding)
         .where(
+            KnowledgeEmbedding.tenantId == scope.tenant_id,
+            KnowledgeEmbedding.ownerId == scope.owner_id,
             KnowledgeEmbedding.sourceType == "obsidian",
             KnowledgeEmbedding.sourceRef == norm_rel,
             KnowledgeEmbedding.isActive.is_(True),
@@ -251,7 +259,7 @@ async def index_single_note(
             sourceType="obsidian",
             sourceRef=norm_rel,
             b2ObjectKey=None,
-            ingestStatus="ready",
+            ingestStatus="ready" if embedding is not None else "embedding_failed",
             isPublic=parsed.is_public,
             embeddingModel=LOCKED_EMBEDDING_MODEL,
             dimensions=LOCKED_EMBEDDING_DIMS,
