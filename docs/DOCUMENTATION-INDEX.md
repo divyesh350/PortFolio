@@ -1,6 +1,6 @@
 # JARVIS & Portfolio — documentation index
 
-See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0024_task_dependencies`**.
+See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0025_drop_persona_single_active`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 

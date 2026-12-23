@@ -76,7 +76,12 @@ from app.services.life_os_crud import (
     queue_crud_proposal,
     read_life_os_snapshot,
 )
-from app.services.llm_router import ModelSpec, call_llm
+from app.services.llm_router import (
+    ModelSpec,
+    call_llm,
+    output_headroom_for_spec,
+    request_window_for_spec,
+)
 from app.services.media_controller import handle_media_intent
 from app.services.neural.cancellation import RunCancelledError as RunCancelledError
 from app.services.neural.cancellation import _assert_not_cancelled as _assert_not_cancelled
@@ -1781,6 +1786,8 @@ async def run_neural_turn(
         job_listings_payload: list[dict[str, Any]] = []
         tokens_already_streamed = False
         provider_unavailable = False
+        unavailable_reason: str | None = None
+        last_http_status: int | None = None
         context_budget: dict[str, Any] | None = None
         reply_text = ""
         model_used = "pre_router"
@@ -2396,8 +2403,12 @@ async def run_neural_turn(
                 nonlocal context_budget
                 assembled = assemble_turn_context(
                     initial_ctx_inputs,
-                    context_window=spec.context_window,
-                    output_headroom=400 if sliced_tools else 1200,
+                    context_window=request_window_for_spec(spec),
+                    output_headroom=output_headroom_for_spec(
+                        spec,
+                        has_tools=bool(sliced_tools),
+                        max_tokens=400 if sliced_tools else 1600,
+                    ),
                 )
                 context_budget = assembled.budget
                 return assembled.system_prompt, assembled.user_prompt, assembled.history
@@ -2431,6 +2442,11 @@ async def run_neural_turn(
             model_used = str(llm_res.get("model") or "deterministic")
             reply_text = str(llm_res.get("text") or "").strip()
             provider_unavailable = bool(llm_res.get("providerUnavailable"))
+            unavailable_reason = (
+                str(llm_res.get("unavailableReason")) if llm_res.get("unavailableReason") else None
+            )
+            raw_status = llm_res.get("lastHttpStatus")
+            last_http_status = int(raw_status) if isinstance(raw_status, int) else None
             if model_used == "deterministic":
                 if listening_completing and not reply_text:
                     reply_text = synthesize_listening_answer(
@@ -2568,8 +2584,12 @@ async def run_neural_turn(
                         nonlocal context_budget
                         assembled = assemble_turn_context(
                             _inputs,
-                            context_window=spec.context_window,
-                            output_headroom=400 if _has_tools else 1200,
+                            context_window=request_window_for_spec(spec),
+                            output_headroom=output_headroom_for_spec(
+                                spec,
+                                has_tools=_has_tools,
+                                max_tokens=400 if _has_tools else 1600,
+                            ),
                         )
                         context_budget = assembled.budget
                         return assembled.system_prompt, assembled.user_prompt, assembled.history
@@ -2593,6 +2613,13 @@ async def run_neural_turn(
                     if llm_res.get("text"):
                         reply_text = str(llm_res["text"]).strip()
                         model_used = str(llm_res.get("model") or model_used)
+                    if llm_res.get("providerUnavailable"):
+                        provider_unavailable = True
+                        if llm_res.get("unavailableReason"):
+                            unavailable_reason = str(llm_res.get("unavailableReason"))
+                        follow_status = llm_res.get("lastHttpStatus")
+                        if isinstance(follow_status, int):
+                            last_http_status = follow_status
                     if not (llm_res.get("tool_calls") or []):
                         break
 
@@ -2610,7 +2637,12 @@ async def run_neural_turn(
 
         if not reply_text:
             reply_text = _build_deterministic_reply(
-                assistant_name, clean_prompt, regions, tool_outputs
+                assistant_name,
+                clean_prompt,
+                regions,
+                tool_outputs,
+                unavailable_reason=unavailable_reason,
+                last_http_status=last_http_status,
             )
         from app.services.neural.verification import verify_reply
 
@@ -2727,6 +2759,8 @@ async def run_neural_turn(
             "model": model_used,
             "streamed": tokens_already_streamed,
             "providerUnavailable": provider_unavailable,
+            "unavailableReason": unavailable_reason,
+            "lastHttpStatus": last_http_status,
             "contextBudget": context_budget,
             "memoryReceipt": memory_receipt,
             "needsClarification": needs_clarification,
@@ -2859,6 +2893,8 @@ async def run_neural_turn(
             "model": model_used,
             "streamed": tokens_already_streamed,
             "providerUnavailable": provider_unavailable,
+            "unavailableReason": unavailable_reason,
+            "lastHttpStatus": last_http_status,
             "contextBudget": context_budget,
             "memoryReceipt": memory_receipt,
             "backgroundQueued": queued_count,

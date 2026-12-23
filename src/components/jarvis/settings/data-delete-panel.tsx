@@ -24,6 +24,18 @@ interface DataDeleteResponse {
 
 const CONFIRMATION_PHRASE = "DELETE MY DATA";
 
+async function readApiPayload<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  if (!text.trim()) {
+    return {} as T;
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(text.trim() || `Request failed (${res.status}).`);
+  }
+}
+
 export default function DataDeletePanel() {
   const [preview, setPreview] = useState<DataPreviewResponse | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -38,9 +50,11 @@ export default function DataDeletePanel() {
     setError(null);
     try {
       const res = await fetch("/api/settings/data/preview");
-      const data = (await res.json()) as DataPreviewResponse & {
-        detail?: string;
-      };
+      const data = await readApiPayload<
+        DataPreviewResponse & {
+          detail?: string;
+        }
+      >(res);
       if (!res.ok) {
         throw new Error(data.detail || "Could not load data counts.");
       }
@@ -83,7 +97,7 @@ export default function DataDeletePanel() {
           confirmationPhrase: phrase,
         }),
       });
-      const data = (await res.json()) as DataDeleteResponse;
+      const data = await readApiPayload<DataDeleteResponse>(res);
       if (!res.ok) {
         throw new Error(data.detail || "Delete failed.");
       }

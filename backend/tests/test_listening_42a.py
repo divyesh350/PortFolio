@@ -56,7 +56,7 @@ TURN_1_PROFILE = (
 TURN_2_PROFILE_Q = "what you know about my self"
 TURN_3_DONE = "done"
 
-PROVIDER_UNAVAILABLE_SNIPPET = "ai models are currently unavailable"
+PROVIDER_UNAVAILABLE_SNIPPET = "your message is preserved"
 
 DIVYESH_FACTS = (
     (

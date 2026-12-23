@@ -1188,7 +1188,7 @@ Scopes are readonly Gmail, compose, calendar readonly, and tasks. Sending is `gm
 
 Private model access stays deny-by-default. Settings shows **Blocked** until `JARVIS_TRUSTED_PRIVATE_PROVIDERS` lists the saved providers. Gemini also needs `GEMINI_BILLING_CONFIRMED=true`. Changing Strict Free in the UI cannot override that allowlist.
 
-The signed-in owner can delete personal JARVIS data from the Settings danger zone. `GET /api/settings/data/preview` returns live counts. `POST /api/settings/data/delete` requires `{ categories, confirmationPhrase: "DELETE MY DATA" }` and removes only the selected categories: chat, brain, Life OS, Gmail triage cache, skills/artifacts, browser vault, career, and persona (then reseeds the default persona). Login, API keys, Google OAuth, settings, Obsidian vault Markdown, and public portfolio CMS stay in place.
+The signed-in owner can delete personal JARVIS data from the Settings danger zone. `GET /api/settings/data/preview` returns live counts. `POST /api/settings/data/delete` requires `{ categories, confirmationPhrase: "DELETE MY DATA" }` and removes only the selected categories: chat, brain, Life OS, Gmail triage cache, skills/artifacts, browser vault, career, and persona (then reseeds the default persona). Persona reset drops the legacy `idx_persona_single_active` index so a new active default persona can be inserted. Login, API keys, Google OAuth, settings, Obsidian vault Markdown, and public portfolio CMS stay in place.
 
 ### 22.14 Portfolio CMS, resume, Telegram
 

@@ -21,9 +21,10 @@ import contextlib
 import json
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -59,6 +60,16 @@ _FAST_TOOL_MODEL_IDS = frozenset(
     }
 )
 PAID_POLICIES = frozenset({"best_quality", "hybrid"})
+GROQ_FREE_REQUEST_TOKEN_CAP = 8_000
+GROQ_413_RETRY_WINDOW = 4_096
+DEFAULT_HTTP_TIMEOUT_S = 8.0
+NVIDIA_HTTP_TIMEOUT_S = 18.0
+DEFAULT_ATTEMPT_TIMEOUT_S = 10.0
+NVIDIA_ATTEMPT_TIMEOUT_S = 20.0
+_SECRETISH_RE = re.compile(
+    r"(?i)(?:bearer\s+[a-z0-9._\-]+|sk-[a-z0-9_\-]{8,}|gsk_[a-z0-9_\-]{8,}|"
+    r"api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\s\"']+)"
+)
 HELIUM = "gemini-helium"
 REASONING_ORDER = (HELIUM, "gemini-4-hydrogen", "gemini-3.8-flash", "openai/gpt-oss-120b")
 TASK_PROFILES = {
@@ -95,6 +106,74 @@ class ModelSpec:
     is_reasoning: bool = False
     context_window: int = 32_768
     supports_streaming: bool = True
+
+
+def request_window_for_spec(spec: ModelSpec) -> int:
+    """Return the assembly window for a candidate, capping Groq to free-tier TPM."""
+    window = int(spec.context_window or 32_768)
+    if spec.provider == "groq":
+        window = min(window, GROQ_FREE_REQUEST_TOKEN_CAP)
+    return window
+
+
+def output_headroom_for_spec(spec: ModelSpec, *, has_tools: bool, max_tokens: int) -> int:
+    """Reserve completion tokens so Groq prompt + max_tokens stays inside the TPM cap."""
+    base = 400 if has_tools else 1_200
+    if spec.provider == "groq":
+        return max(base, int(max_tokens or base))
+    return base
+
+
+def sanitize_provider_error(text: str, *, limit: int = 240) -> str:
+    """Return a short provider error snippet with credential-looking values removed."""
+    cleaned = _SECRETISH_RE.sub("[redacted]", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:limit]
+
+
+def _sanitize_groq_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """Normalize tool JSON Schema so Groq does not reject empty or free-form objects."""
+    if not tools:
+        return tools
+    sanitized: list[dict[str, Any]] = []
+    for tool in tools:
+        cloned = json.loads(json.dumps(tool))
+        function = cloned.get("function")
+        if not isinstance(function, dict):
+            sanitized.append(cloned)
+            continue
+        params = function.get("parameters")
+        if isinstance(params, dict):
+            params.setdefault("type", "object")
+            properties = params.get("properties")
+            if not isinstance(properties, dict):
+                properties = {}
+                params["properties"] = properties
+            if params.get("required") == []:
+                params.pop("required", None)
+            for schema in properties.values():
+                if (
+                    isinstance(schema, dict)
+                    and schema.get("type") == "object"
+                    and "properties" not in schema
+                ):
+                    schema["properties"] = {}
+                    schema.setdefault("additionalProperties", True)
+            function["parameters"] = params
+        cloned["function"] = function
+        sanitized.append(cloned)
+    return sanitized
+
+
+def _http_timeout_for(provider: str, remaining_s: float) -> float:
+    if provider == "nvidia":
+        return min(NVIDIA_HTTP_TIMEOUT_S, max(DEFAULT_HTTP_TIMEOUT_S, remaining_s - 0.25))
+    return DEFAULT_HTTP_TIMEOUT_S
+
+
+def _attempt_timeout_for(provider: str, remaining_s: float) -> float:
+    cap = NVIDIA_ATTEMPT_TIMEOUT_S if provider == "nvidia" else DEFAULT_ATTEMPT_TIMEOUT_S
+    return min(cap, max(0.1, remaining_s))
 
 
 MODEL_CATALOG: tuple[ModelSpec, ...] = (
@@ -492,8 +571,10 @@ async def _invoke_openai_compatible(
     max_tokens: int = 1200,
     temperature: float = 0.25,
     on_token: Callable[[str], Awaitable[None]] | None = None,
+    timeout_s: float = DEFAULT_HTTP_TIMEOUT_S,
 ) -> dict[str, Any]:
     headers = {"Authorization": f"Bearer {api_key}", **(extra_headers or {})}
+    groq_request = "api.groq.com" in base_url
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": messages,
@@ -503,7 +584,7 @@ async def _invoke_openai_compatible(
     if model_id.startswith("openai/gpt-oss-"):
         payload["reasoning_effort"] = "low"
     if tools:
-        payload["tools"] = tools
+        payload["tools"] = _sanitize_groq_tools(tools) if groq_request else tools
         if isinstance(tool_choice, str) and tool_choice not in ("auto", "none", "required"):
             payload["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
         elif tool_choice is not None:
@@ -524,7 +605,7 @@ async def _invoke_openai_compatible(
             f"{base_url}/chat/completions",
             headers=headers,
             json=stream_payload,
-            timeout=8.0,
+            timeout=timeout_s,
         ) as resp:
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
@@ -547,7 +628,7 @@ async def _invoke_openai_compatible(
         return {"text": "".join(chunks).strip(), "tool_calls": [], "streamed": bool(chunks)}
 
     resp = await client.post(
-        f"{base_url}/chat/completions", headers=headers, json=payload, timeout=8.0
+        f"{base_url}/chat/completions", headers=headers, json=payload, timeout=timeout_s
     )
     resp.raise_for_status()
     data = resp.json()
@@ -865,6 +946,8 @@ async def call_llm(
     }
 
     attempts: list[str] = []
+    last_http_status: int | None = None
+    last_error_detail = ""
 
     deadline = time.monotonic() + 24
     emitted: list[str] = []
@@ -874,6 +957,44 @@ async def call_llm(
         if on_token is not None:
             await on_token(delta)
 
+    def _budget_spec(spec: ModelSpec, *, shrunk: bool = False) -> ModelSpec:
+        window = (
+            GROQ_413_RETRY_WINDOW
+            if shrunk and spec.provider == "groq"
+            else request_window_for_spec(spec)
+        )
+        if window == spec.context_window:
+            return spec
+        return replace(spec, context_window=window)
+
+    def _prompts_for(spec: ModelSpec) -> tuple[str, str, list[dict[str, str]]]:
+        if context_builder is not None:
+            return context_builder(spec)
+        sys_text, user_text, hist = system_prompt, user_prompt, list(history or [])
+        if spec.provider != "groq":
+            return sys_text, user_text, hist
+        from app.services.neural.context_assembler import estimate_tokens
+
+        headroom = output_headroom_for_spec(spec, has_tools=bool(tools), max_tokens=eff_max_tokens)
+        budget = max(512, spec.context_window - headroom)
+        while hist and (
+            estimate_tokens(sys_text)
+            + estimate_tokens(user_text)
+            + sum(estimate_tokens(item.get("content")) for item in hist)
+            > budget
+        ):
+            hist.pop(0)
+        overflow = (
+            estimate_tokens(sys_text)
+            + estimate_tokens(user_text)
+            + sum(estimate_tokens(item.get("content")) for item in hist)
+            - budget
+        )
+        if overflow > 0 and user_text:
+            keep = max(80, len(user_text) - overflow * 4)
+            user_text = user_text[:keep]
+        return sys_text, user_text, hist
+
     for spec in candidates[:4]:
         if time.monotonic() >= deadline:
             break
@@ -882,124 +1003,160 @@ async def call_llm(
         api_key = keys.get(spec.provider)
         if not api_key:
             continue
-        # Re-budget prompt/history for the selected candidate model window on every attempt/failover.
-        if context_builder is not None:
-            eff_system, eff_user, eff_history = context_builder(spec)
-        else:
-            eff_system, eff_user, eff_history = system_prompt, user_prompt, list(history or [])
-        messages_oa: list[dict[str, Any]] = [{"role": "system", "content": eff_system}]
-        for item in eff_history:
-            if item.get("content"):
-                messages_oa.append({"role": item["role"], "content": item["content"]})
-        messages_oa.append({"role": "user", "content": eff_user})
-        chat_turns = [*eff_history, {"role": "user", "content": eff_user}]
-        attempts.append(_format_model_ref(spec.provider, spec.model_id))
-        attempt_started = time.monotonic()
-        try:
-            async with asyncio.timeout(min(10, max(0.1, deadline - time.monotonic()))):
-                if spec.provider == "gemini":
-                    res = await _invoke_gemini(
-                        api_key=api_key,
-                        model_id=spec.model_id,
-                        system_prompt=eff_system,
-                        messages=chat_turns,
-                        tools=tools,
-                        tool_choice=tool_choice,
-                        max_tokens=eff_max_tokens,
-                        temperature=eff_temp,
-                        on_token=track_token if on_token else None,
-                    )
-                elif spec.provider == "anthropic":
-                    res = await _invoke_anthropic(
-                        api_key=api_key,
-                        model_id=spec.model_id,
-                        system_prompt=eff_system,
-                        messages=chat_turns,
-                        tools=tools,
-                        tool_choice=tool_choice,
-                        max_tokens=eff_max_tokens,
-                        temperature=eff_temp,
-                    )
-                else:
-                    extra = (
-                        {"HTTP-Referer": "https://divyesh.mezudion.com", "X-Title": "JARVIS OS"}
-                        if spec.provider == "openrouter"
-                        else None
-                    )
-                    res = await _invoke_openai_compatible(
-                        base_url=base_urls[spec.provider],
-                        api_key=api_key,
-                        model_id=spec.model_id,
-                        messages=messages_oa,
-                        tools=tools,
-                        tool_choice=tool_choice,
-                        extra_headers=extra,
-                        max_tokens=eff_max_tokens,
-                        temperature=eff_temp,
-                        on_token=track_token if on_token else None,
-                    )
+        groq_shrunk = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            budget_spec = _budget_spec(spec, shrunk=groq_shrunk)
+            # Re-budget prompt/history for the selected candidate model window on every attempt/failover.
+            eff_system, eff_user, eff_history = _prompts_for(budget_spec)
+            messages_oa: list[dict[str, Any]] = [{"role": "system", "content": eff_system}]
+            for item in eff_history:
+                if item.get("content"):
+                    messages_oa.append({"role": item["role"], "content": item["content"]})
+            messages_oa.append({"role": "user", "content": eff_user})
+            chat_turns = [*eff_history, {"role": "user", "content": eff_user}]
+            if not groq_shrunk:
+                attempts.append(_format_model_ref(spec.provider, spec.model_id))
+            attempt_started = time.monotonic()
+            http_timeout = _http_timeout_for(spec.provider, remaining)
+            try:
+                async with asyncio.timeout(_attempt_timeout_for(spec.provider, remaining)):
+                    if spec.provider == "gemini":
+                        res = await _invoke_gemini(
+                            api_key=api_key,
+                            model_id=spec.model_id,
+                            system_prompt=eff_system,
+                            messages=chat_turns,
+                            tools=tools,
+                            tool_choice=tool_choice,
+                            max_tokens=eff_max_tokens,
+                            temperature=eff_temp,
+                            on_token=track_token if on_token else None,
+                        )
+                    elif spec.provider == "anthropic":
+                        res = await _invoke_anthropic(
+                            api_key=api_key,
+                            model_id=spec.model_id,
+                            system_prompt=eff_system,
+                            messages=chat_turns,
+                            tools=tools,
+                            tool_choice=tool_choice,
+                            max_tokens=eff_max_tokens,
+                            temperature=eff_temp,
+                        )
+                    else:
+                        extra = (
+                            {"HTTP-Referer": "https://divyesh.mezudion.com", "X-Title": "JARVIS OS"}
+                            if spec.provider == "openrouter"
+                            else None
+                        )
+                        res = await _invoke_openai_compatible(
+                            base_url=base_urls[spec.provider],
+                            api_key=api_key,
+                            model_id=spec.model_id,
+                            messages=messages_oa,
+                            tools=tools,
+                            tool_choice=tool_choice,
+                            extra_headers=extra,
+                            max_tokens=eff_max_tokens,
+                            temperature=eff_temp,
+                            on_token=track_token if on_token else None,
+                            timeout_s=http_timeout,
+                        )
 
-                if res.get("text") or res.get("tool_calls"):
-                    elapsed_ms = (time.monotonic() - attempt_started) * 1000.0
-                    await _record_model_health(
-                        redis_client,
-                        spec.provider,
-                        spec.model_id,
-                        eff_task,
-                        ok=True,
-                        latency_ms=elapsed_ms,
+                    if res.get("text") or res.get("tool_calls"):
+                        elapsed_ms = (time.monotonic() - attempt_started) * 1000.0
+                        await _record_model_health(
+                            redis_client,
+                            spec.provider,
+                            spec.model_id,
+                            eff_task,
+                            ok=True,
+                            latency_ms=elapsed_ms,
+                        )
+                        reason = (
+                            "explicit_override"
+                            if (provider_override or model_override)
+                            else f"{spec.tier}_task_{eff_task}_ranked"
+                        )
+                        return {
+                            **res,
+                            "provider": spec.provider,
+                            "model": _format_model_ref(spec.provider, spec.model_id),
+                            "tier": spec.tier,
+                            "attempts": attempts,
+                            "routingReason": reason,
+                            "taskType": eff_task,
+                        }
+                break
+            except httpx.HTTPStatusError as exc:
+                await _record_model_health(
+                    redis_client,
+                    spec.provider,
+                    spec.model_id,
+                    eff_task,
+                    ok=False,
+                    latency_ms=(time.monotonic() - attempt_started) * 1000.0,
+                )
+                status = exc.response.status_code
+                last_http_status = status
+                last_error_detail = sanitize_provider_error(exc.response.text)
+                logger.warning(
+                    "LLM HTTP %s on %s/%s: %s",
+                    status,
+                    spec.provider,
+                    spec.model_id,
+                    last_error_detail or "no provider detail",
+                )
+                if status == 413 and spec.provider == "groq" and not groq_shrunk:
+                    groq_shrunk = True
+                    continue
+                if status != 413:
+                    scope = (
+                        "*"
+                        if status in (401, 402, 403)
+                        or (status == 429 and spec.provider == "openrouter")
+                        else spec.model_id
                     )
-                    reason = (
-                        "explicit_override"
-                        if (provider_override or model_override)
-                        else f"{spec.tier}_task_{eff_task}_ranked"
+                    seconds = _retry_delay(
+                        exc.response,
+                        default=3600
+                        if status in (401, 402, 403, 404)
+                        else 120
+                        if status == 429
+                        else 45,
                     )
-                    return {
-                        **res,
-                        "provider": spec.provider,
-                        "model": _format_model_ref(spec.provider, spec.model_id),
-                        "tier": spec.tier,
-                        "attempts": attempts,
-                        "routingReason": reason,
-                        "taskType": eff_task,
-                    }
-        except httpx.HTTPStatusError as exc:
-            await _record_model_health(
-                redis_client,
-                spec.provider,
-                spec.model_id,
-                eff_task,
-                ok=False,
-                latency_ms=(time.monotonic() - attempt_started) * 1000.0,
-            )
-            status = exc.response.status_code
-            scope = (
-                "*"
-                if status in (401, 402, 403) or (status == 429 and spec.provider == "openrouter")
-                else spec.model_id
-            )
-            seconds = _retry_delay(
-                exc.response,
-                default=3600 if status in (401, 402, 403, 404) else 120 if status == 429 else 45,
-            )
-            await _mark_cooldown(redis_client, spec.provider, scope, seconds)
-            logger.warning("LLM HTTP %s on %s/%s", status, spec.provider, spec.model_id)
-        except (
-            RuntimeError,
-            TimeoutError,
-            httpx.HTTPError,
-            KeyError,
-            ValueError,
-            TypeError,
-            AttributeError,
-        ) as exc:
-            logger.warning(
-                "LLM invocation failed for %s/%s: %s",
-                spec.provider,
-                spec.model_id,
-                type(exc).__name__,
-            )
-            await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
+                    await _mark_cooldown(redis_client, spec.provider, scope, seconds)
+                break
+            except (
+                RuntimeError,
+                TimeoutError,
+                httpx.HTTPError,
+                KeyError,
+                ValueError,
+                TypeError,
+                AttributeError,
+            ) as exc:
+                logger.warning(
+                    "LLM invocation failed for %s/%s: %s",
+                    spec.provider,
+                    spec.model_id,
+                    type(exc).__name__,
+                )
+                await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
+                break
+            if emitted:
+                return {
+                    "text": "".join(emitted).strip(),
+                    "tool_calls": [],
+                    "provider": spec.provider,
+                    "model": _format_model_ref(spec.provider, spec.model_id),
+                    "attempts": attempts,
+                    "streamed": True,
+                    "incomplete": True,
+                }
         if emitted:
             return {
                 "text": "".join(emitted).strip(),
@@ -1011,7 +1168,7 @@ async def call_llm(
                 "incomplete": True,
             }
 
-    return {
+    failure = {
         "text": None,
         "tool_calls": [],
         "provider": "deterministic",
@@ -1020,3 +1177,8 @@ async def call_llm(
         "providerUnavailable": True,
         "unavailableReason": "all_providers_failed",
     }
+    if last_http_status is not None:
+        failure["lastHttpStatus"] = last_http_status
+    if last_error_detail:
+        failure["lastErrorDetail"] = last_error_detail
+    return failure

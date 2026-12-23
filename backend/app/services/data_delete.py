@@ -6,7 +6,7 @@ import contextlib
 import logging
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils import (
@@ -308,6 +308,27 @@ async def _delete_browser(db: AsyncSession, scope: AccountScope) -> dict[str, in
 
 async def _reset_persona(db: AsyncSession, scope: AccountScope) -> dict[str, int]:
     deleted = await _delete(db, PersonaConfig, *owned(PersonaConfig, scope))
+    # Legacy single-owner rows can sit outside owned() and still occupy the
+    # historical unique index that allowed only one active persona.
+    if scope.tenant_id == "default" and scope.owner_id == "default":
+        deleted += await _delete(
+            db,
+            PersonaConfig,
+            or_(PersonaConfig.tenantId.is_(None), PersonaConfig.tenantId == "default"),
+            or_(PersonaConfig.ownerId.is_(None), PersonaConfig.ownerId == "default"),
+        )
+    await db.flush()
+    await db.execute(
+        update(PersonaConfig)
+        .where(
+            PersonaConfig.isActive.is_(True),
+            or_(
+                PersonaConfig.tenantId.is_(None),
+                PersonaConfig.tenantId == scope.tenant_id,
+            ),
+        )
+        .values(isActive=False)
+    )
     db.add(
         PersonaConfig(
             tenantId=scope.tenant_id,
@@ -318,6 +339,7 @@ async def _reset_persona(db: AsyncSession, scope: AccountScope) -> dict[str, int
             isActive=True,
         )
     )
+    await db.flush()
     return {"deleted": deleted, "reseeded": 1}
 
 

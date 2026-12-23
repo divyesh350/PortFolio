@@ -9,10 +9,13 @@ from fastapi.testclient import TestClient
 
 from app.core.auth import require_admin
 from app.core.security import AdminSessionPayload
+from app.core.utils import AccountScope
+from app.db.models.jarvis import PersonaConfig
 from app.db.session import get_db_session
 from app.main import create_app
 from app.services.data_delete import (
     CONFIRMATION_PHRASE,
+    _reset_persona,
     delete_personal_data,
     is_owner_session,
 )
@@ -22,6 +25,24 @@ from tests.fakes import TEST_SECRET
 class _DummySession:
     async def commit(self) -> None:
         return None
+
+
+class _PersonaSession:
+    def __init__(self) -> None:
+        self.added: list[PersonaConfig] = []
+        self.flushed = 0
+
+    async def execute(self, _stmt: Any) -> Any:
+        class _Result:
+            rowcount = 0
+
+        return _Result()
+
+    def add(self, obj: PersonaConfig) -> None:
+        self.added.append(obj)
+
+    async def flush(self) -> None:
+        self.flushed += 1
 
 
 def test_owner_session_accepts_legacy_admin_role() -> None:
@@ -117,3 +138,21 @@ def test_data_delete_routes_require_owner_and_phrase(monkeypatch: Any) -> None:
     )
     assert ok.status_code == 200
     assert ok.json()["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_reset_persona_reseeds_default_active_row() -> None:
+    db = _PersonaSession()
+    result = await _reset_persona(
+        db,  # type: ignore[arg-type]
+        AccountScope(tenant_id="default", owner_id="default"),
+    )
+    assert result == {"deleted": 0, "reseeded": 1}
+    assert db.flushed >= 2
+    assert len(db.added) == 1
+    seeded = db.added[0]
+    assert seeded.tenantId == "default"
+    assert seeded.ownerId == "default"
+    assert seeded.version == 1
+    assert seeded.isActive is True
+    assert seeded.systemPrompt == "You are JARVIS."

@@ -8,11 +8,41 @@ from app.services.assistant_requests import task_reply
 from app.services.neural.intent import review_entities
 
 
+def _unavailable_model_reply(
+    *,
+    unavailable_reason: str | None = None,
+    last_http_status: int | None = None,
+) -> str:
+    preserved = "Your message is preserved"
+    if last_http_status in (401, 403) or unavailable_reason == "no_eligible_models":
+        return (
+            "AI models could not be reached for this turn, so I could not generate a full answer "
+            f"right now. {preserved} — please retry in a moment or check provider keys in Settings."
+        )
+    if last_http_status == 413:
+        return (
+            "The available free models rejected this turn because the request was too large. "
+            f"{preserved} — please retry in a moment."
+        )
+    if last_http_status == 429:
+        return (
+            "The available free models are rate-limited right now. "
+            f"{preserved} — please retry in a moment."
+        )
+    return (
+        "AI models failed to generate a full answer for this turn. "
+        f"{preserved} — please retry in a moment."
+    )
+
+
 def _build_deterministic_reply(
     assistant_name: str,
     prompt: str,
     regions: list[str],
     tool_outputs: dict[str, Any],
+    *,
+    unavailable_reason: str | None = None,
+    last_http_status: int | None = None,
 ) -> str:
     has_non_rag_output = any(k != "rag" for k in tool_outputs)
     if regions == ["voice"] and not has_non_rag_output:
@@ -231,7 +261,9 @@ def _build_deterministic_reply(
                         lines.append("No results were returned for that query.")
     if not lines:
         lines.append(
-            "AI models are currently unavailable, so I could not generate a full answer right now. "
-            "Your message is preserved — please retry in a moment or check provider keys in Settings."
+            _unavailable_model_reply(
+                unavailable_reason=unavailable_reason,
+                last_http_status=last_http_status,
+            )
         )
     return "\n".join(lines)
