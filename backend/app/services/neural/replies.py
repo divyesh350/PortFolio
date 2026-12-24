@@ -121,7 +121,9 @@ def _build_deterministic_reply(
     proposal_results = [
         v
         for k, v in tool_outputs.items()
-        if (k == "life_os_proposal" or k.startswith("propose_crud_")) and isinstance(v, dict)
+        if (k == "life_os_proposal" or k.startswith(("propose_crud_", "workspace_propose_")))
+        and isinstance(v, dict)
+        and v.get("proposalId")
     ]
     for p in proposal_results:
         lines.append(

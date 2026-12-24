@@ -21,6 +21,7 @@ def test_dated_calendar_events_preroute() -> None:
         hit = route(prompt)
         assert hit is not None
         assert hit["tool"] == "workspace_read"
+    assert route("delete today's calendar events except ProInfra Sunrise Dailies") is None
 
 
 def test_calendar_deterministic_reply_lists_titles() -> None:

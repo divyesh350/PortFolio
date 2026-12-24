@@ -9,6 +9,7 @@ Created: 2026-12-15
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -137,7 +138,17 @@ AGENT_SPECS: tuple[AgentSpec, ...] = (
         region_id="ops",
         orbit_id="google",
         description="Read calendar and files, propose calendar changes and new Sheets.",
-        keywords=("calendar", "google sheet", "spreadsheet", "google drive", "reschedule meeting"),
+        keywords=(
+            "calendar",
+            "event",
+            "events",
+            "meeting",
+            "meetings",
+            "google sheet",
+            "spreadsheet",
+            "google drive",
+            "reschedule meeting",
+        ),
     ),
     AgentSpec(
         id="gmail",
@@ -243,6 +254,17 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
         if spec.id == "browser" and suppress_browser:
             continue
         if spec.id == "life_os" and suppress_finance_only:
+            continue
+        if spec.id == "workspace":
+            workspace_hit = any(
+                kw in low
+                for kw in spec.keywords
+                if kw not in {"event", "events", "meeting", "meetings"}
+            ) or (
+                bool(re.search(r"\b(?:events?|meetings?)\b", low)) and "current events" not in low
+            )
+            if workspace_hit:
+                matched.append(spec.id)
             continue
         if any(kw in low for kw in spec.keywords):
             matched.append(spec.id)

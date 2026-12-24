@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.services.calendar_mutations import infer_mutation_agents, mutation_write_tools
 from app.services.neural.intent import (
     classify_turn_intent,
     detect_language_preference,
@@ -367,8 +368,12 @@ def analyze_turn_request(
         )
 
     agents = tuple(route_prompt_to_agents(clean, requested_agent))
+    if not agents and requested_agent == "auto":
+        agents = tuple(infer_mutation_agents(clean))
     # Suppress write/action tools whenever user explicitly forbids writes.
     tools = list(get_tool_names_for_agents(list(agents), max_tools=8)) if agents else []
+    if not tools and agents:
+        tools = list(mutation_write_tools(list(agents)))
     if "no_write" in prohibitions:
         tools = [
             t for t in tools if t not in ("propose_crud", "workspace_propose", "gmail_propose_send")

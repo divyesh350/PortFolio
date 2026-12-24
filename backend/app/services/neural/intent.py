@@ -603,10 +603,24 @@ def _match_high_confidence_intent(
             "output_key": "research",
             "args": {"query": clean},
         }
-    if requested_agent in ("auto", "workspace") and re.search(
+    calendar_read = re.search(
         r"\b(?:calendar|today'?s events?|events? today|how many events|"
         r"events? (?:are |is )?on|what(?:'s| is) on (?:my )?calendar)\b",
         low,
+    )
+    calendar_mutation = re.search(
+        r"\b(?:create|add|update|delete|remove|reschedule|cancel)\b",
+        low,
+    )
+    calendar_question = re.search(
+        r"\b(?:what|what's|whats|show|list|how many|which|when)\b",
+        low,
+    )
+    if (
+        requested_agent in ("auto", "workspace")
+        and calendar_read
+        and calendar_question
+        and not calendar_mutation
     ):
         return {
             "tool": "workspace_read",

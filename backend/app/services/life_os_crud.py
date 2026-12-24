@@ -60,6 +60,23 @@ from app.services.datetime_parser import (
 
 LIFE_OS_SNAPSHOT_CACHE_KEY = "jarvis:cache:life_os:snapshot"
 LIFE_OS_SNAPSHOT_TTL_SEC = 60
+LIFE_OS_CRUD_ENTITIES = frozenset(
+    {
+        "project",
+        "task",
+        "subtask",
+        "habit",
+        "habit_log",
+        "goal",
+        "area",
+        "finance_entry",
+        "finance_budget",
+        "recurring_commitment",
+        "reminder",
+        "schedule",
+    }
+)
+LIFE_OS_CRUD_OPS = frozenset({"create", "update", "delete"})
 
 
 def _life_os_cache_key() -> str:
@@ -660,6 +677,10 @@ async def queue_crud_proposal(
     """Create a pending `JarvisProposal` for ANY Life OS or Finance CRUD mutation (never auto-approved)."""
     norm_entity = entity.strip().lower()
     norm_op = operation.strip().lower()
+    if norm_entity not in LIFE_OS_CRUD_ENTITIES:
+        return {"ok": False, "error": f"Unsupported entity '{norm_entity}'"}
+    if norm_op not in LIFE_OS_CRUD_OPS:
+        return {"ok": False, "error": f"Unsupported operation '{norm_op}'"}
     row, before = await _find_target_before(db, norm_entity, target_id, match_title)
     resolved_target_id = row.id if row is not None else target_id
 

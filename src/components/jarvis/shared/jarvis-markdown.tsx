@@ -68,11 +68,25 @@ function extractText(node: React.ReactNode): string {
   return "";
 }
 
+const TOOL_JSON_REPLY_RE =
+  /\b(?:propose_crud|workspace_propose)\b[\s\S]*\{[\s\S]*"(?:type|action|entity|operation|filter)"/i;
+
+export function visibleMarkdown(content: string): string {
+  if (
+    TOOL_JSON_REPLY_RE.test(content) ||
+    /"type"\s*:\s*"calendar_event"/.test(content)
+  ) {
+    return "I need a clearer change request before I can queue an approval. Name the task, reminder, or calendar event to create, update, or delete.";
+  }
+  return content;
+}
+
 export function JarvisMarkdown({
   content,
   compact = false,
   className,
 }: JarvisMarkdownProps) {
+  const rendered = visibleMarkdown(content);
   return (
     <div
       className={cn(
@@ -177,7 +191,7 @@ export function JarvisMarkdown({
           hr: () => <hr className="my-4 border-cd-line" />,
         }}
       >
-        {content}
+        {rendered}
       </ReactMarkdown>
     </div>
   );
