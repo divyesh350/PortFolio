@@ -416,13 +416,18 @@ async def me(
 
 async def workspace_settings(settings: Settings) -> Settings:
     """Use the same vault-first client for consent, code exchange and refresh."""
+    from sqlalchemy.exc import SQLAlchemyError
+
     from app.db.session import get_db_manager
     from app.services.secrets import resolve_many_secrets
 
-    async with get_db_manager().get_active_session_maker()() as db:
-        values = await resolve_many_secrets(
-            db, ["google_client_id", "google_client_secret", "google_redirect_uri"]
-        )
+    try:
+        async with get_db_manager().get_active_session_maker()() as db:
+            values = await resolve_many_secrets(
+                db, ["google_client_id", "google_client_secret", "google_redirect_uri"]
+            )
+    except (SQLAlchemyError, OSError, RuntimeError):
+        return settings
     return settings.model_copy(update={k: v for k, v in values.items() if v})
 
 
@@ -447,12 +452,9 @@ async def google_login(
             status_code=status.HTTP_302_FOUND,
         )
 
-    if workspace:
-        if not await get_current_admin(request):
-            return JSONResponse(
-                {"error": "Sign in before linking Google Workspace."}, status_code=401
-            )
-        settings = await workspace_settings(settings)
+    if workspace and not await get_current_admin(request):
+        return JSONResponse({"error": "Sign in before linking Google Workspace."}, status_code=401)
+    settings = await workspace_settings(settings)
     if (
         not settings.google_client_id
         or not settings.google_redirect_uri
@@ -573,7 +575,7 @@ async def google_callback(
             return error_redirect("session_required")
         if getattr(linked_admin, "role", None) != "owner":
             return error_redirect("session_not_owner")
-        settings = await workspace_settings(settings)
+    settings = await workspace_settings(settings)
     token_url = "https://oauth2.googleapis.com/token"
     token_data = {
         "client_id": settings.google_client_id,

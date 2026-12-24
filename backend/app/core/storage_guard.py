@@ -34,6 +34,7 @@ from typing import Literal
 
 import httpx
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -379,12 +380,24 @@ async def run_retention_prune(
 
 
 async def send_telegram_alert(message: str) -> bool:
-    """Send urgent operational alert to Telegram when env credentials exist."""
+    """Send urgent operational alert to Telegram when vault or env credentials exist."""
+    from app.db.session import get_db_manager
+    from app.services.secrets import resolve_secret
+
     settings = get_settings()
-    token = settings.telegram_bot_token.strip()
-    chat_id = settings.my_telegram_chat_id.strip()
+    token = ""
+    chat_id = ""
+    try:
+        maker = get_db_manager().get_active_session_maker()
+        async with maker() as session:
+            token = (await resolve_secret(session, "telegram_bot") or "").strip()
+            chat_id = (await resolve_secret(session, "telegram_chat") or "").strip()
+    except (SQLAlchemyError, OSError, RuntimeError, AttributeError) as exc:
+        logger.warning("Telegram vault lookup skipped: %s", type(exc).__name__)
+    token = token or settings.telegram_bot_token.strip()
+    chat_id = chat_id or settings.telegram_chat_id.strip() or settings.my_telegram_chat_id.strip()
     if not token or not chat_id:
-        logger.warning("Telegram alert skipped (TELEGRAM_BOT_TOKEN / MY_TELEGRAM_CHAT_ID unset).")
+        logger.warning("Telegram alert skipped (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID unset).")
         return False
 
     safe_text = redact_secrets(message)[:3800]

@@ -1,0 +1,55 @@
+# Local Postgres + Redis for MacBook development.
+# Usage: `docker compose -f docker-compose.local.yml up -d`
+# Binds only to loopback so the databases are not reachable from the LAN.
+# Host ports default to 5433 and 6380 to avoid Homebrew Postgres/Redis on 5432/6379.
+
+name: jarvis-local
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: jarvis-postgres-local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LOCAL_POSTGRES_PORT:-5433}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-jarvis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-jarvis}
+      POSTGRES_DB: ${POSTGRES_DB:-jarvis}
+    volumes:
+      - jarvis_local_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-jarvis} -d ${POSTGRES_DB:-jarvis}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: jarvis-redis-local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LOCAL_REDIS_PORT:-6380}:6379"
+    command:
+      - redis-server
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --appendonly
+      - "yes"
+    volumes:
+      - jarvis_local_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  jarvis_local_pg_data:
+  jarvis_local_redis_data:

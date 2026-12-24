@@ -16,6 +16,8 @@
     "test:e2e": "node --import tsx --test tests/e2e/*.test.ts",
     "jarvis:apply": "echo 'scripts/job-runner was removed from this tree' && exit 1",
     "jarvis:worker": "echo 'scripts/job-runner was removed from this tree' && exit 1",
+    "db:local": "docker compose -f docker-compose.local.yml --env-file .env up -d",
+    "db:local:down": "docker compose -f docker-compose.local.yml --env-file .env down",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",

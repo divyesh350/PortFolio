@@ -244,6 +244,9 @@ async def _scheduled_proactive_tick(redis_client: Redis | None = None) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown for DB pools, Redis, and APScheduler."""
+    from app.core.config import load_repo_dotenv
+
+    load_repo_dotenv()
     settings = get_settings()
     db_mgr = get_db_manager()
     redis_client = Redis.from_url(settings.redis_url, decode_responses=True)

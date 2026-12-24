@@ -4,16 +4,47 @@ Description: Pydantic Settings configuration for single-user Portfolio + JARVIS 
 
 Dependencies:
     - pydantic-settings
+    - python-dotenv
 
 Author: Divyesh
 Created: 2026-12-14
 """
 
+import os
+import sys
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from dotenv import load_dotenv
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DOTENV_LOADED = False
+
+
+def load_repo_dotenv() -> None:
+    """Copy repo `.env` values into `os.environ` without overriding the process env."""
+    global _DOTENV_LOADED
+    if _DOTENV_LOADED:
+        return
+    _DOTENV_LOADED = True
+    if "pytest" in sys.modules or os.environ.get("PYTEST_VERSION"):
+        return
+    config_path = Path(__file__).resolve()
+    cwd = Path.cwd()
+    seen: set[Path] = set()
+    for candidate in (
+        cwd / ".env",
+        cwd.parent / ".env",
+        config_path.parents[2] / ".env",
+        config_path.parents[3] / ".env",
+    ):
+        resolved = candidate.resolve()
+        if resolved in seen or not resolved.is_file():
+            continue
+        seen.add(resolved)
+        load_dotenv(resolved, override=False)
 
 
 class Settings(BaseSettings):
@@ -65,7 +96,7 @@ class Settings(BaseSettings):
     b2_key_id: str = Field(default="", alias="B2_KEY_ID")
     b2_app_key: str = Field(default="", alias="B2_APP_KEY")
 
-    # Telegram (from .env only - compulsory)
+    # Telegram fallbacks. Runtime callers prefer the Settings vault, then these env values.
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")
     my_telegram_chat_id: str = Field(default="", alias="MY_TELEGRAM_CHAT_ID")
@@ -76,7 +107,7 @@ class Settings(BaseSettings):
     owner_jwt_key: str = Field(default="", alias="OWNER_JWT_KEY")
     cf_access_aud: str = Field(default="", alias="CF_ACCESS_AUD")
 
-    # Google OAuth (from .env only - NOT from database)
+    # Google OAuth fallbacks. Runtime callers prefer the Settings vault, then these env values.
     google_client_id: str = Field(default="", alias="GOOGLE_CLIENT_ID")
     google_client_secret: str = Field(default="", alias="GOOGLE_CLIENT_SECRET")
     google_redirect_uri: str = Field(default="", alias="GOOGLE_REDIRECT_URI")
@@ -161,4 +192,5 @@ def to_sync_pg_url(url: str) -> str:
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return cached Settings singleton."""
+    load_repo_dotenv()
     return Settings()

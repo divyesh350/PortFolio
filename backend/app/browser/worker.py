@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 
 async def startup(ctx: dict[str, Any]) -> None:
+    from app.core.config import load_repo_dotenv
+
+    load_repo_dotenv()
     settings = get_settings()
     ctx["redis"] = Redis.from_url(settings.redis_url, decode_responses=True)
 
