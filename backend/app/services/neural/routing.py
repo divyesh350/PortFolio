@@ -198,6 +198,36 @@ _TOOL_DECLARATIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "obsidian_read_note",
+            "description": "Read an indexed Obsidian vault note by relative path or title.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "title": {"type": "string"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "obsidian_search_vault",
+            "description": "Search indexed Obsidian vault notes. Optional folder prefix.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "folder": {"type": "string"},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "obsidian_link_project",
             "description": "Link an existing Obsidian note to a Life OS WorkspaceProject hub note.",
             "parameters": {
@@ -308,8 +338,8 @@ _TOOL_DECLARATIONS_BY_NAME: dict[str, dict[str, Any]] = {
 }
 
 
-def select_tools_for_agents(agents: list[str], *, max_tools: int = 6) -> list[dict[str, Any]]:
-    """Return tool declarations sliced to the routed specialist agents (capped around 6)."""
+def select_tools_for_agents(agents: list[str], *, max_tools: int = 8) -> list[dict[str, Any]]:
+    """Return tool declarations sliced to the routed specialist agents (capped around 8)."""
     names = get_tool_names_for_agents(agents, max_tools=max_tools)
     return [_TOOL_DECLARATIONS_BY_NAME[n] for n in names if n in _TOOL_DECLARATIONS_BY_NAME]
 
@@ -371,6 +401,32 @@ def _infer_pinned_tool(prompt: str, sliced_tools: list[dict[str, Any]]) -> str |
         return "gmail_propose_send"
     if "browser_open_or_apply" in names and len(sliced_tools) == 1:
         return "browser_open_or_apply"
+    firecrawl_only = bool(re.search(r"\bfirecrawl\b", low)) and (
+        "no other service" in low or "only" in low or _extract_url_from_prompt(prompt)
+    )
+    if firecrawl_only:
+        if "scrape_website" in names:
+            return "scrape_website"
+        if "research" in names:
+            return "research"
+    if "workspace_read" in names and re.search(
+        r"\b(?:calendar|today'?s events?|events? today|how many events)\b", low
+    ):
+        return "workspace_read"
+    if "obsidian_read_note" in names and re.search(
+        r"\b(?:read|open|show)\b.+\b(?:note|vault|obsidian)\b|\bjarvis router index\b",
+        low,
+    ):
+        return "obsidian_read_note"
+    if "obsidian_search_vault" in names and re.search(
+        r"\b(?:search|find|indexed)\b.+\b(?:vault|obsidian|note)\b", low
+    ):
+        return "obsidian_search_vault"
+    if "research" in names and re.search(
+        r"\b(?:address of|where is|located)\b.+\b(?:in|near|at)\b|\bmuseum\b.+\b(?:in|near)\b",
+        low,
+    ):
+        return "research"
     return None
 
 

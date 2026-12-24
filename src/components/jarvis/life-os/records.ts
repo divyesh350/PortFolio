@@ -33,17 +33,17 @@ export async function writeRecord(
   try {
     const response = await fetch(url, init);
     if (response.ok) return response;
-    if (url === "/api/life-os/tasks") {
-      const detail = (await response.json().catch(() => null))?.detail;
-      notify({
-        tone: "bad",
-        text:
-          typeof detail === "string"
-            ? detail
-            : "Could not confirm task creation. Refresh the list before retrying.",
-      });
-      return { ok: false };
-    }
+    const detail = (await response.json().catch(() => null))?.detail;
+    notify({
+      tone: "bad",
+      text:
+        typeof detail === "string"
+          ? detail
+          : url === "/api/life-os/tasks"
+            ? "Could not confirm task creation. Refresh the list before retrying."
+            : "Could not save changes. Check your connection and try again.",
+    });
+    return { ok: false };
   } catch {
     // A network error must not clear the form or report success.
   }

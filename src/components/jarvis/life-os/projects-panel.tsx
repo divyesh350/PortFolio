@@ -34,6 +34,8 @@ export default function ProjectsPanel({
         >
           <input
             type="text"
+            id="projectTitle"
+            name="projectTitle"
             value={newProjectTitle}
             onChange={(e) => setNewProjectTitle(e.target.value)}
             placeholder="New workspace project…"
@@ -41,12 +43,16 @@ export default function ProjectsPanel({
           />
           <input
             type="text"
+            id="projectSummary"
+            name="projectSummary"
             value={newProjectSummary}
             onChange={(e) => setNewProjectSummary(e.target.value)}
             placeholder="Summary (optional)"
             className="min-w-[150px] flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           <select
+            id="projectStatus"
+            name="projectStatus"
             value={newProjectStatus}
             onChange={(e) => setNewProjectStatus(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -58,6 +64,8 @@ export default function ProjectsPanel({
             ))}
           </select>
           <select
+            id="projectPriority"
+            name="projectPriority"
             value={newProjectPriority}
             onChange={(e) => setNewProjectPriority(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -69,6 +77,8 @@ export default function ProjectsPanel({
             ))}
           </select>
           <select
+            id="projectArea"
+            name="projectArea"
             value={newProjectArea}
             onChange={(e) => setNewProjectArea(e.target.value)}
             className="w-32 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -81,6 +91,8 @@ export default function ProjectsPanel({
             ))}
           </select>
           <select
+            id="projectGoal"
+            name="projectGoal"
             value={newProjectGoal}
             onChange={(e) => setNewProjectGoal(e.target.value)}
             className="w-32 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"

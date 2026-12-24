@@ -59,6 +59,36 @@ async def test_lease_keeps_waiting_for_slow_encoder_start(monkeypatch):
         await stream.aclose()
 
 
+async def test_stream_continues_past_twelve_seconds(monkeypatch):
+    redis = AsyncMock()
+    sub = AsyncMock()
+    redis.pubsub = lambda: sub
+    sub.__aenter__.return_value = sub
+    redis.eval.return_value = True
+    chunks = (
+        [None] * 6
+        + [{"type": "message", "data": "YWJj"}]
+        + [None] * 3
+        + [{"type": "message", "data": "ZA=="}]
+        + [{"type": "message", "data": ""}]
+    )
+    messages = iter(chunks)
+    now = 0.0
+
+    async def get_message(**_kwargs):
+        nonlocal now
+        now += 2
+        return next(messages)
+
+    sub.get_message.side_effect = get_message
+    loop = asyncio.get_running_loop()
+    with monkeypatch.context() as patch:
+        patch.setattr(loop, "time", lambda: now)
+        parts = [part async for part in receive_video(redis, "long")]
+    assert parts == [b"abc", b"d"]
+    assert now > 12
+
+
 @pytest.mark.skipif(
     not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="requires FFmpeg"
 )

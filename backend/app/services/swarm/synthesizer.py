@@ -53,6 +53,8 @@ async def synthesize_swarm_answer(
         pass
     missing = [f"{key}: {reason}" for key, reason in failures.items()]
     body = "\n\n".join(outputs[step.key] for step in plan.steps if outputs.get(step.key))
+    if not missing and body:
+        return body
     if missing:
         body = (body + "\n\nIncomplete steps: " + "; ".join(missing)).strip()
     return body or "The swarm could not finish this request."

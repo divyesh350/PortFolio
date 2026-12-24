@@ -64,6 +64,8 @@ export function TaskViews({
         </p>
         <select
           className={control}
+          id={"task-status-" + task.id}
+          name={"task-status-" + task.id}
           aria-label={"Status for " + task.title}
           value={task.status}
           onChange={(e) => void updateTask(task, "status", e.target.value)}
@@ -151,6 +153,7 @@ export function TaskViews({
               required
               className={cn("block", control)}
               type="date"
+              id="planStart"
               name="start"
             />
           </label>
@@ -160,6 +163,7 @@ export function TaskViews({
               required
               className={cn("block", control)}
               type="date"
+              id="planEnd"
               name="end"
             />
           </label>
@@ -169,6 +173,7 @@ export function TaskViews({
               required
               className={cn("block", control)}
               type="number"
+              id="planDaily"
               name="daily"
               min={1}
               max={1440}
@@ -178,6 +183,7 @@ export function TaskViews({
           <label>
             Skip dates
             <input
+              id="planBlocked"
               name="blocked"
               className={cn("block", control)}
               placeholder="YYYY-MM-DD, …"
@@ -231,6 +237,8 @@ export function TaskViews({
                   <input
                     aria-label={field + " for " + t.title}
                     className={control}
+                    id={field + "-" + t.id}
+                    name={field + "-" + t.id}
                     type="date"
                     value={t[field]?.slice(0, 10) ?? ""}
                     onChange={(e) =>
@@ -247,6 +255,8 @@ export function TaskViews({
                 <input
                   aria-label={"Minutes for " + t.title}
                   className={cn(control, "w-24")}
+                  id={"minutes-" + t.id}
+                  name={"minutes-" + t.id}
                   type="number"
                   min={1}
                   max={525600}
@@ -275,6 +285,8 @@ export function TaskViews({
                           <label className="block py-1" key={u.id}>
                             <input
                               type="checkbox"
+                              id={"dep-" + t.id + "-" + u.id}
+                              name={"dep-" + t.id + "-" + u.id}
                               disabled={busy}
                               checked={ids.includes(u.id)}
                               onChange={(e) =>

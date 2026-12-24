@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,14 +17,20 @@ from app.db.models.base import utc_now
 from app.db.models.jarvis import JarvisChatSession, JarvisMessage
 from app.db.models.workflow import DurableTaskRun
 from app.db.session import get_db_manager
+from app.obsidian import vault_service
+from app.services import workspace_actions as work
+from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
 from app.services.decision.engine import answer_confidence, decision_engine
 from app.services.decision.types import DecisionSettings
+from app.services.gmail_monitor import sync_and_triage_gmail
+from app.services.life_os_crud import read_life_os_snapshot
 from app.services.llm_router import call_llm
 from app.services.research_router import unified_research
 from app.services.swarm.assigner import assign_step_models
 from app.services.swarm.store import load_swarm, mark_lease, plan_from_run, publish_swarm_update
 from app.services.swarm.synthesizer import synthesize_swarm_answer
 from app.services.swarm.types import (
+    ALLOWED_AGENT_IDS,
     MAX_CONCURRENT,
     READ_ONLY_WORKER_TOOLS,
     SWARM_TIMEOUT_SEC,
@@ -80,13 +89,37 @@ def ready_step_keys(steps: list[Any]) -> list[str]:
     return ready
 
 
-async def _collect_sources(db: AsyncSession, step: SwarmStepPlan) -> tuple[str, list[str]]:
-    if step.agent_id not in {"research", "strategy", "auto"}:
+async def _collect_sources(
+    db: AsyncSession, step: SwarmStepPlan, redis_client: Any = None
+) -> tuple[str, list[str]]:
+    if step.agent_id not in ALLOWED_AGENT_IDS:
         return "", []
     try:
+        if step.agent_id == "life_os":
+            snap = await read_life_os_snapshot(db, redis_client=redis_client)
+            return json.dumps(snap, default=str)[:4000], ["life_os_read"]
+        if step.agent_id == "workspace":
+            settings_row = await get_jarvis_settings(db)
+            tz_name = resolve_settings_timezone(settings_row)
+            _now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
+            result = await work.google_read(db, "calendar", start, end)
+            events = result.get("events") if isinstance(result, dict) else []
+            return json.dumps(result, default=str)[:4000], [
+                f"workspace_read:{len(events) if isinstance(events, list) else 0}"
+            ]
+        if step.agent_id == "gmail":
+            result = await sync_and_triage_gmail(db, redis_client, max_messages=15)
+            return json.dumps(result, default=str)[:4000], ["gmail_check_attention"]
+        if step.agent_id == "obsidian":
+            hits = await vault_service.search_obsidian_vault(db, step.brief[:240], top_k=5)
+            return json.dumps(hits, default=str)[:4000], ["obsidian_search_vault"]
+        if step.agent_id not in {"research", "strategy", "auto"}:
+            return "", []
         result = await unified_research(db, step.brief[:500])
-    except Exception:
-        return "", []
+    except Exception as exc:
+        return json.dumps({"ok": False, "error": type(exc).__name__}), [
+            f"{step.agent_id}_read_failed"
+        ]
     snippets: list[str] = []
     data = result.get("data") if isinstance(result, dict) else None
     if isinstance(data, list):
@@ -112,7 +145,9 @@ async def _run_worker(
     assigned: AssignedModel | None,
     prior: dict[str, str],
 ) -> tuple[str, list[str], str | None]:
-    sources_text, sources = await _collect_sources(db, step)
+    if step.agent_id not in ALLOWED_AGENT_IDS:
+        return "", [], "unknown_agent"
+    sources_text, sources = await _collect_sources(db, step, redis_client)
     dep_notes = "\n".join(f"{key}: {prior[key][:800]}" for key in step.depends_on if key in prior)
     user = (
         f"Objective: {step.objective}\n"
@@ -156,6 +191,13 @@ async def _output_ok(
 ) -> bool:
     if not output.strip():
         return False
+    arith = re.search(r"(-?\d+)\s*([+*x\u00d7])\s*(-?\d+)", f"{step.brief} {step.done_when}")
+    if arith:
+        left, op, right = int(arith.group(1)), arith.group(2), int(arith.group(3))
+        expected = str(left + right if op == "+" else left * right)
+        compact = re.sub(r"[^\d-]", "", output)
+        if expected == compact or expected in output:
+            return True
     state = f"doneWhen: {step.done_when}\noutput:\n{output[:2500]}\nsources:\n" + "\n".join(
         sources[:6]
     )
@@ -266,7 +308,8 @@ async def execute_swarm_run(
                 live.startedAt = live.startedAt or utc_now()
                 model = assigned.get(step_key)
                 live.checkpointJson = {
-                    "model": f"{model.provider}/{model.model_id}" if model else None
+                    "model": f"{model.provider}/{model.model_id}" if model else None,
+                    "agentId": live.kind,
                 }
                 current.phase = "running"
                 await db.commit()
@@ -324,9 +367,27 @@ async def execute_swarm_run(
                     live.outputJson = {"text": text, "sources": sources, "model": model_used}
                     live.completedAt = utc_now()
                     live.errorCode = None
+                elif model_used == "unknown_agent":
+                    live.status = "failed"
+                    live.errorCode = "unknown_agent"
+                    live.outputJson = {
+                        "text": text,
+                        "sources": sources,
+                        "model": model_used,
+                        "errorMessage": "unknown_agent",
+                    }
+                    live.completedAt = utc_now()
                 elif attempt < max_attempts:
                     live.status = "pending"
-                    live.errorCode = "weak_output"
+                    live.errorCode = (
+                        "unknown_agent" if model_used == "unknown_agent" else "weak_output"
+                    )
+                    live.outputJson = {
+                        "text": text,
+                        "sources": sources,
+                        "model": model_used,
+                        "errorMessage": live.errorCode,
+                    }
                     previous = assigned.get(step_key)
                     retry_assigned = await assign_step_models(
                         db,
@@ -340,8 +401,15 @@ async def execute_swarm_run(
                         assigned[step_key] = retry_assigned[step_key]
                 else:
                     live.status = "failed"
-                    live.errorCode = "weak_output"
-                    live.outputJson = {"text": text, "sources": sources, "model": model_used}
+                    live.errorCode = (
+                        "unknown_agent" if model_used == "unknown_agent" else "weak_output"
+                    )
+                    live.outputJson = {
+                        "text": text,
+                        "sources": sources,
+                        "model": model_used,
+                        "errorMessage": live.errorCode,
+                    }
                     live.completedAt = utc_now()
                 await db.commit()
                 await publish_swarm_update(redis_client, current)

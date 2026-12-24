@@ -5,16 +5,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.api.life_os_routes.errors import commit_life_os_write
+from app.core.utils import get_redis, owned, resolve_account_scope, stamp_scope
 from app.db.models.life_os import (
     FinanceBudget,
     FinanceEntry,
     RecurringCommitment,
 )
+from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
 
@@ -112,8 +115,15 @@ async def list_budgets(
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope()
     rows = (
-        (await db.execute(select(FinanceBudget).order_by(FinanceBudget.category.asc())))
+        (
+            await db.execute(
+                select(FinanceBudget)
+                .where(*owned(FinanceBudget, scope))
+                .order_by(FinanceBudget.category.asc())
+            )
+        )
         .scalars()
         .all()
     )
@@ -123,20 +133,31 @@ async def list_budgets(
 @router.post("/finance/budgets", status_code=201)
 async def create_budget(
     payload: FinanceBudgetCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     existing = (
-        await db.execute(select(FinanceBudget).where(FinanceBudget.category == payload.category))
+        await db.execute(
+            select(FinanceBudget).where(
+                FinanceBudget.category == payload.category,
+                *owned(FinanceBudget, scope),
+            )
+        )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(
             status_code=409, detail=f"Budget for '{payload.category}' already exists"
         )
-    budget = FinanceBudget(category=payload.category, monthlyLimitPaise=payload.monthlyLimitPaise)
+    budget = stamp_scope(
+        FinanceBudget(category=payload.category, monthlyLimitPaise=payload.monthlyLimitPaise),
+        scope,
+    )
     db.add(budget)
-    await db.commit()
+    await commit_life_os_write(db, action="Budget")
     await db.refresh(budget)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_finance_budget(budget)
 
 
@@ -144,34 +165,50 @@ async def create_budget(
 async def update_budget(
     budget_id: str,
     payload: FinanceBudgetUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     budget = (
-        await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
+        await db.execute(
+            select(FinanceBudget).where(
+                FinanceBudget.id == budget_id,
+                *owned(FinanceBudget, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not budget:
         raise HTTPException(status_code=404, detail="Budget not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(budget, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Budget")
     await db.refresh(budget)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_finance_budget(budget)
 
 
 @router.delete("/finance/budgets/{budget_id}")
 async def delete_budget(
     budget_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     budget = (
-        await db.execute(select(FinanceBudget).where(FinanceBudget.id == budget_id))
+        await db.execute(
+            select(FinanceBudget).where(
+                FinanceBudget.id == budget_id,
+                *owned(FinanceBudget, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not budget:
         raise HTTPException(status_code=404, detail="Budget not found")
     await db.delete(budget)
-    await db.commit()
+    await commit_life_os_write(db, action="Budget")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -183,7 +220,13 @@ async def list_finance_entries(
     category: str | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
-    query = select(FinanceEntry).order_by(desc(FinanceEntry.date)).limit(limit)
+    scope = resolve_account_scope()
+    query = (
+        select(FinanceEntry)
+        .where(*owned(FinanceEntry, scope))
+        .order_by(desc(FinanceEntry.date))
+        .limit(limit)
+    )
     if type:
         query = query.where(FinanceEntry.type == type)
     if category:
@@ -195,20 +238,26 @@ async def list_finance_entries(
 @router.post("/finance/entries", status_code=201)
 async def create_finance_entry(
     payload: FinanceEntryCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    entry = FinanceEntry(
-        amount=payload.amount,
-        amountPaise=payload.amountPaise,
-        type=payload.type,
-        category=payload.category,
-        description=payload.description,
-        date=payload.date or datetime.now(),
+    scope = resolve_account_scope()
+    entry = stamp_scope(
+        FinanceEntry(
+            amount=payload.amount,
+            amountPaise=payload.amountPaise,
+            type=payload.type,
+            category=payload.category,
+            description=payload.description,
+            date=payload.date or datetime.now(),
+        ),
+        scope,
     )
     db.add(entry)
-    await db.commit()
+    await commit_life_os_write(db, action="Finance entry")
     await db.refresh(entry)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_finance_entry(entry)
 
 
@@ -216,34 +265,50 @@ async def create_finance_entry(
 async def update_finance_entry(
     entry_id: str,
     payload: FinanceEntryUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     entry = (
-        await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
+        await db.execute(
+            select(FinanceEntry).where(
+                FinanceEntry.id == entry_id,
+                *owned(FinanceEntry, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Finance entry not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(entry, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Finance entry")
     await db.refresh(entry)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_finance_entry(entry)
 
 
 @router.delete("/finance/entries/{entry_id}")
 async def delete_finance_entry(
     entry_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     entry = (
-        await db.execute(select(FinanceEntry).where(FinanceEntry.id == entry_id))
+        await db.execute(
+            select(FinanceEntry).where(
+                FinanceEntry.id == entry_id,
+                *owned(FinanceEntry, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Finance entry not found")
     await db.delete(entry)
-    await db.commit()
+    await commit_life_os_write(db, action="Finance entry")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -253,7 +318,8 @@ async def list_commitments(
     db: DatabaseSession,
     active_only: bool = True,
 ) -> list[dict[str, Any]]:
-    query = select(RecurringCommitment)
+    scope = resolve_account_scope()
+    query = select(RecurringCommitment).where(*owned(RecurringCommitment, scope))
     if active_only:
         query = query.where(RecurringCommitment.isActive.is_(True))
     query = query.order_by(RecurringCommitment.dayOfMonth.asc())
@@ -264,19 +330,25 @@ async def list_commitments(
 @router.post("/finance/commitments", status_code=201)
 async def create_commitment(
     payload: CommitmentCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    commitment = RecurringCommitment(
-        title=payload.title,
-        category=payload.category,
-        amountPaise=payload.amountPaise,
-        dayOfMonth=payload.dayOfMonth,
-        note=payload.note,
+    scope = resolve_account_scope()
+    commitment = stamp_scope(
+        RecurringCommitment(
+            title=payload.title,
+            category=payload.category,
+            amountPaise=payload.amountPaise,
+            dayOfMonth=payload.dayOfMonth,
+            note=payload.note,
+        ),
+        scope,
     )
     db.add(commitment)
-    await db.commit()
+    await commit_life_os_write(db, action="Commitment")
     await db.refresh(commitment)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_commitment(commitment)
 
 
@@ -284,32 +356,48 @@ async def create_commitment(
 async def update_commitment(
     commitment_id: str,
     payload: CommitmentUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     commitment = (
-        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
+        await db.execute(
+            select(RecurringCommitment).where(
+                RecurringCommitment.id == commitment_id,
+                *owned(RecurringCommitment, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not commitment:
         raise HTTPException(status_code=404, detail="Commitment not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(commitment, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Commitment")
     await db.refresh(commitment)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_commitment(commitment)
 
 
 @router.delete("/finance/commitments/{commitment_id}")
 async def delete_commitment(
     commitment_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     commitment = (
-        await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == commitment_id))
+        await db.execute(
+            select(RecurringCommitment).where(
+                RecurringCommitment.id == commitment_id,
+                *owned(RecurringCommitment, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not commitment:
         raise HTTPException(status_code=404, detail="Commitment not found")
     await db.delete(commitment)
-    await db.commit()
+    await commit_life_os_write(db, action="Commitment")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}

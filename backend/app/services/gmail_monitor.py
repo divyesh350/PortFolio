@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import html
 import json
 import logging
 import re
@@ -316,7 +317,7 @@ async def sync_and_triage_gmail(
                         "threadId": str(d.get("threadId") or ""),
                         "sender": _header_value(hdrs, "From")[:200] or "Unknown",
                         "subject": _header_value(hdrs, "Subject")[:240] or "(No subject)",
-                        "snippet": str(d.get("snippet") or "")[:360],
+                        "snippet": html.unescape(str(d.get("snippet") or ""))[:360],
                         "receivedAt": received_dt,
                     }
                 )
@@ -472,7 +473,7 @@ def serialize_triage_item(item: GmailTriageItem) -> dict[str, Any]:
         "threadId": item.threadId,
         "sender": item.sender,
         "subject": item.subject,
-        "snippet": item.snippet,
+        "snippet": html.unescape(item.snippet or ""),
         "receivedAt": item.receivedAt.isoformat() if item.receivedAt else None,
         "urgency": item.urgency,
         "requiresAttention": item.requiresAttention,

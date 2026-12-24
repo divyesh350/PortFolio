@@ -4,6 +4,7 @@ import CalendarPanel from "./calendar-panel";
 import { cn } from "@/lib/cn";
 import { Mail, Play, RefreshCw, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
 import type { TodayWorkspace } from "./use-today-workspace";
 export default function ActivityPanel({
   gmailSyncing,
@@ -23,9 +24,11 @@ export default function ActivityPanel({
       {thread && <MailPreview thread={thread} close={() => setThread(null)} />}
       {skillResult && (
         <ResultDialog title={skillResult.title} close={closeSkill}>
-          <p role="status" className="wrap-anywhere whitespace-pre-wrap">
-            {skillResult.text}
-          </p>
+          <div role="status" className="wrap-anywhere">
+            <JarvisMarkdown
+              content={skillResult.text.replace(/<br\s*\/?>/gi, "\n")}
+            />
+          </div>
           {!skillResult.running && (
             <div className="flex flex-wrap gap-3">
               <button

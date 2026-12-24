@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.utils import (
     AccountScope,
     owned,
+    owned_or_legacy_owner,
     redis_delete,
     resolve_account_scope,
     tenant_redis_key,
@@ -109,20 +110,20 @@ async def preview_personal_data(
         skill_count += await _count(db, JarvisSkillRun, JarvisSkillRun.skillId.in_(skill_ids))
     skill_count += await _count(db, JarvisArtifact, *_scope_pair(JarvisArtifact, scope))
 
-    task_ids = await _ids(db, JarvisTask.id, *owned(JarvisTask, scope))
+    task_ids = await _ids(db, JarvisTask.id, *owned_or_legacy_owner(JarvisTask, scope))
     life_count = (
-        await _count(db, LifeArea, *owned(LifeArea, scope))
-        + await _count(db, LifeGoal, *owned(LifeGoal, scope))
-        + await _count(db, WorkspaceProject, *owned(WorkspaceProject, scope))
+        await _count(db, LifeArea, *owned_or_legacy_owner(LifeArea, scope))
+        + await _count(db, LifeGoal, *owned_or_legacy_owner(LifeGoal, scope))
+        + await _count(db, WorkspaceProject, *owned_or_legacy_owner(WorkspaceProject, scope))
         + len(task_ids)
-        + await _count(db, HabitDefinition, *owned(HabitDefinition, scope))
-        + await _count(db, HabitLog, *owned(HabitLog, scope))
-        + await _count(db, FinanceBudget, *owned(FinanceBudget, scope))
-        + await _count(db, FinanceEntry, *owned(FinanceEntry, scope))
-        + await _count(db, RecurringCommitment, *owned(RecurringCommitment, scope))
-        + await _count(db, ScheduleWindow, *owned(ScheduleWindow, scope))
-        + await _count(db, Reminder, *owned(Reminder, scope))
-        + await _count(db, JarvisNotification, *owned(JarvisNotification, scope))
+        + await _count(db, HabitDefinition, *owned_or_legacy_owner(HabitDefinition, scope))
+        + await _count(db, HabitLog, *owned_or_legacy_owner(HabitLog, scope))
+        + await _count(db, FinanceBudget, *owned_or_legacy_owner(FinanceBudget, scope))
+        + await _count(db, FinanceEntry, *owned_or_legacy_owner(FinanceEntry, scope))
+        + await _count(db, RecurringCommitment, *owned_or_legacy_owner(RecurringCommitment, scope))
+        + await _count(db, ScheduleWindow, *owned_or_legacy_owner(ScheduleWindow, scope))
+        + await _count(db, Reminder, *owned_or_legacy_owner(Reminder, scope))
+        + await _count(db, JarvisNotification, *owned_or_legacy_owner(JarvisNotification, scope))
     )
     if task_ids:
         life_count += await _count(db, TaskSubtask, TaskSubtask.taskId.in_(task_ids))
@@ -254,34 +255,50 @@ async def _delete_brain(db: AsyncSession, scope: AccountScope) -> dict[str, int]
 
 
 async def _delete_life_os(db: AsyncSession, scope: AccountScope) -> dict[str, int]:
-    task_ids = await _ids(db, JarvisTask.id, *owned(JarvisTask, scope))
+    task_ids = await _ids(db, JarvisTask.id, *owned_or_legacy_owner(JarvisTask, scope))
     deleted = {
         "dependencies": await _delete(
             db,
             TaskDependency,
             TaskDependency.tenantId == scope.tenant_id,
-            TaskDependency.ownerId == scope.owner_id,
+            or_(
+                TaskDependency.ownerId == scope.owner_id,
+                TaskDependency.ownerId.is_(None),
+            ),
         ),
         "subtasks": 0,
         "tasks": 0,
-        "habitLogs": await _delete(db, HabitLog, *owned(HabitLog, scope)),
-        "habits": await _delete(db, HabitDefinition, *owned(HabitDefinition, scope)),
-        "ledger": await _delete(db, FinanceEntry, *owned(FinanceEntry, scope)),
-        "budgets": await _delete(db, FinanceBudget, *owned(FinanceBudget, scope)),
-        "commitments": await _delete(db, RecurringCommitment, *owned(RecurringCommitment, scope)),
-        "reminders": await _delete(db, Reminder, *owned(Reminder, scope)),
-        "notifications": await _delete(db, JarvisNotification, *owned(JarvisNotification, scope)),
-        "schedules": await _delete(db, ScheduleWindow, *owned(ScheduleWindow, scope)),
+        "habitLogs": await _delete(db, HabitLog, *owned_or_legacy_owner(HabitLog, scope)),
+        "habits": await _delete(
+            db, HabitDefinition, *owned_or_legacy_owner(HabitDefinition, scope)
+        ),
+        "ledger": await _delete(db, FinanceEntry, *owned_or_legacy_owner(FinanceEntry, scope)),
+        "budgets": await _delete(db, FinanceBudget, *owned_or_legacy_owner(FinanceBudget, scope)),
+        "commitments": await _delete(
+            db, RecurringCommitment, *owned_or_legacy_owner(RecurringCommitment, scope)
+        ),
+        "reminders": await _delete(db, Reminder, *owned_or_legacy_owner(Reminder, scope)),
+        "notifications": await _delete(
+            db, JarvisNotification, *owned_or_legacy_owner(JarvisNotification, scope)
+        ),
+        "schedules": await _delete(
+            db, ScheduleWindow, *owned_or_legacy_owner(ScheduleWindow, scope)
+        ),
         "projects": 0,
         "goals": 0,
         "areas": 0,
     }
     if task_ids:
         deleted["subtasks"] = await _delete(db, TaskSubtask, TaskSubtask.taskId.in_(task_ids))
-    deleted["tasks"] = await _delete(db, JarvisTask, *owned(JarvisTask, scope))
-    deleted["projects"] = await _delete(db, WorkspaceProject, *owned(WorkspaceProject, scope))
-    deleted["goals"] = await _delete(db, LifeGoal, *owned(LifeGoal, scope))
-    deleted["areas"] = await _delete(db, LifeArea, *owned(LifeArea, scope))
+        deleted["dependencies"] += await _delete(
+            db, TaskDependency, TaskDependency.taskId.in_(task_ids)
+        )
+    deleted["tasks"] = await _delete(db, JarvisTask, *owned_or_legacy_owner(JarvisTask, scope))
+    deleted["projects"] = await _delete(
+        db, WorkspaceProject, *owned_or_legacy_owner(WorkspaceProject, scope)
+    )
+    deleted["goals"] = await _delete(db, LifeGoal, *owned_or_legacy_owner(LifeGoal, scope))
+    deleted["areas"] = await _delete(db, LifeArea, *owned_or_legacy_owner(LifeArea, scope))
     return deleted
 
 

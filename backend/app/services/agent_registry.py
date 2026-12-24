@@ -267,16 +267,23 @@ def route_prompt_to_agents(prompt: str, requested_agent: str = "auto") -> list[s
 AGENT_TOOL_NAMES: dict[str, tuple[str, ...]] = {
     "life_os": ("life_os_read", "propose_crud"),
     "research": ("research", "obsidian_save_note"),
-    "obsidian": ("obsidian_save_note", "obsidian_create_canvas", "obsidian_link_project"),
+    "obsidian": (
+        "obsidian_read_note",
+        "obsidian_search_vault",
+        "obsidian_save_note",
+        "obsidian_create_canvas",
+        "obsidian_link_project",
+    ),
     "workspace": ("workspace_read", "workspace_propose"),
     "gmail": ("gmail_check_attention", "gmail_propose_send"),
     "browser": ("browser_open_or_apply",),
     "skills": (
         "life_os_read",
-        "propose_crud",
+        "workspace_read",
+        "gmail_check_attention",
         "research",
+        "obsidian_search_vault",
         "obsidian_save_note",
-        "browser_open_or_apply",
     ),
     "strategy": ("life_os_read", "research", "obsidian_save_note"),
 }
@@ -292,7 +299,7 @@ _DEFAULT_AUTO_TOOLS: tuple[str, ...] = (
 
 
 def get_tool_names_for_agents(
-    agents: list[str], *, max_tools: int = 6, allow_default_fallback: bool = False
+    agents: list[str], *, max_tools: int = 8, allow_default_fallback: bool = False
 ) -> list[str]:
     """Return deduplicated, order-preserving tool names sliced for the routed agents.
 

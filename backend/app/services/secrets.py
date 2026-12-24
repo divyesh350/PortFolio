@@ -618,7 +618,15 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                     headers={"x-goog-api-key": value},
                 )
                 ok = r.is_success
-                detail = "Gemini models API reachable" if ok else f"HTTP {r.status_code}"
+                detail = (
+                    "Gemini models API reachable"
+                    if ok
+                    else (
+                        "Gemini key rejected (HTTP 401)"
+                        if r.status_code == 401
+                        else f"HTTP {r.status_code}"
+                    )
+                )
             elif norm == "groq":
                 r = await client.get(
                     "https://api.groq.com/openai/v1/models",
@@ -718,8 +726,14 @@ async def test_secret(db: AsyncSession, key_name: str) -> dict[str, Any]:
                 detail = "Google Places API verified" if ok else f"HTTP {r.status_code}"
             elif norm == "browserless_token":
                 r = await client.get(
-                    f"https://production-sfo.browserless.io/pressure?token={value}"
+                    "https://production-sfo.browserless.io/meta",
+                    params={"token": value},
                 )
+                if r.status_code == 404:
+                    r = await client.get(
+                        "https://production-sfo.browserless.io/pressure",
+                        params={"token": value},
+                    )
                 ok = r.status_code in (200, 204)
                 detail = "Browserless token verified" if ok else f"HTTP {r.status_code}"
             elif norm == "anchor_api_key":

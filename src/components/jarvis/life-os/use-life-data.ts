@@ -1,5 +1,5 @@
 import { type JarvisBannerNotice } from "@/components/jarvis/jarvis-hud-nav";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   Area,
   FinanceBudget,
@@ -34,7 +34,7 @@ const paths = {
   areas: "areas",
   goals: "goals",
   projects: "projects",
-  habits: "habits",
+  habits: "habits?active_only=false",
   tasks: "tasks",
   budgets: "finance/budgets",
   entries: "finance/entries?limit=50",
@@ -52,7 +52,8 @@ function useRecords<K extends Resource>(client: QueryClient, name: K) {
         readRecords<RecordsByName[K]>(paths[name], signal),
       staleTime: 30000,
       retry: false,
-      refetchOnWindowFocus: false,
+      refetchOnMount: "always",
+      refetchOnWindowFocus: true,
     },
     client,
   );
@@ -62,6 +63,16 @@ export function useLifeData() {
   // Scope private records to this mounted workspace, including across sign-out.
   const [client] = useState(() => new QueryClient());
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
+  useEffect(() => {
+    const refetchVisible = () => {
+      if (document.visibilityState === "visible") {
+        void client.invalidateQueries({ queryKey: ["life-os"] });
+      }
+    };
+    document.addEventListener("visibilitychange", refetchVisible);
+    return () =>
+      document.removeEventListener("visibilitychange", refetchVisible);
+  }, [client]);
   const [taskFilter, setTaskFilter] = useState<
     "all" | "pending" | "overdue" | "completed"
   >("all");

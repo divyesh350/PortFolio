@@ -35,8 +35,6 @@ export function useHabits({
       setNewHabitTargetPerWeek("7");
       setNotice({ tone: "ok", text: "Habit created." });
       await fetchData("habits");
-    } else {
-      setNotice({ tone: "bad", text: "Could not create habit." });
     }
   };
 
@@ -85,8 +83,6 @@ export function useHabits({
     if (res.ok) {
       setNotice({ tone: "ok", text: `Checked in: ${name}` });
       await fetchData("habits");
-    } else {
-      setNotice({ tone: "bad", text: "Failed to log habit check-in." });
     }
   };
   return {

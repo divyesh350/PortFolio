@@ -396,9 +396,11 @@ export function useSettingsWorkspace() {
           Object.entries(data.checks)
             .map(([name, status]) => name + " · " + status)
             .join(" / ") +
-            (Object.values(data.checks).some((value) => value !== "OK")
-              ? " — Enable the affected API and reconnect to grant access."
-              : ""),
+            (data.checks?.Tasks === "HTTP 403"
+              ? " — Google Tasks returned HTTP 403. Gmail and Calendar can still be OK. Enable the Tasks API, confirm the tasks scope, or reconnect if the token expired."
+              : Object.values(data.checks).some((value) => value !== "OK")
+                ? " — Enable the affected API and reconnect to grant access."
+                : ""),
         );
       } else if (action === "status") {
         setConnectionResult(

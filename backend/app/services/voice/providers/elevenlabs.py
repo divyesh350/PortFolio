@@ -154,13 +154,18 @@ async def probe_elevenlabs_synthesis(
     last_message = ""
     library_blocked = False
     for voice_id in voice_ids[:8]:
-        synth = await client.post(
-            f"{base_url}/v1/text-to-speech/{voice_id}",
-            headers=hdrs,
-            params={"output_format": "mp3_44100_128"},
-            json={"text": "ok", "model_id": "eleven_turbo_v2_5"},
-            timeout=12.0,
-        )
+        try:
+            synth = await client.post(
+                f"{base_url}/v1/text-to-speech/{voice_id}",
+                headers=hdrs,
+                params={"output_format": "mp3_44100_128"},
+                json={"text": "ok", "model_id": "eleven_turbo_v2_5"},
+                timeout=12.0,
+            )
+        except httpx.HTTPError as exc:
+            last_status = 0
+            last_message = type(exc).__name__
+            continue
         if synth.is_success and synth.content and len(synth.content) > 256:
             return True, "ElevenLabs synthesis verified"
         status, message = _parse_elevenlabs_error(synth)
@@ -176,6 +181,13 @@ async def probe_elevenlabs_synthesis(
             False,
             "ElevenLabs free plan cannot use library voices via the API. "
             "Add a cloned or generated voice, or upgrade the plan.",
+        )
+    if last_status == 0:
+        return False, f"Network error: {last_message or 'synthesis failed'}"
+    if last_status == 402:
+        return (
+            False,
+            f"HTTP 402: {last_message or 'quota or plan blocked'} (historical until retested)",
         )
     return False, f"HTTP {last_status}: {last_message or 'synthesis failed'}"
 

@@ -5,16 +5,19 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
+from app.api.life_os_routes.errors import commit_life_os_write
+from app.core.utils import get_redis, owned, resolve_account_scope, stamp_scope
 from app.db.models.life_os import (
     LifeArea,
     LifeGoal,
     WorkspaceProject,
 )
+from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
 
@@ -143,7 +146,8 @@ async def list_areas(
     db: DatabaseSession,
     include_archived: bool = False,
 ) -> list[dict[str, Any]]:
-    query = select(LifeArea)
+    scope = resolve_account_scope()
+    query = select(LifeArea).where(*owned(LifeArea, scope))
     if not include_archived:
         query = query.where(LifeArea.isArchived.is_(False))
     query = query.order_by(LifeArea.sortOrder.asc())
@@ -154,27 +158,35 @@ async def list_areas(
 @router.post("/areas", status_code=201)
 async def create_area(
     payload: AreaCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     existing = (
-        await db.execute(select(LifeArea).where(LifeArea.slug == payload.slug))
+        await db.execute(
+            select(LifeArea).where(LifeArea.slug == payload.slug, *owned(LifeArea, scope))
+        )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(
             status_code=409, detail=f"Area with slug '{payload.slug}' already exists"
         )
-    area = LifeArea(
-        slug=payload.slug,
-        name=payload.name,
-        icon=payload.icon,
-        colorToken=payload.colorToken,
-        description=payload.description,
-        sortOrder=payload.sortOrder,
+    area = stamp_scope(
+        LifeArea(
+            slug=payload.slug,
+            name=payload.name,
+            icon=payload.icon,
+            colorToken=payload.colorToken,
+            description=payload.description,
+            sortOrder=payload.sortOrder,
+        ),
+        scope,
     )
     db.add(area)
-    await db.commit()
+    await commit_life_os_write(db, action="Area")
     await db.refresh(area)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_area(area)
 
 
@@ -182,30 +194,40 @@ async def create_area(
 async def update_area(
     area_id: str,
     payload: AreaUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
+    scope = resolve_account_scope()
+    area = (
+        await db.execute(select(LifeArea).where(LifeArea.id == area_id, *owned(LifeArea, scope)))
+    ).scalar_one_or_none()
     if not area:
         raise HTTPException(status_code=404, detail="Area not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(area, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Area")
     await db.refresh(area)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_area(area)
 
 
 @router.delete("/areas/{area_id}")
 async def delete_area(
     area_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
-    area = (await db.execute(select(LifeArea).where(LifeArea.id == area_id))).scalar_one_or_none()
+    scope = resolve_account_scope()
+    area = (
+        await db.execute(select(LifeArea).where(LifeArea.id == area_id, *owned(LifeArea, scope)))
+    ).scalar_one_or_none()
     if not area:
         raise HTTPException(status_code=404, detail="Area not found")
     await db.delete(area)
-    await db.commit()
+    await commit_life_os_write(db, action="Area")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -230,7 +252,8 @@ async def list_goals(
     status: str | None = None,
     horizon: str | None = None,
 ) -> list[dict[str, Any]]:
-    query = select(LifeGoal).order_by(LifeGoal.createdAt.desc())
+    scope = resolve_account_scope()
+    query = select(LifeGoal).where(*owned(LifeGoal, scope)).order_by(LifeGoal.createdAt.desc())
     if area_id:
         query = query.where(LifeGoal.areaId == area_id)
     if status:
@@ -244,26 +267,32 @@ async def list_goals(
 @router.post("/goals", status_code=201)
 async def create_goal(
     payload: GoalCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    goal = LifeGoal(
-        title=payload.title,
-        kind=payload.kind,
-        target=payload.target,
-        current=payload.current,
-        unit=payload.unit,
-        note=payload.note,
-        horizon=payload.horizon,
-        goalType=payload.goalType,
-        status=payload.status,
-        targetDate=payload.targetDate,
-        areaId=payload.areaId,
-        parentGoalId=payload.parentGoalId,
+    scope = resolve_account_scope()
+    goal = stamp_scope(
+        LifeGoal(
+            title=payload.title,
+            kind=payload.kind,
+            target=payload.target,
+            current=payload.current,
+            unit=payload.unit,
+            note=payload.note,
+            horizon=payload.horizon,
+            goalType=payload.goalType,
+            status=payload.status,
+            targetDate=payload.targetDate,
+            areaId=payload.areaId,
+            parentGoalId=payload.parentGoalId,
+        ),
+        scope,
     )
     db.add(goal)
-    await db.commit()
+    await commit_life_os_write(db, action="Goal")
     await db.refresh(goal)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_goal(goal)
 
 
@@ -271,30 +300,40 @@ async def create_goal(
 async def update_goal(
     goal_id: str,
     payload: GoalUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
+    scope = resolve_account_scope()
+    goal = (
+        await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id, *owned(LifeGoal, scope)))
+    ).scalar_one_or_none()
     if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(goal, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Goal")
     await db.refresh(goal)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_goal(goal)
 
 
 @router.delete("/goals/{goal_id}")
 async def delete_goal(
     goal_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
-    goal = (await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id))).scalar_one_or_none()
+    scope = resolve_account_scope()
+    goal = (
+        await db.execute(select(LifeGoal).where(LifeGoal.id == goal_id, *owned(LifeGoal, scope)))
+    ).scalar_one_or_none()
     if not goal:
         raise HTTPException(status_code=404, detail="Goal not found")
     await db.delete(goal)
-    await db.commit()
+    await commit_life_os_write(db, action="Goal")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -306,7 +345,12 @@ async def list_projects(
     goal_id: str | None = None,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
-    query = select(WorkspaceProject).order_by(WorkspaceProject.createdAt.desc())
+    scope = resolve_account_scope()
+    query = (
+        select(WorkspaceProject)
+        .where(*owned(WorkspaceProject, scope))
+        .order_by(WorkspaceProject.createdAt.desc())
+    )
     if area_id:
         query = query.where(WorkspaceProject.areaId == area_id)
     if goal_id:
@@ -320,21 +364,27 @@ async def list_projects(
 @router.post("/projects", status_code=201)
 async def create_project(
     payload: ProjectCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    project = WorkspaceProject(
-        title=payload.title,
-        summary=payload.summary,
-        status=payload.status,
-        priority=payload.priority,
-        targetDate=payload.targetDate,
-        areaId=payload.areaId,
-        goalId=payload.goalId,
+    scope = resolve_account_scope()
+    project = stamp_scope(
+        WorkspaceProject(
+            title=payload.title,
+            summary=payload.summary,
+            status=payload.status,
+            priority=payload.priority,
+            targetDate=payload.targetDate,
+            areaId=payload.areaId,
+            goalId=payload.goalId,
+        ),
+        scope,
     )
     db.add(project)
-    await db.commit()
+    await commit_life_os_write(db, action="Project")
     await db.refresh(project)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_project(project)
 
 
@@ -342,32 +392,48 @@ async def create_project(
 async def update_project(
     project_id: str,
     payload: ProjectUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     project = (
-        await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))
+        await db.execute(
+            select(WorkspaceProject).where(
+                WorkspaceProject.id == project_id,
+                *owned(WorkspaceProject, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(project, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Project")
     await db.refresh(project)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_project(project)
 
 
 @router.delete("/projects/{project_id}")
 async def delete_project(
     project_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     project = (
-        await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == project_id))
+        await db.execute(
+            select(WorkspaceProject).where(
+                WorkspaceProject.id == project_id,
+                *owned(WorkspaceProject, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     await db.delete(project)
-    await db.commit()
+    await commit_life_os_write(db, action="Project")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}

@@ -196,7 +196,7 @@ _PROHIBITION_NO_APPLY_RE = re.compile(
     re.I,
 )
 _PROHIBITION_NO_WRITE_RE = re.compile(
-    r"\b(?:don['\u2019]?t|do\s+not|never)\s+(?:do\s+anything\s+yet|make\s+changes|save|remember|store|memorize|retain|write|modify|delete|create\s+any|log\s+any)\b|\bno\s+writes?\b|\bkeep\s+(?:this|it)\s+out\s+of\s+memory\b",
+    r"\b(?:don['\u2019]?t|do\s+not|never)\s+(?:do\s+anything\s+yet|make\s+changes|save|remember|store|memorize|retain|write|modify|delete|create\s+any|log\s+any)\b|\bno\s+writes?\b|\bkeep\s+(?:this|it)\s+out\s+of\s+memory\b|\bread[- ]only\b|\bdo not create, modify, delete(?:,| or) send\b|\bdo not (?:create|modify|delete|send) anything\b",
     re.I,
 )
 _PROHIBITION_NO_EMAIL_RE = re.compile(
@@ -591,10 +591,47 @@ def _match_high_confidence_intent(
         low = clean.lower()
     if not clean or len(clean) > 220:
         return None
-    if requested_agent not in ("auto", "life_os", "research", "gmail"):
+    if requested_agent not in ("auto", "life_os", "research", "gmail", "workspace", "obsidian"):
         return None
     if _COMPOUND_CLAUSE_RE.search(low) or "&" in clean or ";" in clean:
         return None
+    if re.search(r"\bfirecrawl\b", low) and (
+        "http://" in low or "https://" in low or "no other service" in low
+    ):
+        return {
+            "tool": "research",
+            "output_key": "research",
+            "args": {"query": clean},
+        }
+    if requested_agent in ("auto", "workspace") and re.search(
+        r"\b(?:calendar|today'?s events?|events? today|how many events)\b", low
+    ):
+        return {
+            "tool": "workspace_read",
+            "output_key": "workspace",
+            "args": {"resource": "calendar"},
+        }
+    if requested_agent in ("auto", "obsidian") and re.search(
+        r"\b(?:read|open|show|search|indexed)\b.+\b(?:note|vault|obsidian)\b|\bjarvis router index\b",
+        low,
+    ):
+        title_m = re.search(r"(?:note|called|titled)\s+(.+)$", clean, re.I)
+        title = (title_m.group(1) if title_m else clean).strip(" .?!")
+        tool = (
+            "obsidian_search_vault"
+            if re.search(r"\b(?:search|indexed)\b", low)
+            else "obsidian_read_note"
+        )
+        return {
+            "tool": tool,
+            "output_key": "obsidian",
+            "args": {"query": clean, "title": title, "path": title if "/" in title else ""},
+        }
+    if requested_agent in ("auto", "research") and re.search(
+        r"\b(?:address of|where is)\b.+\b(?:in|near|at)\b|\bmuseum\b.+\b(?:in|near)\b",
+        low,
+    ):
+        return {"tool": "research", "output_key": "research", "args": {"query": clean}}
     if any(
         w in low for w in ("obsidian", "canvas", "browser", "linkedin", "naukri", "indeed", "apply")
     ):

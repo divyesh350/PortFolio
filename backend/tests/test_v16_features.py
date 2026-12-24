@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from app.browser.providers import list_browser_provider_options
@@ -22,6 +23,8 @@ from app.services.llm_router import select_candidate_models
 from app.services.secrets import resolve_secret, upsert_secret
 from app.services.skill_architect import materialize_skill_from_proposal
 from tests.fakes import TEST_SECRET, FakeRedis, FakeResult
+
+_REQUEST = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(redis=None)))
 
 
 class _InMemSession:
@@ -129,6 +132,8 @@ async def test_approval_gated_life_os_crud_proposal_and_execution() -> None:
     assert res["operation"] == "create"
     assert len(db.rows[WorkspaceProject]) == 1
     assert db.rows[WorkspaceProject][0].title == "AI Agency Launch"
+    assert db.rows[WorkspaceProject][0].tenantId == "default"
+    assert db.rows[WorkspaceProject][0].ownerId == "default"
 
     # Also test task create
     await queue_crud_proposal(
@@ -229,12 +234,14 @@ async def test_habit_log_defaults_to_today_ist() -> None:
         goalId=None,
         isActive=True,
         sortOrder=0,
+        tenantId="default",
+        ownerId="default",
     )
     db.rows[HabitDefinition] = [habit]
 
     # Call log_habit without logDate - should default to today IST
     payload = HabitLogCreate(habitName="Morning Run", completed=True)
-    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+    result = await log_habit("habit-1", payload, None, db, _REQUEST)  # type: ignore[arg-type]
 
     assert result["habitName"] == "Morning Run"
     assert result["completed"] is True
@@ -267,18 +274,20 @@ async def test_habit_log_upsert_toggles_off() -> None:
         goalId=None,
         isActive=True,
         sortOrder=0,
+        tenantId="default",
+        ownerId="default",
     )
     db.rows[HabitDefinition] = [habit]
 
     # First check-in
     payload1 = HabitLogCreate(habitName="Morning Run", logDate=date(2026, 12, 18), completed=True)
-    result1 = await log_habit("habit-1", payload1, None, db)  # type: ignore[arg-type]
+    result1 = await log_habit("habit-1", payload1, None, db, _REQUEST)  # type: ignore[arg-type]
     assert result1["completed"] is True
     assert len(db.rows[HabitLog]) == 1
 
     # Second call with completed=False should UPDATE existing log (toggle off)
     payload2 = HabitLogCreate(habitName="Morning Run", logDate=date(2026, 12, 18), completed=False)
-    result2 = await log_habit("habit-1", payload2, None, db)  # type: ignore[arg-type]
+    result2 = await log_habit("habit-1", payload2, None, db, _REQUEST)  # type: ignore[arg-type]
     assert result2["completed"] is False
     assert len(db.rows[HabitLog]) == 1  # Still only one log
     assert db.rows[HabitLog][0].completed is False
@@ -301,12 +310,14 @@ async def test_habit_log_accepts_explicit_date() -> None:
         goalId=None,
         isActive=True,
         sortOrder=0,
+        tenantId="default",
+        ownerId="default",
     )
     db.rows[HabitDefinition] = [habit]
 
     # Log with explicit past date
     payload = HabitLogCreate(habitName="Reading", logDate=date(2026, 12, 1), completed=True)
-    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+    result = await log_habit("habit-1", payload, None, db, _REQUEST)  # type: ignore[arg-type]
 
     assert result["logDate"] == "2026-12-01"
     assert result["completed"] is True
@@ -329,12 +340,14 @@ async def test_habit_log_ignores_habit_name_uses_id() -> None:
         goalId=None,
         isActive=True,
         sortOrder=0,
+        tenantId="default",
+        ownerId="default",
     )
     db.rows[HabitDefinition] = [habit]
 
     # Try to log with wrong habitName - should use the actual habit's name
     payload = HabitLogCreate(habitName="Wrong Name", logDate=date(2026, 12, 18), completed=True)
-    result = await log_habit("habit-1", payload, None, db)  # type: ignore[arg-type]
+    result = await log_habit("habit-1", payload, None, db, _REQUEST)  # type: ignore[arg-type]
 
     assert result["habitName"] == "Actual Habit"  # Uses actual habit name, not payload
     assert len(db.rows[HabitLog]) == 1
@@ -351,7 +364,7 @@ async def test_habit_log_404_on_missing_habit() -> None:
     payload = HabitLogCreate(habitName="NonExistent", logDate=date(2026, 12, 18), completed=True)
 
     try:
-        await log_habit("non-existent-id", payload, None, db)  # type: ignore[arg-type]
+        await log_habit("non-existent-id", payload, None, db, _REQUEST)  # type: ignore[arg-type]
         raise AssertionError("Expected HTTPException")
     except HTTPException as e:
         assert e.status_code == 404

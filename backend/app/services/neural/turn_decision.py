@@ -368,7 +368,7 @@ def analyze_turn_request(
 
     agents = tuple(route_prompt_to_agents(clean, requested_agent))
     # Suppress write/action tools whenever user explicitly forbids writes.
-    tools = list(get_tool_names_for_agents(list(agents), max_tools=6)) if agents else []
+    tools = list(get_tool_names_for_agents(list(agents), max_tools=8)) if agents else []
     if "no_write" in prohibitions:
         tools = [
             t for t in tools if t not in ("propose_crud", "workspace_propose", "gmail_propose_send")

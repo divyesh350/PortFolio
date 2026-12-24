@@ -14,6 +14,7 @@ export interface SwarmStepDto {
   model?: string | null;
   output?: string | null;
   error?: string | null;
+  errorMessage?: string | null;
   startedAt?: string | null;
   completedAt?: string | null;
 }
@@ -176,7 +177,13 @@ export function SwarmPanel({
                     <p className="mt-1 text-xs text-cd-text-soft">
                       {step.objective || step.brief}
                     </p>
-                    {open && step.output ? (
+                    {step.status === "failed" &&
+                    (step.errorMessage || step.error) ? (
+                      <p className="mt-1 font-mono text-3xs text-cd-muted uppercase">
+                        {step.errorMessage || step.error}
+                      </p>
+                    ) : null}
+                    {open && step.output && step.status !== "failed" ? (
                       <pre
                         className={cn(
                           "mt-2 max-h-40 overflow-auto font-mono text-3xs whitespace-pre-wrap text-cd-muted",
@@ -184,6 +191,16 @@ export function SwarmPanel({
                       >
                         {step.output}
                       </pre>
+                    ) : null}
+                    {open && step.status === "failed" && step.output ? (
+                      <details className="mt-2">
+                        <summary className="cursor-pointer font-mono text-3xs text-cd-muted uppercase">
+                          Last attempt
+                        </summary>
+                        <pre className="mt-1 max-h-40 overflow-auto font-mono text-3xs whitespace-pre-wrap text-cd-muted">
+                          {step.output}
+                        </pre>
+                      </details>
                     ) : null}
                     {step.status === "failed" || step.status === "cancelled" ? (
                       <button

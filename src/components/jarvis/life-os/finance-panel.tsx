@@ -31,6 +31,8 @@ export default function FinancePanel({
         >
           <input
             type="text"
+            id="entryDesc"
+            name="entryDesc"
             value={newEntryDesc}
             onChange={(e) => setNewEntryDesc(e.target.value)}
             placeholder="Description…"
@@ -40,12 +42,16 @@ export default function FinancePanel({
             type="number"
             min="1"
             step="1"
+            id="entryRupees"
+            name="entryRupees"
             value={newEntryRupees}
             onChange={(e) => setNewEntryRupees(e.target.value)}
             placeholder="₹ Amount"
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
           />
           <select
+            id="entryCategory"
+            name="entryCategory"
             value={newEntryCategory}
             onChange={(e) => setNewEntryCategory(e.target.value)}
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -57,6 +63,8 @@ export default function FinancePanel({
             ))}
           </select>
           <select
+            id="entryType"
+            name="entryType"
             value={newEntryType}
             onChange={(e) => setNewEntryType(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"

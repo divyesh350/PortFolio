@@ -44,6 +44,7 @@ from app.db.models.jarvis import (
     PersonaConfig,
 )
 from app.db.models.life_os import FinanceEntry, ScheduleWindow
+from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
 from app.obsidian import vault_service
 from app.obsidian.wiki_compiler import compile_wiki_incremental
@@ -57,7 +58,11 @@ from app.services.agent_registry import (
     route_prompt_to_agents,
 )
 from app.services.assistant_requests import browser_request, detail_request
-from app.services.datetime_parser import resolve_settings_timezone, resolve_timezone
+from app.services.datetime_parser import (
+    local_day_bounds_utc,
+    resolve_settings_timezone,
+    resolve_timezone,
+)
 from app.services.decision import decision_engine, should_skip_decision_api
 from app.services.decision.telemetry import record_decision_event
 from app.services.decision.types import DecisionSettings
@@ -168,6 +173,16 @@ from app.services.session_context import (
     save_session_context,
 )
 from app.services.skill_architect import materialize_skill_from_proposal
+from app.services.skill_run_guards import (
+    apply_news_window_to_tool_results,
+    coverage_note_for_missing_reads,
+    missing_skill_reads,
+    required_skill_reads,
+    rewrite_false_empty_calendar,
+    skill_instruction_text,
+    skill_news_window_hours,
+    skill_prefers_firecrawl,
+)
 from app.services.task_context import read_tasks, task_move
 from app.services.telemetry_bus import TelemetryRunHandle, start_run
 
@@ -184,6 +199,8 @@ _READ_ONLY_TOOLS = frozenset(
         "search_news",
         "scrape_website",
         "find_businesses_without_website",
+        "obsidian_read_note",
+        "obsidian_search_vault",
     }
 )
 
@@ -357,6 +374,9 @@ async def _execute_tool_call(
 
     if name == "web_search":
         q = str(args.get("query") or prompt)
+        provider = str(args.get("provider") or "")
+        if re.search(r"\bfirecrawl\b", q, re.I):
+            provider = "firecrawl"
         await handle.emit(
             "tool_start",
             "research",
@@ -375,7 +395,9 @@ async def _execute_tool_call(
                 if isinstance(parsed, dict):
                     res = parsed
         if res is None:
-            res = await web_search(db, q, limit=int(args.get("limit") or 6))
+            res = await web_search(
+                db, q, limit=int(args.get("limit") or 6), provider=provider or None
+            )
             if isinstance(res, dict) and not res.get("error") and res.get("results"):
                 await redis_set_str(
                     redis_client,
@@ -397,6 +419,9 @@ async def _execute_tool_call(
 
     if name == "search_news":
         q = str(args.get("query") or prompt)
+        provider = str(args.get("provider") or "")
+        if re.search(r"\bfirecrawl\b", q, re.I):
+            provider = "firecrawl"
         await handle.emit(
             "tool_start",
             "research",
@@ -406,7 +431,7 @@ async def _execute_tool_call(
             orbit_id="models",
             status="running",
         )
-        res = await search_news(db, q, limit=int(args.get("limit") or 8))
+        res = await search_news(db, q, limit=int(args.get("limit") or 8), provider=provider or None)
         await handle.emit(
             "tool_done",
             "research",
@@ -472,6 +497,10 @@ async def _execute_tool_call(
 
     if name == "research":
         q = str(args.get("query") or prompt)
+        if str(args.get("provider") or "").lower() == "firecrawl" and not re.search(
+            r"\bfirecrawl\b", q, re.I
+        ):
+            q = f"{q} using Firecrawl".strip()
         ctx_args = args.get("context") or {}
         ctx = ResearchContext(
             project_ref=ctx_args.get("projectRef"),
@@ -553,6 +582,97 @@ async def _execute_tool_call(
         )
         return {"noteSaved": True, **res}
 
+    if name == "obsidian_read_note":
+        await handle.emit(
+            "tool_start",
+            "rag",
+            "Reading Obsidian note",
+            tool_id="obsidian",
+            tool_name="obsidian_read_note",
+            orbit_id="vault",
+            status="running",
+        )
+        path = str(args.get("path") or "").strip()
+        title = str(args.get("title") or args.get("query") or prompt).strip()
+        note = None
+        if path:
+            note = (
+                await db.execute(
+                    select(ObsidianNoteIndex).where(
+                        ObsidianNoteIndex.relativePath == path,
+                        *owned(ObsidianNoteIndex, scope),
+                    )
+                )
+            ).scalar_one_or_none()
+        if note is None and title:
+            note = (
+                (
+                    await db.execute(
+                        select(ObsidianNoteIndex).where(
+                            ObsidianNoteIndex.title.ilike(f"%{title[:120]}%"),
+                            *owned(ObsidianNoteIndex, scope),
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+        if note is None:
+            result = {"ok": False, "error": "Note not found"}
+        else:
+            content = None
+            try:
+                vault_path = vault_service.resolve_safe_vault_path(
+                    get_settings().obsidian_vault_path, note.relativePath
+                )
+                if vault_path.is_file():
+                    content = vault_path.read_text(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                content = None
+            result = {
+                "ok": True,
+                "relativePath": note.relativePath,
+                "title": note.title,
+                "content": content,
+            }
+        await handle.emit(
+            "tool_done",
+            "rag",
+            f"Read {result.get('relativePath') or 'note'}",
+            tool_id="obsidian",
+            tool_name="obsidian_read_note",
+            orbit_id="vault",
+            status="ok" if result.get("ok") else "error",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return result
+
+    if name == "obsidian_search_vault":
+        query = str(args.get("query") or prompt).strip()
+        await handle.emit(
+            "tool_start",
+            "rag",
+            f"Searching vault · {query[:60]}",
+            tool_id="obsidian",
+            tool_name="obsidian_search_vault",
+            orbit_id="vault",
+            status="running",
+        )
+        hits = await vault_service.search_obsidian_vault(
+            db, query, folder=args.get("folder"), top_k=int(args.get("top_k") or 5)
+        )
+        await handle.emit(
+            "tool_done",
+            "rag",
+            f"Found {len(hits)} vault hits",
+            tool_id="obsidian",
+            tool_name="obsidian_search_vault",
+            orbit_id="vault",
+            status="ok",
+            latency_ms=int((time.monotonic() - t0) * 1000),
+        )
+        return {"ok": True, "hits": hits}
+
     if name == "obsidian_create_canvas":
         title = str(args.get("title") or "Brainstorm Canvas")
         await handle.emit(
@@ -611,13 +731,37 @@ async def _execute_tool_call(
 
         try:
             if name == "workspace_read":
+                await handle.emit(
+                    "tool_start",
+                    "voice",
+                    "Reading Google Calendar",
+                    tool_id="google",
+                    tool_name="workspace_read",
+                    orbit_id="google",
+                    status="running",
+                )
                 dt = TypeAdapter(AwareDatetime | None)
-                return await work.google_read(
+                result = await work.google_read(
                     db,
                     args.get("resource", "calendar"),
                     dt.validate_python(args.get("start")),
                     dt.validate_python(args.get("end")),
                 )
+                events = result.get("events") if isinstance(result, dict) else None
+                event_count = len(events) if isinstance(events, list) else 0
+                await handle.emit(
+                    "tool_done",
+                    "voice",
+                    f"Loaded {event_count} calendar events",
+                    tool_id="google",
+                    tool_name="workspace_read",
+                    orbit_id="google",
+                    status="ok"
+                    if not (isinstance(result, dict) and result.get("ok") is False)
+                    else "error",
+                    latency_ms=int((time.monotonic() - t0) * 1000),
+                )
+                return result
             prop = await work.propose(db, work.Change.model_validate(args))
             await handle.emit(
                 "approval_required",
@@ -871,7 +1015,8 @@ async def _run_deterministic_fallback(
     outputs: dict[str, Any] = {}
     low = prompt.lower()
 
-    if "browser" in agents:
+    firecrawl_only = bool(re.search(r"\bfirecrawl\b", low))
+    if "browser" in agents and not firecrawl_only:
         browser_res = await _execute_tool_call(
             db,
             redis_client,
@@ -898,7 +1043,27 @@ async def _run_deterministic_fallback(
             scope=scope,
         )
 
-    if "research" in agents:
+    if "workspace" in agents:
+        from app.services.datetime_parser import local_day_bounds_utc, resolve_settings_timezone
+
+        settings_row = await get_jarvis_settings(db)
+        tz_name = resolve_settings_timezone(settings_row)
+        _now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
+        outputs["workspace"] = await _execute_tool_call(
+            db,
+            redis_client,
+            handle,
+            name="workspace_read",
+            args={
+                "resource": "calendar",
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+            },
+            prompt=prompt,
+            scope=scope,
+        )
+
+    if "research" in agents or firecrawl_only:
         clarification = check_research_clarification(prompt)
         if clarification:
             outputs["clarification"] = {
@@ -1033,6 +1198,7 @@ async def run_neural_turn(
         is_temporary = False
         memory_enabled = True
         user_msg_id: str | None = None
+        user_msg: JarvisMessage | None = None
         if session_id:
             candidate_session = await db.get(JarvisChatSession, session_id)
             if candidate_session is not None and (
@@ -1096,6 +1262,12 @@ async def run_neural_turn(
                         "sessionId": session_id,
                         "messageId": replay_assistant.id,
                         "userMessageId": existing_user.id,
+                        "userCreatedAt": existing_user.createdAt.isoformat()
+                        if existing_user.createdAt
+                        else None,
+                        "createdAt": replay_assistant.createdAt.isoformat()
+                        if replay_assistant.createdAt
+                        else None,
                         "researchArtifactId": replay_meta.get("researchArtifactId"),
                         "reply": replay_assistant.content,
                         "agents": list(replay_meta.get("agents") or []),
@@ -1555,7 +1727,7 @@ async def run_neural_turn(
                 det_agents = tuple(active_agents)
                 tool_cands = tuple(
                     t["function"]["name"]
-                    for t in (select_tools_for_agents(list(active_agents), max_tools=6) or [])
+                    for t in (select_tools_for_agents(list(active_agents), max_tools=8) or [])
                 )
                 dec_result, decision_rec = await decision_engine.evaluate_turn_routing(
                     db,
@@ -1816,6 +1988,11 @@ async def run_neural_turn(
         model_used = "pre_router"
 
         tz_name = resolve_settings_timezone(settings_row)
+        local_now = datetime.now(resolve_timezone(tz_name))
+        date_context = (
+            f"Today is {local_now.date().isoformat()} in {tz_name}. "
+            "Resolve relative dates at run time. Ignore stale example dates in instructions and memories. "
+        )
         session_ctx_text = format_session_context_for_prompt(session_ctx)
         prev_lang = session_ctx.get("languagePref") if isinstance(session_ctx, dict) else None
         lang_code, lang_instruction = detect_language_preference(clean_prompt, prev_lang)
@@ -2225,14 +2402,29 @@ async def run_neural_turn(
             if "clarification" in pre_hit:
                 tool_outputs["clarification"] = pre_hit["clarification"]
             else:
+                pre_args = dict(pre_hit.get("args") or {})
+                if pre_hit["tool"] == "workspace_read" and not pre_args.get("start"):
+                    from app.services.datetime_parser import local_day_bounds_utc
+
+                    _now_local, start, end = local_day_bounds_utc(
+                        datetime.now(UTC), tz_name=tz_name
+                    )
+                    pre_args.update(
+                        {
+                            "resource": pre_args.get("resource") or "calendar",
+                            "start": start.isoformat(),
+                            "end": end.isoformat(),
+                        }
+                    )
                 tres = await _execute_tool_call(
                     db,
                     redis_client,
                     handle,
                     name=pre_hit["tool"],
-                    args=pre_hit["args"],
+                    args=pre_args,
                     prompt=clean_prompt,
                     browser_provider_choice=browser_provider,
+                    scope=active_scope,
                 )
                 tool_outputs[pre_hit["output_key"]] = tres
                 if isinstance(tres, dict) and tres.get("proposalId"):
@@ -2248,11 +2440,18 @@ async def run_neural_turn(
                 skip_rag = True
             elif decision_rag_hint is True:
                 skip_rag = False
+            explicit_vault = bool(
+                re.search(
+                    r"\b(?:vault|obsidian|indexed note|read .+ note|jarvis router index)\b",
+                    effective_prompt,
+                    re.I,
+                )
+            )
             if (
                 is_temporary
-                or not memory_enabled
                 or memory_lookup.status == "lookup_failed"
                 or skip_rag
+                or (not memory_enabled and not explicit_vault)
             ):
                 session_chunks = []
                 rag_chunks = []
@@ -2263,6 +2462,19 @@ async def run_neural_turn(
                     "memories": 0,
                     "vaultHits": 0,
                     "skipped": True,
+                }
+            elif not memory_enabled and explicit_vault:
+                session_chunks = []
+                rag_chunks = []
+                vault_hits = await vault_service.search_obsidian_vault(
+                    db, effective_prompt, top_k=3
+                )
+                tool_outputs["rag"] = {
+                    "structuredFacts": len(structured_facts),
+                    "sessionMemories": 0,
+                    "memories": 0,
+                    "vaultHits": vault_hits,
+                    "memoryPaused": True,
                 }
             else:
                 rag_tiers = await retrieve_context_for_turn(
@@ -2349,7 +2561,7 @@ async def run_neural_turn(
                 sliced_tools = (
                     None
                     if (is_info_or_plan or not active_agents)
-                    else select_tools_for_agents(active_agents, max_tools=6)
+                    else select_tools_for_agents(active_agents, max_tools=8)
                 )
             if sliced_tools is not None and not sliced_tools:
                 sliced_tools = None
@@ -2385,7 +2597,7 @@ async def run_neural_turn(
             )
             initial_ctx_inputs = ContextInputs(
                 base_persona=base_persona,
-                static_rules=_STATIC_SYSTEM_RULES,
+                static_rules=date_context + _STATIC_SYSTEM_RULES,
                 user_prompt=effective_prompt,
                 language_instruction=lang_instruction,
                 active_constraints=active_constraints,
@@ -2574,7 +2786,7 @@ async def run_neural_turn(
                     )
                     follow_inputs = ContextInputs(
                         base_persona=base_persona,
-                        static_rules=_STATIC_SYSTEM_RULES,
+                        static_rules=date_context + _STATIC_SYSTEM_RULES,
                         user_prompt=effective_prompt,
                         language_instruction=lang_instruction,
                         active_constraints=active_constraints,
@@ -2667,8 +2879,14 @@ async def run_neural_turn(
                 unavailable_reason=unavailable_reason,
                 last_http_status=last_http_status,
             )
-        from app.services.neural.verification import verify_reply
+        from app.services.neural.verification import (
+            rewrite_unsubstantiated_retrieval_claims,
+            verify_reply,
+        )
 
+        reply_text = rewrite_unsubstantiated_retrieval_claims(
+            reply_text, tool_receipts=tool_outputs
+        )
         reply_text = verify_reply(reply_text, pending=bool(queued_proposals))
         if bg_notice_prefix:
             reply_text = f"{bg_notice_prefix}\n\n{reply_text}"
@@ -2805,6 +3023,7 @@ async def run_neural_turn(
         if handle.run.status == "cancelled":
             raise RunCancelledError("Execution cancelled before publication")
         assistant_msg_id: str | None = None
+        assistant_msg: JarvisMessage | None = None
         if comparing and saved_research:
             metadata_payload["researchArtifactId"] = saved_research.id
         if save_messages:
@@ -2909,6 +3128,12 @@ async def run_neural_turn(
             "sessionId": session_id,
             "messageId": assistant_msg_id,
             "userMessageId": user_msg_id,
+            "userCreatedAt": user_msg.createdAt.isoformat()
+            if user_msg is not None and user_msg.createdAt
+            else None,
+            "createdAt": assistant_msg.createdAt.isoformat()
+            if assistant_msg is not None and assistant_msg.createdAt
+            else None,
             "researchArtifactId": metadata_payload.get("researchArtifactId"),
             "reply": reply_text,
             "agents": active_agents,
@@ -3039,6 +3264,10 @@ async def execute_skill_run(
             except (OSError, ValueError):
                 pass
 
+        skill_text = skill_instruction_text(skill, skill_md)
+        prefer_firecrawl = skill_prefers_firecrawl(skill_text)
+        required_reads = required_skill_reads(skill_text)
+        news_window_hours = skill_news_window_hours(skill_text)
         rag_chunks = await hybrid_retrieve(db, f"{skill.name} {skill.description}", top_k=4)
         vault_hits = await vault_service.search_obsidian_vault(db, skill.name, top_k=3)
         rag_ctx = {
@@ -3057,29 +3286,60 @@ async def execute_skill_run(
                 f"Input parameters: {json.dumps(input_params or {})}\n"
                 f"Context: {json.dumps(rag_ctx, default=str)[:3500]}"
             ),
-            tools=select_tools_for_agents(["skills"], max_tools=6),
+            tools=select_tools_for_agents(["skills"], max_tools=8),
             agent_id="skills",
             model_override=None if model_requested == "auto" else model_requested,
         )
         model_used = str(llm_res.get("model") or "deterministic")
         output_text = str(llm_res.get("text") or "").strip()
 
+        tool_results: list[dict[str, Any]] = []
         if llm_res.get("tool_calls"):
-            tool_results = []
-            for tc in llm_res["tool_calls"][:4]:
+            for tc in llm_res["tool_calls"][:8]:
                 await _assert_not_cancelled(redis_client, handle, disconnect_check)
+                args = skill_query_args(
+                    tc.get("name"), dict(tc.get("arguments") or {}), day, today_skill
+                )
+                if prefer_firecrawl and str(tc.get("name") or "") in {
+                    "research",
+                    "web_search",
+                    "search_news",
+                }:
+                    args = {**args, "provider": "firecrawl"}
                 res = await _execute_tool_call(
                     db,
                     redis_client,
                     handle,
                     name=str(tc.get("name") or ""),
-                    args=skill_query_args(
-                        tc.get("name"), dict(tc.get("arguments") or {}), day, today_skill
-                    ),
+                    args=args,
                     prompt=skill.description,
                     scope=skill_scope,
                 )
                 tool_results.append({"tool": tc.get("name"), "result": res})
+        for missing_name in missing_skill_reads(required_reads, tool_results):
+            await _assert_not_cancelled(redis_client, handle, disconnect_check)
+            forced_args: dict[str, Any] = {}
+            if missing_name == "workspace_read":
+                _now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz.key)
+                forced_args = {
+                    "resource": "calendar",
+                    "start": start.isoformat(),
+                    "end": end.isoformat(),
+                }
+            res = await _execute_tool_call(
+                db,
+                redis_client,
+                handle,
+                name=missing_name,
+                args=forced_args,
+                prompt=skill.description,
+                scope=skill_scope,
+            )
+            tool_results.append({"tool": missing_name, "result": res})
+        if tool_results:
+            tool_results = apply_news_window_to_tool_results(
+                tool_results, window_hours=news_window_hours
+            )
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             synth = await call_llm(
                 db,
@@ -3090,6 +3350,11 @@ async def execute_skill_run(
             )
             if synth.get("text"):
                 output_text = str(synth["text"]).strip()
+            output_text = rewrite_false_empty_calendar(output_text, tool_results)
+        missing_after = missing_skill_reads(required_reads, tool_results)
+        coverage = coverage_note_for_missing_reads(missing_after)
+        if coverage:
+            output_text = (output_text + "\n\n" + coverage).strip()
 
         if not output_text:
             output_text = (
@@ -3126,9 +3391,10 @@ async def execute_skill_run(
 
         skill.lastRunAt = datetime.now(UTC)
         skill.lastRunStatus = "completed"
-        skill.testSuccessCount += 1
-        if skill.testSuccessCount >= 3:
-            skill.lifecycleStage = "proven"
+        if not missing_after:
+            skill.testSuccessCount += 1
+            if skill.testSuccessCount >= 3:
+                skill.lifecycleStage = "proven"
         await handle.finish("completed", output_text[:240])
 
         await handle.emit(

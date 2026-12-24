@@ -49,8 +49,6 @@ export function usePlanning({
       setNewAreaDescription("");
       setNotice({ tone: "ok", text: "Area created." });
       await fetchData("areas");
-    } else {
-      setNotice({ tone: "bad", text: "Failed to create area." });
     }
   };
 

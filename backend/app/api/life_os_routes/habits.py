@@ -5,16 +5,18 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
-from app.core.utils import owned, resolve_account_scope
+from app.api.life_os_routes.errors import commit_life_os_write
+from app.core.utils import get_redis, owned, resolve_account_scope, stamp_scope
 from app.db.models.life_os import (
     HabitDefinition,
     HabitLog,
 )
+from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
 
@@ -107,6 +109,7 @@ async def list_habits(
 @router.post("/habits", status_code=201)
 async def create_habit(
     payload: HabitCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
@@ -121,21 +124,23 @@ async def create_habit(
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=409, detail=f"Habit '{payload.name}' already exists")
-    habit = HabitDefinition(
-        tenantId=scope.tenant_id,
-        ownerId=scope.owner_id,
-        name=payload.name,
-        description=payload.description,
-        targetDays=payload.targetDays,
-        cadence=payload.cadence,
-        scheduledDays=payload.scheduledDays,
-        targetPerWeek=payload.targetPerWeek,
-        areaId=payload.areaId,
-        goalId=payload.goalId,
+    habit = stamp_scope(
+        HabitDefinition(
+            name=payload.name,
+            description=payload.description,
+            targetDays=payload.targetDays,
+            cadence=payload.cadence,
+            scheduledDays=payload.scheduledDays,
+            targetPerWeek=payload.targetPerWeek,
+            areaId=payload.areaId,
+            goalId=payload.goalId,
+        ),
+        scope,
     )
     db.add(habit)
-    await db.commit()
+    await commit_life_os_write(db, action="Habit")
     await db.refresh(habit)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_habit(habit)
 
 
@@ -143,6 +148,7 @@ async def create_habit(
 async def update_habit(
     habit_id: str,
     payload: HabitUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
@@ -159,14 +165,16 @@ async def update_habit(
         raise HTTPException(status_code=404, detail="Habit not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(habit, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Habit")
     await db.refresh(habit)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_habit(habit)
 
 
 @router.delete("/habits/{habit_id}")
 async def delete_habit(
     habit_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
@@ -182,7 +190,8 @@ async def delete_habit(
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
     await db.delete(habit)
-    await db.commit()
+    await commit_life_os_write(db, action="Habit")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -192,9 +201,16 @@ async def log_habit(
     payload: HabitLogCreate,
     _: SignedInAdmin,
     db: DatabaseSession,
+    request: Request,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     habit = (
-        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+        await db.execute(
+            select(HabitDefinition).where(
+                HabitDefinition.id == habit_id,
+                *owned(HabitDefinition, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
@@ -214,6 +230,7 @@ async def log_habit(
             select(HabitLog).where(
                 HabitLog.habitName == habit.name,
                 HabitLog.logDate == log_date,
+                *owned(HabitLog, scope),
             )
         )
     ).scalar_one_or_none()
@@ -223,19 +240,24 @@ async def log_habit(
         existing_log.completed = payload.completed
         existing_log.notes = payload.notes
         existing_log.updatedAt = datetime.now(pytz.UTC)
-        await db.commit()
+        await commit_life_os_write(db, action="Habit log")
         await db.refresh(existing_log)
+        await invalidate_life_os_snapshot_cache(get_redis(request))
         return serialize_habit_log(existing_log)
 
-    log = HabitLog(
-        habitName=habit.name,
-        logDate=log_date,
-        completed=payload.completed,
-        notes=payload.notes,
+    log = stamp_scope(
+        HabitLog(
+            habitName=habit.name,
+            logDate=log_date,
+            completed=payload.completed,
+            notes=payload.notes,
+        ),
+        scope,
     )
     db.add(log)
-    await db.commit()
+    await commit_life_os_write(db, action="Habit log")
     await db.refresh(log)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_habit_log(log)
 
 
@@ -246,8 +268,14 @@ async def get_habit_logs(
     db: DatabaseSession,
     limit: int = Query(default=30, ge=1, le=100),
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope()
     habit = (
-        await db.execute(select(HabitDefinition).where(HabitDefinition.id == habit_id))
+        await db.execute(
+            select(HabitDefinition).where(
+                HabitDefinition.id == habit_id,
+                *owned(HabitDefinition, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not habit:
         raise HTTPException(status_code=404, detail="Habit not found")
@@ -255,7 +283,7 @@ async def get_habit_logs(
         (
             await db.execute(
                 select(HabitLog)
-                .where(HabitLog.habitName == habit.name)
+                .where(HabitLog.habitName == habit.name, *owned(HabitLog, scope))
                 .order_by(desc(HabitLog.date))
                 .limit(limit)
             )

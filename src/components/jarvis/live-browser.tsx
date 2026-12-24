@@ -154,7 +154,13 @@ export function LiveBrowser({
     function fail(reason = "Video unavailable", allowAutoRetry = true) {
       if (signal.aborted) return;
       stop();
-      setState(reason);
+      setState(
+        allowAutoRetry &&
+          autoRetryCountRef.current < 5 &&
+          (reason === "Stream ended" || reason === "Video unavailable")
+          ? "Reconnecting"
+          : reason,
+      );
       setBufferMs(null);
       if (
         allowAutoRetry &&

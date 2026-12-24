@@ -356,13 +356,7 @@ const MessageRow = memo(function MessageRow({
       <div className="flex flex-wrap items-center gap-2 font-mono text-3xs text-cd-muted">
         <span>{isUser ? "You" : assistantName}</span>
         <span>·</span>
-        <span>
-          {formatIstTime(msg.createdAt) ||
-            new Date(msg.createdAt).toLocaleTimeString([], {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-        </span>
+        <span>{formatIstTime(msg.createdAt)}</span>
         {msg.deliveryState === "sending" ? (
           <span className="text-cd-muted">· Sending…</span>
         ) : null}

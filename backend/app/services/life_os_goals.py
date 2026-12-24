@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.utils import owned
 from app.db.models.life_os import (
     FinanceEntry,
     HabitDefinition,
@@ -129,13 +130,19 @@ async def list_goals_tree(
     thirty_days_ago = (ref_now - timedelta(days=30)).date()
 
     raw_goals = (
-        (await db.execute(select(LifeGoal).order_by(LifeGoal.createdAt.asc()))).scalars().all()
+        (
+            await db.execute(
+                select(LifeGoal).where(*owned(LifeGoal)).order_by(LifeGoal.createdAt.asc())
+            )
+        )
+        .scalars()
+        .all()
     )
     areas = (
         (
             await db.execute(
                 select(LifeArea)
-                .where(LifeArea.isArchived.is_(False))
+                .where(LifeArea.isArchived.is_(False), *owned(LifeArea))
                 .order_by(LifeArea.sortOrder.asc(), LifeArea.name.asc())
             )
         )
@@ -143,7 +150,13 @@ async def list_goals_tree(
         .all()
     )
     projects = (
-        (await db.execute(select(WorkspaceProject).order_by(WorkspaceProject.createdAt.desc())))
+        (
+            await db.execute(
+                select(WorkspaceProject)
+                .where(*owned(WorkspaceProject))
+                .order_by(WorkspaceProject.createdAt.desc())
+            )
+        )
         .scalars()
         .all()
     )
@@ -151,6 +164,7 @@ async def list_goals_tree(
         (
             await db.execute(
                 select(JarvisTask)
+                .where(*owned(JarvisTask))
                 .options(selectinload(JarvisTask.subtasks))
                 .order_by(JarvisTask.createdAt.desc())
             )
@@ -159,7 +173,14 @@ async def list_goals_tree(
         .all()
     )
     habits = (
-        (await db.execute(select(HabitDefinition).where(HabitDefinition.isActive.is_(True))))
+        (
+            await db.execute(
+                select(HabitDefinition).where(
+                    HabitDefinition.isActive.is_(True),
+                    *owned(HabitDefinition),
+                )
+            )
+        )
         .scalars()
         .all()
     )
@@ -169,6 +190,7 @@ async def list_goals_tree(
                 select(HabitLog).where(
                     HabitLog.completed.is_(True),
                     HabitLog.logDate >= thirty_days_ago,
+                    *owned(HabitLog),
                 )
             )
         )
@@ -181,6 +203,7 @@ async def list_goals_tree(
                 select(FinanceEntry).where(
                     FinanceEntry.type == "loan_payment",
                     FinanceEntry.voidedAt.is_(None),
+                    *owned(FinanceEntry),
                 )
             )
         )

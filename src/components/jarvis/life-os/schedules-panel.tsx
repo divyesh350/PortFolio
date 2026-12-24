@@ -33,12 +33,16 @@ export default function SchedulesPanel({
         >
           <input
             type="text"
+            id="scheduleName"
+            name="scheduleName"
             value={newScheduleName}
             onChange={(e) => setNewScheduleName(e.target.value)}
             placeholder="Schedule name…"
             className="min-w-[150px] flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           <select
+            id="scheduleKind"
+            name="scheduleKind"
             value={newScheduleKind}
             onChange={(e) => setNewScheduleKind(e.target.value)}
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -57,6 +61,8 @@ export default function SchedulesPanel({
               >
                 <input
                   type="checkbox"
+                  id={`scheduleWeekday-${day}`}
+                  name="scheduleWeekdays"
                   checked={newScheduleWeekdays.includes(day)}
                   onChange={(e) =>
                     e.target.checked
@@ -73,6 +79,8 @@ export default function SchedulesPanel({
           </div>
           <input
             type="time"
+            id="scheduleStartTime"
+            name="scheduleStartTime"
             value={newScheduleStartTime}
             onChange={(e) => setNewScheduleStartTime(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -80,6 +88,8 @@ export default function SchedulesPanel({
           <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-cd-line bg-cd-surface px-2 py-1 text-xs">
             <input
               type="checkbox"
+              id="scheduleVoiceBriefing"
+              name="scheduleVoiceBriefing"
               checked={newScheduleVoiceBriefing}
               onChange={(e) => setNewScheduleVoiceBriefing(e.target.checked)}
               className="size-3.5"
@@ -88,6 +98,8 @@ export default function SchedulesPanel({
           </label>
           <input
             type="text"
+            id="scheduleSkill"
+            name="scheduleSkill"
             value={newScheduleSkill}
             onChange={(e) => setNewScheduleSkill(e.target.value)}
             placeholder="Skill slug (optional)"

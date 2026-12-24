@@ -777,6 +777,8 @@ export function useChatWorkspace() {
         const data = (await res.json()) as {
           messageId?: string;
           userMessageId?: string;
+          createdAt?: string;
+          userCreatedAt?: string;
           runId?: string;
           reply: string;
           cancelled?: boolean;
@@ -835,6 +837,7 @@ export function useChatWorkspace() {
                   id: data.userMessageId ?? m.id,
                   deliveryState: "sent" as const,
                   errorMessage: null,
+                  createdAt: data.userCreatedAt || m.createdAt,
                 }
               : m,
           );
@@ -872,7 +875,7 @@ export function useChatWorkspace() {
                 jobListings: data.jobListings,
                 mediaAction: data.mediaAction,
               },
-              createdAt: new Date().toISOString(),
+              createdAt: data.createdAt || new Date().toISOString(),
             },
           ];
         });

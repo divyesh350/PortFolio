@@ -125,6 +125,12 @@ async def _firecrawl_search_http(
                         item.get("description") or item.get("snippet") or item.get("markdown") or ""
                     )[:320],
                     "category": item.get("category"),
+                    "publishedAt": str(
+                        item.get("publishedAt")
+                        or item.get("published_date")
+                        or item.get("date")
+                        or ""
+                    ),
                     **({"markdown": str(item["markdown"])[:2000]} if item.get("markdown") else {}),
                 }
                 for item in raw_items[:limit]
@@ -171,14 +177,27 @@ async def _firecrawl_search_http(
     return None
 
 
+def _prefers_firecrawl(query: str, provider: str | None) -> bool:
+    return (provider or "").strip().lower() == "firecrawl" or bool(
+        re.search(r"\bfirecrawl\b", query, re.I)
+    )
+
+
 async def web_search(
     db: AsyncSession,
     query: str,
     *,
     limit: int = 6,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     """Search the web via Firecrawl v2/v1, Tavily, or DuckDuckGo HTML fallback."""
     clean_q = query.strip()[:240]
+    if _prefers_firecrawl(clean_q, provider):
+        firecrawl_key = await resolve_secret(db, "firecrawl")
+        if firecrawl_key:
+            fc_res = await _firecrawl_search_http(firecrawl_key, clean_q, limit=limit)
+            if fc_res is not None:
+                return fc_res
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
         try:
@@ -260,9 +279,29 @@ async def search_news(
     query: str,
     *,
     limit: int = 8,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     """Search latest news via Tavily News, Firecrawl, or zero-key Google News RSS."""
     clean_q = query.strip()[:240] or "technology AI India world news"
+    prefer_firecrawl = _prefers_firecrawl(clean_q, provider)
+    if prefer_firecrawl:
+        firecrawl_key = await resolve_secret(db, "firecrawl")
+        if firecrawl_key:
+            fc_news = await _firecrawl_search_http(
+                firecrawl_key, clean_q, limit=limit, sources=["news"]
+            )
+            if fc_news is not None and fc_news.get("results"):
+                items = [
+                    {
+                        "title": it.get("title", "News"),
+                        "url": it.get("url", ""),
+                        "snippet": it.get("snippet", ""),
+                        "publishedAt": str(it.get("publishedAt") or ""),
+                        "source": urlparse(str(it.get("url") or "")).netloc,
+                    }
+                    for it in fc_news["results"][:limit]
+                ]
+                return {"provider": "firecrawl_news", "query": clean_q, "results": items}
     tavily_key = await resolve_secret(db, "tavily")
     if tavily_key:
         try:

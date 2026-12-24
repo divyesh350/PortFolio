@@ -173,7 +173,7 @@ export function useSkillsWorkspace() {
 
   const pinnedCount = skills.filter((s) => s.isPinnedToDeck).length;
   const provenCount = skills.filter(
-    (s) => s.lifecycleStage === "proven" || s.lastRunStatus === "completed",
+    (s) => s.lifecycleStage === "proven",
   ).length;
 
   const stats: StatStripItem[] = [

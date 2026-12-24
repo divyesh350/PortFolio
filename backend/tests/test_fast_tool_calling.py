@@ -131,7 +131,7 @@ def test_tool_slices_by_agent_and_dropped_research_schemas() -> None:
     ]
 
     mixed = select_tools_for_agents(["life_os", "research", "gmail", "browser", "obsidian"])
-    assert len(mixed) <= 6
+    assert len(mixed) <= 8
 
 
 @pytest.mark.asyncio
@@ -307,7 +307,7 @@ async def test_ambiguous_prompt_calls_llm_and_enqueues_background_jobs(
 
     # Ambiguous/compound prompt called call_llm once, then skipped synthesis hop
     assert len(captured_calls) == 1
-    assert len(captured_calls[0]["tools"]) <= 6
+    assert len(captured_calls[0]["tools"]) <= 8
     # Stable prefix: system_prompt does not include dynamic routing/session lines
     assert "Active routing mode:" not in captured_calls[0]["system_prompt"]
     assert "Active routing mode:" in captured_calls[0]["user_prompt"]

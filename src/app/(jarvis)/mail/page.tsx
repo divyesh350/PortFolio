@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { unescapeHtml } from "@/lib/html-unescape";
 import { workspace } from "@/lib/workspace-client";
 type Inbox = {
   account: string;
@@ -295,7 +296,7 @@ export default function Mail() {
             />
             {tab < 2 &&
               data.threads
-                .filter((t) => match(t.snippet || ""))
+                .filter((t) => match(unescapeHtml(t.snippet || "")))
                 .map((t) => (
                   <button
                     className="block w-full border-b border-cd-line py-4 text-left text-sm wrap-break-word"
@@ -303,7 +304,7 @@ export default function Mail() {
                     key={t.id}
                     onClick={() => action(() => view(t.id))}
                   >
-                    {t.snippet || "Open conversation"}
+                    {unescapeHtml(t.snippet || "") || "Open conversation"}
                   </button>
                 ))}
             {tab < 2 && data.next && (

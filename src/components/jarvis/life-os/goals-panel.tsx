@@ -41,6 +41,8 @@ export default function GoalsPanel({
         >
           <input
             type="text"
+            id="goalTitle"
+            name="goalTitle"
             value={newGoalTitle}
             onChange={(e) => setNewGoalTitle(e.target.value)}
             placeholder="New goal title…"
@@ -49,6 +51,8 @@ export default function GoalsPanel({
           <input
             type="number"
             min="1"
+            id="goalTarget"
+            name="goalTarget"
             value={newGoalTarget}
             onChange={(e) => setNewGoalTarget(e.target.value)}
             className="w-20 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -56,12 +60,16 @@ export default function GoalsPanel({
           />
           <input
             type="text"
+            id="goalUnit"
+            name="goalUnit"
             value={newGoalUnit}
             onChange={(e) => setNewGoalUnit(e.target.value)}
             placeholder="Unit (e.g. km, hrs)"
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           <select
+            id="goalKind"
+            name="goalKind"
             value={newGoalKind}
             onChange={(e) => setNewGoalKind(e.target.value)}
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -73,6 +81,8 @@ export default function GoalsPanel({
             ))}
           </select>
           <select
+            id="goalHorizon"
+            name="goalHorizon"
             value={newGoalHorizon}
             onChange={(e) => setNewGoalHorizon(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -84,6 +94,8 @@ export default function GoalsPanel({
             ))}
           </select>
           <select
+            id="goalType"
+            name="goalType"
             value={newGoalType}
             onChange={(e) => setNewGoalType(e.target.value)}
             className="w-28 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -95,6 +107,8 @@ export default function GoalsPanel({
             ))}
           </select>
           <select
+            id="goalArea"
+            name="goalArea"
             value={newGoalArea}
             onChange={(e) => setNewGoalArea(e.target.value)}
             className="w-32 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"

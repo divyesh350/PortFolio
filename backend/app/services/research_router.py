@@ -125,6 +125,22 @@ _LOCAL_DISCOVERY_RE = re.compile(
 _LOCATION_PREP_RE = re.compile(r"\b(?:in|near|at|around)\s+[a-z]{2,}", re.IGNORECASE)
 
 
+def _is_place_lookup_query(query: str) -> bool:
+    """True for named landmark/address lookups such as 'Museum of Modern Art in New York'."""
+    return bool(
+        re.search(
+            r"\b(?:address of|where is|located at|location of)\b.+\b(?:in|near|at)\b",
+            query,
+            re.I,
+        )
+        or re.search(
+            r"\b(?:museum|landmark|monument|gallery|cathedral|temple|airport)\b.+\b(?:in|near|at)\b",
+            query,
+            re.I,
+        )
+    )
+
+
 def _is_local_business_query(query: str) -> bool:
     """Return True only for genuine local business / lead-gen queries, not general 'in <year/topic>' queries."""
     if _LOCAL_DISCOVERY_RE.search(query):
@@ -351,7 +367,7 @@ class GooglePlacesTool(ResearchTool):
         self.api_key = api_key
 
     def can_handle(self, query: str) -> bool:
-        return _is_local_business_query(query)
+        return _is_local_business_query(query) or _is_place_lookup_query(query)
 
     async def execute(
         self,
@@ -360,6 +376,8 @@ class GooglePlacesTool(ResearchTool):
         context: ResearchContext,
     ) -> ResearchResult:
         del context
+        if _is_place_lookup_query(query) and not _is_local_business_query(query):
+            return await self._lookup_place(db, query)
         niche, location = self._parse_query(query)
         try:
             res = await find_businesses_without_website(
@@ -399,6 +417,44 @@ class GooglePlacesTool(ResearchTool):
         if len(words) >= 3:
             return " ".join(words[:-1]), words[-1]
         return q or query, "India"
+
+    async def _lookup_place(self, db: AsyncSession, query: str) -> ResearchResult:
+        places_key = await resolve_secret(db, "google_places")
+        if not places_key:
+            raise ToolError("Google Places key is not configured")
+        from app.core.utils import get_http_client
+
+        client = get_http_client()
+        resp = await client.post(
+            "https://places.googleapis.com/v1/places:searchText",
+            headers={
+                "X-Goog-Api-Key": places_key,
+                "X-Goog-FieldMask": (
+                    "places.id,places.displayName,places.formattedAddress,places.googleMapsUri"
+                ),
+            },
+            json={"textQuery": query, "pageSize": 5},
+            timeout=25.0,
+        )
+        if not resp.is_success:
+            raise ToolError(f"Google Places lookup failed: HTTP {resp.status_code}")
+        places = []
+        for place in resp.json().get("places", []):
+            places.append(
+                {
+                    "name": (place.get("displayName") or {}).get("text") or "Unknown",
+                    "address": place.get("formattedAddress") or "",
+                    "mapsUrl": place.get("googleMapsUri") or "",
+                }
+            )
+        if not places:
+            raise ToolError("Google Places returned no matches")
+        return ResearchResult(
+            provider="google_places",
+            query=query,
+            data={"places": places},
+            metadata={"tool": "place_lookup"},
+        )
 
 
 class TavilyTool(ResearchTool):
@@ -526,7 +582,7 @@ class IntentClassifier:
         ql = query.lower()
         scores: dict[str, int] = {}
 
-        if _is_local_business_query(query):
+        if _is_local_business_query(query) or _is_place_lookup_query(query):
             scores["local_business"] = 2
 
         for category, keywords in self.CATEGORY_KEYWORDS.items():
@@ -681,6 +737,8 @@ class ResearchRouter:
 
         # Classify intent → get ordered tool preferences
         preferred = self.classifier.classify(clean_query)
+        if re.search(r"\bfirecrawl\b", clean_query, re.I):
+            preferred = ["firecrawl", *[name for name in preferred if name != "firecrawl"]]
 
         # Try each preferred tool until one succeeds
         last_error: Exception | None = None

@@ -51,6 +51,7 @@ from app.db.models.life_os import (
     ScheduleWindow,
 )
 from app.db.models.obsidian import ObsidianNoteIndex
+from app.db.models.platform import TelegramLink
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
 from app.services.secrets import get_secret_status_map
 
@@ -237,9 +238,24 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
     openrouter_ready = secrets_map["openrouter"]["configured"]
     nvidia_ready = secrets_map["nvidia"]["configured"]
     firecrawl_ready = secrets_map["firecrawl"]["configured"]
-    telegram_ready = (
+    telegram_configured = (
         secrets_map["telegram_bot"]["configured"] and secrets_map["telegram_chat"]["configured"]
     )
+    telegram_verified = False
+    if telegram_configured:
+        telegram_verified = (
+            await db.scalar(
+                select(func.count())
+                .select_from(TelegramLink)
+                .where(
+                    TelegramLink.verifiedAt.is_not(None),
+                    TelegramLink.revokedAt.is_(None),
+                    *owned(TelegramLink),
+                )
+            )
+            or 0
+        ) > 0
+    telegram_ready = telegram_configured and telegram_verified
     google_oauth_ready = (
         secrets_map["google_client_id"]["configured"]
         and secrets_map["google_client_secret"]["configured"]
@@ -397,13 +413,23 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
             "regionId": "voice",
             "orbitId": "telegram",
             "orbitLabel": "Telegram",
-            "baseStatus": "connected" if telegram_ready else "unconfigured",
-            "healthDetail": (
-                "Bot token + chat ID configured"
+            "baseStatus": (
+                "connected"
                 if telegram_ready
-                else "Set TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID"
+                else ("degraded" if telegram_configured else "unconfigured")
             ),
-            "metricLabel": "bot ready" if telegram_ready else "off",
+            "healthDetail": (
+                "Bot token, chat ID, and verified private chat"
+                if telegram_ready
+                else (
+                    "Configured, but the private chat is unverified. Check GET /api/telegram/status."
+                    if telegram_configured
+                    else "Set TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID"
+                )
+            ),
+            "metricLabel": (
+                "bot ready" if telegram_ready else ("unverified" if telegram_configured else "off")
+            ),
             "href": "/settings",
             "tools": [
                 {"name": "send_telegram", "kind": "write", "approval": False},

@@ -32,9 +32,9 @@ async def receive_video(redis: Redis, session_id: str) -> AsyncIterator[bytes]:
             return
         loop = asyncio.get_running_loop()
         refresh = loop.time() + 2
-        deadline = loop.time() + 12
+        idle_deadline = loop.time() + 15
         try:
-            while loop.time() < deadline:
+            while True:
                 msg = await sub.get_message(timeout=2.0)
                 if loop.time() >= refresh:
                     if not await redis.eval(
@@ -47,10 +47,12 @@ async def receive_video(redis: Redis, session_id: str) -> AsyncIterator[bytes]:
                         break
                     refresh = loop.time() + 2
                 if not msg or msg["type"] != "message":
+                    if loop.time() >= idle_deadline:
+                        break
                     continue
                 if not msg["data"]:
                     break
-                deadline = loop.time() + 6
+                idle_deadline = loop.time() + 15
                 yield base64.b64decode(msg["data"], validate=True)
         finally:
             with contextlib.suppress(RedisError):

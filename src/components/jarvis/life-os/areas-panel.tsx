@@ -28,6 +28,8 @@ export default function AreasPanel({
         >
           <input
             type="text"
+            id="areaSlug"
+            name="areaSlug"
             value={newAreaSlug}
             onChange={(e) => setNewAreaSlug(e.target.value)}
             placeholder="Slug (e.g. health)"
@@ -35,12 +37,16 @@ export default function AreasPanel({
           />
           <input
             type="text"
+            id="areaName"
+            name="areaName"
             value={newAreaName}
             onChange={(e) => setNewAreaName(e.target.value)}
             placeholder="Name"
             className="min-w-[150px] flex-1 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none placeholder:text-cd-faint focus:border-cd-text"
           />
           <select
+            id="areaIcon"
+            name="areaIcon"
             value={newAreaIcon}
             onChange={(e) => setNewAreaIcon(e.target.value)}
             className="w-32 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
@@ -52,6 +58,8 @@ export default function AreasPanel({
             ))}
           </select>
           <select
+            id="areaColor"
+            name="areaColor"
             value={newAreaColor}
             onChange={(e) => setNewAreaColor(e.target.value)}
             className="w-32 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"

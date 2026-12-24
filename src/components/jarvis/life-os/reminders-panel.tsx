@@ -30,6 +30,8 @@ export default function RemindersPanel({
         >
           <input
             type="text"
+            id="reminderTitle"
+            name="reminderTitle"
             value={newReminderTitle}
             onChange={(e) => setNewReminderTitle(e.target.value)}
             placeholder="Reminder title…"
@@ -37,6 +39,8 @@ export default function RemindersPanel({
           />
           <input
             type="text"
+            id="reminderMessage"
+            name="reminderMessage"
             value={newReminderMessage}
             onChange={(e) => setNewReminderMessage(e.target.value)}
             placeholder="Message (optional)"
@@ -44,11 +48,15 @@ export default function RemindersPanel({
           />
           <input
             type="datetime-local"
+            id="reminderDueAt"
+            name="reminderDueAt"
             value={newReminderDueAt}
             onChange={(e) => setNewReminderDueAt(e.target.value)}
             className="w-40 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
           />
           <select
+            id="reminderRecurrence"
+            name="reminderRecurrence"
             value={newReminderRecurrence}
             onChange={(e) => setNewReminderRecurrence(e.target.value)}
             className="w-24 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"

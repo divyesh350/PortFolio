@@ -1097,18 +1097,19 @@ flowchart TD
 
 Defined in `backend/app/services/agent_registry.py`.
 
-| Agent      | Job                                       | Tools                                                                                                                                     |
-| ---------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `auto`     | Picks specialists.                        | The union of the matched agents, capped at six. Fallback set: Life OS read, propose CRUD, research, save note, Gmail check, browser open. |
-| `life_os`  | Tasks, habits, goals, budgets, reminders. | `life_os_read`, `propose_crud`                                                                                                            |
-| `research` | Web research, lead discovery, papers.     | `research`, `obsidian_save_note`                                                                                                          |
-| `obsidian` | Notes, canvases, project links, wiki.     | `obsidian_save_note`, `obsidian_create_canvas`, `obsidian_link_project`                                                                   |
-| `browser`  | Live browser and job apply.               | `browser_open_or_apply`                                                                                                                   |
-| `gmail`    | Inbox attention and draft replies.        | `gmail_check_attention`, `gmail_propose_send`                                                                                             |
-| `skills`   | Build and run reusable workflows.         | Life OS, research, notes, browser                                                                                                         |
-| `strategy` | Resume, interviews, career decisions.     | `life_os_read`, `research`, `obsidian_save_note`                                                                                          |
+| Agent       | Job                                       | Tools                                                                                                                                       |
+| ----------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auto`      | Picks specialists.                        | The union of the matched agents, capped at eight. Fallback set: Life OS read, propose CRUD, research, save note, Gmail check, browser open. |
+| `life_os`   | Tasks, habits, goals, budgets, reminders. | `life_os_read`, `propose_crud`                                                                                                              |
+| `research`  | Web research, lead discovery, papers.     | `research`, `obsidian_save_note`                                                                                                            |
+| `obsidian`  | Notes, canvases, project links, wiki.     | `obsidian_read_note`, `obsidian_search_vault`, `obsidian_save_note`, `obsidian_create_canvas`, `obsidian_link_project`                      |
+| `browser`   | Live browser and job apply.               | `browser_open_or_apply`                                                                                                                     |
+| `gmail`     | Inbox attention and draft replies.        | `gmail_check_attention`, `gmail_propose_send`                                                                                               |
+| `workspace` | Calendar, Drive, and Sheets reads.        | `workspace_read`, `workspace_propose`                                                                                                       |
+| `skills`    | Build and run reusable workflows.         | `life_os_read`, `workspace_read`, `gmail_check_attention`, `research`, `obsidian_search_vault`, `obsidian_save_note`                        |
+| `strategy`  | Resume, interviews, career decisions.     | `life_os_read`, `research`, `obsidian_save_note`                                                                                            |
 
-`research()` in `research_router.py` picks Firecrawl, Google Places, or Tavily from the question and whichever keys are stored. It can search the web, news, papers, developer docs, and government sources, and it can list businesses that have no website.
+`research()` in `research_router.py` picks Firecrawl, Google Places, or Tavily from the question and whichever keys are stored. If the prompt or skill names Firecrawl, Firecrawl runs first and Tavily is only a fallback. Chat injects today's date and timezone, emits a receipt for every tool, and rewrites replies that claim a Calendar, Places, or vault read without that receipt. Swarm workers keep `workspace`, `life_os`, `gmail`, and `obsidian` agent IDs and execute the matching read-only tool before the worker model runs.
 
 `GET /api/jarvis/tools` is the HUD catalog (Obsidian, Brain, Life OS, finance, browser, Google, Telegram, skills, model providers, backup). That catalog describes orbits on `/today`. The callable tools above are what a turn is allowed to invoke.
 
@@ -1155,11 +1156,11 @@ Hands-free turns use server VAD (`silenceDurationMs` 700, `prefixPaddingMs` 300)
 
 ### 22.9 Life OS
 
-`/life-os` and `/api/life-os/*` cover areas, goals, projects, tasks, subtasks, habits and habit logs, budgets, ledger entries, commitments, schedules (including run-now), reminders, and notifications. Chat mutations go through `propose_crud` when approval is required. Direct REST writes from the Life OS page are the explicit user action.
+`/life-os` and `/api/life-os/*` cover areas, goals, projects, tasks, subtasks, habits and habit logs, budgets, ledger entries, commitments, schedules (including run-now), reminders, and notifications. Chat mutations go through `propose_crud` when approval is required. Direct REST writes from the Life OS page are the explicit user action. Creates stamp `tenantId` and `ownerId`. Lists, updates, and deletes use `owned()`. Uncaught SQL errors return JSON instead of a bare 500. Danger Zone preview and delete also count leftover rows that `owned()` hides. Paused habits stay listed so Resume and Delete remain available. The page refetches on remount and when the tab becomes visible.
 
 ### 22.10 Skills and artifacts
 
-`/skills` and `/api/jarvis/skills` create, edit, delete, and run skills. A run calls `execute_skill_run()` and streams telemetry on the same event bus. The Skill Architect (`skill_architect.py`) proposes a reusable skill after a substantial turn and, once approved, writes `JarvisSkill` plus `90-Skills/<slug>/SKILL.md` in the vault.
+`/skills` and `/api/jarvis/skills` create, edit, delete, and run skills. A run calls `execute_skill_run()` and streams telemetry on the same event bus. The Today skill modal renders Markdown with `JarvisMarkdown`. If the skill names Firecrawl, research tools try Firecrawl first. Daily Brief forces Calendar and Gmail reads when the instructions mention those sources, drops news outside the skill date window, and does not count a skipped required source toward `proven`. The Skill Architect (`skill_architect.py`) proposes a reusable skill after a substantial turn and, once approved, writes `JarvisSkill` plus `90-Skills/<slug>/SKILL.md` in the vault.
 
 `/artifacts` and `/api/jarvis/artifacts` list, open, pin, edit, and archive generated files. The page is a split pane with a Markdown preview.
 
@@ -1170,7 +1171,7 @@ Hands-free turns use server VAD (`silenceDurationMs` 700, `prefixPaddingMs` 300)
 - Providers in `browser/providers.py`: Docker Chromium in the worker, Browserless, Anchor, and Kernel.
 - `JarvisSettings.defaultBrowserProvider` defaults to `ask`, so a chat command can return a choice card before a session starts.
 - Launch goes through `browser_open_or_apply` or `POST /api/browser/launch`, then ARQ `execute_browser_session_job`.
-- The dock plays CDP screencast frames (`GET /api/browser/sessions/{id}/stream` and `/frame`). Take Over, pause, and kill are session commands.
+- The dock plays CDP screencast frames (`GET /api/browser/sessions/{id}/stream` and `/frame`) and the muxed live video at `GET /api/browser/sessions/{id}/video`. The video subscriber stays up while the Redis lease is held and chunks keep arriving; a stall longer than about 15 seconds ends that subscriber. The UI shows Reconnecting until retries are exhausted. Take Over, pause, and kill are session commands.
 - Cookies are encrypted (AES-256-GCM) in the session vault. Capture is `POST /sessions/{id}/capture-cookies`. Import and delete are `/api/browser/vault`.
 - Copilot threads are `/api/browser/chats` plus `POST /api/browser/copilot`.
 - `CandidateApplyProfile` (`GET`/`PUT /api/browser/candidate-profile`) holds the apply answers (notice, salary, links, custom Q&A). Job-board discovery stays assist-only; submit still needs a proposal.
@@ -1187,7 +1188,7 @@ Scopes are readonly Gmail, compose, calendar readonly, and tasks. Sending is `gm
 
 `/settings` and `/api/settings` plus `/api/jarvis/settings` edit assistant name, rotation policy, agent model overrides, Gmail polling, CRUD approval, and the default browser provider.
 
-`ProviderSecret` (`0014`) is keyed by `keyName` with `category`, `label`, `encryptedValue`, `iv`, `authTag`, `lastFour`, and last test status. The older `provider` / `ciphertext` columns were migrated in place. Categories in the UI: AI / LLM, Research & Search, Browser Cloud, Voice, Google OAuth, Telegram, Backblaze B2. `PUT /api/settings/secrets/{key}` writes a value; `POST .../test` probes it (Fish Audio synthesizes with `s2.1-pro-free`; ElevenLabs probes a voice the key can use; Murf lists voices with `model=GEN2`). Values are not returned to the client after save.
+`ProviderSecret` (`0014`) is keyed by `keyName` with `category`, `label`, `encryptedValue`, `iv`, `authTag`, `lastFour`, and last test status. The older `provider` / `ciphertext` columns were migrated in place. Categories in the UI: AI / LLM, Research & Search, Browser Cloud, Voice, Google OAuth, Telegram, Backblaze B2. `PUT /api/settings/secrets/{key}` writes a value; `POST .../test` probes it (Fish Audio synthesizes with `s2.1-pro-free`; ElevenLabs probes a voice the key can use; Murf lists voices with `model=GEN2`). Gemini 401 is reported as a rejected key. Browserless probes `/meta` first and falls back to `/pressure`. ElevenLabs HTTP 0 is reported as a network error. Google Tasks HTTP 403 is distinguished from Gmail/Calendar OK. Values are not returned to the client after save.
 
 Private model access stays deny-by-default. Settings shows **Blocked** until `JARVIS_TRUSTED_PRIVATE_PROVIDERS` lists the saved providers. Gemini also needs `GEMINI_BILLING_CONFIRMED=true`. Changing Strict Free in the UI cannot override that allowlist.
 
@@ -1197,7 +1198,7 @@ The signed-in owner can delete personal JARVIS data from the Settings danger zon
 
 `/admin` is the portfolio command deck (counts and a link into JARVIS). Projects, experience, skill groups, marquee rows, and resumes are `/api/admin/*` on FastAPI and the Next CMS routes under `src/app/api/admin/cms`. Resume upload parses and can activate a version; the public download is `GET /api/resume`. Personal name and tagline stay in `src/config/personal-info.ts`, not in the database.
 
-`POST /api/telegram/webhook` verifies the Telegram secret token. `POST /api/telegram/send` and `GET /api/telegram/status` are the operator send and health checks. Bot token and chat id come from the environment or the secret vault.
+`POST /api/telegram/webhook` verifies the Telegram secret token. `POST /api/telegram/send` and `GET /api/telegram/status` are the operator send and health checks. Bot token and chat id come from the environment or the secret vault. The Today Telegram badge is `connected` only after the private chat is verified; token plus chat id alone is `degraded`.
 
 ### 22.15 Safety rules that still hold
 

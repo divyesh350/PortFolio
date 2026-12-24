@@ -32,6 +32,7 @@ from app.core.utils import (
     redis_set_str,
     resolve_account_scope,
     scope_redis_key,
+    stamp_scope,
 )
 from app.db.models.jarvis import JarvisProposal, JarvisSettings
 from app.db.models.life_os import (
@@ -741,21 +742,29 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     if entity == "project":
         if op == "create":
-            row = WorkspaceProject(
-                title=str(data.get("title") or proposal.summary)[:160],
-                summary=data.get("summary"),
-                status=str(data.get("status") or "active"),
-                priority=str(data.get("priority") or "medium"),
-                targetDate=_parse_dt(data.get("targetDate"), tz_name=tz_name),
-                obsidianPath=data.get("obsidianPath"),
-                areaId=data.get("areaId"),
-                goalId=data.get("goalId"),
+            row = stamp_scope(
+                WorkspaceProject(
+                    title=str(data.get("title") or proposal.summary)[:160],
+                    summary=data.get("summary"),
+                    status=str(data.get("status") or "active"),
+                    priority=str(data.get("priority") or "medium"),
+                    targetDate=_parse_dt(data.get("targetDate"), tz_name=tz_name),
+                    obsidianPath=data.get("obsidianPath"),
+                    areaId=data.get("areaId"),
+                    goalId=data.get("goalId"),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "project", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == target_id))
+            await db.execute(
+                select(WorkspaceProject).where(
+                    WorkspaceProject.id == target_id,
+                    *owned(WorkspaceProject, scope),
+                )
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Project not found"}
@@ -861,7 +870,12 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             await db.flush()
             return {"entity": "habit", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(HabitDefinition).where(HabitDefinition.id == target_id))
+            await db.execute(
+                select(HabitDefinition).where(
+                    HabitDefinition.id == target_id,
+                    *owned(HabitDefinition, scope),
+                )
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Habit not found"}
@@ -887,27 +901,35 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 select(HabitLog).where(
                     HabitLog.habitName == habit_name,
                     HabitLog.logDate == today_date,
+                    *owned(HabitLog, scope),
                 )
             )
         ).scalar_one_or_none()
         if existing is None:
             hdef = (
-                await db.execute(select(HabitDefinition).where(HabitDefinition.name == habit_name))
+                await db.execute(
+                    select(HabitDefinition).where(
+                        HabitDefinition.name == habit_name,
+                        *owned(HabitDefinition, scope),
+                    )
+                )
             ).scalar_one_or_none()
             if hdef is None:
                 db.add(
-                    HabitDefinition(
-                        tenantId=scope.tenant_id,
-                        ownerId=scope.owner_id,
-                        name=habit_name,
+                    stamp_scope(
+                        HabitDefinition(name=habit_name),
+                        scope,
                     )
                 )
             db.add(
-                HabitLog(
-                    habitName=habit_name,
-                    logDate=today_date,
-                    completed=bool(data.get("completed", True)),
-                    notes=data.get("notes"),
+                stamp_scope(
+                    HabitLog(
+                        habitName=habit_name,
+                        logDate=today_date,
+                        completed=bool(data.get("completed", True)),
+                        notes=data.get("notes"),
+                    ),
+                    scope,
                 )
             )
         else:
@@ -916,23 +938,28 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     if entity == "goal":
         if op == "create":
-            row = LifeGoal(
-                title=str(data.get("title") or proposal.summary)[:180],
-                kind=str(data.get("kind") or "career"),
-                target=float(data["target"]) if data.get("target") is not None else None,
-                current=float(data["current"]) if data.get("current") is not None else 0.0,
-                unit=data.get("unit"),
-                note=data.get("note"),
-                horizon=str(data.get("horizon") or "short"),
-                goalType=str(data.get("goalType") or "numeric"),
-                status=str(data.get("status") or "active"),
-                targetDate=_parse_dt(data.get("targetDate")),
+            row = stamp_scope(
+                LifeGoal(
+                    title=str(data.get("title") or proposal.summary)[:180],
+                    kind=str(data.get("kind") or "career"),
+                    target=float(data["target"]) if data.get("target") is not None else None,
+                    current=float(data["current"]) if data.get("current") is not None else 0.0,
+                    unit=data.get("unit"),
+                    note=data.get("note"),
+                    horizon=str(data.get("horizon") or "short"),
+                    goalType=str(data.get("goalType") or "numeric"),
+                    status=str(data.get("status") or "active"),
+                    targetDate=_parse_dt(data.get("targetDate")),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "goal", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(LifeGoal).where(LifeGoal.id == target_id))
+            await db.execute(
+                select(LifeGoal).where(LifeGoal.id == target_id, *owned(LifeGoal, scope))
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Goal not found"}
@@ -964,12 +991,17 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "create":
             title = str(data.get("name") or proposal.summary)[:100]
             slug = str(data.get("slug") or title.lower().replace(" ", "-"))[:80]
-            row = LifeArea(slug=slug, name=title, description=data.get("description"))
+            row = stamp_scope(
+                LifeArea(slug=slug, name=title, description=data.get("description")),
+                scope,
+            )
             db.add(row)
             await db.flush()
             return {"entity": "area", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(LifeArea).where(LifeArea.id == target_id))
+            await db.execute(
+                select(LifeArea).where(LifeArea.id == target_id, *owned(LifeArea, scope))
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Area not found"}
@@ -985,18 +1017,26 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "create":
             rupees = float(data.get("amount") or data.get("amountRupees") or 0.0)
             paise = int(data.get("amountPaise") or max(1, round(rupees * 100)))
-            row = FinanceEntry(
-                amount=rupees or (paise / 100.0),
-                amountPaise=paise,
-                type=str(data.get("type") or "expense"),
-                category=str(data.get("category") or "general"),
-                description=str(data.get("description") or proposal.summary),
+            row = stamp_scope(
+                FinanceEntry(
+                    amount=rupees or (paise / 100.0),
+                    amountPaise=paise,
+                    type=str(data.get("type") or "expense"),
+                    category=str(data.get("category") or "general"),
+                    description=str(data.get("description") or proposal.summary),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "finance_entry", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(FinanceEntry).where(FinanceEntry.id == target_id))
+            await db.execute(
+                select(FinanceEntry).where(
+                    FinanceEntry.id == target_id,
+                    *owned(FinanceEntry, scope),
+                )
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Finance entry not found"}
@@ -1017,7 +1057,12 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         cat = str(data.get("category") or "general").strip().lower()
         if op == "delete" and target_id:
             row = (
-                await db.execute(select(FinanceBudget).where(FinanceBudget.id == target_id))
+                await db.execute(
+                    select(FinanceBudget).where(
+                        FinanceBudget.id == target_id,
+                        *owned(FinanceBudget, scope),
+                    )
+                )
             ).scalar_one_or_none()
             if row:
                 await db.delete(row)
@@ -1025,7 +1070,12 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         rupees = float(data.get("monthlyLimitRupees") or data.get("amount") or 0.0)
         paise = int(data.get("monthlyLimitPaise") or max(1, round(rupees * 100)))
         existing = (
-            await db.execute(select(FinanceBudget).where(FinanceBudget.category == cat))
+            await db.execute(
+                select(FinanceBudget).where(
+                    FinanceBudget.category == cat,
+                    *owned(FinanceBudget, scope),
+                )
+            )
         ).scalar_one_or_none()
         if existing:
             existing.monthlyLimitPaise = paise
@@ -1046,18 +1096,26 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "create":
             rupees = float(data.get("amountRupees") or data.get("amount") or 0.0)
             paise = int(data.get("amountPaise") or max(1, round(rupees * 100)))
-            row = RecurringCommitment(
-                title=str(data.get("title") or proposal.summary),
-                category=str(data.get("category") or "bills"),
-                amountPaise=paise,
-                dayOfMonth=int(data.get("dayOfMonth") or 1),
-                note=data.get("note"),
+            row = stamp_scope(
+                RecurringCommitment(
+                    title=str(data.get("title") or proposal.summary),
+                    category=str(data.get("category") or "bills"),
+                    amountPaise=paise,
+                    dayOfMonth=int(data.get("dayOfMonth") or 1),
+                    note=data.get("note"),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "recurring_commitment", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(RecurringCommitment).where(RecurringCommitment.id == target_id))
+            await db.execute(
+                select(RecurringCommitment).where(
+                    RecurringCommitment.id == target_id,
+                    *owned(RecurringCommitment, scope),
+                )
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Commitment not found"}
@@ -1074,21 +1132,26 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             due = _parse_dt(data.get("dueAt"), tz_name=tz_name) or (
                 datetime.now(UTC) + timedelta(hours=2)
             )
-            row = Reminder(
-                title=str(data.get("title") or proposal.summary)[:160],
-                message=data.get("message"),
-                dueAt=due,
-                recurrence=str(data.get("recurrence") or "once"),
-                source="ai",
-                category=str(data.get("category") or "personal"),
-                relatedTaskId=data.get("relatedTaskId"),
-                relatedHabitName=data.get("relatedHabitName"),
+            row = stamp_scope(
+                Reminder(
+                    title=str(data.get("title") or proposal.summary)[:160],
+                    message=data.get("message"),
+                    dueAt=due,
+                    recurrence=str(data.get("recurrence") or "once"),
+                    source="ai",
+                    category=str(data.get("category") or "personal"),
+                    relatedTaskId=data.get("relatedTaskId"),
+                    relatedHabitName=data.get("relatedHabitName"),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "reminder", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(Reminder).where(Reminder.id == target_id))
+            await db.execute(
+                select(Reminder).where(Reminder.id == target_id, *owned(Reminder, scope))
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Reminder not found"}
@@ -1115,22 +1178,30 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     if entity == "schedule":
         if op == "create":
-            row = ScheduleWindow(
-                name=str(data.get("name") or proposal.summary)[:120],
-                kind=str(data.get("kind") or "focus"),
-                weekdays=list(data.get("weekdays") or ["mon", "tue", "wed", "thu", "fri"]),
-                startTime=str(data.get("startTime") or "09:00"),
-                endTime=data.get("endTime"),
-                isActive=True,
-                voiceBriefing=bool(data.get("voiceBriefing", False)),
-                rationale=data.get("rationale"),
-                skillSlug=data.get("skillSlug"),
+            row = stamp_scope(
+                ScheduleWindow(
+                    name=str(data.get("name") or proposal.summary)[:120],
+                    kind=str(data.get("kind") or "focus"),
+                    weekdays=list(data.get("weekdays") or ["mon", "tue", "wed", "thu", "fri"]),
+                    startTime=str(data.get("startTime") or "09:00"),
+                    endTime=data.get("endTime"),
+                    isActive=True,
+                    voiceBriefing=bool(data.get("voiceBriefing", False)),
+                    rationale=data.get("rationale"),
+                    skillSlug=data.get("skillSlug"),
+                ),
+                scope,
             )
             db.add(row)
             await db.flush()
             return {"entity": "schedule", "operation": "create", "id": row.id}
         row = (
-            await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == target_id))
+            await db.execute(
+                select(ScheduleWindow).where(
+                    ScheduleWindow.id == target_id,
+                    *owned(ScheduleWindow, scope),
+                )
+            )
         ).scalar_one_or_none()
         if row is None:
             return {"ok": False, "error": "Schedule not found"}

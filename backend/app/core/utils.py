@@ -35,7 +35,7 @@ from arq.connections import ArqRedis, RedisSettings
 from fastapi import Request
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -87,6 +87,27 @@ def owned(model: Any, scope: AccountScope | None = None):
         model.tenantId == resolved.tenant_id,
         model.ownerId == resolved.owner_id,
         model.quarantineReason.is_(None),
+    )
+
+
+def stamp_scope(row: Any, scope: AccountScope | None = None) -> Any:
+    """Set tenantId and ownerId from the current account. Leave quarantineReason unchanged."""
+    resolved = scope or resolve_account_scope()
+    row.tenantId = resolved.tenant_id
+    row.ownerId = resolved.owner_id
+    return row
+
+
+def owned_or_legacy_owner(model: Any, scope: AccountScope | None = None):
+    """Danger Zone only: owned rows plus leftover rows for this tenant."""
+    resolved = scope or resolve_account_scope()
+    return (
+        model.tenantId == resolved.tenant_id,
+        or_(
+            model.ownerId == resolved.owner_id,
+            model.ownerId.is_(None),
+            model.quarantineReason.is_not(None),
+        ),
     )
 
 

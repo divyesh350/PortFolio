@@ -10,12 +10,14 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
-from app.core.utils import get_redis
+from app.api.life_os_routes.errors import commit_life_os_write
+from app.core.utils import get_redis, owned, resolve_account_scope, stamp_scope
 from app.db.models.life_os import (
     JarvisNotification,
     Reminder,
     ScheduleWindow,
 )
+from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
 
@@ -149,7 +151,8 @@ async def list_schedules(
     db: DatabaseSession,
     active_only: bool = True,
 ) -> list[dict[str, Any]]:
-    query = select(ScheduleWindow)
+    scope = resolve_account_scope()
+    query = select(ScheduleWindow).where(*owned(ScheduleWindow, scope))
     if active_only:
         query = query.where(ScheduleWindow.isActive.is_(True))
     query = query.order_by(ScheduleWindow.createdAt.desc())
@@ -160,30 +163,41 @@ async def list_schedules(
 @router.post("/schedules", status_code=201)
 async def create_schedule(
     payload: ScheduleCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     existing = (
-        await db.execute(select(ScheduleWindow).where(ScheduleWindow.name == payload.name))
+        await db.execute(
+            select(ScheduleWindow).where(
+                ScheduleWindow.name == payload.name,
+                *owned(ScheduleWindow, scope),
+            )
+        )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=409, detail=f"Schedule '{payload.name}' already exists")
-    schedule = ScheduleWindow(
-        name=payload.name,
-        kind=payload.kind,
-        weekdays=payload.weekdays,
-        startTime=payload.startTime,
-        endTime=payload.endTime,
-        isActive=payload.isActive,
-        isPaused=payload.isPaused,
-        voiceBriefing=payload.voiceBriefing,
-        rationale=payload.rationale,
-        skillSlug=payload.skillSlug,
-        skillEffort=payload.skillEffort,
+    schedule = stamp_scope(
+        ScheduleWindow(
+            name=payload.name,
+            kind=payload.kind,
+            weekdays=payload.weekdays,
+            startTime=payload.startTime,
+            endTime=payload.endTime,
+            isActive=payload.isActive,
+            isPaused=payload.isPaused,
+            voiceBriefing=payload.voiceBriefing,
+            rationale=payload.rationale,
+            skillSlug=payload.skillSlug,
+            skillEffort=payload.skillEffort,
+        ),
+        scope,
     )
     db.add(schedule)
-    await db.commit()
+    await commit_life_os_write(db, action="Schedule")
     await db.refresh(schedule)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_schedule(schedule)
 
 
@@ -191,34 +205,50 @@ async def create_schedule(
 async def update_schedule(
     schedule_id: str,
     payload: ScheduleUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     schedule = (
-        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+        await db.execute(
+            select(ScheduleWindow).where(
+                ScheduleWindow.id == schedule_id,
+                *owned(ScheduleWindow, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(schedule, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Schedule")
     await db.refresh(schedule)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_schedule(schedule)
 
 
 @router.delete("/schedules/{schedule_id}")
 async def delete_schedule(
     schedule_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     schedule = (
-        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+        await db.execute(
+            select(ScheduleWindow).where(
+                ScheduleWindow.id == schedule_id,
+                *owned(ScheduleWindow, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
     await db.delete(schedule)
-    await db.commit()
+    await commit_life_os_write(db, action="Schedule")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -232,8 +262,14 @@ async def trigger_schedule_now(
     """Trigger a `ScheduleWindow` immediately with live Neural Core telemetry."""
     from app.services.orchestrator import run_schedule_window
 
+    scope = resolve_account_scope()
     schedule = (
-        await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == schedule_id))
+        await db.execute(
+            select(ScheduleWindow).where(
+                ScheduleWindow.id == schedule_id,
+                *owned(ScheduleWindow, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not schedule:
         raise HTTPException(status_code=404, detail="Schedule not found")
@@ -247,7 +283,10 @@ async def list_reminders(
     completed: bool | None = None,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
-    query = select(Reminder).order_by(Reminder.dueAt.asc()).limit(limit)
+    scope = resolve_account_scope()
+    query = (
+        select(Reminder).where(*owned(Reminder, scope)).order_by(Reminder.dueAt.asc()).limit(limit)
+    )
     if completed is not None:
         query = query.where(Reminder.isCompleted == completed)
     rows = (await db.execute(query)).scalars().all()
@@ -257,22 +296,28 @@ async def list_reminders(
 @router.post("/reminders", status_code=201)
 async def create_reminder(
     payload: ReminderCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    reminder = Reminder(
-        title=payload.title,
-        message=payload.message,
-        dueAt=payload.dueAt,
-        recurrence=payload.recurrence,
-        rationale=payload.rationale,
-        category=payload.category,
-        relatedTaskId=payload.relatedTaskId,
-        relatedHabitName=payload.relatedHabitName,
+    scope = resolve_account_scope()
+    reminder = stamp_scope(
+        Reminder(
+            title=payload.title,
+            message=payload.message,
+            dueAt=payload.dueAt,
+            recurrence=payload.recurrence,
+            rationale=payload.rationale,
+            category=payload.category,
+            relatedTaskId=payload.relatedTaskId,
+            relatedHabitName=payload.relatedHabitName,
+        ),
+        scope,
     )
     db.add(reminder)
-    await db.commit()
+    await commit_life_os_write(db, action="Reminder")
     await db.refresh(reminder)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_reminder(reminder)
 
 
@@ -280,34 +325,44 @@ async def create_reminder(
 async def update_reminder(
     reminder_id: str,
     payload: ReminderUpdate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     reminder = (
-        await db.execute(select(Reminder).where(Reminder.id == reminder_id))
+        await db.execute(
+            select(Reminder).where(Reminder.id == reminder_id, *owned(Reminder, scope))
+        )
     ).scalar_one_or_none()
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
     for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(reminder, field, val)
-    await db.commit()
+    await commit_life_os_write(db, action="Reminder")
     await db.refresh(reminder)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_reminder(reminder)
 
 
 @router.delete("/reminders/{reminder_id}")
 async def delete_reminder(
     reminder_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope()
     reminder = (
-        await db.execute(select(Reminder).where(Reminder.id == reminder_id))
+        await db.execute(
+            select(Reminder).where(Reminder.id == reminder_id, *owned(Reminder, scope))
+        )
     ).scalar_one_or_none()
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
     await db.delete(reminder)
-    await db.commit()
+    await commit_life_os_write(db, action="Reminder")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
 
 
@@ -317,10 +372,14 @@ async def list_notifications(
     db: DatabaseSession,
     limit: int = Query(default=50, ge=1, le=200),
 ) -> list[dict[str, Any]]:
+    scope = resolve_account_scope()
     rows = (
         (
             await db.execute(
-                select(JarvisNotification).order_by(desc(JarvisNotification.createdAt)).limit(limit)
+                select(JarvisNotification)
+                .where(*owned(JarvisNotification, scope))
+                .order_by(desc(JarvisNotification.createdAt))
+                .limit(limit)
             )
         )
         .scalars()
@@ -332,46 +391,63 @@ async def list_notifications(
 @router.post("/notifications", status_code=201)
 async def create_notification(
     payload: NotificationCreate,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     existing = (
         await db.execute(
-            select(JarvisNotification).where(JarvisNotification.dedupeKey == payload.dedupeKey)
+            select(JarvisNotification).where(
+                JarvisNotification.dedupeKey == payload.dedupeKey,
+                *owned(JarvisNotification, scope),
+            )
         )
     ).scalar_one_or_none()
     if existing:
         raise HTTPException(
             status_code=409, detail="Notification with this dedupeKey already exists"
         )
-    notification = JarvisNotification(
-        dedupeKey=payload.dedupeKey,
-        kind=payload.kind,
-        title=payload.title,
-        body=payload.body,
-        priority=payload.priority,
-        actionHref=payload.actionHref,
-        sourceType=payload.sourceType,
-        sourceId=payload.sourceId,
-        aiGenerated=payload.aiGenerated,
+    notification = stamp_scope(
+        JarvisNotification(
+            dedupeKey=payload.dedupeKey,
+            kind=payload.kind,
+            title=payload.title,
+            body=payload.body,
+            priority=payload.priority,
+            actionHref=payload.actionHref,
+            sourceType=payload.sourceType,
+            sourceId=payload.sourceId,
+            aiGenerated=payload.aiGenerated,
+        ),
+        scope,
     )
     db.add(notification)
-    await db.commit()
+    await commit_life_os_write(db, action="Notification")
     await db.refresh(notification)
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return serialize_notification(notification)
 
 
 @router.post("/notifications/{notification_id}/dismiss")
 async def dismiss_notification(
     notification_id: str,
+    request: Request,
     _: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope()
     notification = (
-        await db.execute(select(JarvisNotification).where(JarvisNotification.id == notification_id))
+        await db.execute(
+            select(JarvisNotification).where(
+                JarvisNotification.id == notification_id,
+                *owned(JarvisNotification, scope),
+            )
+        )
     ).scalar_one_or_none()
     if not notification:
         raise HTTPException(status_code=404, detail="Notification not found")
     notification.webDismissedAt = datetime.now()
-    await db.commit()
+    await commit_life_os_write(db, action="Notification")
+    await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}

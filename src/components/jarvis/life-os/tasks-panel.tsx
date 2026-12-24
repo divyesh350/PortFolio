@@ -57,6 +57,8 @@ export default function TasksPanel({
         >
           <input
             type="text"
+            id="taskTitle"
+            name="taskTitle"
             aria-label="Task title"
             value={newTaskTitle}
             onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -65,6 +67,8 @@ export default function TasksPanel({
           />
           <input
             type="text"
+            id="taskDescription"
+            name="taskDescription"
             aria-label="Description"
             value={newTaskDescription}
             onChange={(e) => setNewTaskDescription(e.target.value)}
@@ -73,12 +77,16 @@ export default function TasksPanel({
           />
           <input
             type="date"
+            id="taskDueDate"
+            name="taskDueDate"
             aria-label="Due date"
             value={newTaskDueDate}
             onChange={(e) => setNewTaskDueDate(e.target.value)}
             className="w-36 rounded-lg border border-cd-line bg-cd-bg px-3 py-2 font-mono text-xs text-cd-text outline-none"
           />
           <select
+            id="taskPriority"
+            name="taskPriority"
             aria-label="Priority"
             value={newTaskPriority}
             onChange={(e) => setNewTaskPriority(e.target.value)}
@@ -91,6 +99,8 @@ export default function TasksPanel({
             ))}
           </select>
           <select
+            id="taskProject"
+            name="taskProject"
             aria-label="Project"
             value={newTaskProject}
             onChange={(e) => setNewTaskProject(e.target.value)}
@@ -104,6 +114,8 @@ export default function TasksPanel({
             ))}
           </select>
           <select
+            id="taskGoal"
+            name="taskGoal"
             aria-label="Goal"
             value={newTaskGoal}
             onChange={(e) => setNewTaskGoal(e.target.value)}

@@ -58,6 +58,7 @@ async def get_today_overview(
             Reminder.isPaused.is_(False),
             Reminder.dueAt >= start,
             Reminder.dueAt < end,
+            *owned(Reminder, scope),
         )
         .scalar_subquery()
     )
@@ -69,7 +70,7 @@ async def get_today_overview(
             func.count().filter(pending, due >= start, due < end),
             func.count().filter(pending, due >= end, due < end + timedelta(days=2)),
             reminder_count,
-        )
+        ).where(*owned(JarvisTask, scope))
     )
     tasks_total, tasks_done, overdue, due_today, upcoming, reminders = counts.one()
 
@@ -102,7 +103,14 @@ async def get_today_overview(
     )
 
     schedules = (
-        (await db.execute(select(ScheduleWindow).where(ScheduleWindow.isActive.is_(True))))
+        (
+            await db.execute(
+                select(ScheduleWindow).where(
+                    ScheduleWindow.isActive.is_(True),
+                    *owned(ScheduleWindow, scope),
+                )
+            )
+        )
         .scalars()
         .all()
     )

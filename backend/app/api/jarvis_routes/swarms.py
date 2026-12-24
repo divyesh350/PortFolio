@@ -98,6 +98,7 @@ async def retry_swarm_step(
     step.status = "pending"
     step.attempt = 0
     step.errorCode = None
+    step.outputJson = None
     step.completedAt = None
     run.status = "queued"
     run.phase = "retry"

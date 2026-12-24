@@ -288,6 +288,48 @@ def needs_live_search(prompt: str) -> bool:
     )
 
 
+def rewrite_unsubstantiated_retrieval_claims(
+    reply: str,
+    *,
+    tool_receipts: dict[str, Any],
+) -> str:
+    """If reply claims calendar/places/firecrawl/vault/life_os retrieval without a matching ok receipt, replace that claim."""
+    receipts = {str(key).lower() for key, value in (tool_receipts or {}).items() if value}
+    rewritten = reply
+    checks = (
+        (
+            r"\b(?:calendar|workspace_read|today'?s events?)\b",
+            ("workspace_read", "workspace", "calendar"),
+            "Calendar was not retrieved.",
+        ),
+        (
+            r"\b(?:google places|places lookup|formatted address)\b",
+            ("research", "places", "google_places"),
+            "Places was not retrieved.",
+        ),
+        (
+            r"\b(?:firecrawl|scraped the (?:url|page)|fetched the url)\b",
+            ("research", "scrape_website", "firecrawl"),
+            "The URL was not retrieved.",
+        ),
+        (
+            r"\b(?:vault|obsidian note|obsidian_read_note|obsidian_search_vault)\b",
+            ("obsidian_read_note", "obsidian_search_vault", "rag", "obsidian"),
+            "The vault note was not retrieved.",
+        ),
+        (
+            r"\b(?:life os|life_os_read)\b",
+            ("life_os", "life_os_read"),
+            "Life OS was not retrieved.",
+        ),
+    )
+    for pattern, keys, replacement in checks:
+        if re.search(pattern, rewritten, re.I) and not any(key in receipts for key in keys):
+            rewritten = replacement + " " + rewritten
+            break
+    return rewritten
+
+
 def verify_reply(reply: str, *, pending: bool) -> str:
     """Ordinary chat proposes external writes. Only the approval executor may attest them."""
     if not _ACTION.search(reply):

@@ -17,7 +17,16 @@ SWARM_KIND = "swarm"
 SWARM_PREFIX_RE = re.compile(r"^/swarm\b[:\s]*", re.I)
 
 ALLOWED_AGENT_IDS = frozenset(
-    {"research", "life_os", "obsidian", "strategy", "conversation", "auto"}
+    {
+        "research",
+        "life_os",
+        "obsidian",
+        "strategy",
+        "conversation",
+        "auto",
+        "workspace",
+        "gmail",
+    }
 )
 READ_ONLY_WORKER_TOOLS = frozenset(
     {
@@ -28,6 +37,8 @@ READ_ONLY_WORKER_TOOLS = frozenset(
         "web_search",
         "search_news",
         "scrape_website",
+        "obsidian_read_note",
+        "obsidian_search_vault",
     }
 )
 WRITE_TOOL_NAMES = frozenset(
