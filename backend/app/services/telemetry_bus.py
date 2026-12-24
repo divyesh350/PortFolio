@@ -35,7 +35,7 @@ from typing import Any
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redaction import redact_secrets
@@ -313,6 +313,23 @@ async def start_run(
         cache_in_recent=False,
     )
     return TelemetryRunHandle(db, redis_client, run)
+
+
+async def attach_run(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    run_id: str,
+) -> TelemetryRunHandle | None:
+    """Reattach to an existing execution run and resume its event sequence."""
+    run = await db.get(JarvisExecutionRun, run_id)
+    if run is None:
+        return None
+    handle = TelemetryRunHandle(db, redis_client, run)
+    max_seq = await db.scalar(
+        select(func.max(JarvisToolCallEvent.sequence)).where(JarvisToolCallEvent.runId == run_id)
+    )
+    handle._sequence = int(max_seq or 0)
+    return handle
 
 
 async def load_recent_snapshot(

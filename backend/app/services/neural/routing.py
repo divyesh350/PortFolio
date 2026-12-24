@@ -410,7 +410,9 @@ def _infer_pinned_tool(prompt: str, sliced_tools: list[dict[str, Any]]) -> str |
         if "research" in names:
             return "research"
     if "workspace_read" in names and re.search(
-        r"\b(?:calendar|today'?s events?|events? today|how many events)\b", low
+        r"\b(?:calendar|today'?s events?|events? today|how many events|"
+        r"events? (?:are |is )?on)\b",
+        low,
     ):
         return "workspace_read"
     if "obsidian_read_note" in names and re.search(

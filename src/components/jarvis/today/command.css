@@ -309,3 +309,151 @@
   outline: 2px solid var(--phase);
   outline-offset: 3px;
 }
+.ja-brain-tags {
+  position: absolute;
+  z-index: 18;
+  top: calc(45.5% + min(18dvh, 9.5rem));
+  left: calc(50% - 24px);
+  display: flex;
+  width: min(22rem, calc(100vw - 8rem));
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.ja-brain-tag,
+.ja-brain-tag-more {
+  pointer-events: auto;
+  display: flex;
+  max-width: 100%;
+  align-items: flex-start;
+  gap: 0.55rem;
+  border: 1px solid var(--cd-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cd-surface) 88%, transparent);
+  padding: 0.35rem 0.7rem 0.35rem 0.45rem;
+  color: var(--cd-text);
+  text-align: left;
+  backdrop-filter: blur(10px);
+}
+.ja-brain-tag {
+  cursor: pointer;
+}
+.ja-brain-tag:focus-visible,
+.ja-skill-close:focus-visible,
+.ja-skill-sheet-actions button:focus-visible,
+.ja-skill-sheet-actions a:focus-visible {
+  outline: 2px solid var(--cd-focus-ring);
+  outline-offset: 3px;
+}
+.ja-brain-tag-node {
+  margin-top: 0.28rem;
+  width: 0.45rem;
+  height: 0.45rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--cd-text);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cd-text) 55%, transparent);
+}
+.ja-brain-tag-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.ja-brain-tag-label,
+.ja-brain-tag-more {
+  font-family: var(--cd-font-mono, ui-monospace, monospace);
+  font-size: 0.625rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ja-brain-tag-summary {
+  overflow: hidden;
+  color: var(--cd-muted);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ja-brain-tag-more {
+  color: var(--cd-muted);
+}
+.ja-skill-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+}
+.ja-skill-scrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: color-mix(in srgb, var(--cd-bg) 62%, transparent);
+  cursor: pointer;
+}
+.ja-skill-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: min(42rem, 94vw);
+  max-height: min(78dvh, 44rem);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--cd-line);
+  border-radius: 1rem;
+  background: var(--cd-surface);
+  color: var(--cd-text);
+}
+.ja-skill-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-bottom: 1px solid var(--cd-line);
+  background: var(--cd-surface-2);
+  padding: 0.9rem 1rem;
+}
+.ja-skill-sheet-head h2 {
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ja-skill-close {
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  color: var(--cd-text);
+}
+.ja-skill-sheet-body {
+  max-width: 72ch;
+  overflow: auto;
+  padding: 1.1rem 1.15rem 1.25rem;
+  font-family: var(--cd-font-sans, inherit);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.ja-skill-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+.ja-skill-sheet-actions button,
+.ja-skill-sheet-actions a {
+  min-height: 2.5rem;
+  border: 1px solid var(--cd-line);
+  border-radius: 0.5rem;
+  padding: 0 0.75rem;
+  color: var(--cd-text);
+}
+@media (max-width: 1023px) {
+  .ja-brain-tags {
+    top: calc(43% + min(16dvh, 8rem));
+    left: 50%;
+    width: min(20rem, calc(100vw - 2rem));
+  }
+}

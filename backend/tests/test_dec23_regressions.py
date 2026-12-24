@@ -13,6 +13,52 @@ def route(text):
     return _match_high_confidence_intent(text, requested_agent="auto", active_agents=["life_os"])
 
 
+def test_dated_calendar_events_preroute() -> None:
+    for prompt in (
+        "What events are on 24 Dec 2026?",
+        "What events on 24 Dec 2026?",
+    ):
+        hit = route(prompt)
+        assert hit is not None
+        assert hit["tool"] == "workspace_read"
+
+
+def test_calendar_deterministic_reply_lists_titles() -> None:
+    reply = _build_deterministic_reply(
+        "Jarvis",
+        "What events are on 24 Dec 2026?",
+        ["planner"],
+        {
+            "workspace": {
+                "ok": True,
+                "events": [
+                    {
+                        "summary": "Standup",
+                        "start": {"dateTime": "2026-12-24T09:00:00+05:30"},
+                        "end": {"dateTime": "2026-12-24T10:00:00+05:30"},
+                    }
+                ],
+            }
+        },
+    )
+    assert "Standup" in reply
+    assert "Calendar was not retrieved" not in reply
+
+
+def test_parse_calendar_day_from_prompt() -> None:
+    from datetime import UTC, datetime
+
+    from app.services.datetime_parser import parse_calendar_day_from_prompt
+
+    parsed = parse_calendar_day_from_prompt(
+        "What events are on 24 Dec 2026?",
+        now_utc=datetime(2026, 12, 24, 6, 0, tzinfo=UTC),
+        tz_name="Asia/Kolkata",
+    )
+    assert parsed is not None
+    assert parsed.date().isoformat() == "2026-12-24"
+
+
 @pytest.mark.parametrize("suffix", [", no reminder", "; no reminders.", " (without a reminder)"])
 def test_task_not_reminder(suffix):
     result = route("Create task update portfolio" + suffix)

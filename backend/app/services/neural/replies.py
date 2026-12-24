@@ -64,6 +64,45 @@ def _build_deterministic_reply(
                 f"Launched browser session `{bl['sessionId']}` on **{bl['provider']}** for {bl['url']}."
             )
 
+    workspace_results = [
+        v
+        for k, v in tool_outputs.items()
+        if (
+            k in {"workspace", "calendar", "workspace_read"} or str(k).startswith("workspace_read_")
+        )
+        and isinstance(v, dict)
+    ]
+    for cal in workspace_results:
+        if cal.get("ok") is False or cal.get("error"):
+            lines.append(str(cal.get("error") or "Calendar could not be read."))
+            continue
+        events = cal.get("events")
+        if not isinstance(events, list):
+            lines.append("Calendar was read, but no event list was returned.")
+            continue
+        if not events:
+            lines.append("Calendar read returned **0** events for that day.")
+            continue
+        lines.append(f"Calendar has **{len(events)}** event(s):")
+        for item in events[:12]:
+            if not isinstance(item, dict):
+                continue
+            title = item.get("summary") or item.get("title") or "Untitled event"
+            start = item.get("start") or {}
+            end = item.get("end") or {}
+            start_label = ""
+            end_label = ""
+            if isinstance(start, dict):
+                start_label = str(start.get("dateTime") or start.get("date") or "")
+            elif start:
+                start_label = str(start)
+            if isinstance(end, dict):
+                end_label = str(end.get("dateTime") or end.get("date") or "")
+            elif end:
+                end_label = str(end)
+            when = " - ".join(part for part in (start_label, end_label) if part)
+            lines.append(f"- **{title}**" + (f" ({when})" if when else ""))
+
     gmail_results = [
         v
         for k, v in tool_outputs.items()

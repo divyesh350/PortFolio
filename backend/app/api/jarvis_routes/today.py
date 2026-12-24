@@ -165,7 +165,7 @@ async def get_today_overview(
         (
             await db.execute(
                 select(JarvisSkill)
-                .where(*owned(JarvisSkill), JarvisSkill.isPinnedToDeck.is_(True))
+                .where(*owned(JarvisSkill, scope), JarvisSkill.isPinnedToDeck.is_(True))
                 .order_by(JarvisSkill.createdAt.desc())
                 .limit(12)
             )

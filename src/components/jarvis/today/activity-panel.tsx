@@ -1,19 +1,15 @@
 import { useState } from "react";
-import { ResultDialog, MailPreview } from "./result-dialog";
+import { MailPreview } from "./result-dialog";
 import CalendarPanel from "./calendar-panel";
 import { cn } from "@/lib/cn";
 import { Mail, Play, RefreshCw, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { JarvisMarkdown } from "@/components/jarvis/shared/jarvis-markdown";
 import type { TodayWorkspace } from "./use-today-workspace";
 export default function ActivityPanel({
   gmailSyncing,
   handleSyncGmail,
   snapshot,
   handleRunSkill,
-  skillResult,
-  closeSkill,
-  voice,
   handleTriggerAction,
   routinesWithState,
   handleRunRoutine,
@@ -22,27 +18,6 @@ export default function ActivityPanel({
   return (
     <>
       {thread && <MailPreview thread={thread} close={() => setThread(null)} />}
-      {skillResult && (
-        <ResultDialog title={skillResult.title} close={closeSkill}>
-          <div role="status" className="wrap-anywhere">
-            <JarvisMarkdown
-              content={skillResult.text.replace(/<br\s*\/?>/gi, "\n")}
-            />
-          </div>
-          {!skillResult.running && (
-            <div className="flex flex-wrap gap-3">
-              <button
-                disabled={voice.voiceState !== "idle"}
-                onClick={() => void voice.speakText(skillResult.text)}
-              >
-                Play excerpt
-              </button>
-              <button onClick={voice.stopPlayback}>Stop audio</button>
-              <Link href="/artifacts">Open artifacts</Link>
-            </div>
-          )}
-        </ResultDialog>
-      )}
       <CalendarPanel />
       <section className="rounded-xl border border-cd-line bg-cd-surface/80 p-3 backdrop-blur-md">
         <div className="mb-1.5 flex items-center justify-between gap-2">

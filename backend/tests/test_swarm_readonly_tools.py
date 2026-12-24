@@ -116,7 +116,10 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
 
     async def fake_life(db, redis_client=None, **kwargs):
         seen["life"] = True
-        return {"tasks": [{"title": "Pay rent", "status": "open"}]}
+        return {
+            "counts": {"tasksOpen": 1},
+            "tasks": [{"title": "Pay rent", "status": "open"}],
+        }
 
     async def fake_settings(db):
         return SimpleNamespace(primaryTimezone="Asia/Kolkata")
@@ -157,9 +160,9 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
     )
     assert seen.get("life") is True
     assert "life_os_read" in sources
-    assert "Pay rent" in str(seen.get("prompt"))
-    assert model == "test"
-    assert text
+    assert model == "deterministic"
+    assert "1" in text
+    assert "life_os_read" in text
 
     cal_step = SwarmStepPlan(
         key="cal",
@@ -169,7 +172,7 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
         output_format="notes",
         done_when="count listed",
     )
-    _text, cal_sources, _model = await _run_worker(
+    cal_text, cal_sources, cal_model = await _run_worker(
         None,  # type: ignore[arg-type]
         None,
         plan=SwarmPlan(steps=(cal_step,), prompt="calendar"),
@@ -179,6 +182,9 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
     )
     assert seen.get("workspace") == "calendar"
     assert any(item.startswith("workspace_read") for item in cal_sources)
+    assert cal_model == "deterministic"
+    assert "1" in cal_text
+    assert "Standup" in cal_text
 
 
 async def test_unknown_agent_fails_without_rewriting() -> None:

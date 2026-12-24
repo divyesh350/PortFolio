@@ -20,6 +20,10 @@ import { useJarvisVoice } from "@/hooks/use-jarvis-voice";
 import { DEFAULT_LIVE_CALL_CONFIG } from "@/lib/voice-provider";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  collectBrainActivity,
+  type BrainActivityTag,
+} from "./brain-activity-tags";
+import {
   DEFAULT_REGION,
   formatClock,
   InspectorState,
@@ -323,6 +327,20 @@ export function useTodayWorkspace() {
   const handleTurn = async (rawPrompt: string) => {
     const prompt = rawPrompt.trim();
     if (!prompt || turning) return;
+    const skillRequest = prompt.match(/^(?:please\s+)?run\s+(.+)$/i);
+    const skillNeedle = skillRequest?.[1]?.trim().toLowerCase();
+    const matchedSkill = skillNeedle
+      ? snapshot?.skills.find(
+          (skill) =>
+            skill.slug.toLowerCase() === skillNeedle ||
+            skill.name.toLowerCase() === skillNeedle,
+        )
+      : undefined;
+    if (matchedSkill) {
+      setPromptInput("");
+      await handleRunSkill(matchedSkill.slug);
+      return;
+    }
     setTurning(true);
     setLastReply(null);
     setPromptInput("");
@@ -613,6 +631,7 @@ export function useTodayWorkspace() {
       if (
         e.key === "Escape" &&
         !document.querySelector(".ja-drawer") &&
+        !document.querySelector(".ja-skill-overlay") &&
         (turning || voice.voiceState !== "idle")
       ) {
         e.preventDefault();
@@ -720,7 +739,36 @@ export function useTodayWorkspace() {
   const chats = activeRuns.filter((entry) => entry.triggerType === "chat");
   const liveChat = chats.length === 1 ? chats[0] : undefined;
 
+  const brainActivity = useMemo(
+    () =>
+      collectBrainActivity({
+        events,
+        activeRuns,
+        skillTitle: skillResult?.title,
+        skillRunning: skillResult?.running,
+      }),
+    [events, activeRuns, skillResult?.title, skillResult?.running],
+  );
+
+  const openBrainActivity = useCallback(
+    (tag: BrainActivityTag) => {
+      if (tag.event) {
+        setInspector({ kind: "event", event: tag.event });
+        return;
+      }
+      const latest = [...events]
+        .reverse()
+        .find((event) => event.runId === tag.run?.id);
+      if (latest) setInspector({ kind: "event", event: latest });
+    },
+    [events],
+  );
+
   const statusText = useMemo(() => {
+    const live = brainActivity[0];
+    if (live && (turning || skillResult?.running || activeRuns.length > 0)) {
+      return `${live.label} · ${live.summary}`;
+    }
     if (turning) return "Thinking · routing turn";
     if (liveChat) return `Running · ${liveChat.title}`;
     if (activeRuns.length) return `Active runs · ${activeRuns.length}`;
@@ -732,7 +780,9 @@ export function useTodayWorkspace() {
     }
     return loading ? "Connecting Neural Core…" : "Idle · listening";
   }, [
+    brainActivity,
     turning,
+    skillResult?.running,
     liveChat,
     activeRuns.length,
     snapshot?.tools.summary,
@@ -804,6 +854,8 @@ export function useTodayWorkspace() {
     handleRunSkill,
     skillResult,
     closeSkill,
+    brainActivity,
+    openBrainActivity,
     handleTriggerAction,
     routinesWithState,
     handleRunRoutine,

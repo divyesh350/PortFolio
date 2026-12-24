@@ -323,8 +323,18 @@ def rewrite_unsubstantiated_retrieval_claims(
             "Life OS was not retrieved.",
         ),
     )
+
+    def _has_receipt(keys: tuple[str, ...]) -> bool:
+        for key in keys:
+            if key in receipts:
+                return True
+            prefix = f"{key}_"
+            if any(item.startswith(prefix) for item in receipts):
+                return True
+        return False
+
     for pattern, keys, replacement in checks:
-        if re.search(pattern, rewritten, re.I) and not any(key in receipts for key in keys):
+        if re.search(pattern, rewritten, re.I) and not _has_receipt(keys):
             rewritten = replacement + " " + rewritten
             break
     return rewritten

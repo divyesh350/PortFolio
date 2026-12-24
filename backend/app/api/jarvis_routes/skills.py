@@ -55,11 +55,14 @@ class SkillRunRequest(BaseModel):
 
 @router.get("/skills")
 async def list_skills(
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
     pinned_only: bool = False,
 ) -> list[dict[str, Any]]:
-    query = select(JarvisSkill).where(*owned(JarvisSkill)).order_by(JarvisSkill.createdAt.desc())
+    scope = resolve_account_scope(admin)
+    query = (
+        select(JarvisSkill).where(*owned(JarvisSkill, scope)).order_by(JarvisSkill.createdAt.desc())
+    )
     if pinned_only:
         query = query.where(JarvisSkill.isPinnedToDeck.is_(True))
     rows = (await db.execute(query)).scalars().all()
@@ -130,11 +133,14 @@ async def create_skill(
 @router.get("/skills/{slug}")
 async def get_skill(
     slug: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     skill = (
-        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -165,11 +171,14 @@ async def get_skill(
 async def update_skill(
     slug: str,
     payload: SkillUpdate,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     skill = (
-        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -183,11 +192,14 @@ async def update_skill(
 @router.delete("/skills/{slug}")
 async def delete_skill(
     slug: str,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, bool]:
+    scope = resolve_account_scope(admin)
     skill = (
-        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
@@ -201,11 +213,14 @@ async def run_skill(
     slug: str,
     payload: SkillRunRequest,
     request: Request,
-    _: SignedInAdmin,
+    admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
     skill = (
-        await db.execute(select(JarvisSkill).where(*owned(JarvisSkill), JarvisSkill.slug == slug))
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")

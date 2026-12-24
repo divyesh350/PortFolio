@@ -15,6 +15,7 @@ export interface SwarmStepDto {
   output?: string | null;
   error?: string | null;
   errorMessage?: string | null;
+  sources?: string[] | null;
   startedAt?: string | null;
   completedAt?: string | null;
 }
@@ -181,6 +182,11 @@ export function SwarmPanel({
                     (step.errorMessage || step.error) ? (
                       <p className="mt-1 font-mono text-3xs text-cd-muted uppercase">
                         {step.errorMessage || step.error}
+                      </p>
+                    ) : null}
+                    {step.sources?.length ? (
+                      <p className="mt-1 font-mono text-3xs text-cd-faint">
+                        {step.sources.join(" · ")}
                       </p>
                     ) : null}
                     {open && step.output && step.status !== "failed" ? (

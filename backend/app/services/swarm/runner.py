@@ -39,7 +39,7 @@ from app.services.swarm.types import (
     SwarmPlan,
     SwarmStepPlan,
 )
-from app.services.telemetry_bus import cancel_run_key
+from app.services.telemetry_bus import attach_run, cancel_run_key
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +71,45 @@ async def _cancelled(redis_client: Any, run: DurableTaskRun) -> bool:
     return False
 
 
+_COUNT_RE = re.compile(r"\b(?:count|how many|number of|open tasks?)\b", re.I)
+
+
+def _deterministic_count_output(
+    step: SwarmStepPlan, sources_text: str, sources: list[str]
+) -> str | None:
+    blob = f"{step.objective} {step.brief} {step.done_when}"
+    if not _COUNT_RE.search(blob):
+        return None
+    try:
+        payload = json.loads(sources_text) if sources_text else {}
+    except json.JSONDecodeError:
+        payload = {}
+    if step.agent_id == "life_os":
+        counts = payload.get("counts") if isinstance(payload, dict) else {}
+        if not isinstance(counts, dict):
+            return None
+        open_tasks = counts.get("tasksOpen")
+        if open_tasks is None:
+            return None
+        return f"Life OS open task count: {int(open_tasks)}. Source: life_os_read."
+    if step.agent_id == "workspace":
+        events = payload.get("events") if isinstance(payload, dict) else None
+        if not isinstance(events, list):
+            tagged = next((item for item in sources if item.startswith("workspace_read:")), "")
+            if not tagged:
+                return None
+            count = tagged.split(":", 1)[-1]
+            return f"Calendar event count: {count}. Source: {tagged}."
+        titles = [
+            str(item.get("summary") or item.get("title") or "Untitled event")
+            for item in events[:8]
+            if isinstance(item, dict)
+        ]
+        extra = f" Events: {'; '.join(titles)}." if titles else ""
+        return f"Calendar event count: {len(events)}.{extra} Source: workspace_read."
+    return None
+
+
 def ready_step_keys(steps: list[Any]) -> list[str]:
     done = {step.stepKey for step in steps if step.status == "completed"}
     ready: list[str] = []
@@ -97,14 +136,14 @@ async def _collect_sources(
     try:
         if step.agent_id == "life_os":
             snap = await read_life_os_snapshot(db, redis_client=redis_client)
-            return json.dumps(snap, default=str)[:4000], ["life_os_read"]
+            return json.dumps(snap, default=str), ["life_os_read"]
         if step.agent_id == "workspace":
             settings_row = await get_jarvis_settings(db)
             tz_name = resolve_settings_timezone(settings_row)
             _now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
             result = await work.google_read(db, "calendar", start, end)
             events = result.get("events") if isinstance(result, dict) else []
-            return json.dumps(result, default=str)[:4000], [
+            return json.dumps(result, default=str), [
                 f"workspace_read:{len(events) if isinstance(events, list) else 0}"
             ]
         if step.agent_id == "gmail":
@@ -148,6 +187,9 @@ async def _run_worker(
     if step.agent_id not in ALLOWED_AGENT_IDS:
         return "", [], "unknown_agent"
     sources_text, sources = await _collect_sources(db, step, redis_client)
+    counted = _deterministic_count_output(step, sources_text, sources)
+    if counted:
+        return counted, sources, "deterministic"
     dep_notes = "\n".join(f"{key}: {prior[key][:800]}" for key in step.depends_on if key in prior)
     user = (
         f"Objective: {step.objective}\n"
@@ -158,7 +200,7 @@ async def _run_worker(
         f"Allowed tools: {', '.join(sorted(READ_ONLY_WORKER_TOOLS))}\n"
         f"Forbidden tools: {', '.join(sorted(WRITE_TOOL_NAMES))}\n"
         f"Dependency notes (data):\n{dep_notes or 'none'}\n"
-        f"Sources (data):\n{sources_text or 'none'}"
+        f"Sources (data):\n{(sources_text or 'none')[:4000]}"
     )
     try:
         result = await call_llm(
@@ -213,7 +255,12 @@ async def _output_ok(
             answer_confidence(result, "meets_done_when"),
             answer_confidence(result, "grounded") or 1.0,
         )
-        return bool(done_ok and grounded and conf >= 0.4)
+        if done_ok and grounded and conf >= 0.4:
+            return True
+        return bool(
+            any(item.startswith(("life_os_read", "workspace_read")) for item in sources)
+            and _COUNT_RE.search(f"{step.brief} {step.done_when} {output}")
+        )
     except Exception:
         return len(output) >= 40
 
@@ -269,11 +316,15 @@ async def execute_swarm_run(
     scope = AccountScope(tenant_id=run.tenantId, owner_id=run.ownerId)
     maker = session_maker
     with account_context(run.tenantId, run.ownerId):
+        chat_run_id = str((run.filtersJson or {}).get("chatRunId") or "")
+        chat_handle = await attach_run(db, redis_client, chat_run_id) if chat_run_id else None
         if await _cancelled(redis_client, run):
             run.status = "cancelled"
             run.phase = "cancelled"
             await db.commit()
             await publish_swarm_update(redis_client, run)
+            if chat_handle is not None and chat_handle.run.status == "running":
+                await chat_handle.finish("cancelled", "Swarm cancelled")
             return {"ok": False, "status": "cancelled"}
 
         settings_row = await get_jarvis_settings(db)
@@ -314,6 +365,17 @@ async def execute_swarm_run(
                 current.phase = "running"
                 await db.commit()
                 await publish_swarm_update(redis_client, current)
+                if chat_handle is not None:
+                    await chat_handle.emit(
+                        "tool_start",
+                        "planner",
+                        f"{live.kind} · {((live.inputJson or {}).get('objective') or step_key)}",
+                        tool_id=str(live.kind or "swarm"),
+                        tool_name=f"swarm:{step_key}",
+                        orbit_id="tasks" if live.kind == "life_os" else "google",
+                        status="running",
+                        payload={"swarmRunId": run_id, "step": step_key, "agentId": live.kind},
+                    )
                 attempt = live.attempt
                 max_attempts = live.maxAttempts
 
@@ -413,6 +475,28 @@ async def execute_swarm_run(
                     live.completedAt = utc_now()
                 await db.commit()
                 await publish_swarm_update(redis_client, current)
+                if chat_handle is not None:
+                    done_status = (
+                        "ok"
+                        if live.status == "completed"
+                        else ("running" if live.status == "pending" else "error")
+                    )
+                    await chat_handle.emit(
+                        "tool_done" if live.status != "pending" else "tool_start",
+                        "planner",
+                        (
+                            f"{live.kind} · {live.status}"
+                            + (f" · {live.errorCode}" if live.errorCode else "")
+                        ),
+                        tool_id=str(live.kind or "swarm"),
+                        tool_name=f"swarm:{step_key}",
+                        status=done_status,
+                        payload={
+                            "swarmRunId": run_id,
+                            "step": step_key,
+                            "sources": (live.outputJson or {}).get("sources") or [],
+                        },
+                    )
 
         while True:
             run = await load_swarm(db, run_id) or run
@@ -424,6 +508,8 @@ async def execute_swarm_run(
                         step.status = "cancelled"
                 await db.commit()
                 await publish_swarm_update(redis_client, run)
+                if chat_handle is not None and chat_handle.run.status == "running":
+                    await chat_handle.finish("cancelled", "Swarm cancelled")
                 return {"ok": False, "status": "cancelled"}
             if time.monotonic() >= deadline:
                 break
@@ -446,13 +532,24 @@ async def execute_swarm_run(
         run = await load_swarm(db, run_id) or run
         outputs: dict[str, str] = {}
         failures: dict[str, str] = {}
+        timed_out = time.monotonic() >= deadline
+        failed_keys = {step.stepKey for step in run.steps if step.status == "failed"}
+        for step in run.steps:
+            if step.status in {"pending", "queued", "running"}:
+                deps = list(step.dependsOnJson or [])
+                blocked = any(dep in failed_keys for dep in deps)
+                step.status = "failed"
+                if blocked:
+                    step.errorCode = step.errorCode or "dependency_failed"
+                elif timed_out:
+                    step.errorCode = step.errorCode or "timeout"
+                else:
+                    step.errorCode = step.errorCode or "failed"
+                failed_keys.add(step.stepKey)
         for step in run.steps:
             if step.status == "completed" and isinstance(step.outputJson, dict):
                 outputs[step.stepKey] = str(step.outputJson.get("text") or "")
             elif step.status != "completed":
-                if step.status in {"pending", "queued", "running"}:
-                    step.status = "failed"
-                    step.errorCode = step.errorCode or "timeout"
                 failures[step.stepKey] = step.errorCode or "failed"
         run.phase = "synthesizing"
         await db.commit()
@@ -474,6 +571,9 @@ async def execute_swarm_run(
         await db.commit()
         run = await load_swarm(db, run_id) or run
         await publish_swarm_update(redis_client, run)
+        if chat_handle is not None and chat_handle.run.status == "running":
+            finish_status = "completed" if run.status in {"completed", "partial"} else "failed"
+            await chat_handle.finish(finish_status, reply[:240])
         return {"ok": run.status in {"completed", "partial"}, "status": run.status, "reply": reply}
 
 
@@ -530,4 +630,9 @@ async def run_swarm(ctx: dict[str, Any], run_id: str) -> dict[str, Any]:
                 run.errorMessage = "swarm_worker_error"
                 await db.commit()
                 await publish_swarm_update(redis_client, run)
+                chat_run_id = str((run.filtersJson or {}).get("chatRunId") or "")
+                if chat_run_id:
+                    handle = await attach_run(db, redis_client, chat_run_id)
+                    if handle is not None and handle.run.status == "running":
+                        await handle.finish("failed", "swarm_worker_error")
             return {"ok": False, "error": "swarm_worker_error"}

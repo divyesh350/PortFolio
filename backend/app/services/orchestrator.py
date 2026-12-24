@@ -175,8 +175,16 @@ from app.services.session_context import (
 from app.services.skill_architect import materialize_skill_from_proposal
 from app.services.skill_run_guards import (
     apply_news_window_to_tool_results,
+    calendar_events_from_tool_results,
+    compute_day_free_windows,
     coverage_note_for_missing_reads,
+    ensure_gmail_section,
+    filter_life_os_for_daily_brief,
+    format_free_windows,
+    is_daily_brief_skill,
+    is_news_skill,
     missing_skill_reads,
+    news_search_query,
     required_skill_reads,
     rewrite_false_empty_calendar,
     skill_instruction_text,
@@ -2404,11 +2412,21 @@ async def run_neural_turn(
             else:
                 pre_args = dict(pre_hit.get("args") or {})
                 if pre_hit["tool"] == "workspace_read" and not pre_args.get("start"):
-                    from app.services.datetime_parser import local_day_bounds_utc
-
-                    _now_local, start, end = local_day_bounds_utc(
-                        datetime.now(UTC), tz_name=tz_name
+                    from app.services.datetime_parser import (
+                        day_bounds_for_date,
+                        local_day_bounds_utc,
+                        parse_calendar_day_from_prompt,
                     )
+
+                    asked_day = parse_calendar_day_from_prompt(
+                        clean_prompt, now_utc=datetime.now(UTC), tz_name=tz_name
+                    )
+                    if asked_day is not None:
+                        start, end = day_bounds_for_date(asked_day, tz_name=tz_name)
+                    else:
+                        _now_local, start, end = local_day_bounds_utc(
+                            datetime.now(UTC), tz_name=tz_name
+                        )
                     pre_args.update(
                         {
                             "resource": pre_args.get("resource") or "calendar",
@@ -3300,7 +3318,20 @@ async def execute_skill_run(
                 args = skill_query_args(
                     tc.get("name"), dict(tc.get("arguments") or {}), day, today_skill
                 )
-                if prefer_firecrawl and str(tc.get("name") or "") in {
+                tool_name = str(tc.get("name") or "")
+                if is_news_skill(skill_text) and tool_name in {
+                    "research",
+                    "web_search",
+                    "search_news",
+                }:
+                    tool_name = "search_news"
+                    args = {
+                        **args,
+                        "query": news_search_query(
+                            skill.name, skill.description, str(args.get("query") or "")
+                        ),
+                    }
+                if prefer_firecrawl and tool_name in {
                     "research",
                     "web_search",
                     "search_news",
@@ -3310,12 +3341,12 @@ async def execute_skill_run(
                     db,
                     redis_client,
                     handle,
-                    name=str(tc.get("name") or ""),
+                    name=tool_name,
                     args=args,
                     prompt=skill.description,
                     scope=skill_scope,
                 )
-                tool_results.append({"tool": tc.get("name"), "result": res})
+                tool_results.append({"tool": tool_name, "result": res})
         for missing_name in missing_skill_reads(required_reads, tool_results):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             forced_args: dict[str, Any] = {}
@@ -3336,21 +3367,62 @@ async def execute_skill_run(
                 scope=skill_scope,
             )
             tool_results.append({"tool": missing_name, "result": res})
+        brief_context = ""
         if tool_results:
             tool_results = apply_news_window_to_tool_results(
                 tool_results, window_hours=news_window_hours
             )
+            if is_daily_brief_skill(skill_text):
+                now_local, _day_start_utc, day_end = local_day_bounds_utc(
+                    datetime.now(UTC), tz_name=tz.key
+                )
+                filtered_rows: list[dict[str, Any]] = []
+                schedules: list[dict[str, Any]] = []
+                for row in tool_results:
+                    result = row.get("result")
+                    if row.get("tool") == "life_os_read" and isinstance(result, dict):
+                        result = filter_life_os_for_daily_brief(result, day_end=day_end)
+                        schedules = [
+                            item
+                            for item in (result.get("schedules") or [])
+                            if isinstance(item, dict)
+                        ]
+                        filtered_rows.append({**row, "result": result})
+                    else:
+                        filtered_rows.append(row)
+                tool_results = filtered_rows
+                free_windows = compute_day_free_windows(
+                    calendar_events_from_tool_results(tool_results),
+                    schedules,
+                    day_start=now_local.replace(hour=0, minute=0, second=0, microsecond=0),
+                    day_end=day_end.astimezone(now_local.tzinfo),
+                )
+                brief_context = format_free_windows(free_windows)
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             synth = await call_llm(
                 db,
                 redis_client,
-                system_prompt=date_context + f"Summarize execution of skill '{skill.name}'.",
-                user_prompt=json.dumps(tool_results, default=str)[:5000],
+                system_prompt=date_context
+                + f"Summarize execution of skill '{skill.name}'. "
+                + (
+                    "Use the provided free windows exactly. Do not invent free time. "
+                    "Include distinct Calendar, Life OS, and Gmail sections. "
+                    if brief_context
+                    else ""
+                ),
+                user_prompt=(
+                    (brief_context + "\n\n" if brief_context else "")
+                    + json.dumps(tool_results, default=str)[:5000]
+                ),
                 agent_id="skills",
             )
             if synth.get("text"):
                 output_text = str(synth["text"]).strip()
             output_text = rewrite_false_empty_calendar(output_text, tool_results)
+            if brief_context and brief_context not in output_text:
+                output_text = output_text.rstrip() + "\n\n## Free windows\n" + brief_context
+            if is_daily_brief_skill(skill_text):
+                output_text = ensure_gmail_section(output_text, tool_results)
         missing_after = missing_skill_reads(required_reads, tool_results)
         coverage = coverage_note_for_missing_reads(missing_after)
         if coverage:

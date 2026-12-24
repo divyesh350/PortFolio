@@ -604,7 +604,9 @@ def _match_high_confidence_intent(
             "args": {"query": clean},
         }
     if requested_agent in ("auto", "workspace") and re.search(
-        r"\b(?:calendar|today'?s events?|events? today|how many events)\b", low
+        r"\b(?:calendar|today'?s events?|events? today|how many events|"
+        r"events? (?:are |is )?on|what(?:'s| is) on (?:my )?calendar)\b",
+        low,
     ):
         return {
             "tool": "workspace_read",

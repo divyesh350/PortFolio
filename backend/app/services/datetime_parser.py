@@ -76,6 +76,27 @@ _REL_RE = re.compile(
     re.IGNORECASE,
 )
 _ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2}))?)?\b")
+_DMY_MONTH_RE = re.compile(
+    r"\b(\d{1,2})\s+"
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"(?:\s+(\d{4}))?\b",
+    re.IGNORECASE,
+)
+_MONTH_INDEX = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
 _HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -128,6 +149,55 @@ def local_day_bounds_utc(
     start_local = datetime.combine(ref.date(), time.min, tzinfo=tz)
     end_local = start_local + timedelta(days=1)
     return ref, start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
+def day_bounds_for_date(
+    day: datetime,
+    *,
+    tz_name: str | None = None,
+) -> tuple[datetime, datetime]:
+    """Return UTC start/end bounds for the local calendar day of `day`."""
+    tz = resolve_timezone(tz_name)
+    local = day.astimezone(tz) if day.tzinfo else day.replace(tzinfo=tz)
+    start_local = datetime.combine(local.date(), time.min, tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
+def parse_calendar_day_from_prompt(
+    prompt: str,
+    *,
+    now_utc: datetime | None = None,
+    tz_name: str | None = None,
+) -> datetime | None:
+    """Return a timezone-aware local datetime for an explicit day named in `prompt`."""
+    clean = (prompt or "").strip()
+    if not clean:
+        return None
+    tz = resolve_timezone(tz_name)
+    now_local = (now_utc or datetime.now(UTC)).astimezone(tz)
+    iso_m = _ISO_DATE_RE.search(clean)
+    if iso_m:
+        try:
+            year, month, day = (int(part) for part in iso_m.group(1).split("-"))
+            return datetime(year, month, day, 12, 0, tzinfo=tz)
+        except ValueError:
+            pass
+    dmy = _DMY_MONTH_RE.search(clean)
+    if dmy:
+        day = int(dmy.group(1))
+        month = _MONTH_INDEX[dmy.group(2)[:3].lower()]
+        year = int(dmy.group(3) or now_local.year)
+        try:
+            return datetime(year, month, day, 12, 0, tzinfo=tz)
+        except ValueError:
+            return None
+    parsed = parse_natural_datetime(clean, now_utc=now_utc, tz_name=tz_name)
+    if parsed is None:
+        return None
+    if re.search(r"\b(?:today|tomorrow|yesterday)\b", clean, re.I):
+        return parsed.dt_utc.astimezone(tz)
+    return None
 
 
 def format_local_datetime(dt: datetime | None, tz_name: str | None = None) -> str:

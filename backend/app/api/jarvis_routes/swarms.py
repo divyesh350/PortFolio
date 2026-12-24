@@ -75,6 +75,13 @@ async def cancel_swarm(
         await db.commit()
         run = await load_swarm(db, swarm_id, scope=scope) or run
         await publish_swarm_update(redis_client, run)
+        chat_run_id = str((run.filtersJson or {}).get("chatRunId") or "")
+        if chat_run_id:
+            from app.services.telemetry_bus import attach_run
+
+            handle = await attach_run(db, redis_client, chat_run_id)
+            if handle is not None and handle.run.status == "running":
+                await handle.finish("cancelled", "Swarm cancelled")
     return {"ok": True, "swarm": serialize_swarm(run)}
 
 

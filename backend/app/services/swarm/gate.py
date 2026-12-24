@@ -129,9 +129,8 @@ async def maybe_start_swarm(
         status="ok",
         payload={"swarmRunId": run.id, "steps": [step.key for step in plan.steps]},
     )
-    finished = await handle.finish("completed", "Swarm queued")
     return {
-        "runId": finished.id,
+        "runId": handle.run.id,
         "sessionId": session_id,
         "messageId": assistant_id,
         "userMessageId": user_message_id,

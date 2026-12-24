@@ -177,6 +177,26 @@ def _project_tool_result(tool_name: str, result: Any) -> Any:
             projected["summary"] = str(data.get("data"))[:240]
         return projected
 
+    if tool_name == "workspace_read":
+        events = result.get("events") if isinstance(result.get("events"), list) else []
+        return {
+            "status": "error" if result.get("ok") is False or result.get("error") else "ok",
+            "account": result.get("account"),
+            "partial": bool(result.get("partial")),
+            "error": result.get("error"),
+            "events": [
+                {
+                    "id": item.get("id"),
+                    "summary": item.get("summary") or item.get("title"),
+                    "start": item.get("start"),
+                    "end": item.get("end"),
+                    "status": item.get("status"),
+                }
+                for item in events[:20]
+                if isinstance(item, dict)
+            ],
+        }
+
     if tool_name == "gmail_check_attention":
         return {
             "status": "ok" if result.get("ok") else "error",

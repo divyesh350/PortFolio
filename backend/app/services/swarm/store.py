@@ -48,6 +48,7 @@ def serialize_swarm(run: DurableTaskRun) -> dict[str, Any]:
                 "model": (step.outputJson or {}).get("model")
                 or (step.checkpointJson or {}).get("model"),
                 "output": (step.outputJson or {}).get("text"),
+                "sources": list((step.outputJson or {}).get("sources") or []),
                 "error": step.errorCode,
                 "errorMessage": (step.outputJson or {}).get("errorMessage"),
                 "startedAt": step.startedAt.isoformat() if step.startedAt else None,

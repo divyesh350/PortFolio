@@ -11,10 +11,12 @@ import { DEFAULT_REGION } from "./today-model";
 import { AppOrbit } from "./workspace";
 
 import ActivityPanel from "./activity-panel";
+import { BrainActivityTags } from "./brain-activity-tags";
 import CommandPanel from "./command-panel";
 import HeaderPanel from "./header-panel";
 import InspectorPanel from "./inspector-panel";
 import OverviewPanel from "./overview-panel";
+import { SkillDocumentOverlay } from "./skill-document-overlay";
 import TracePanel from "./trace-panel";
 import { useTodayWorkspace } from "./use-today-workspace";
 export function TodayHudClient() {
@@ -39,6 +41,11 @@ export function TodayHudClient() {
     events,
     inspector,
     onActivity,
+    brainActivity,
+    openBrainActivity,
+    skillResult,
+    closeSkill,
+    voice,
   } = workspace;
   return (
     <div
@@ -67,6 +74,18 @@ export function TodayHudClient() {
       />
 
       {apps && <AppOrbit />}
+      <BrainActivityTags tags={brainActivity} onSelect={openBrainActivity} />
+      {skillResult ? (
+        <SkillDocumentOverlay
+          title={skillResult.title}
+          text={skillResult.text}
+          running={skillResult.running}
+          canSpeak={voice.voiceState === "idle"}
+          onSpeak={() => void voice.speakText(skillResult.text)}
+          onStopSpeak={voice.stopPlayback}
+          onClose={closeSkill}
+        />
+      ) : null}
       {/* Top Center Header & Status Chip */}
       <HeaderPanel {...workspace} />
 
