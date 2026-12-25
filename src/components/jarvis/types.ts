@@ -248,6 +248,11 @@ export interface ProviderModelGroupDto {
 }
 
 export interface TodaySnapshotDto {
+  generatedAt?: string;
+  cards?: Record<
+    string,
+    { status: "ok" | "empty" | "error"; freshness: string; href: string }
+  >;
   briefing?: {
     day: string;
     overdue: number;

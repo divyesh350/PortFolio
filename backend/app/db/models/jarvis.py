@@ -513,6 +513,9 @@ class JarvisSettings(Base):
     proactiveTelegramEnabled: Mapped[bool] = mapped_column(
         "proactiveTelegramEnabled", Boolean, default=False, nullable=False
     )
+    skillLearningEnabled: Mapped[bool] = mapped_column(
+        "skillLearningEnabled", Boolean, default=False, nullable=False
+    )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

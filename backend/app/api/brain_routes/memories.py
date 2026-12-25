@@ -88,7 +88,7 @@ async def list_structured_facts(
         query=q,
         statuses=statuses,
         include_inactive=include_history,
-        limit=max(1, min(limit, 100)),
+        limit=max(1, min(limit, 250)),
     )
     return {
         "facts": facts,

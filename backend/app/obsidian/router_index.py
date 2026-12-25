@@ -20,8 +20,8 @@ from app.core.utils import (
 )
 from app.db.models.jarvis import JarvisSettings
 from app.db.models.life_os import LifeGoal, WorkspaceProject
-from app.db.models.skills_artifacts import JarvisSkill
 from app.obsidian.vault_service import resolve_safe_vault_path, write_note_atomic
+from app.services.skill_queries import list_owned_skills
 
 logger = logging.getLogger(__name__)
 
@@ -68,15 +68,7 @@ async def rebuild_vault_routers(
     routers_dir = root / "00-Routers"
     await asyncio.to_thread(routers_dir.mkdir, parents=True, exist_ok=True)
 
-    skills = (
-        (
-            await db.execute(
-                select(JarvisSkill).where(JarvisSkill.isPinnedToDeck.is_(True)).limit(40)
-            )
-        )
-        .scalars()
-        .all()
-    )
+    skills = await list_owned_skills(db, pinned_only=True, limit=40)
 
     goals = (
         (await db.execute(select(LifeGoal).where(LifeGoal.status == "active").limit(12)))

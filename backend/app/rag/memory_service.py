@@ -1323,7 +1323,7 @@ async def query_structured_facts(
     )
     clean_q = (query or "").strip()
     if not clean_q:
-        return [serialize_fact(r) for r in rows[: max(1, min(limit, 100))]]
+        return [serialize_fact(r) for r in rows[: max(1, min(limit, 250))]]
 
     query_tokens = {
         t
@@ -1342,7 +1342,7 @@ async def query_structured_facts(
     # so unrelated sensitive facts are not leaked to the LLM provider.
     matched = [r for rel, r in scored if rel >= 3.0]
     if matched:
-        return [serialize_fact(r) for r in matched[: max(1, min(limit, 100))]]
+        return [serialize_fact(r) for r in matched[: max(1, min(limit, 250))]]
     # Otherwise return only non-finance, non-security core profile/preference rows.
     is_finance_query = bool(_FINANCE_QUERY_HINT_RE.search(clean_q))
     filtered = [
@@ -1350,7 +1350,7 @@ async def query_structured_facts(
         for _, r in scored
         if is_finance_query or (r.category or "").lower() not in ("finance", "security")
     ]
-    return [serialize_fact(r) for r in filtered[: max(1, min(limit, 100))]]
+    return [serialize_fact(r) for r in filtered[: max(1, min(limit, 250))]]
 
 
 async def preview_forget_scope(

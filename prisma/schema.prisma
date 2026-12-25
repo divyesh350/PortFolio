@@ -650,6 +650,7 @@ model JarvisSettings {
   proactiveOverdueNudgeEnabled Boolean @default(true)
   proactiveJobFollowupEnabled Boolean  @default(true)
   proactiveTelegramEnabled    Boolean  @default(false)
+  skillLearningEnabled        Boolean  @default(false)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 
@@ -681,10 +682,12 @@ model JarvisSkill {
   testFixCount       Int      @default(0)
   lastTestedAt       DateTime?
   discoveredFrom     String?
+  currentVersionId   String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  runs JarvisSkillRun[]
+  runs     JarvisSkillRun[]
+  versions SkillVersion[]
 
   // Partial unique ("tenantId", "ownerId", "slug") enforced in SQL migration 0021.
   @@index([isPinnedToDeck])
@@ -707,12 +710,62 @@ model JarvisSkillRun {
   errorDiagnostic Json?
   latencyMs       Int?
   totalTokens     Int?
+  skillVersionId  String?
   startedAt       DateTime  @default(now())
   completedAt     DateTime?
 
   skill JarvisSkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
 
   @@index([skillId, startedAt(sort: Desc)])
+  @@index([skillVersionId])
+}
+
+model SkillVersion {
+  id               String   @id @default(cuid())
+  skillId          String
+  tenantId         String
+  ownerId          String
+  version          Int
+  instructionsHash String
+  manifest         Json     @default("{}")
+  parentVersionId  String?
+  status           String   @default("draft")
+  createdAt        DateTime @default(now())
+
+  skill JarvisSkill @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([skillId, version])
+  @@index([tenantId, ownerId, skillId])
+}
+
+model LearningEpisode {
+  id              String    @id @default(cuid())
+  tenantId        String
+  ownerId         String
+  skillId         String?
+  skillVersionId  String?
+  runId           String
+  outcome         String
+  evidenceRefs    Json      @default("[]")
+  feedback        String?
+  retentionUntil  DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([tenantId, ownerId, createdAt])
+  @@index([runId])
+}
+
+model EvaluationResult {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  ownerId             String
+  datasetVersion      String
+  candidateVersionId  String
+  metrics             Json     @default("{}")
+  createdAt           DateTime @default(now())
+
+  @@index([tenantId, ownerId, createdAt])
+  @@index([candidateVersionId])
 }
 
 model JarvisArtifact {

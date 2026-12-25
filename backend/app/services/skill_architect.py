@@ -23,15 +23,15 @@ from pathlib import Path
 from typing import Any
 
 from redis.asyncio import Redis
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.utils import resolve_account_scope
+from app.core.utils import resolve_account_scope, stamp_scope
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.skills_artifacts import JarvisSkill
 from app.obsidian import vault_service
 from app.services.llm_router import call_llm
+from app.services.skill_queries import list_owned_skills, load_owned_skill_by_slug
 
 
 def _slugify(raw: str) -> str:
@@ -68,7 +68,8 @@ async def maybe_suggest_skill_from_turn(
     if len(agents_used) < 2 and not substantial_tools:
         return None
 
-    existing_skills = (await db.execute(select(JarvisSkill))).scalars().all()
+    scope = resolve_account_scope()
+    existing_skills = await list_owned_skills(db, scope)
     existing_slugs = {s.slug for s in existing_skills}
 
     # Ask LLM to synthesize a clean reusable skill draft if configured, else deterministic
@@ -152,7 +153,6 @@ async def maybe_suggest_skill_from_turn(
         :24
     ]
 
-    scope = resolve_account_scope()
     prop = JarvisProposal(
         ownerId=scope.owner_id,
         tenantId=scope.tenant_id,
@@ -193,9 +193,8 @@ async def materialize_skill_from_proposal(
     instructions = str(p.get("instructions") or description)
     preferred_agent = str(p.get("preferredAgent") or "auto")
 
-    existing = (
-        await db.execute(select(JarvisSkill).where(JarvisSkill.slug == slug))
-    ).scalar_one_or_none()
+    scope = resolve_account_scope()
+    existing = await load_owned_skill_by_slug(db, slug, scope)
     if existing is not None:
         slug = f"{slug}-{datetime.now(UTC).strftime('%H%M')}"
 
@@ -215,20 +214,26 @@ async def materialize_skill_from_proposal(
     )
     abs_path.write_text(md_content, encoding="utf-8")
 
-    skill = JarvisSkill(
-        slug=slug,
-        name=name,
-        description=description,
-        category=category,
-        vaultPath=Path(rel_path).as_posix(),
-        defaultModel="auto",
-        defaultEffort="medium",
-        outputKind="markdown",
-        requiresApproval=False,
-        isPinnedToDeck=True,
-        lifecycleStage="testing",
-        discoveredFrom=str(p.get("discoveredFrom") or "chat_synthesis")[:200],
+    skill = stamp_scope(
+        JarvisSkill(
+            slug=slug,
+            name=name,
+            description=description,
+            category=category,
+            vaultPath=Path(rel_path).as_posix(),
+            defaultModel="auto",
+            defaultEffort="medium",
+            outputKind="markdown",
+            requiresApproval=False,
+            isPinnedToDeck=True,
+            lifecycleStage="testing",
+            discoveredFrom=str(p.get("discoveredFrom") or "chat_synthesis")[:200],
+        ),
+        scope,
     )
     db.add(skill)
     await db.flush()
+    from app.services.skill_learning import ensure_active_version
+
+    await ensure_active_version(db, skill, instructions=instructions)
     return {"ok": True, "skillId": skill.id, "slug": skill.slug, "vaultPath": rel_path}

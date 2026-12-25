@@ -1,12 +1,14 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatIstDateTime } from "@/lib/ist-format";
 import { Pencil, Play, Plus, Square, Star, Trash2, Zap } from "lucide-react";
 import type { SkillsWorkspace } from "./use-skills-workspace";
 export default function CatalogPanel({
   isLoading,
+  catalogError,
   skills,
   setEditingSkill,
   resetForm,
@@ -16,6 +18,11 @@ export default function CatalogPanel({
   handleRun,
   handleEdit,
   handleDelete,
+  versionHistory,
+  loadVersions,
+  handleRollback,
+  runResult,
+  setRunResult,
 }: SkillsWorkspace) {
   return (
     <>
@@ -24,6 +31,10 @@ export default function CatalogPanel({
         {isLoading ? (
           <div className="p-8 text-center font-mono text-xs text-cd-muted">
             Loading skills…
+          </div>
+        ) : catalogError ? (
+          <div className="p-8 text-center font-mono text-xs text-cd-muted">
+            {catalogError} Retry after the API recovers.
           </div>
         ) : skills.length === 0 ? (
           <div className="p-6">
@@ -95,6 +106,9 @@ export default function CatalogPanel({
                         }
                       >
                         {skill.lifecycleStage}
+                        {skill.currentVersionId
+                          ? ` · ${skill.currentVersionId.slice(0, 8)}`
+                          : ""}
                       </Badge>
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-cd-muted">
@@ -130,6 +144,25 @@ export default function CatalogPanel({
                         <Button
                           variant="ghost"
                           size="sm"
+                          onClick={() => void loadVersions(skill.slug)}
+                        >
+                          History
+                        </Button>
+                        {skill.currentVersionId ? (
+                          <ConfirmDialog
+                            title="Roll back skill"
+                            description={`Restore the parent version of "${skill.name}"?`}
+                            onConfirm={() => void handleRollback(skill.slug)}
+                            trigger={
+                              <Button variant="ghost" size="sm">
+                                Rollback
+                              </Button>
+                            }
+                          />
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           onClick={() => handleEdit(skill)}
                           aria-label={`Edit ${skill.name}`}
                         >
@@ -158,6 +191,58 @@ export default function CatalogPanel({
           </div>
         )}
       </div>
+      {Object.entries(versionHistory).map(([slug, rows]) => (
+        <section
+          key={slug}
+          className="mt-4 rounded-xl border border-cd-line bg-cd-surface/85 p-4"
+        >
+          <h3 className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+            Versions · {slug}
+          </h3>
+          {rows.length === 0 ? (
+            <p className="mt-2 text-xs text-cd-muted">
+              No versions recorded yet.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-1 text-xs text-cd-text">
+              {rows.map((row) => (
+                <li key={row.id}>
+                  v{row.version} · {row.status}
+                  {row.current ? " · current" : ""}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      <Dialog
+        open={Boolean(runResult)}
+        onOpenChange={(open) => {
+          if (!open) setRunResult(null);
+        }}
+      >
+        {runResult ? (
+          <DialogContent title={`${runResult.slug} · ${runResult.status}`}>
+            <div aria-modal="true">
+              <p className="mt-2 max-h-64 overflow-y-auto text-xs whitespace-pre-wrap text-cd-muted">
+                {runResult.summary}
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                {runningSlug ? (
+                  <Button variant="outline" size="sm" onClick={handleStopRun}>
+                    Cancel
+                  </Button>
+                ) : null}
+                <DialogClose asChild>
+                  <Button variant="primary" size="sm">
+                    Close
+                  </Button>
+                </DialogClose>
+              </div>
+            </div>
+          </DialogContent>
+        ) : null}
+      </Dialog>
     </>
   );
 }

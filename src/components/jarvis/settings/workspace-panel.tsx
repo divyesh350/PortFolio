@@ -91,6 +91,15 @@ export default function WorkspacePanel({
             />
             <span>Enable background Gmail attention monitor</span>
           </label>
+          <label className="flex items-center gap-3 text-xs text-cd-text">
+            <Switch
+              checked={formData.skillLearningEnabled}
+              onCheckedChange={(checked) =>
+                setFormData({ ...formData, skillLearningEnabled: checked })
+              }
+            />
+            <span>Learn from verified skill runs</span>
+          </label>
           <div className="flex items-center gap-2">
             <label className="font-mono text-3xs text-cd-muted uppercase">
               Poll every (min)

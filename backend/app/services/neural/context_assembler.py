@@ -97,6 +97,8 @@ class ContextInputs:
     session_entity_text: str = ""
     session_summary: str | None = None
     session_summary_provenance: str | None = None
+    context_checkpoint: str | None = None
+    checkpoint_provenance: str | None = None
     history_rows: Sequence[Any] = ()
     exclude_message_id: str | None = None
     structured_facts: Sequence[dict[str, Any]] = ()
@@ -251,6 +253,20 @@ def assemble_turn_context(
         user_sections.append(s_block)
         remaining = max(0, remaining - summary_tokens_used)
 
+    checkpoint_tokens_used = 0
+    if inputs.context_checkpoint and remaining >= 60:
+        prov = inputs.checkpoint_provenance or "durable context checkpoint"
+        raw_ckpt = inputs.context_checkpoint.strip()
+        max_ckpt_chars = max(120, min(len(raw_ckpt), 360))
+        ckpt_text = raw_ckpt[:max_ckpt_chars]
+        c_block = f"Checkpoint ({prov}):\n" + wrap_untrusted_data("context_checkpoint", ckpt_text)
+        checkpoint_tokens_used = estimate_tokens(c_block)
+        if checkpoint_tokens_used <= remaining:
+            user_sections.append(c_block)
+            remaining = max(0, remaining - checkpoint_tokens_used)
+        else:
+            checkpoint_tokens_used = 0
+
     # 7. Recent conversation history (exclude strictly by ID, never content equality!)
     history_budget = remaining
     eligible_rows: list[Any] = []
@@ -315,6 +331,7 @@ def assemble_turn_context(
             "retrievalTokens": retrieval_tokens_used,
             "entityTokens": entity_tokens_used,
             "summaryTokens": summary_tokens_used,
+            "checkpointTokens": checkpoint_tokens_used,
             "historyTokens": history_tokens_used,
             "historyTurnsIncluded": len(history),
             "historyTurnsDropped": dropped_history,

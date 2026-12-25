@@ -25,6 +25,7 @@ export function FactsPrivacyPanel({
     failedEmbedding: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"active" | "needs_review" | "history">(
     "active",
   );
@@ -71,7 +72,7 @@ export function FactsPrivacyPanel({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = new URLSearchParams({ limit: "100" });
+      const qs = new URLSearchParams({ limit: "250" });
       if (filter === "needs_review") qs.set("status", "needs_review");
       if (filter === "history") qs.set("include_history", "true");
       const res = await fetch(`/api/brain/facts?${qs.toString()}`, {
@@ -88,20 +89,29 @@ export function FactsPrivacyPanel({
         };
         setFacts(data.facts ?? []);
         if (data.counts) setCounts(data.counts);
+        setLoadError(null);
+      } else {
+        setLoadError("Could not load saved facts.");
+        onNotice({ tone: "bad", text: "Could not load saved facts." });
       }
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [filter, onNotice]);
 
   useEffect(() => {
     let cancelled = false;
-    const qs = new URLSearchParams({ limit: "100" });
+    const qs = new URLSearchParams({ limit: "250" });
     if (filter === "needs_review") qs.set("status", "needs_review");
     if (filter === "history") qs.set("include_history", "true");
     void fetch(`/api/brain/facts?${qs.toString()}`, { cache: "no-store" })
       .then(async (res) => {
-        if (!res.ok || cancelled) return;
+        if (cancelled) return;
+        if (!res.ok) {
+          setLoadError("Could not load saved facts.");
+          onNotice({ tone: "bad", text: "Could not load saved facts." });
+          return;
+        }
         const data = (await res.json()) as {
           facts: MemoryFactDto[];
           counts: {
@@ -113,9 +123,11 @@ export function FactsPrivacyPanel({
         if (cancelled) return;
         setFacts(data.facts ?? []);
         if (data.counts) setCounts(data.counts);
+        setLoadError(null);
       })
       .catch(() => {
         if (!cancelled) {
+          setLoadError("Could not load saved facts.");
           onNotice({ tone: "bad", text: "Could not load saved facts." });
         }
       })
@@ -221,8 +233,8 @@ export function FactsPrivacyPanel({
             Facts, Sources &amp; Privacy
           </h2>
           <p className="font-mono text-2xs text-cd-muted">
-            {counts.total} fact(s) · {counts.needsReview} need review ·{" "}
-            {counts.failedEmbedding} search index pending
+            {counts.total} fact(s) · {counts.needsReview} conflicts / need
+            review · {counts.failedEmbedding} search index pending
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -341,14 +353,18 @@ export function FactsPrivacyPanel({
         )}
       </div>
       <p className="text-xs text-cd-muted">
-        Showing {visible.length} of {facts.length} loaded facts (up to 100).
+        Showing {visible.length} of {facts.length} loaded facts (up to 250).
         Exports include {chosen.length ? "selected" : "visible"} facts.
       </p>
       {/* Fact Cards */}
       <div className="space-y-2.5">
         {visible.length === 0 ? (
           <p className="rounded-xl border border-cd-line bg-cd-surface/60 p-6 text-center text-xs text-cd-muted">
-            {loading ? "Loading saved facts…" : "No facts match this view."}
+            {loading
+              ? "Loading saved facts…"
+              : loadError
+                ? "Saved facts unavailable."
+                : "No facts match this view."}
           </p>
         ) : (
           visible.map((fact) => (

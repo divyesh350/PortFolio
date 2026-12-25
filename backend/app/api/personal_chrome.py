@@ -3,13 +3,19 @@
 import asyncio
 import hashlib
 import json
+import os
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from redis.exceptions import RedisError
+
+BASE_CAPABILITIES = frozenset({"browser.naukri_home", "browser.naukri_search"})
+EXPANSION_CAPABILITIES = frozenset({"browser.read_page"})
+_COOKIE_KEYS = frozenset({"cookie", "cookies", "set-cookie", "authorization"})
 
 
 class DesktopRequest(BaseModel):
@@ -30,6 +36,70 @@ async def _read(redis: Any, key: str) -> str:
 
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def device_expansion_enabled() -> bool:
+    return os.environ.get("JARVIS_DEVICE_EXPANSION", "").strip() == "1"
+
+
+def allowed_capabilities(*, expansion_enabled: bool | None = None) -> frozenset[str]:
+    enabled = device_expansion_enabled() if expansion_enabled is None else expansion_enabled
+    if enabled:
+        return BASE_CAPABILITIES | EXPANSION_CAPABILITIES
+    return BASE_CAPABILITIES
+
+
+def _command_hash(capability: str, payload: dict[str, Any], nonce: str) -> str:
+    blob = json.dumps(
+        {"capability": capability, "payload": payload, "nonce": nonce},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def validate_device_command(command: dict[str, Any]) -> dict[str, Any]:
+    capability = str(command.get("capability") or "")
+    payload = command.get("payload") if isinstance(command.get("payload"), dict) else {}
+    if any(str(key).lower() in _COOKIE_KEYS for key in payload):
+        raise HTTPException(403, "Device commands cannot export cookies or credentials.")
+    if capability not in allowed_capabilities():
+        raise HTTPException(403, "Unknown or disabled device capability.")
+    expires_raw = str(command.get("expires_at") or "")
+    try:
+        expires_at = datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(403, "Device command expiry is invalid.") from exc
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if expires_at <= datetime.now(UTC):
+        raise HTTPException(403, "Device command expired.")
+    nonce = str(command.get("nonce") or "")
+    if not nonce:
+        raise HTTPException(403, "Device command nonce is required.")
+    expected = _command_hash(capability, payload, nonce)
+    provided = str(command.get("command_hash") or "")
+    if not provided:
+        raise HTTPException(403, "Device command hash is required.")
+    if not secrets.compare_digest(provided, expected):
+        raise HTTPException(403, "Device command hash mismatch.")
+    return command
+
+
+def build_device_command(task: dict[str, Any]) -> dict[str, Any]:
+    kind = str(task.get("kind") or "")
+    capability = "browser.naukri_search" if kind == "search" else "browser.naukri_home"
+    nonce = secrets.token_hex(8)
+    command = {
+        "version": 1,
+        "command_id": secrets.token_hex(8),
+        "capability": capability,
+        "nonce": nonce,
+        "expires_at": (datetime.now(UTC) + timedelta(seconds=120)).isoformat(),
+        "payload": task,
+        "command_hash": _command_hash(capability, task, nonce),
+    }
+    return validate_device_command(command)
 
 
 async def pairing_code(redis: Any, user: Any) -> dict[str, Any]:
@@ -119,8 +189,17 @@ async def desktop_request(redis: Any, user: Any, payload: DesktopRequest) -> dic
         return {"connected": False}
     if payload.action == "poll":
         await redis.set(prefix + ":online", "1", ex=100)
-        task = await redis.getdel(prefix + ":task")
-        return {"task": json.loads(task) if task else None}
+        raw = await redis.getdel(prefix + ":task")
+        if not raw:
+            return {"task": None, "command": None}
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and parsed.get("capability"):
+            command = validate_device_command(parsed)
+            nonce_key = prefix + ":nonce:" + str(command["nonce"])
+            if not await redis.set(nonce_key, "1", ex=180, nx=True):
+                raise HTTPException(403, "Device command replay rejected.")
+            return {"task": command.get("payload"), "command": command}
+        return {"task": parsed, "command": None}
     if payload.action in ("opened", "failed"):
         await redis.set(prefix + ":last", payload.action, ex=600)
     return {"connected": True}
@@ -172,7 +251,8 @@ async def _command(redis: Any, user: Any, text: str) -> str:
             "Try 'Open Naukri on my Mac' or 'Search Naukri for Node.js jobs in Bangalore "
             "on my Mac'. Review and submit applications yourself."
         )
-    if not await redis.set(prefix + ":task", json.dumps(task), ex=120, nx=True):
+    command = build_device_command(task)
+    if not await redis.set(prefix + ":task", json.dumps(command), ex=120, nx=True):
         return "Your Mac already has a pending request. Check 'Personal Chrome status'."
     await redis.delete(prefix + ":last")
     return "Queued for Personal Chrome. Check your Mac within a minute. No application submitted."

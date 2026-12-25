@@ -61,6 +61,7 @@ export interface SettingsData {
   proactiveOverdueNudgeEnabled: boolean;
   proactiveJobFollowupEnabled: boolean;
   proactiveTelegramEnabled: boolean;
+  skillLearningEnabled: boolean;
   googleConnectedEmail?: string | null;
   murfMonthlyCharCap: number;
   reserveMurfForLiveCall: boolean;
@@ -103,6 +104,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   proactiveOverdueNudgeEnabled: true,
   proactiveJobFollowupEnabled: true,
   proactiveTelegramEnabled: true,
+  skillLearningEnabled: false,
   murfMonthlyCharCap: 100000,
   reserveMurfForLiveCall: false,
   pairedEdgeVoiceId: "en-IN-NeerjaNeural",

@@ -28,6 +28,7 @@ export function TodayHudClient() {
     coreRef,
     apps,
     snapshot,
+    todayError,
     selectedRegionId,
     activeToolIds,
     activeOrbitIds,
@@ -73,6 +74,14 @@ export function TodayHudClient() {
         }}
       />
 
+      {todayError ? (
+        <p
+          role="alert"
+          className="absolute top-16 left-1/2 z-30 -translate-x-1/2 rounded-md border border-cd-line bg-cd-surface px-3 py-1.5 text-xs text-cd-text"
+        >
+          {todayError}
+        </p>
+      ) : null}
       {apps && <AppOrbit />}
       <BrainActivityTags tags={brainActivity} onSelect={openBrainActivity} />
       {skillResult ? (

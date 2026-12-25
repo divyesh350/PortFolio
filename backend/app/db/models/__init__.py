@@ -54,9 +54,12 @@ from app.db.models.platform import (
 )
 from app.db.models.settings import AppSettings
 from app.db.models.skills_artifacts import (
+    EvaluationResult,
     JarvisArtifact,
     JarvisSkill,
     JarvisSkillRun,
+    LearningEpisode,
+    SkillVersion,
 )
 from app.db.models.workflow import (
     ActionOperation,
@@ -76,6 +79,7 @@ __all__ = [
     "CandidateApplyProfile",
     "DurableTaskRun",
     "DurableTaskStep",
+    "EvaluationResult",
     "Experience",
     "FinanceBudget",
     "FinanceEntry",
@@ -97,6 +101,7 @@ __all__ = [
     "JarvisToolCallEvent",
     "JobApplication",
     "KnowledgeEmbedding",
+    "LearningEpisode",
     "LifeArea",
     "LifeGoal",
     "LlmUsageDailySummary",
@@ -114,6 +119,7 @@ __all__ = [
     "SiteConnection",
     "SkillGroup",
     "SkillMarqueeRow",
+    "SkillVersion",
     "TaskSubtask",
     "TelegramLink",
     "TelegramLinkCode",

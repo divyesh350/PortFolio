@@ -52,8 +52,9 @@ from app.db.models.life_os import (
 )
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.platform import TelegramLink
-from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill
+from app.db.models.skills_artifacts import JarvisArtifact
 from app.services.secrets import get_secret_status_map
+from app.services.skill_queries import count_owned_skills
 
 
 async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
@@ -144,7 +145,7 @@ async def build_connected_tools_snapshot(db: AsyncSession) -> dict[str, Any]:
         ).scalar()
         or 0
     )
-    skills_count = int((await db.execute(select(func.count(JarvisSkill.id)))).scalar() or 0)
+    skills_count = await count_owned_skills(db)
     artifacts_count = int(
         (
             await db.execute(

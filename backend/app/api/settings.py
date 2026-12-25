@@ -106,6 +106,7 @@ class SettingsUpdate(BaseModel):
     proactiveOverdueNudgeEnabled: bool | None = None
     proactiveJobFollowupEnabled: bool | None = None
     proactiveTelegramEnabled: bool | None = None
+    skillLearningEnabled: bool | None = None
     voiceFallbackConfig: dict[str, Any] | None = None
     decisionIntelligence: dict[str, Any] | None = None
     swarm: dict[str, Any] | None = None
@@ -189,6 +190,7 @@ async def get_settings(
             jarvis_settings, "proactiveJobFollowupEnabled", True
         ),
         "proactiveTelegramEnabled": getattr(jarvis_settings, "proactiveTelegramEnabled", False),
+        "skillLearningEnabled": getattr(jarvis_settings, "skillLearningEnabled", False),
         "voiceFallbackConfig": merge_voice_fallback_config(
             (jarvis_settings.modelPreferences or {}).get("voice")
         ),
@@ -267,6 +269,7 @@ async def update_settings(
         "proactiveOverdueNudgeEnabled",
         "proactiveJobFollowupEnabled",
         "proactiveTelegramEnabled",
+        "skillLearningEnabled",
     }
     for field, val in payload.model_dump(exclude_unset=True).items():
         if field in jarvis_fields:
@@ -311,6 +314,18 @@ async def update_settings(
 
     await db.commit()
     return {"success": True}
+
+
+@router.get("/llm-health")
+async def get_llm_health(
+    _: Annotated[AdminSessionPayload, Depends(require_admin)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, Any]:
+    """Prompt-free LLM provider health from persisted usage rows."""
+    from app.services.llm_usage import load_usage_metrics, summarize_provider_health
+
+    usage = await load_usage_metrics(db)
+    return {"providers": summarize_provider_health(usage)}
 
 
 @router.get("/decision-health")

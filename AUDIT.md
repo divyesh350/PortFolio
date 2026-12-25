@@ -8,6 +8,21 @@
 
 No secrets from `.env` were copied into this audit.
 
+## Current status after Waves 1–5 (25 Dec 2026)
+
+Wave 0 inventory below is historical. `HEAD` is still `8d7aab3`. Waves 2–5 remain uncommitted. Do not treat §2 heads as current.
+
+| Item             | Current                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Alembic / Prisma | `0027_skill_learning_rls` / `20261225010000_skill_learning_rls` (42 Prisma migrations). Local `jarvis` on `127.0.0.1:5433` has `SkillVersion`, `LearningEpisode`, `EvaluationResult` with FORCE RLS.                                                         |
+| Wave 1           | Receipts, ledger, Gmail honesty closed on `8d7aab3`.                                                                                                                                                                                                         |
+| Wave 2           | Skill queries scoped. Versions, rollback restores parent instructions, learning default off.                                                                                                                                                                 |
+| Wave 3           | Swarm recovery/cancel kept. Device commands require hash, nonce, expiry. Cookie export fails closed.                                                                                                                                                         |
+| Wave 4           | Today freshness/stale/empty, Skills history + accessible run dialog, Settings provider health empty vs error, Brain cap 250, Mail sender + full-format attachments.                                                                                          |
+| Wave 5           | `LlmUsageEvent` writers, usage-backed ranking with unseen-model prior, write-safe fallback, local inference default off.                                                                                                                                     |
+| Verification     | `verify-backend.sh --check` **437 passed, 19 skipped**; lint/typecheck/format/build pass; `pnpm test` 50; evals 30; e2e 6.                                                                                                                                   |
+| Browser          | Public `/` and `/login` checked desktop. `/today` `/skills` `/settings` `/mail` `/brain` `/chat` `/career` `/life-os` redirect to `/login` without a session. Signed-in desktop/mobile acceptance still needs owner login. `.env` credentials were not used. |
+
 ---
 
 ## 1. Pin verification

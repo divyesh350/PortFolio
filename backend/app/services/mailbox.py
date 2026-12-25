@@ -21,18 +21,7 @@ async def thread_snapshot(token, thread):
         await get_http_client().get(
             f"{ROOT}/threads/{thread}",
             headers={"Authorization": f"Bearer {token}"},
-            params={
-                "format": "metadata",
-                "metadataHeaders": [
-                    "From",
-                    "Reply-To",
-                    "Subject",
-                    "Message-ID",
-                    "References",
-                    "Auto-Submitted",
-                    "List-Id",
-                ],
-            },
+            params={"format": "full"},
         )
     )
     msgs = obj.get("messages", [])
@@ -51,15 +40,27 @@ async def thread_snapshot(token, thread):
         and head.get("auto-submitted", "no") == "no"
         and not re.search("no.?reply|mailer-daemon", address, re.I)
     )
+    attachments: list[str] = []
+    stack = [latest.get("payload") or {}]
+    while stack:
+        part = stack.pop()
+        filename = str(part.get("filename") or "").strip()
+        if filename:
+            attachments.append(filename[:200])
+        stack.extend(part.get("parts") or [])
+    sender = head.get("from", "") or address
     return {
         "threadId": thread,
         "messageId": mid,
         "version": latest["id"],
         "to": address,
+        "from": sender,
+        "sender": sender,
         "subject": head.get("subject", ""),
         "references": (head.get("references", "") + " " + mid).strip(),
         "canReply": can,
         "excerpts": [m.get("snippet", "")[:500] for m in msgs[-5:]],
+        "attachments": attachments,
     }
 
 

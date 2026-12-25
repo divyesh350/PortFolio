@@ -5,6 +5,8 @@ export default function ModelsPanel({
   setFormData,
   agents,
   configuredProviders,
+  llmHealth,
+  llmHealthStatus,
 }: SettingsWorkspace) {
   return (
     <>
@@ -13,6 +15,27 @@ export default function ModelsPanel({
           Multi-Agent Orchestrator &amp; Model Rotation
         </h2>
         <div className="mb-5 space-y-2 text-xs text-cd-muted">
+          <h3 className="text-cd-text">Provider health</h3>
+          {llmHealthStatus === "loading" ? (
+            <p>Loading provider health…</p>
+          ) : llmHealthStatus === "error" ? (
+            <p>Provider health unavailable. Retry after the API recovers.</p>
+          ) : llmHealth.length === 0 ? (
+            <p>No LLM usage recorded yet. Health appears after live calls.</p>
+          ) : (
+            llmHealth.map((row) => (
+              <div
+                key={row.provider}
+                className="flex flex-wrap justify-between gap-2"
+              >
+                <span>{row.provider}</span>
+                <span>
+                  {row.healthy ? "Healthy" : "Degraded"} · {row.ok} ok /{" "}
+                  {row.err} err · {row.latencyMs} ms
+                </span>
+              </div>
+            ))
+          )}
           <h3 className="text-cd-text">Private model access</h3>
           {configuredProviders.map((provider) => (
             <div

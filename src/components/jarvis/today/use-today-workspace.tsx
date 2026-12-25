@@ -53,6 +53,7 @@ export function useTodayWorkspace() {
     [],
   );
   const [snapshot, setSnapshot] = useState<TodaySnapshotDto | null>(null);
+  const [todayError, setTodayError] = useState("");
   const [loading, setLoading] = useState(true);
   const [promptInput, setPromptInput] = useState("");
   const [agentId, setAgentId] = useState("auto");
@@ -169,8 +170,12 @@ export function useTodayWorkspace() {
     async (seedTelemetry = false) => {
       try {
         const res = await fetch("/api/jarvis/today", { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok) {
+          setTodayError("Today snapshot is unavailable. Retry in a moment.");
+          return;
+        }
         const data = (await res.json()) as TodaySnapshotDto;
+        setTodayError("");
         setSnapshot(data);
         void refreshBriefing();
         if (data.pendingProposals.length < 15) {
@@ -200,6 +205,7 @@ export function useTodayWorkspace() {
         }
       } catch (err) {
         console.error("Failed to fetch /api/jarvis/today:", err);
+        setTodayError("Today snapshot is unavailable. Retry in a moment.");
       } finally {
         setLoading(false);
       }
@@ -214,7 +220,12 @@ export function useTodayWorkspace() {
         res.ok ? (res.json() as Promise<TodaySnapshotDto>) : null,
       )
       .then((data) => {
-        if (!active || !data) return;
+        if (!active) return;
+        if (!data) {
+          setTodayError("Today snapshot is unavailable. Retry in a moment.");
+          return;
+        }
+        setTodayError("");
         setSnapshot(data);
         if (data.telemetry) {
           seedSnapshot(
@@ -225,6 +236,8 @@ export function useTodayWorkspace() {
       })
       .catch((err) => {
         console.error("Failed to fetch /api/jarvis/today:", err);
+        if (active)
+          setTodayError("Today snapshot is unavailable. Retry in a moment.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -801,7 +814,7 @@ export function useTodayWorkspace() {
       : 0;
   const budgetPct = pulse?.budget.percent ?? 0;
   const memCount = pulse?.memory.activeMemories ?? 0;
-  const memPct = Math.min(100, Math.round((memCount / 100) * 100));
+  const memPct = 0;
 
   const toggleVoice =
     voice.voiceState === "thinking" ? voice.stopLocal : voice.toggleListening;
@@ -821,6 +834,7 @@ export function useTodayWorkspace() {
     coreRef,
     apps,
     snapshot,
+    todayError,
     selectedRegionId,
     activeToolIds,
     activeOrbitIds,

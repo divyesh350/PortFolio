@@ -7,12 +7,14 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -82,6 +84,7 @@ class JarvisSkill(Base):
         "lastTestedAt", DateTime(timezone=True), nullable=True
     )
     discoveredFrom: Mapped[str | None] = mapped_column("discoveredFrom", String, nullable=True)
+    currentVersionId: Mapped[str | None] = mapped_column("currentVersionId", String, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -90,6 +93,7 @@ class JarvisSkill(Base):
     )
 
     runs: Mapped[list[JarvisSkillRun]] = relationship(back_populates="skill")
+    versions: Mapped[list[SkillVersion]] = relationship(back_populates="skill")
 
 
 class JarvisSkillRun(Base):
@@ -112,6 +116,7 @@ class JarvisSkillRun(Base):
     errorDiagnostic: Mapped[Any | None] = mapped_column("errorDiagnostic", JSONB, nullable=True)
     latencyMs: Mapped[int | None] = mapped_column("latencyMs", Integer, nullable=True)
     totalTokens: Mapped[int | None] = mapped_column("totalTokens", Integer, nullable=True)
+    skillVersionId: Mapped[str | None] = mapped_column("skillVersionId", String, nullable=True)
     startedAt: Mapped[datetime] = mapped_column(
         "startedAt", DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -120,6 +125,77 @@ class JarvisSkillRun(Base):
     )
 
     skill: Mapped[JarvisSkill] = relationship(back_populates="runs")
+
+
+class SkillVersion(Base):
+    __tablename__ = "SkillVersion"
+    __table_args__ = (
+        UniqueConstraint("skillId", "version", name="SkillVersion_skillId_version_key"),
+        CheckConstraint(
+            "status IN ('draft','candidate','active','retired')",
+            name="SkillVersion_status_check",
+        ),
+        Index("SkillVersion_tenant_owner_skill_idx", "tenantId", "ownerId", "skillId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    skillId: Mapped[str] = mapped_column(
+        "skillId", ForeignKey("JarvisSkill.id", ondelete="CASCADE"), nullable=False
+    )
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    instructionsHash: Mapped[str] = mapped_column("instructionsHash", String, nullable=False)
+    manifest: Mapped[Any] = mapped_column(JSONB, default=dict, nullable=False)
+    parentVersionId: Mapped[str | None] = mapped_column("parentVersionId", String, nullable=True)
+    status: Mapped[str] = mapped_column(String, default="draft", nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+    skill: Mapped[JarvisSkill] = relationship(back_populates="versions")
+
+
+class LearningEpisode(Base):
+    __tablename__ = "LearningEpisode"
+    __table_args__ = (
+        Index("LearningEpisode_tenant_owner_created_idx", "tenantId", "ownerId", "createdAt"),
+        Index("LearningEpisode_runId_idx", "runId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    skillId: Mapped[str | None] = mapped_column("skillId", String, nullable=True)
+    skillVersionId: Mapped[str | None] = mapped_column("skillVersionId", String, nullable=True)
+    runId: Mapped[str] = mapped_column("runId", String, nullable=False)
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+    evidenceRefs: Mapped[Any] = mapped_column("evidenceRefs", JSONB, default=list, nullable=False)
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retentionUntil: Mapped[datetime | None] = mapped_column(
+        "retentionUntil", DateTime(timezone=True), nullable=True
+    )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+
+
+class EvaluationResult(Base):
+    __tablename__ = "EvaluationResult"
+    __table_args__ = (
+        Index("EvaluationResult_tenant_owner_created_idx", "tenantId", "ownerId", "createdAt"),
+        Index("EvaluationResult_candidateVersionId_idx", "candidateVersionId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, nullable=False)
+    datasetVersion: Mapped[str] = mapped_column("datasetVersion", String, nullable=False)
+    candidateVersionId: Mapped[str] = mapped_column("candidateVersionId", String, nullable=False)
+    metrics: Mapped[Any] = mapped_column(JSONB, default=dict, nullable=False)
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
 
 
 class JarvisArtifact(Base):

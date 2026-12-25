@@ -50,7 +50,14 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
-from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
+from app.db.models.skills_artifacts import (
+    EvaluationResult,
+    JarvisArtifact,
+    JarvisSkill,
+    JarvisSkillRun,
+    LearningEpisode,
+    SkillVersion,
+)
 from app.services.b2_storage import delete_b2_object, resolve_b2_settings
 
 logger = logging.getLogger(__name__)
@@ -305,10 +312,25 @@ async def _delete_life_os(db: AsyncSession, scope: AccountScope) -> dict[str, in
 async def _delete_skills(db: AsyncSession, scope: AccountScope) -> dict[str, int]:
     skill_ids = await _ids(db, JarvisSkill.id, *owned(JarvisSkill, scope))
     runs = 0
+    versions = 0
     if skill_ids:
         runs = await _delete(db, JarvisSkillRun, JarvisSkillRun.skillId.in_(skill_ids))
+        versions = await _delete(db, SkillVersion, SkillVersion.skillId.in_(skill_ids))
     return {
         "runs": runs,
+        "versions": versions,
+        "episodes": await _delete(
+            db,
+            LearningEpisode,
+            LearningEpisode.tenantId == scope.tenant_id,
+            LearningEpisode.ownerId == scope.owner_id,
+        ),
+        "evaluations": await _delete(
+            db,
+            EvaluationResult,
+            EvaluationResult.tenantId == scope.tenant_id,
+            EvaluationResult.ownerId == scope.owner_id,
+        ),
         "skills": await _delete(db, JarvisSkill, *owned(JarvisSkill, scope)),
         "artifacts": await _delete(db, JarvisArtifact, *_scope_pair(JarvisArtifact, scope)),
     }

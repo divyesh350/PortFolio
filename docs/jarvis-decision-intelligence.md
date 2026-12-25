@@ -47,4 +47,4 @@ Offline dataset: [`backend/tests/evals/decision_benchmark.json`](../backend/test
 
 ## Schema
 
-`JarvisDecisionEvent` landed in Alembic **`0022_jarvis_decision`**. The current head is **`0025_drop_persona_single_active`**.
+`JarvisDecisionEvent` landed in Alembic **`0022_jarvis_decision`**. The current head is **`0027_skill_learning_rls`**.

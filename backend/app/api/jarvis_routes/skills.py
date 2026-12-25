@@ -84,6 +84,7 @@ async def list_skills(
             "lastRunAt": s.lastRunAt.isoformat() if s.lastRunAt else None,
             "lastRunStatus": s.lastRunStatus,
             "lifecycleStage": s.lifecycleStage,
+            "currentVersionId": s.currentVersionId,
             "testSuccessCount": s.testSuccessCount,
             "testFixCount": s.testFixCount,
             "createdAt": s.createdAt.isoformat(),
@@ -125,9 +126,74 @@ async def create_skill(
         isSystemTemplate=payload.isSystemTemplate,
     )
     db.add(skill)
+    await db.flush()
+    from app.services.skill_learning import ensure_active_version
+
+    await ensure_active_version(db, skill, instructions=payload.description)
     await db.commit()
     await db.refresh(skill)
     return {"id": skill.id, "slug": skill.slug, "name": skill.name}
+
+
+@router.get("/skills/{slug}/versions")
+async def list_skill_versions(
+    slug: str,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> list[dict[str, Any]]:
+    scope = resolve_account_scope(admin)
+    skill = (
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
+    ).scalar_one_or_none()
+    if not skill:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    from app.services.skill_learning import list_owned_versions
+
+    rows = await list_owned_versions(db, skill.id)
+    rows.sort(key=lambda row: row.version, reverse=True)
+    return [
+        {
+            "id": row.id,
+            "version": row.version,
+            "status": row.status,
+            "instructionsHash": row.instructionsHash,
+            "parentVersionId": row.parentVersionId,
+            "createdAt": row.createdAt.isoformat() if row.createdAt else None,
+            "current": row.id == skill.currentVersionId,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/skills/{slug}/rollback")
+async def rollback_skill(
+    slug: str,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    scope = resolve_account_scope(admin)
+    skill = (
+        await db.execute(
+            select(JarvisSkill).where(*owned(JarvisSkill, scope), JarvisSkill.slug == slug)
+        )
+    ).scalar_one_or_none()
+    if not skill:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    from app.services.skill_learning import rollback_skill_version
+
+    try:
+        restored = await rollback_skill_version(db, skill)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await db.commit()
+    return {
+        "id": skill.id,
+        "slug": skill.slug,
+        "currentVersionId": skill.currentVersionId,
+        "restoredVersion": restored.version,
+    }
 
 
 @router.get("/skills/{slug}")
@@ -161,6 +227,7 @@ async def get_skill(
         "lastRunAt": skill.lastRunAt.isoformat() if skill.lastRunAt else None,
         "lastRunStatus": skill.lastRunStatus,
         "lifecycleStage": skill.lifecycleStage,
+        "currentVersionId": skill.currentVersionId,
         "testSuccessCount": skill.testSuccessCount,
         "testFixCount": skill.testFixCount,
         "createdAt": skill.createdAt.isoformat(),
@@ -182,8 +249,32 @@ async def update_skill(
     ).scalar_one_or_none()
     if not skill:
         raise HTTPException(status_code=404, detail="Skill not found")
-    for field, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for field, val in updates.items():
         setattr(skill, field, val)
+    if "description" in updates:
+        from app.services.skill_learning import (
+            activate_skill_version,
+            ensure_active_version,
+            propose_skill_revision,
+        )
+        from app.services.skill_run_guards import skill_instruction_text
+
+        instructions = skill_instruction_text(skill)
+        current = await ensure_active_version(db, skill, instructions=instructions)
+        if (current.manifest or {}).get("instructions") != instructions:
+            candidate = await propose_skill_revision(
+                db,
+                skill=skill,
+                parent=current,
+                instructions=instructions,
+                manifest={
+                    "requiresApproval": skill.requiresApproval,
+                    "permittedTools": (current.manifest or {}).get("permittedTools")
+                    or ["workspace_read"],
+                },
+            )
+            await activate_skill_version(db, skill, candidate, approved=True)
     await db.commit()
     await db.refresh(skill)
     return {"id": skill.id, "slug": skill.slug, "name": skill.name}

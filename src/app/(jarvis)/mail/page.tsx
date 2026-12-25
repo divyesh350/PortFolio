@@ -32,6 +32,9 @@ type Detail = {
   body?: string;
   excerpts: string[];
   to: string;
+  from?: string;
+  sender?: string;
+  attachments?: string[];
   canReply: boolean;
   canModify: boolean;
   version: string;
@@ -191,6 +194,18 @@ export default function Mail() {
                 Close
               </button>
               <h2 className="text-xl">{detail.subject}</h2>
+              <p className="text-xs text-cd-muted">
+                From {detail.sender || detail.from || "Sender unavailable"}
+              </p>
+              {detail.attachments && detail.attachments.length > 0 ? (
+                <p className="text-xs text-cd-muted">
+                  Attachments: {detail.attachments.join(", ")}
+                </p>
+              ) : detail.attachments ? (
+                <p className="text-xs text-cd-muted">No attachments</p>
+              ) : (
+                <p className="text-xs text-cd-muted">Attachments unavailable</p>
+              )}
               <p className="text-xs text-cd-muted">
                 Recent excerpts ·{" "}
                 <a

@@ -7,6 +7,7 @@ export interface Skill {
   vaultPath?: string;
   isPinnedToDeck: boolean;
   lifecycleStage: string;
+  currentVersionId?: string | null;
   lastRunAt: string | null;
   lastRunStatus: string | null;
 }

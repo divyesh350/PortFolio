@@ -557,8 +557,22 @@ async def select_candidate_models(
                 success_rate = ok_n / total
                 health_bonus[(m.provider, m.model_id)] = (success_rate - 0.85) * 20.0
 
-    def rank(m: ModelSpec) -> tuple[int, int, int, float]:
+    usage_metrics: dict[tuple[str, str], Any] = {}
+    if db is not None:
+        from app.services.llm_usage import load_usage_metrics
+
+        usage_metrics = await load_usage_metrics(db)
+
+    def rank(m: ModelSpec) -> tuple[int, int, int, float, float]:
+        from app.services.llm_usage import (
+            MIN_USAGE_SAMPLES,
+            TIER_COST_RANK,
+            empirical_failure_penalty,
+            usage_sample_count,
+        )
+
         tier_rank = 0 if policy == "best_quality" or m.tier == "free" else 1
+        cost_rank = 0 if policy == "best_quality" else TIER_COST_RANK.get(m.tier, 9)
         fast_rank = (
             int(m.model_id not in _FAST_TOOL_MODEL_IDS)
             if prefer_fast_non_reasoning or policy == "performance" or task_type == "tool_select"
@@ -567,8 +581,16 @@ async def select_candidate_models(
         preferred = prefs.index(m.model_id) if m.model_id in prefs else len(prefs)
         if policy == "best_quality":
             preferred = 0
-        adjusted_quality = m.quality_score + health_bonus.get((m.provider, m.model_id), 0.0)
-        return tier_rank, fast_rank, preferred, -adjusted_quality
+        stats = usage_metrics.get((m.provider, m.model_id))
+        samples = usage_sample_count(stats)
+        usage_penalty = empirical_failure_penalty(stats) if samples >= MIN_USAGE_SAMPLES else 0.0
+        adjusted_quality = (
+            m.quality_score + health_bonus.get((m.provider, m.model_id), 0.0) - usage_penalty
+        )
+        unseen = 0 if samples >= MIN_USAGE_SAMPLES else 1
+        if samples >= MIN_USAGE_SAMPLES or usage_metrics:
+            return tier_rank, cost_rank, fast_rank, -adjusted_quality, unseen, preferred
+        return tier_rank, cost_rank, fast_rank, preferred, -adjusted_quality
 
     if (
         paid_allowed
@@ -1194,6 +1216,18 @@ async def call_llm(
                             if (provider_override or model_override)
                             else f"{spec.tier}_task_{eff_task}_ranked"
                         )
+                        from app.services.llm_usage import record_llm_usage_event
+
+                        await record_llm_usage_event(
+                            db,
+                            provider=spec.provider,
+                            model=spec.model_id,
+                            surface=eff_task,
+                            latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                            status="ok",
+                            prompt_tokens_est=estimate_tokens(eff_system)
+                            + estimate_tokens(eff_user),
+                        )
                         return {
                             **res,
                             "provider": spec.provider,
@@ -1212,6 +1246,17 @@ async def call_llm(
                     eff_task,
                     ok=False,
                     latency_ms=(time.monotonic() - attempt_started) * 1000.0,
+                )
+                from app.services.llm_usage import record_llm_usage_event
+
+                await record_llm_usage_event(
+                    db,
+                    provider=spec.provider,
+                    model=spec.model_id,
+                    surface=eff_task,
+                    latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                    status="error",
+                    rate_limit_reason=str(exc.response.status_code),
                 )
                 status = exc.response.status_code
                 last_http_status = status
@@ -1259,6 +1304,16 @@ async def call_llm(
                     type(exc).__name__,
                 )
                 await _mark_cooldown(redis_client, spec.provider, spec.model_id, seconds=45)
+                from app.services.llm_usage import record_llm_usage_event
+
+                await record_llm_usage_event(
+                    db,
+                    provider=spec.provider,
+                    model=spec.model_id,
+                    surface=eff_task,
+                    latency_ms=int((time.monotonic() - attempt_started) * 1000),
+                    status="error",
+                )
                 break
             if emitted:
                 return {

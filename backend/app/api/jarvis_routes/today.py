@@ -403,7 +403,38 @@ async def get_today_overview(
         },
     ]
 
+    generated_at = datetime.now(UTC).isoformat()
+    cards = {
+        "tasks": {
+            "status": "empty" if tasks_total == 0 else "ok",
+            "freshness": generated_at,
+            "href": "/life-os",
+        },
+        "habits": {
+            "status": "empty" if habits_total == 0 else "ok",
+            "freshness": generated_at,
+            "href": "/life-os",
+        },
+        "budget": {
+            "status": "empty" if budget_limit_paise <= 0 else "ok",
+            "freshness": generated_at,
+            "href": "/life-os",
+        },
+        "memory": {
+            "status": "empty" if active_memories == 0 else "ok",
+            "freshness": generated_at,
+            "href": "/brain",
+        },
+        "gmail": {
+            "status": ("ok" if settings_row and settings_row.googleConnectedEmail else "empty"),
+            "freshness": generated_at,
+            "href": "/mail",
+        },
+    }
+
     return {
+        "generatedAt": generated_at,
+        "cards": cards,
         "assistantName": settings_row.assistantName if settings_row else "JARVIS",
         "timezones": (
             settings_row.dashboardTimezonesJson

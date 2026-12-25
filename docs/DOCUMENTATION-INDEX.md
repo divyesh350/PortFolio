@@ -1,6 +1,6 @@
 # JARVIS & Portfolio — documentation index
 
-See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0025_drop_persona_single_active`**.
+See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0027_skill_learning_rls`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 
@@ -44,14 +44,16 @@ Older PRDs are release snapshots. They describe the design at that version. They
 
 Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` stay aligned.
 
-| Head                                  | Adds                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------- |
-| `0013_neural_core_telemetry`          | `JarvisExecutionRun`, `JarvisToolCallEvent`                               |
-| `0014_jarvis_v16_multiagent_vault`    | Provider-secret reshape, Gmail triage, rotation policy, candidate profile |
-| `0015_jarvis_chat_sessions`           | `JarvisChatSession`, `JarvisMessage.sessionId`                            |
-| `0020_jarvis_dependable_assistant`    | Tenant/owner scoping, typed memory metadata, tombstones                   |
-| `0021_v16_w1_isolation_tasks`         | Isolation, `ActionOperation`, durable tasks, `LlmUsageEvent`              |
-| `0022_jarvis_decision`                | `JarvisDecisionEvent`; `modelPreferences.decision` settings               |
-| `0023_embedding_health`               | Embedding health and retry columns                                        |
-| `0024_task_dependencies`              | Task scheduling fields and `TaskDependency`                               |
-| **`0025_drop_persona_single_active`** | Drops `idx_persona_single_active`                                         |
+| Head                               | Adds                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `0013_neural_core_telemetry`       | `JarvisExecutionRun`, `JarvisToolCallEvent`                               |
+| `0014_jarvis_v16_multiagent_vault` | Provider-secret reshape, Gmail triage, rotation policy, candidate profile |
+| `0015_jarvis_chat_sessions`        | `JarvisChatSession`, `JarvisMessage.sessionId`                            |
+| `0020_jarvis_dependable_assistant` | Tenant/owner scoping, typed memory metadata, tombstones                   |
+| `0021_v16_w1_isolation_tasks`      | Isolation, `ActionOperation`, durable tasks, `LlmUsageEvent`              |
+| `0022_jarvis_decision`             | `JarvisDecisionEvent`; `modelPreferences.decision` settings               |
+| `0023_embedding_health`            | Embedding health and retry columns                                        |
+| `0024_task_dependencies`           | Task scheduling fields and `TaskDependency`                               |
+| `0025_drop_persona_single_active`  | Drops `idx_persona_single_active`                                         |
+| `0026_skill_learning`              | Skill versions, learning episodes, evaluation results                     |
+| **`0027_skill_learning_rls`**      | FORCE RLS on `SkillVersion`, `LearningEpisode`, `EvaluationResult`        |

@@ -6,9 +6,26 @@ import { Skill } from "./skills-model";
 export function useSkillsWorkspace() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [runningSlug, setRunningSlug] = useState<string | null>(null);
+  const [versionHistory, setVersionHistory] = useState<
+    Record<
+      string,
+      {
+        id: string;
+        version: number;
+        status: string;
+        current: boolean;
+      }[]
+    >
+  >({});
+  const [runResult, setRunResult] = useState<{
+    slug: string;
+    status: string;
+    summary: string;
+  } | null>(null);
   const runAbortRef = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState<JarvisBannerNotice | null>(null);
   const [formData, setFormData] = useState({
@@ -25,8 +42,13 @@ export function useSkillsWorkspace() {
       const res = await fetch("/api/jarvis/skills", { cache: "no-store" });
       if (res.ok) {
         setSkills((await res.json()) as Skill[]);
+        setCatalogError(null);
+      } else {
+        setCatalogError("Failed to fetch skills.");
+        setNotice({ tone: "bad", text: "Failed to fetch skills." });
       }
     } catch {
+      setCatalogError("Failed to fetch skills.");
       setNotice({ tone: "bad", text: "Failed to fetch skills." });
     } finally {
       setIsLoading(false);
@@ -36,12 +58,21 @@ export function useSkillsWorkspace() {
   useEffect(() => {
     let active = true;
     fetch("/api/jarvis/skills", { cache: "no-store" })
-      .then((res) => (res.ok ? (res.json() as Promise<Skill[]>) : null))
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to fetch skills.");
+        return res.json() as Promise<Skill[]>;
+      })
       .then((data) => {
-        if (active && data) setSkills(data);
+        if (active) {
+          setSkills(data);
+          setCatalogError(null);
+        }
       })
       .catch(() => {
-        if (active) setNotice({ tone: "bad", text: "Failed to fetch skills." });
+        if (active) {
+          setCatalogError("Failed to fetch skills.");
+          setNotice({ tone: "bad", text: "Failed to fetch skills." });
+        }
       })
       .finally(() => {
         if (active) setIsLoading(false);
@@ -133,8 +164,17 @@ export function useSkillsWorkspace() {
           status: string;
           cancelled?: boolean;
           summary?: string;
+          outputText?: string;
         };
         if (data.cancelled || ctrl.signal.aborted) return;
+        setRunResult({
+          slug,
+          status: data.status,
+          summary:
+            data.summary ||
+            data.outputText ||
+            `Skill '${slug}' ${data.status}.`,
+        });
         setNotice({
           tone: "ok",
           text: `Skill '${slug}' ${data.status}. Artifact saved & broadcasted to Today.`,
@@ -156,6 +196,56 @@ export function useSkillsWorkspace() {
         runAbortRef.current = null;
       }
       setRunningSlug(null);
+    }
+  };
+
+  const loadVersions = async (slug: string) => {
+    try {
+      const res = await fetch(`/api/jarvis/skills/${slug}/versions`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setNotice({
+          tone: "bad",
+          text: `Could not load versions for '${slug}'.`,
+        });
+        return;
+      }
+      const payload = (await res.json()) as unknown;
+      const rows = Array.isArray(payload)
+        ? (payload as {
+            id: string;
+            version: number;
+            status: string;
+            current: boolean;
+          }[])
+        : [];
+      setVersionHistory((prev) => ({ ...prev, [slug]: rows }));
+    } catch {
+      setNotice({
+        tone: "bad",
+        text: `Could not load versions for '${slug}'.`,
+      });
+    }
+  };
+
+  const handleRollback = async (slug: string) => {
+    try {
+      const res = await fetch(`/api/jarvis/skills/${slug}/rollback`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setNotice({ tone: "bad", text: `Could not roll back '${slug}'.` });
+        return;
+      }
+      setNotice({
+        tone: "ok",
+        text: `Rolled back '${slug}' to the parent version.`,
+      });
+      await fetchSkills();
+      await loadVersions(slug);
+    } catch {
+      setNotice({ tone: "bad", text: `Could not roll back '${slug}'.` });
     }
   };
 
@@ -209,12 +299,18 @@ export function useSkillsWorkspace() {
     setNotice,
     stats,
     isLoading,
+    catalogError,
     skills,
     runningSlug,
     handleStopRun,
     handleRun,
     handleEdit,
     handleDelete,
+    versionHistory,
+    loadVersions,
+    handleRollback,
+    runResult,
+    setRunResult,
     showForm,
     editingSkill,
     handleSubmit,

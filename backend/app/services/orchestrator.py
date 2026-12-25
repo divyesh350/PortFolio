@@ -53,6 +53,7 @@ from app.rag.memory_service import (
     persist_turn_facts,
     query_structured_facts,
 )
+from app.rag.retrieval_planner import plan_retrieval
 from app.services.agent_registry import (
     AGENT_MAP,
     route_prompt_to_agents,
@@ -185,6 +186,7 @@ from app.services.session_context import (
     save_session_context,
 )
 from app.services.skill_architect import materialize_skill_from_proposal
+from app.services.skill_queries import load_owned_skill_by_slug
 from app.services.skill_run_guards import (
     apply_news_window_to_tool_results,
     calendar_events_from_tool_results,
@@ -2646,6 +2648,13 @@ async def run_neural_turn(
                     re.I,
                 )
             )
+            retrieval_plan = plan_retrieval(effective_prompt, active_scope)
+            tool_outputs["retrievalPlan"] = {
+                "intent": retrieval_plan.intent,
+                "sources": list(retrieval_plan.sources),
+            }
+            if retrieval_plan.sources in {("live_tools",), ("sql_facts",)} and not explicit_vault:
+                skip_rag = True
             if (
                 is_temporary
                 or memory_lookup.status == "lookup_failed"
@@ -3599,6 +3608,15 @@ async def execute_skill_run(
                 pass
 
         skill_text = skill_instruction_text(skill, skill_md)
+        from app.services.skill_learning import (
+            ensure_active_version,
+            pin_run_to_version,
+            version_instruction_text,
+        )
+
+        skill_version = await ensure_active_version(db, skill, instructions=skill_text)
+        pin_run_to_version(run, skill_version)
+        skill_text = version_instruction_text(skill, skill_version, skill_md)
         prefer_firecrawl = skill_prefers_firecrawl(skill_text)
         required_reads = required_skill_reads(skill_text)
         news_window_hours = skill_news_window_hours(skill_text)
@@ -3613,10 +3631,9 @@ async def execute_skill_run(
         llm_res = await call_llm(
             db,
             redis_client,
-            system_prompt=date_context
-            + f"Execute JARVIS skill '{skill.name}'. {skill.description}",
+            system_prompt=date_context + f"Execute JARVIS skill '{skill.name}'. {skill_text}",
             user_prompt=(
-                f"Skill instructions:\n{skill_md or skill.description}\n"
+                f"Skill instructions:\n{skill_text}\n"
                 f"Input parameters: {json.dumps(input_params or {})}\n"
                 f"Context: {json.dumps(rag_ctx, default=str)[:3500]}"
             ),
@@ -3797,6 +3814,19 @@ async def execute_skill_run(
             skill.testSuccessCount += 1
             if skill.testSuccessCount >= 3:
                 skill.lifecycleStage = "proven"
+        settings_row = await get_jarvis_settings(db)
+        from app.services.skill_learning import learn_from_verified_run
+
+        await learn_from_verified_run(
+            db,
+            skill=skill,
+            run_id=run.id,
+            verified=not missing_after,
+            outcome="succeeded" if not missing_after else "failed",
+            feedback=output_text[:240],
+            evidence_refs=[handle.run.id],
+            learning_enabled=bool(getattr(settings_row, "skillLearningEnabled", False)),
+        )
         await handle.finish("completed", output_text[:240])
 
         await handle.emit(
@@ -3896,9 +3926,7 @@ async def run_schedule_window(
     try:
         await _assert_not_cancelled(redis_client, handle)
         if schedule.skillSlug:
-            skill = (
-                await db.execute(select(JarvisSkill).where(JarvisSkill.slug == schedule.skillSlug))
-            ).scalar_one_or_none()
+            skill = await load_owned_skill_by_slug(db, schedule.skillSlug)
             if skill:
                 skill_res = await execute_skill_run(
                     db,

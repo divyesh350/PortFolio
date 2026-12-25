@@ -25,6 +25,8 @@ export interface SwarmRunDto {
   sessionId?: string | null;
   title: string;
   status: string;
+  canonicalStatus?: string | null;
+  progress?: { completed: number; total: number } | null;
   phase?: string | null;
   errorMessage?: string | null;
   steps: SwarmStepDto[];
@@ -137,7 +139,10 @@ export function SwarmPanel({
               <div>
                 <p className="text-xs text-cd-text">{swarm.title}</p>
                 <p className="font-mono text-3xs text-cd-muted uppercase">
-                  {swarm.status}
+                  {swarm.canonicalStatus || swarm.status}
+                  {swarm.progress
+                    ? ` · ${swarm.progress.completed}/${swarm.progress.total}`
+                    : ` · ${swarm.steps.filter((step) => step.status === "completed").length}/${swarm.steps.length}`}
                   {swarm.phase ? ` · ${swarm.phase}` : ""}
                 </p>
               </div>

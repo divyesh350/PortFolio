@@ -12,6 +12,7 @@ from sqlalchemy.orm import selectinload
 from app.core.utils import AccountScope
 from app.db.models.base import utc_now
 from app.db.models.workflow import DurableTaskRun, DurableTaskStep
+from app.services.run_state import canonical_run_status, swarm_progress
 from app.services.swarm.types import SWARM_KIND, SwarmPlan
 from app.services.telemetry_bus import _publish_live_frame
 
@@ -31,6 +32,8 @@ def serialize_swarm(run: DurableTaskRun) -> dict[str, Any]:
         "sessionId": run.sessionId,
         "title": run.title,
         "status": run.status,
+        "canonicalStatus": canonical_run_status(run.status),
+        "progress": swarm_progress(steps),
         "phase": run.phase,
         "errorMessage": run.errorMessage,
         "createdAt": run.createdAt.isoformat() if run.createdAt else None,

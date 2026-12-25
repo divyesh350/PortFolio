@@ -39,6 +39,18 @@ export function useSettingsWorkspace() {
     string,
     boolean
   > | null>(null);
+  const [llmHealth, setLlmHealth] = useState<
+    {
+      provider: string;
+      ok: number;
+      err: number;
+      latencyMs: number;
+      healthy: boolean;
+    }[]
+  >([]);
+  const [llmHealthStatus, setLlmHealthStatus] = useState<
+    "loading" | "ok" | "error"
+  >("loading");
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailEmail, setGmailEmail] = useState<string | null>(null);
   const [googleServices, setGoogleServices] = useState<{
@@ -92,7 +104,7 @@ export function useSettingsWorkspace() {
   const loadAll = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const [setRes, toolsRes, secRes, amRes, gmRes, vhRes, dhRes] =
+        const [setRes, toolsRes, secRes, amRes, gmRes, vhRes, dhRes, lhRes] =
           await Promise.all([
             fetch("/api/jarvis/settings", { signal, cache: "no-store" }),
             fetch("/api/jarvis/tools", { signal, cache: "no-store" }),
@@ -104,6 +116,10 @@ export function useSettingsWorkspace() {
             fetch("/api/jarvis/gmail/attention", { signal, cache: "no-store" }),
             fetch("/api/voice/health", { signal, cache: "no-store" }),
             fetch("/api/settings/decision-health", {
+              signal,
+              cache: "no-store",
+            }),
+            fetch("/api/settings/llm-health", {
               signal,
               cache: "no-store",
             }),
@@ -140,6 +156,21 @@ export function useSettingsWorkspace() {
             providers?: Record<string, boolean>;
           };
           setDecisionHealth(dh.providers ?? null);
+        }
+        if (lhRes.ok) {
+          const lh = (await lhRes.json()) as {
+            providers?: {
+              provider: string;
+              ok: number;
+              err: number;
+              latencyMs: number;
+              healthy: boolean;
+            }[];
+          };
+          setLlmHealth(Array.isArray(lh.providers) ? lh.providers : []);
+          setLlmHealthStatus("ok");
+        } else {
+          setLlmHealthStatus("error");
         }
         if (vhRes.ok) {
           setVoiceHealth((await vhRes.json()) as VoiceHealthResponse);
@@ -476,6 +507,8 @@ export function useSettingsWorkspace() {
     voiceCatalogError,
     voiceHealth,
     decisionHealth,
+    llmHealth,
+    llmHealthStatus,
     saving,
   };
 }

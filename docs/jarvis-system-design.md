@@ -999,7 +999,7 @@ Spec: [jarvis-v15-flagship-os-prd.md](./jarvis-v15-flagship-os-prd.md). Migratio
 
 ## 22. Current product: how every feature works
 
-This section describes the tree as it runs on 25 Dec 2026. Alembic head is **`0025_drop_persona_single_active`** (after `0024_task_dependencies` and `0023_embedding_health`). Prisma matches that revision (`20261223000300_drop_persona_single_active`).
+This section describes the tree as it runs on 25 Dec 2026. Alembic head is **`0027_skill_learning_rls`** (after `0026_skill_learning`). Prisma matches that revision (`20261225010000_skill_learning_rls`).
 
 ### 22.1 Deployment
 
@@ -1226,6 +1226,8 @@ The signed-in owner can delete personal JARVIS data from the Settings danger zon
 | `0023_embedding_health`                       | `KnowledgeEmbedding` health columns (`embeddingVersion`, `embeddingError`, `embeddingAttempts`, `embeddingRetryAt`); default paired Edge voice.                                                                                                                                                                                                                                                                                                                              |
 | `0024_task_dependencies`                      | `JarvisTask.startAt`, `recurrenceRule`, `position`; `TaskDependency` edges.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `0025_drop_persona_single_active`             | Drops the legacy global unique index `idx_persona_single_active`.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `0026_skill_learning`                         | `SkillVersion`, `LearningEpisode`, `EvaluationResult`; `JarvisSkill.currentVersionId`; `JarvisSkillRun.skillVersionId`; `JarvisSettings.skillLearningEnabled` default false.                                                                                                                                                                                                                                                                                                 |
+| `0027_skill_learning_rls`                     | FORCE ROW LEVEL SECURITY and `tenant_isolation_policy` on `SkillVersion`, `LearningEpisode`, and `EvaluationResult`.                                                                                                                                                                                                                                                                                                                                                         |
 
 ### 22.17 Dependable assistant upgrade (`0020`)
 
