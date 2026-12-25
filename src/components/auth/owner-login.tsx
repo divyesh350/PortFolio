@@ -1,8 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 
 import { TestWindowLogin } from "@/components/auth/test-window";
@@ -24,6 +22,7 @@ interface OwnerLoginProps {
   variant: "admin" | "jarvis";
   passwordLogin: boolean;
   testLogin?: boolean;
+  error?: string;
 }
 
 function GoogleMark() {
@@ -49,15 +48,16 @@ function GoogleMark() {
   );
 }
 
-function OwnerLoginContent({
+export function OwnerLogin({
   variant,
   passwordLogin,
   testLogin,
+  error,
 }: OwnerLoginProps) {
-  const searchParams = useSearchParams();
-  const error = searchParams.get("error");
   const errorMessage = error
-    ? (ERROR_MESSAGES[error] ?? "Authentication failed. Please try again.")
+    ? Object.hasOwn(ERROR_MESSAGES, error)
+      ? ERROR_MESSAGES[error]
+      : "Authentication failed. Please try again."
     : null;
   const isAdmin = variant === "admin";
 
@@ -122,7 +122,7 @@ function OwnerLoginContent({
                   : passwordLogin
                     ? "Google sign-in is off here. Only the configured admin email and password can open this session."
                     : isAdmin
-                      ? "Authenticating here automatically unlocks both Portfolio Admin and JARVIS without signing in twice."
+                      ? "Authenticating here automatically opens both Portfolio Admin and JARVIS without signing in twice."
                       : "Only the configured Google owner account can access JARVIS."}
               </p>
             </div>
@@ -164,33 +164,5 @@ function OwnerLoginContent({
         ) : null}
       </div>
     </div>
-  );
-}
-
-function LoginFallback({ label }: { label: string }) {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-cd-bg px-4 text-cd-muted">
-      <span className="font-mono text-xs tracking-label uppercase">
-        {label}
-      </span>
-    </div>
-  );
-}
-
-export function OwnerLogin(props: OwnerLoginProps) {
-  return (
-    <Suspense
-      fallback={
-        <LoginFallback
-          label={
-            props.variant === "admin"
-              ? "Loading Command Deck…"
-              : "Loading JARVIS…"
-          }
-        />
-      }
-    >
-      <OwnerLoginContent {...props} />
-    </Suspense>
   );
 }

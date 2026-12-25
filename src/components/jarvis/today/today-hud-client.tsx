@@ -53,7 +53,7 @@ export function TodayHudClient() {
       data-phase={phase}
       data-workers={workers}
       data-pane={mobilePane}
-      className="ja-hud relative h-screen w-screen overflow-hidden bg-cd-bg text-cd-text"
+      className="ja-hud relative h-dvh w-full overflow-hidden bg-cd-bg text-cd-text"
     >
       {/* Interactive 3D Point-Cloud Neural Core Canvas */}
       <NeuralCoreCanvas

@@ -191,7 +191,7 @@ export function ConnectedToolsPanel({
 
                 <p className="mt-1 truncate font-mono text-3xs text-cd-muted">
                   {tool.isRunning && tool.liveSummary
-                    ? `▶ ${tool.liveToolName ? `${tool.liveToolName}: ` : ""}${tool.liveSummary}`
+                    ? `${tool.liveToolName ? `${tool.liveToolName}: ` : ""}${tool.liveSummary}`
                     : tool.healthDetail}
                 </p>
               </button>

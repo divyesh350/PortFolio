@@ -117,7 +117,7 @@ export function VoiceStagePanel({
   return (
     <div
       className={cn(
-        "rounded-xl border border-cd-line bg-cd-surface/90 backdrop-blur-md transition-all",
+        "rounded-xl border border-cd-line bg-cd-surface/90 backdrop-blur-md transition-[border-color,box-shadow]",
         voiceState === "listening" && "border-cd-text shadow-lg",
         compact ? "px-3 py-2.5" : "p-4",
       )}
@@ -137,7 +137,7 @@ export function VoiceStagePanel({
                     : "Start voice input"
             }
             className={cn(
-              "relative flex size-9 shrink-0 items-center justify-center rounded-full border transition-all",
+              "relative flex size-9 shrink-0 items-center justify-center rounded-full border transition-[border-color,background-color,color]",
               voiceState === "listening"
                 ? "border-cd-text bg-cd-btn-bg text-cd-btn-ink"
                 : voiceState === "speaking"
@@ -243,7 +243,7 @@ export function VoiceStagePanel({
               <span
                 key={idx}
                 className={cn(
-                  "w-0.5 rounded-full transition-all duration-75",
+                  "w-0.5 rounded-full transition-[height,background-color] duration-75",
                   voiceState === "speaking"
                     ? "bg-cd-ok"
                     : voiceState === "listening"

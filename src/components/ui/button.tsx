@@ -10,7 +10,7 @@ import type { ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-compact font-medium transition-colors focus-visible:ring-2 focus-visible:ring-cd-signal focus-visible:outline-hidden disabled:pointer-events-none disabled:opacity-45",
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md border text-compact font-medium transition-[color,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-cd-signal focus-visible:outline-hidden active:opacity-80 disabled:pointer-events-none disabled:opacity-45",
   {
     variants: {
       variant: {

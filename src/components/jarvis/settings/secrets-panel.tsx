@@ -23,7 +23,7 @@ export default function SecretsPanel({
               Encrypted API Keys Vault (DB AES-256-GCM + .env fallback)
             </h2>
             <p className="mt-1 text-xs text-cd-muted">
-              Add keys directly from UI to unlock LLM providers, Whisper voice,
+              Add keys directly from UI to enable LLM providers, Whisper voice,
               Firecrawl / Google Places research, and Cloud Browsers.
             </p>
           </div>

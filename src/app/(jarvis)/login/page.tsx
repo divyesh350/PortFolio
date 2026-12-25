@@ -7,6 +7,10 @@
 
 import { OwnerLoginPage } from "@/components/auth/owner-login-page";
 
-export default function JarvisLoginPage() {
-  return <OwnerLoginPage variant="jarvis" />;
+export default function JarvisLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[] }>;
+}) {
+  return <OwnerLoginPage variant="jarvis" searchParams={searchParams} />;
 }

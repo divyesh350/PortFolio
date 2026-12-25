@@ -272,7 +272,7 @@ export function PrivateImportDialog({
             <div className="space-y-1">
               <div className="h-1.5 overflow-hidden rounded-full bg-cd-line">
                 <div
-                  className="h-full bg-cd-text transition-all"
+                  className="h-full bg-cd-text transition-[width]"
                   style={{ width: `${progress}%` }}
                 />
               </div>

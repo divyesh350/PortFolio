@@ -410,11 +410,11 @@ export function MediaPlayerBar() {
     <aside
       aria-label="JARVIS Shared Media Player"
       className={cn(
-        "fixed right-3 z-30 rounded-xl border border-cd-line-strong bg-cd-surface/95 text-cd-text shadow-xl backdrop-blur-md transition-all",
+        "fixed right-3 z-30 rounded-xl border border-cd-line-strong bg-cd-surface/95 text-cd-text shadow-xl backdrop-blur-md transition-[width,bottom,padding]",
         composerCleared ? "bottom-20" : "bottom-3",
         minimized
           ? "w-auto max-w-52 px-2.5 py-1"
-          : "w-[min(22rem,calc(100vw-1.5rem))] p-3",
+          : "w-[min(22rem,calc(100%-1.5rem))] p-3",
       )}
     >
       {/* Hidden audio/iframe container kept mounted while track active */}
@@ -501,7 +501,7 @@ export function MediaPlayerBar() {
           {/* Monochrome Progress Line */}
           <div className="h-1 w-full overflow-hidden rounded-full bg-cd-bg">
             <div
-              className="h-full bg-cd-text transition-all duration-300"
+              className="h-full bg-cd-text transition-[width] duration-300"
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -520,7 +520,7 @@ export function MediaPlayerBar() {
               }}
               className="w-full rounded-lg border border-cd-text bg-cd-btn-bg px-2.5 py-1.5 font-mono text-3xs font-semibold text-cd-btn-ink uppercase"
             >
-              Tap Play to unlock browser audio
+              Tap Play to enable browser audio
             </button>
           ) : null}
 

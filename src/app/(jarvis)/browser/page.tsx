@@ -181,7 +181,7 @@ export default function BrowserPage() {
               {jobsError}{" "}
               <button
                 type="button"
-                className="underline"
+                className="underline active:opacity-80"
                 onClick={() => void fetchJobs()}
               >
                 Retry

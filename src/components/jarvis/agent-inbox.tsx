@@ -164,7 +164,7 @@ export function ExecutionConsole({
         <span aria-live="polite" className="max-w-44 truncate">
           {news}
         </span>
-        {children && <span>{open ? "Close ↓" : "Open ↑"}</span>}
+        {children && <span>{open ? "Close" : "Open"}</span>}
       </button>
       {open && (
         <aside
@@ -255,7 +255,7 @@ export function ExecutionConsole({
                 onClick={() => setOpen(false)}
                 href="/artifacts"
               >
-                All artifacts →
+                All artifacts
               </Link>
             </div>
           )}
@@ -272,7 +272,7 @@ export function ExecutionConsole({
                 href="/browser"
                 onClick={() => setOpen(false)}
               >
-                Open browser dock →
+                Open browser dock
               </Link>
             </div>
           )}

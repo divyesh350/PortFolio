@@ -86,9 +86,10 @@ export default function ActivityPanel({
               key={sk.slug}
               type="button"
               onClick={() => void handleRunSkill(sk.slug)}
-              className="rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text"
+              className="inline-flex items-center gap-1 rounded-md border border-cd-line bg-transparent px-2 py-1 font-mono text-3xs text-cd-text transition-colors hover:border-cd-text active:opacity-80"
             >
-              ▶ {sk.name}
+              <Play className="size-2.5" aria-hidden="true" />
+              {sk.name}
             </button>
           ))}
           <button

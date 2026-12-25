@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { unescapeHtml } from "@/lib/html-unescape";
 import { workspace } from "@/lib/workspace-client";
@@ -40,7 +41,7 @@ type Detail = {
   version: string;
 };
 const btn =
-  "rounded-lg border border-cd-line px-3 py-2 hover:bg-cd-line disabled:opacity-50";
+  "rounded-lg border border-cd-line px-3 py-2 hover:bg-cd-line active:bg-cd-surface-2 disabled:opacity-50";
 export default function Mail() {
   const [data, set] = useState<Inbox>(),
     [tab, choose] = useState(0),
@@ -111,7 +112,10 @@ export default function Mail() {
   return (
     <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 md:px-10">
       <nav className="flex justify-between text-sm text-cd-muted">
-        <Link href="/today">← Today</Link>
+        <Link href="/today" className="inline-flex items-center gap-1.5">
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          Today
+        </Link>
         <Link href="/settings">Connections</Link>
       </nav>
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -332,7 +336,7 @@ export default function Mail() {
                   set(undefined);
                 }}
               >
-                Next page →
+                Next page
               </button>
             )}
             {tab === 2 &&
@@ -379,7 +383,7 @@ export default function Mail() {
                     className="space-y-3 rounded-xl border border-cd-line p-5 wrap-break-word"
                   >
                     <p className="text-sm">
-                      {a.from} → {a.to}
+                      {a.from} to {a.to}
                     </p>
                     <h2 className="font-semibold">{a.subject}</h2>
                     <p className="whitespace-pre-wrap">{a.body}</p>

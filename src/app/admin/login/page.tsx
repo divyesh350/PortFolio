@@ -7,6 +7,10 @@
 
 import { OwnerLoginPage } from "@/components/auth/owner-login-page";
 
-export default function AdminLoginPage() {
-  return <OwnerLoginPage variant="admin" />;
+export default function AdminLoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[] }>;
+}) {
+  return <OwnerLoginPage variant="admin" searchParams={searchParams} />;
 }

@@ -208,7 +208,7 @@ export default function DetailsPanel({
                             href={refItem.href}
                             className="shrink-0 font-mono text-3xs text-cd-muted no-underline hover:text-cd-text"
                           >
-                            Open →
+                            Open
                           </Link>
                         ) : null}
                       </div>

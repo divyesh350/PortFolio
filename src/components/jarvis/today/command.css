@@ -132,7 +132,7 @@
   pointer-events: none;
   top: 45.5%;
   left: calc(50% - 24px);
-  width: min(calc((100vw - 616px) * 0.83), 61.56dvh);
+  width: min(calc((100% - 616px) * 0.83), 61.56dvh);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   z-index: 5;
@@ -315,7 +315,7 @@
   top: calc(45.5% + min(18dvh, 9.5rem));
   left: calc(50% - 24px);
   display: flex;
-  width: min(22rem, calc(100vw - 8rem));
+  width: min(22rem, calc(100% - 8rem));
   flex-direction: column;
   align-items: flex-start;
   gap: 0.4rem;
@@ -454,6 +454,6 @@
   .ja-brain-tags {
     top: calc(43% + min(16dvh, 8rem));
     left: 50%;
-    width: min(20rem, calc(100vw - 2rem));
+    width: min(20rem, calc(100% - 2rem));
   }
 }

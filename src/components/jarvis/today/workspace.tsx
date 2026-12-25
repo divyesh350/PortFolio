@@ -105,7 +105,7 @@ export function FocusList() {
   return (
     <section className="ja-focus">
       <h2>
-        Priority list <Link href="/life-os">Life OS ↗</Link>
+        Priority list <Link href="/life-os">Life OS</Link>
       </h2>
       {tasks?.length ? (
         tasks.map((t) => (
@@ -145,7 +145,7 @@ export function FocusList() {
         </p>
       )}
       <h2>
-        Career <Link href="/career">Open ↗</Link>
+        Career <Link href="/career">Open</Link>
       </h2>
       <p>
         {rows?.jobs

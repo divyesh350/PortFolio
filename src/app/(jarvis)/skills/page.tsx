@@ -48,7 +48,7 @@ export default function SkillsPage() {
           href="/today"
           className="font-mono text-3xs text-cd-muted uppercase no-underline hover:text-cd-text"
         >
-          Watch live runs on Today Neural Core →
+          Watch live runs on Today Neural Core
         </Link>
       </div>
 

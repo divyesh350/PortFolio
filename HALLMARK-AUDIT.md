@@ -60,3 +60,16 @@ Gate 48 on `admin.css` is the token block Hallmark asked the project to keep. Th
 ## Later depth
 
 Keep the command-deck tokens. Do not restyle the public portfolio. If Wave 4 polishes JARVIS, start with honesty and states: real Today error, Memory as a count, named transitions on progress bars. Leave HUD uppercase as a recorded product choice unless the owner asks to change it.
+
+## Current status after implementation
+
+Wave 4 already landed Today error UI and Memory as a count. The remaining Hallmark polish is now in the tree:
+
+- Progress fills use named `transition-[width]` on Today, Goals/Habits, media, import, and Brain filters.
+- `/login` first paint uses the sign-in heading instead of `LOADING JARVIS…`. Error codes are read on the server and looked up with `Object.hasOwn`. Chrome DevTools showed no hydration overlay on `/login`; the Cursor browser overlay was `data-cursor-ref` injection.
+- Glued arrows and `▶` play glyphs were removed from JARVIS links and Today skill/tool rows.
+- `100vw` widths on Today orbit/tags, media, and the chat drawer now use `%`.
+- Settings/media/login copy no longer uses "unlock".
+- Shared buttons, Mail, and Browser retry have pressed states. Live browser video has a poster.
+
+HUD uppercase, mono labels, middle-dot meta, and command-deck tokens stay. Public portfolio styling was not changed. Signed-in Today / Chat / Brain / Skills / Settings / Browser / Mail screens still need an owner session; credentials were not read from `.env`.

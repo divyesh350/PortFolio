@@ -58,7 +58,7 @@ export default function FiltersPanel({
                 </span>
                 <div className="h-1 overflow-hidden rounded-full bg-cd-line">
                   <div
-                    className="h-full bg-cd-text transition-all duration-300"
+                    className="h-full bg-cd-text transition-[width] duration-300"
                     style={{ width: `${Math.max(count > 0 ? 6 : 0, pct)}%` }}
                   />
                 </div>
