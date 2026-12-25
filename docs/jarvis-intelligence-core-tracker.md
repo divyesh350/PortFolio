@@ -70,6 +70,6 @@ The Today panel proposes one focus window based on known Life OS routines, remin
 
 ## Schema & rollback notes
 
-- **Database migrations:** None required. Current Alembic head remains `0020_jarvis_dependable_assistant`.
+- **Database migrations:** None required. Current Alembic head remains `0025_drop_persona_single_active`.
 - **Environment variables:** No new required env vars.
 - **Rollback:** Revert the commits on `feat/jarvis-intelligence-core`.

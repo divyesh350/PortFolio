@@ -164,6 +164,9 @@ async def maybe_suggest_skill_from_turn(
         status="pending",
         expiresAt=datetime.now(UTC) + timedelta(hours=48),
     )
+    from app.services.action_ledger import stamp_proposal_operation_key
+
+    stamp_proposal_operation_key(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)

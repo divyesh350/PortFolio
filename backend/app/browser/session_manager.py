@@ -316,6 +316,9 @@ async def ensure_submit_proposal(
         status="pending",
         expiresAt=datetime.now(UTC) + timedelta(hours=24),
     )
+    from app.services.action_ledger import stamp_proposal_operation_key
+
+    stamp_proposal_operation_key(prop)
     db.add(prop)
     await db.flush()
     session_row.submitProposalId = prop.id

@@ -294,7 +294,6 @@ def rewrite_unsubstantiated_retrieval_claims(
     tool_receipts: dict[str, Any],
 ) -> str:
     """If reply claims calendar/places/firecrawl/vault/life_os retrieval without a matching ok receipt, replace that claim."""
-    receipts = {str(key).lower() for key, value in (tool_receipts or {}).items() if value}
     rewritten = reply
     checks = (
         (
@@ -322,15 +321,35 @@ def rewrite_unsubstantiated_retrieval_claims(
             ("life_os", "life_os_read"),
             "Life OS was not retrieved.",
         ),
+        (
+            r"\b(?:gmail|inbox|unread emails?)\b",
+            ("gmail", "gmail_check_attention"),
+            "Gmail was not retrieved.",
+        ),
     )
 
+    def _receipt_ok(value: Any) -> bool:
+        if not value:
+            return False
+        if isinstance(value, dict):
+            if value.get("ok") is False or value.get("error"):
+                return False
+            nested = value.get("receipt")
+            if isinstance(nested, dict) and nested.get("status") not in {
+                None,
+                "succeeded",
+                "empty",
+            }:
+                return False
+        return True
+
     def _has_receipt(keys: tuple[str, ...]) -> bool:
-        for key in keys:
-            if key in receipts:
-                return True
-            prefix = f"{key}_"
-            if any(item.startswith(prefix) for item in receipts):
-                return True
+        items = tool_receipts or {}
+        for raw_key, raw_value in items.items():
+            lowered = str(raw_key).lower()
+            for key in keys:
+                if (lowered == key or lowered.startswith(f"{key}_")) and _receipt_ok(raw_value):
+                    return True
         return False
 
     for pattern, keys, replacement in checks:

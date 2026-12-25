@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.utils import AccountScope, account_context
 from app.rag.hybrid_retriever import hybrid_retrieve
+from app.services.execution_receipt import build_tool_receipt, grounded_count
+
+EVAL_VERSIONS = {
+    "model": "deterministic-fixture",
+    "prompt": "wave1-receipts-v1",
+    "schema": "tool-receipt-v1",
+    "dataset": "wave1-grounded-counts-v1",
+}
 
 
 def recall_at_six(expected: set[str], ranked: list[str]) -> float:
@@ -19,6 +28,31 @@ def recall_at_six(expected: set[str], ranked: list[str]) -> float:
 
 def test_recall_counts_only_first_six_without_duplicates():
     assert recall_at_six({"a", "b"}, ["a", "a", "c", "d", "e", "f", "b"]) == 0.5
+
+
+def test_grounded_calendar_count_uses_successful_receipt_fixture() -> None:
+    now = datetime(2026, 12, 25, 9, 0, tzinfo=UTC)
+    receipt = build_tool_receipt(
+        tool="workspace_read",
+        result={"ok": True, "events": [{"summary": "Standup"}, {"summary": "Review"}]},
+        scope=AccountScope("eval", "owner"),
+        run_id="eval-run",
+        now=now,
+    )
+    assert EVAL_VERSIONS["schema"] == "tool-receipt-v1"
+    assert grounded_count(receipt, field="events") == 2
+
+
+def test_failed_receipt_cannot_ground_a_zero_count() -> None:
+    now = datetime(2026, 12, 25, 9, 0, tzinfo=UTC)
+    receipt = build_tool_receipt(
+        tool="gmail_check_attention",
+        result={"ok": False, "error": "timeout", "items": []},
+        scope=AccountScope("eval", "owner"),
+        run_id="eval-run",
+        now=now,
+    )
+    assert grounded_count(receipt, field="items") is None
 
 
 @pytest.mark.skipif(

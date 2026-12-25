@@ -10,7 +10,7 @@ alwaysApply: false
 
 - **Primary:** `pgvector/pgvector:0.8.7-pg17` service `postgres` (`jarvis-postgres`) on network `jarvis-network`. `backend/app/core/storage_guard.py` enforces `<= 1 GB` (scheduled 02:15 IST).
 - **Backups:** `backend/app/db/neon_sync.py` writes the nightly compressed `pg_dump` to Backblaze B2 at 03:30 IST (`run_nightly_b2_backup`). `import-neon` and `sync-neon` are operator CLIs against `NEON_BACKUP_URL`. They are not registered on the API scheduler.
-- **Schema parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned. Alembic head: **`0020_jarvis_dependable_assistant`** (after `0014_jarvis_v16_multiagent_vault` and `0013_neural_core_telemetry`). See [jarvis-system-design.md](../docs/jarvis-system-design.md) §22.
+- **Schema parity:** Keep `prisma/schema.prisma`, `backend/app/db/models/*.py`, and `backend/alembic/versions/` aligned. Alembic head: **`0025_drop_persona_single_active`** (after `0024_task_dependencies` and `0023_embedding_health`). See [jarvis-system-design.md](../docs/jarvis-system-design.md) §22.
 - **Dev DB:** `docker compose -f docker-compose.dev.yml up -d` when that file is present; otherwise use the `postgres` service from `docker-compose.yml`.
 
 ## Database and host settings

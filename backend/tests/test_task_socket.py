@@ -13,6 +13,7 @@ from app.api.life_os_routes.tasks import TaskCreate, create_task
 from app.db.models import JarvisProposal, JarvisSettings, JarvisTask
 from app.db.models.jarvis import JarvisExecutionRun, JarvisToolCallEvent
 from app.db.models.life_os import TaskSubtask
+from app.db.models.workflow import ActionOperation
 from app.services.life_os_crud import queue_crud_proposal
 from app.services.orchestrator import decide_proposal_with_side_effect
 
@@ -33,6 +34,7 @@ async def test_task_insert():
                 JarvisExecutionRun,
                 JarvisToolCallEvent,
                 JarvisProposal,
+                ActionOperation,
             ):
                 ddl = str(
                     CreateTable(model.__table__, include_foreign_key_constraints=[]).compile(

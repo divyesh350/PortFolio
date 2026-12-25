@@ -726,6 +726,9 @@ async def queue_crud_proposal(
         status="pending",
         expiresAt=datetime.now(UTC) + timedelta(hours=24),
     )
+    from app.services.action_ledger import stamp_proposal_operation_key
+
+    stamp_proposal_operation_key(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)

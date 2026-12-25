@@ -212,6 +212,9 @@ async def queue_workspace_write(db, cred, data, summary):
         status="pending",
         expiresAt=datetime.now(UTC) + timedelta(minutes=15),
     )
+    from app.services.action_ledger import stamp_proposal_operation_key
+
+    stamp_proposal_operation_key(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)

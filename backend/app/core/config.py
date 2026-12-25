@@ -21,6 +21,17 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DOTENV_LOADED = False
+_CONFIG_PATH = Path(__file__).resolve()
+_REPO_ROOT = _CONFIG_PATH.parents[3]
+_TRUSTED_DOTENV_ROOTS = (_REPO_ROOT, _CONFIG_PATH.parents[2])
+
+
+def _is_trusted_dotenv(path: Path) -> bool:
+    """Allow only `.env` files inside the repository or backend tree."""
+    resolved = path.resolve()
+    return resolved.name == ".env" and any(
+        resolved == root / ".env" or root in resolved.parents for root in _TRUSTED_DOTENV_ROOTS
+    )
 
 
 def load_repo_dotenv() -> None:
@@ -31,17 +42,16 @@ def load_repo_dotenv() -> None:
     _DOTENV_LOADED = True
     if "pytest" in sys.modules or os.environ.get("PYTEST_VERSION"):
         return
-    config_path = Path(__file__).resolve()
     cwd = Path.cwd()
     seen: set[Path] = set()
     for candidate in (
         cwd / ".env",
         cwd.parent / ".env",
-        config_path.parents[2] / ".env",
-        config_path.parents[3] / ".env",
+        _CONFIG_PATH.parents[2] / ".env",
+        _REPO_ROOT / ".env",
     ):
         resolved = candidate.resolve()
-        if resolved in seen or not resolved.is_file():
+        if resolved in seen or not resolved.is_file() or not _is_trusted_dotenv(resolved):
             continue
         seen.add(resolved)
         load_dotenv(resolved, override=False)
@@ -51,7 +61,7 @@ class Settings(BaseSettings):
     """Runtime settings for single-user JARVIS API."""
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "../.env"),
+        env_file=(str(_REPO_ROOT / ".env"), str(_CONFIG_PATH.parents[2] / ".env")),
         env_file_encoding="utf-8",
         extra="ignore",
     )

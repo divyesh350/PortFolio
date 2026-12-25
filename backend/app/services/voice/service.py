@@ -1023,6 +1023,9 @@ class VoiceService:
                 status="pending",
                 expiresAt=datetime.now(UTC) + timedelta(hours=48),
             )
+            from app.services.action_ledger import stamp_proposal_operation_key
+
+            stamp_proposal_operation_key(proposal)
             self.db.add(proposal)
             await self.db.commit()
             await self.db.refresh(proposal)

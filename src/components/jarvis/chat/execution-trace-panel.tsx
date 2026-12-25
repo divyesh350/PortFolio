@@ -135,6 +135,12 @@ export function ExecutionTracePanel({
                             ? `Decider ${String((ev.payload as { provider?: string }).provider ?? "")} · ${String(((ev.payload as { selectedAgents?: string[] }).selectedAgents ?? []).join(", ") || "conversation")}`
                             : ev.summary}
                         </p>
+                        {ev.receiptId ? (
+                          <p className="mt-0.5 font-mono text-3xs text-cd-muted">
+                            receipt {ev.receiptId}
+                            {ev.phase ? ` · ${ev.phase}` : ""}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 

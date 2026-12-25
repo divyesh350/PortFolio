@@ -30,3 +30,8 @@ async def test_secret_status_uses_env_when_database_row_is_absent(monkeypatch: A
     assert statuses["openai"]["source"] == "env"
     assert statuses["openai"]["lastFour"] == "4242"
     assert await resolve_secret(_EmptySession(), "openai") == "sk-env-fallback-4242"  # type: ignore[arg-type]
+
+
+async def test_missing_vault_row_and_env_returns_none(monkeypatch: Any) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert await resolve_secret(_EmptySession(), "openai") is None  # type: ignore[arg-type]

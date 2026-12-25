@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redaction import redact_secrets
 from app.core.utils import AccountScope
+from app.db.models.base import new_id
 from app.db.models.jarvis import JarvisExecutionRun, JarvisToolCallEvent
 
 logger = logging.getLogger(__name__)
@@ -73,12 +74,43 @@ def approval_expiry_key(run_id: str) -> str:
     return f"jarvis:approval:expiry:{run_id}"
 
 
+_SENSITIVE_KEYS = frozenset(
+    {
+        "cookie",
+        "cookies",
+        "authorization",
+        "password",
+        "token",
+        "secret",
+        "client_secret",
+        "client_id",
+        "apikey",
+        "api_key",
+        "x_api_key",
+        "access_token",
+        "refresh_token",
+        "set-cookie",
+    }
+)
+
+
 def redact_payload(value: Any) -> Any:
-    """Recursively redact secrets, tokens, URIs, and live browser URLs from JSON values."""
+    """Recursively redact secrets, tokens, URIs, cookies, and live browser URLs."""
     if isinstance(value, str):
         return redact_secrets(value)[:4000]
     if isinstance(value, dict):
-        return {str(k): redact_payload(v) for k, v in value.items()}
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            lowered = str(key).lower().replace("-", "_")
+            if (
+                lowered in _SENSITIVE_KEYS
+                or lowered.endswith(("_token", "_secret"))
+                or "cookie" in lowered
+            ):
+                cleaned[str(key)] = "[REDACTED_SECRET]"
+            else:
+                cleaned[str(key)] = redact_payload(item)
+        return cleaned
     if isinstance(value, list):
         return [redact_payload(v) for v in value[:50]]
     return value
@@ -103,6 +135,7 @@ def serialize_run(run: JarvisExecutionRun) -> dict[str, Any]:
 
 def serialize_event(event: JarvisToolCallEvent) -> dict[str, Any]:
     """Serialize a `JarvisToolCallEvent` row for REST and SSE frames."""
+    payload = event.payloadJson if isinstance(event.payloadJson, dict) else {}
     return {
         "id": event.id,
         "runId": event.runId,
@@ -117,6 +150,14 @@ def serialize_event(event: JarvisToolCallEvent) -> dict[str, Any]:
         "payload": event.payloadJson,
         "latencyMs": event.latencyMs,
         "createdAt": event.createdAt.isoformat() if event.createdAt else None,
+        "traceId": payload.get("traceId") or event.runId,
+        "spanId": payload.get("spanId") or event.id,
+        "phase": payload.get("phase"),
+        "provider": payload.get("provider"),
+        "model": payload.get("model"),
+        "tokens": payload.get("tokens"),
+        "retryReason": payload.get("retryReason"),
+        "receiptId": payload.get("receiptId"),
     }
 
 
@@ -153,6 +194,29 @@ class TelemetryRunHandle:
         self._started_mono = time.monotonic()
         self.started_epoch = time.time()
         self._emit_lock = asyncio.Lock()
+        self._receipt_lock = asyncio.Lock()
+        self.receipts: list[Any] = []
+
+    async def record_receipt(self, receipt: Any) -> None:
+        """Attach a typed tool receipt and emit a redacted telemetry event."""
+        async with self._receipt_lock:
+            self.receipts.append(receipt)
+        status = "ok" if getattr(receipt, "status", "") in {"succeeded", "empty"} else "error"
+        await self.emit(
+            "tool_receipt",
+            "tools",
+            f"{getattr(receipt, 'tool', 'tool')} {getattr(receipt, 'status', 'unknown')}",
+            tool_name=str(getattr(receipt, "tool", "") or "") or None,
+            status=status,
+            payload={
+                "receiptId": getattr(receipt, "operation_id", None),
+                "phase": "dispatch",
+                "status": getattr(receipt, "status", None),
+                "errorClass": getattr(receipt, "error_class", None),
+            },
+            receipt_id=str(getattr(receipt, "operation_id", "") or "") or None,
+            phase="dispatch",
+        )
 
     async def cancellation_requested(self) -> bool:
         """Read committed cancellation state even after Redis eviction or restart."""
@@ -192,7 +256,7 @@ class TelemetryRunHandle:
             "kind": "token",
             "runId": self.run.id,
             "sessionId": session_id or getattr(self.run, "sessionId", None),
-            "delta": delta,
+            "delta": redact_secrets(delta) if isinstance(delta, str) else delta,
             "index": index,
             "isFinal": is_final,
             "streamed": streamed,
@@ -215,12 +279,34 @@ class TelemetryRunHandle:
         status: str = "ok",
         payload: dict[str, Any] | None = None,
         latency_ms: int | None = None,
+        receipt_id: str | None = None,
+        phase: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        retry_reason: str | None = None,
+        tokens: int | None = None,
+        span_id: str | None = None,
     ) -> JarvisToolCallEvent:
         """Persist and broadcast an individual step/tool event for this run."""
         async with self._emit_lock:
             self._sequence += 1
             clean_summary = redact_secrets(summary)[:500]
-            clean_payload = redact_payload(payload) if payload is not None else None
+            merged = dict(payload or {})
+            merged.update(
+                {
+                    "traceId": self.run.id,
+                    "spanId": span_id or new_id(),
+                    "phase": phase or merged.get("phase") or event_type,
+                    "provider": provider if provider is not None else merged.get("provider"),
+                    "model": model if model is not None else merged.get("model"),
+                    "retryReason": retry_reason
+                    if retry_reason is not None
+                    else merged.get("retryReason"),
+                    "receiptId": receipt_id or merged.get("receiptId"),
+                    "tokens": tokens if tokens is not None else merged.get("tokens"),
+                }
+            )
+            clean_payload = redact_payload(merged)
             event = JarvisToolCallEvent(
                 runId=self.run.id,
                 sequence=self._sequence,

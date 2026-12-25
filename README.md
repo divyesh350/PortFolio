@@ -6,7 +6,7 @@ Public 3D portfolio and a signed-in JARVIS OS: chat, voice, Life OS, Obsidian va
 **Hosts:** [docs/two-host-production-layout.md](./docs/two-host-production-layout.md).  
 **Index:** [docs/DOCUMENTATION-INDEX.md](./docs/DOCUMENTATION-INDEX.md).
 
-Older PRDs (v5–v15) are historical snapshots. The running schema head is Alembic **`0015_jarvis_chat_sessions`**.
+Older PRDs (v5–v15) are historical snapshots. The running schema head is Alembic **`0025_drop_persona_single_active`**.
 
 ## What this repository contains
 

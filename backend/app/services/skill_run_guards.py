@@ -11,6 +11,10 @@ _FIRECRAWL_RE = re.compile(r"\bfirecrawl\b", re.I)
 _CALENDAR_RE = re.compile(r"\bcalendar\b", re.I)
 _GMAIL_RE = re.compile(r"\b(?:gmail|inbox)\b", re.I)
 _EMPTY_CALENDAR_RE = re.compile(r"no scheduled events", re.I)
+_EMPTY_GMAIL_RE = re.compile(
+    r"\b(?:inbox is empty|empty inbox|0 unread(?: emails?)?|no unread(?: emails?)?)\b",
+    re.I,
+)
 
 
 def skill_instruction_text(skill: Any, skill_md: str = "") -> str:
@@ -49,9 +53,61 @@ def executed_tool_names(tool_results: list[dict[str, Any]]) -> set[str]:
     return names
 
 
-def missing_skill_reads(required: tuple[str, ...], tool_results: list[dict[str, Any]]) -> list[str]:
-    executed = executed_tool_names(tool_results)
-    return [name for name in required if name not in executed]
+def successful_reads(
+    receipts: list[Any],
+    *,
+    run_id: str,
+    scope: str,
+    now: datetime | None = None,
+) -> set[str]:
+    from app.services.execution_receipt import ToolReceipt, receipt_is_success
+
+    current = now or datetime.now(UTC)
+    names: set[str] = set()
+    for item in receipts:
+        receipt = item if isinstance(item, ToolReceipt) else None
+        if receipt is None and isinstance(item, dict):
+            receipt = ToolReceipt.from_dict(item)
+        if receipt is None:
+            continue
+        if receipt_is_success(receipt, run_id=run_id, scope=scope, now=current):
+            names.add(receipt.tool)
+    return names
+
+
+def missing_skill_reads(
+    required: tuple[str, ...],
+    tool_results: list[dict[str, Any]],
+    *,
+    run_id: str | None = None,
+    scope: str | None = None,
+    now: datetime | None = None,
+) -> list[str]:
+    receipts = [row.get("receipt") for row in tool_results if isinstance(row.get("receipt"), dict)]
+    if run_id and scope and receipts:
+        executed = successful_reads(receipts, run_id=run_id, scope=scope, now=now)
+        return [name for name in required if name not in executed]
+    if receipts:
+        executed = {
+            str(item.get("tool") or "")
+            for item in receipts
+            if item.get("status") in {"succeeded", "empty"} and item.get("validated")
+        }
+        return [name for name in required if name not in executed]
+    # Legacy rows without receipts still fail closed on errors; a bare tool name is not proof.
+    succeeded: set[str] = set()
+    for row in tool_results:
+        result = row.get("result")
+        name = str(row.get("tool") or "").strip()
+        if not name or not isinstance(result, dict):
+            continue
+        if result.get("ok") is False or result.get("error"):
+            continue
+        if result.get("ok") is True or any(
+            key in result for key in ("events", "items", "tasks", "projects", "hits")
+        ):
+            succeeded.add(name)
+    return [name for name in required if name not in succeeded]
 
 
 def skill_news_window_hours(text: str) -> int | None:
@@ -331,6 +387,27 @@ def ensure_gmail_section(output: str, tool_results: list[dict[str, Any]]) -> str
                     f"from {item.get('sender') or 'unknown'}"
                 )
     return (output or "").rstrip() + "\n" + "\n".join(lines)
+
+
+def rewrite_false_empty_gmail(output: str, tool_results: list[dict[str, Any]]) -> str:
+    gmail = next(
+        (
+            row.get("result")
+            for row in tool_results
+            if row.get("tool") == "gmail_check_attention" and isinstance(row.get("result"), dict)
+        ),
+        None,
+    )
+    if not isinstance(gmail, dict):
+        return output
+    failed = gmail.get("ok") is False or bool(gmail.get("error"))
+    if not failed or not _EMPTY_GMAIL_RE.search(output or ""):
+        return output
+    from app.core.redaction import redact_secrets
+
+    note = redact_secrets(str(gmail.get("error") or "Gmail could not be read."))
+    rewritten = _EMPTY_GMAIL_RE.sub("Gmail inbox status is unavailable", output)
+    return rewritten.rstrip() + "\n\nGmail could not be read: " + note
 
 
 def coverage_note_for_missing_reads(missing: list[str]) -> str:

@@ -14,19 +14,19 @@ Interactive 3D portfolio, portfolio CMS, and JARVIS OS (Neural Core, voice, Life
 
 ## What this repo is
 
-| Area                     | Path                                                  | Notes                                                                                                                                               |
-| ------------------------ | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public portfolio & `/u/` | `src/app/(portfolio)`, `src/app/u/[username]`         | Hero, work, skills, contact, `GET /api/resume`, public profile from published CMS. Iron Man scene, GSAP, Lenis on `/` only.                         |
-| Portfolio CMS            | `src/app/admin`                                       | Projects, experience, skills, resume. No portfolio Three.js.                                                                                        |
-| JARVIS OS                | `src/app/(jarvis)`                                    | `/today`, `/chat`, `/brain`, `/life-os`, `/obsidian`, `/skills`, `/browser`, `/artifacts`, `/settings`, `/recruiter`, `/login`.                     |
-| Next → FastAPI           | `src/app/api/**`, `src/lib/fastapi-bridge.ts`         | `fetchFastApiJson()` to `api:8000`.                                                                                                                 |
-| FastAPI                  | `backend/` ([backend/README.md](./backend/README.md)) | `app.main:app` on `:8000`. Neural Core in `app/services/orchestrator.py`. ARQ worker `app.browser.worker`. Alembic head **`0022_jarvis_decision`**. |
-| Docker & ingress         | `docker-compose.yml`, `infra/caddy/Caddyfile`         | `PUBLIC_HOST` portfolio, `JARVIS_HOST` JARVIS app. Both send `/api/*` to `api:8000`. No `owner_api` service.                                        |
-| Personal copy            | `src/config/personal-info.ts`                         | Name, tagline, contact, nav — not in the database.                                                                                                  |
-| Schema                   | `prisma/schema.prisma`, `backend/alembic/`            | Keep Prisma, SQLAlchemy models, and Alembic aligned.                                                                                                |
-| Design tokens            | `src/app/globals.css`                                 | Tailwind v4 `@theme inline`.                                                                                                                        |
-| 3D asset                 | `public/models/iron-man-mark-85.glb`                  | `pnpm extract:model`.                                                                                                                               |
-| Route protection         | `src/proxy.ts`                                        | On `jarvis`, `/` and `/admin` redirect into JARVIS. Protected prefixes require `portfolio_admin_session` or `__Host-jv_t`.                          |
+| Area                     | Path                                                  | Notes                                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Public portfolio & `/u/` | `src/app/(portfolio)`, `src/app/u/[username]`         | Hero, work, skills, contact, `GET /api/resume`, public profile from published CMS. Iron Man scene, GSAP, Lenis on `/` only.                                    |
+| Portfolio CMS            | `src/app/admin`                                       | Projects, experience, skills, resume. No portfolio Three.js.                                                                                                   |
+| JARVIS OS                | `src/app/(jarvis)`                                    | `/today`, `/chat`, `/brain`, `/life-os`, `/obsidian`, `/skills`, `/browser`, `/artifacts`, `/settings`, `/recruiter`, `/login`.                                |
+| Next → FastAPI           | `src/app/api/**`, `src/lib/fastapi-bridge.ts`         | `fetchFastApiJson()` to `api:8000`.                                                                                                                            |
+| FastAPI                  | `backend/` ([backend/README.md](./backend/README.md)) | `app.main:app` on `:8000`. Neural Core in `app/services/orchestrator.py`. ARQ worker `app.browser.worker`. Alembic head **`0025_drop_persona_single_active`**. |
+| Docker & ingress         | `docker-compose.yml`, `infra/caddy/Caddyfile`         | `PUBLIC_HOST` portfolio, `JARVIS_HOST` JARVIS app. Both send `/api/*` to `api:8000`. No `owner_api` service.                                                   |
+| Personal copy            | `src/config/personal-info.ts`                         | Name, tagline, contact, nav — not in the database.                                                                                                             |
+| Schema                   | `prisma/schema.prisma`, `backend/alembic/`            | Keep Prisma, SQLAlchemy models, and Alembic aligned.                                                                                                           |
+| Design tokens            | `src/app/globals.css`                                 | Tailwind v4 `@theme inline`.                                                                                                                                   |
+| 3D asset                 | `public/models/iron-man-mark-85.glb`                  | `pnpm extract:model`.                                                                                                                                          |
+| Route protection         | `src/proxy.ts`                                        | On `jarvis`, `/` and `/admin` redirect into JARVIS. Protected prefixes require `portfolio_admin_session` or `__Host-jv_t`.                                     |
 
 ## Commands
 
@@ -65,7 +65,7 @@ pnpm extract:model                       # Regenerate Iron Man GLB from docs HTM
 - **Writes and browser:** Model-originated CRUD, Gmail send, and browser submit go through `JarvisProposal` (`requireApprovalForCrud` defaults to true). Keep live browser URLs and vault cookies out of logs and Telegram. Job-board discovery stays assist-only.
 - **Models:** `app/services/llm_router.py` is the live router (`llmRotationPolicy`, default `free_first_best`). Tool hops use fast non-reasoning models. Do not add a second router beside it.
 - **Voice:** Provider chain and Hinglish STT live in `app/services/voice/`. Kokoro is excluded from the fallback config.
-- **Schema:** Changes touch `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and a Prisma migration together. Current head: `0022_jarvis_decision`.
+- **Schema:** Changes touch `prisma/schema.prisma`, `backend/app/db/models/`, Alembic, and a Prisma migration together. Current head: `0025_drop_persona_single_active`.
 - Read `.cursor/rules/portfolio-project.mdc` and `neon-deploy.mdc` before infra or schema changes.
 
 ## Reference fidelity checklist

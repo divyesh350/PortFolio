@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.core.auth import get_current_admin
 from app.db.models.jarvis import JarvisExecutionRun, JarvisProposal, JarvisToolCallEvent
 from app.db.models.life_os import FinanceEntry
+from app.db.models.workflow import ActionOperation
 from app.services import gmail_delivery
 from tests.test_jarvis_postgres import postgres_app  # noqa: F401
 
@@ -35,7 +36,13 @@ async def test_approval_reserves_once_and_persists_receipts(
     monkeypatch.setattr(gmail_delivery, "execute_gmail_send_proposal", send)
     try:
         async with engine.begin() as conn:
-            for model in (JarvisProposal, JarvisExecutionRun, JarvisToolCallEvent, FinanceEntry):
+            for model in (
+                JarvisProposal,
+                JarvisExecutionRun,
+                JarvisToolCallEvent,
+                FinanceEntry,
+                ActionOperation,
+            ):
                 await conn.run_sync(model.__table__.create)
             # Match the Prisma column type instead of ORM create_all.
             await conn.execute(
@@ -120,7 +127,12 @@ async def test_delivery_backoff_and_abandoned_claim(
     monkeypatch.setattr(gmail_delivery, "execute_gmail_send_proposal", send)
     try:
         async with engine.begin() as conn:
-            for model in (JarvisProposal, JarvisExecutionRun, JarvisToolCallEvent):
+            for model in (
+                JarvisProposal,
+                JarvisExecutionRun,
+                JarvisToolCallEvent,
+                ActionOperation,
+            ):
                 await conn.run_sync(model.__table__.create)
         async with sessions.begin() as db:
             for proposal_id, status, age in (

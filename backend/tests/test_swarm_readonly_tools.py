@@ -150,7 +150,7 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
         ),
         prompt="count tasks",
     )
-    text, sources, model = await _run_worker(
+    text, sources, model, receipts = await _run_worker(
         None,  # type: ignore[arg-type]
         None,
         plan=plan,
@@ -163,6 +163,7 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
     assert model == "deterministic"
     assert "1" in text
     assert "life_os_read" in text
+    assert receipts and receipts[0].tool == "life_os_read"
 
     cal_step = SwarmStepPlan(
         key="cal",
@@ -172,7 +173,7 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
         output_format="notes",
         done_when="count listed",
     )
-    cal_text, cal_sources, cal_model = await _run_worker(
+    cal_text, cal_sources, cal_model, cal_receipts = await _run_worker(
         None,  # type: ignore[arg-type]
         None,
         plan=SwarmPlan(steps=(cal_step,), prompt="calendar"),
@@ -185,6 +186,7 @@ async def test_life_os_and_workspace_workers_invoke_reads(monkeypatch) -> None:
     assert cal_model == "deterministic"
     assert "1" in cal_text
     assert "Standup" in cal_text
+    assert cal_receipts and cal_receipts[0].tool == "workspace_read"
 
 
 async def test_unknown_agent_fails_without_rewriting() -> None:
@@ -196,7 +198,7 @@ async def test_unknown_agent_fails_without_rewriting() -> None:
         output_format="notes",
         done_when="done",
     )
-    text, sources, model = await _run_worker(
+    text, sources, model, receipts = await _run_worker(
         None,  # type: ignore[arg-type]
         None,
         plan=SwarmPlan(steps=(step,), prompt="x"),
@@ -207,6 +209,7 @@ async def test_unknown_agent_fails_without_rewriting() -> None:
     assert text == ""
     assert sources == []
     assert model == "unknown_agent"
+    assert receipts == []
 
 
 async def test_retry_clears_previous_output(monkeypatch) -> None:

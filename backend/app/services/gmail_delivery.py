@@ -37,6 +37,12 @@ async def recover_abandoned_gmail(db: AsyncSession) -> None:
             .with_for_update(skip_locked=True)
         )
     ).all()
+    from app.services.action_ledger import (
+        mark_operation_unknown,
+        reserve_operation,
+        stamp_proposal_operation_key,
+    )
+
     for proposal in abandoned:
         proposal.status = "unknown"
         proposal.executionReceipt = {
@@ -47,6 +53,10 @@ async def recover_abandoned_gmail(db: AsyncSession) -> None:
                 "error": "Delivery worker stopped before recording an outcome.",
             },
         }
+        stamp_proposal_operation_key(proposal)
+        operation = await reserve_operation(db, proposal, actor_id=proposal.ownerId)
+        if operation.status not in {"succeeded", "failed", "cancelled"}:
+            await mark_operation_unknown(db, operation, error_code="abandoned")
     await db.commit()
 
 
@@ -84,6 +94,26 @@ async def dispatch_queued_gmail(db: AsyncSession, redis_client: Redis | None) ->
     attempt = int((proposal.executionReceipt or {}).get("attempts", 0)) + 1
     proposal.status = "executing"
     proposal.executionReceipt = {"action": "approve", "status": "executing", "attempts": attempt}
+    from app.services.action_ledger import (
+        mark_operation_dispatching,
+        mark_operation_failed,
+        mark_operation_succeeded,
+        mark_operation_unknown,
+        reserve_operation,
+        stamp_proposal_operation_key,
+    )
+
+    stamp_proposal_operation_key(proposal)
+    operation = await reserve_operation(db, proposal, actor_id=proposal.ownerId)
+    if operation.status == "succeeded":
+        proposal.status = "approved"
+        await db.commit()
+        return True
+    if operation.status == "unknown":
+        proposal.status = "unknown"
+        await db.commit()
+        return True
+    await mark_operation_dispatching(db, operation)
     # Commit the claim and its run before making an external request.
     handle = await start_run(
         db,
@@ -102,15 +132,24 @@ async def dispatch_queued_gmail(db: AsyncSession, redis_client: Redis | None) ->
         logger.warning("Gmail delivery %s interrupted: %s", proposal_id, type(error).__name__)
         await db.rollback()
         await db.refresh(handle.run)
+        await db.refresh(proposal)
+        operation = await reserve_operation(db, proposal, actor_id=proposal.ownerId)
         status = "unknown"
         result = {"ok": False, "error": "Delivery outcome requires reconciliation."}
+        await mark_operation_unknown(db, operation, error_code="ambiguous_timeout")
     else:
         if result.get("ok") is True:
             status = "approved"
+            await mark_operation_succeeded(
+                db, operation, receipt={"status": status, "result": result}
+            )
         elif result.get("retryable") is True and attempt < MAX_ATTEMPTS:
             status = "queued"
         else:
             status = "failed"
+            await mark_operation_failed(
+                db, operation, error_code="gmail_send_failed", receipt={"result": result}
+            )
 
     await db.refresh(proposal, with_for_update=True)
     proposal.status = status

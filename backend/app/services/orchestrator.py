@@ -199,6 +199,7 @@ from app.services.skill_run_guards import (
     news_search_query,
     required_skill_reads,
     rewrite_false_empty_calendar,
+    rewrite_false_empty_gmail,
     skill_instruction_text,
     skill_news_window_hours,
     skill_prefers_firecrawl,
@@ -307,7 +308,7 @@ async def _stream_reply_tokens(
         )
 
 
-async def _execute_tool_call(
+async def _dispatch_tool_call(
     db: AsyncSession,
     redis_client: Redis | None,
     handle: TelemetryRunHandle,
@@ -942,6 +943,51 @@ async def _execute_tool_call(
         return {"browserLaunch": launched}
 
     return {"error": f"Unknown tool '{name}'"}
+
+
+async def _execute_tool_call(
+    db: AsyncSession,
+    redis_client: Redis | None,
+    handle: TelemetryRunHandle,
+    *,
+    name: str,
+    args: dict[str, Any],
+    prompt: str,
+    browser_provider_choice: str | None = None,
+    scope: AccountScope | None = None,
+) -> dict[str, Any]:
+    """Dispatch a tool and record a typed receipt without changing the domain payload."""
+    from app.services.execution_receipt import build_tool_receipt
+
+    active_scope = scope or resolve_account_scope()
+    try:
+        result = await _dispatch_tool_call(
+            db,
+            redis_client,
+            handle,
+            name=name,
+            args=args,
+            prompt=prompt,
+            browser_provider_choice=browser_provider_choice,
+            scope=scope,
+        )
+    except Exception as exc:
+        receipt = build_tool_receipt(
+            tool=name,
+            result={"ok": False, "error": type(exc).__name__},
+            scope=active_scope,
+            run_id=handle.run.id,
+        )
+        await handle.record_receipt(receipt)
+        raise
+    receipt = build_tool_receipt(
+        tool=name,
+        result=result,
+        scope=active_scope,
+        run_id=handle.run.id,
+    )
+    await handle.record_receipt(receipt)
+    return result
 
 
 async def _execute_tool_batch(
@@ -3167,6 +3213,14 @@ async def run_neural_turn(
         reply_text = rewrite_unsubstantiated_retrieval_claims(
             reply_text, tool_receipts=tool_outputs
         )
+        gmail_rows = [
+            {"tool": "gmail_check_attention", "result": value}
+            for key, value in tool_outputs.items()
+            if (key == "gmail" or str(key).startswith("gmail_check_attention"))
+            and isinstance(value, dict)
+        ]
+        if gmail_rows:
+            reply_text = rewrite_false_empty_gmail(reply_text, gmail_rows)
         reply_text = verify_reply(reply_text, pending=bool(queued_proposals))
         if bg_notice_prefix:
             reply_text = f"{bg_notice_prefix}\n\n{reply_text}"
@@ -3608,8 +3662,15 @@ async def execute_skill_run(
                     prompt=skill.description,
                     scope=skill_scope,
                 )
-                tool_results.append({"tool": tool_name, "result": res})
-        for missing_name in missing_skill_reads(required_reads, tool_results):
+                receipt = handle.receipts[-1].to_dict() if handle.receipts else None
+                tool_results.append({"tool": tool_name, "result": res, "receipt": receipt})
+        skill_scope_key = f"{skill_scope.tenant_id}:{skill_scope.owner_id}"
+        for missing_name in missing_skill_reads(
+            required_reads,
+            tool_results,
+            run_id=handle.run.id,
+            scope=skill_scope_key,
+        ):
             await _assert_not_cancelled(redis_client, handle, disconnect_check)
             forced_args: dict[str, Any] = {}
             if missing_name == "workspace_read":
@@ -3628,7 +3689,8 @@ async def execute_skill_run(
                 prompt=skill.description,
                 scope=skill_scope,
             )
-            tool_results.append({"tool": missing_name, "result": res})
+            receipt = handle.receipts[-1].to_dict() if handle.receipts else None
+            tool_results.append({"tool": missing_name, "result": res, "receipt": receipt})
         brief_context = ""
         if tool_results:
             tool_results = apply_news_window_to_tool_results(
@@ -3681,11 +3743,17 @@ async def execute_skill_run(
             if synth.get("text"):
                 output_text = str(synth["text"]).strip()
             output_text = rewrite_false_empty_calendar(output_text, tool_results)
+            output_text = rewrite_false_empty_gmail(output_text, tool_results)
             if brief_context and brief_context not in output_text:
                 output_text = output_text.rstrip() + "\n\n## Free windows\n" + brief_context
             if is_daily_brief_skill(skill_text):
                 output_text = ensure_gmail_section(output_text, tool_results)
-        missing_after = missing_skill_reads(required_reads, tool_results)
+        missing_after = missing_skill_reads(
+            required_reads,
+            tool_results,
+            run_id=handle.run.id,
+            scope=skill_scope_key,
+        )
         coverage = coverage_note_for_missing_reads(missing_after)
         if coverage:
             output_text = (output_text + "\n\n" + coverage).strip()
@@ -3906,6 +3974,22 @@ async def decide_proposal_with_side_effect(
         await db.commit()
         raise HTTPException(409, f"Proposal {invalid}. Prepare a new proposal.")
 
+    from app.services.action_ledger import (
+        mark_operation_dispatching,
+        mark_operation_failed,
+        mark_operation_succeeded,
+        mark_operation_unknown,
+        replay_result,
+        reserve_operation,
+        stamp_proposal_operation_key,
+    )
+
+    stamp_proposal_operation_key(proposal)
+    operation = await reserve_operation(db, proposal, actor_id=proposal.actorId or proposal.ownerId)
+    replayed = replay_result(operation)
+    if replayed is not None:
+        return replayed
+
     supported = {
         "workspace_write",
         "finance_expense",
@@ -3920,12 +4004,16 @@ async def decide_proposal_with_side_effect(
     if action == "approve" and kind == "gmail_send":
         proposal.status = "queued"
         proposal.executionReceipt = {"action": "approve", "status": "queued", "attempts": 0}
+        await mark_operation_dispatching(db, operation)
         await db.commit()
         return {"success": True, "proposalId": proposal_id, "status": "queued", "execution": {}}
 
     proposal.status = "executing" if action == "approve" else "rejected"
     if action == "reject":
         proposal.executionReceipt = {"action": "reject", "status": "rejected"}
+        operation.status = "cancelled"
+    elif action == "approve":
+        await mark_operation_dispatching(db, operation)
 
     # start_run commits the locked state transition and run in the same transaction.
     handle = await start_run(
@@ -3970,6 +4058,17 @@ async def decide_proposal_with_side_effect(
                 "runId": handle.run.id,
                 "result": result,
             }
+            if status == "approved":
+                await mark_operation_succeeded(
+                    db,
+                    operation,
+                    receipt=proposal.executionReceipt,
+                    provider_receipt_id=str(result.get("id") or "") or None,
+                )
+            else:
+                await mark_operation_failed(
+                    db, operation, error_code="execution_failed", receipt=proposal.executionReceipt
+                )
             committing = True
             await db.commit()
         except Exception as error:
@@ -4002,6 +4101,15 @@ async def decide_proposal_with_side_effect(
                     "runId": handle.run.id,
                     "result": result,
                 }
+                if status == "unknown":
+                    await mark_operation_unknown(db, operation, error_code="ambiguous_timeout")
+                else:
+                    await mark_operation_failed(
+                        db,
+                        operation,
+                        error_code="execution_failed",
+                        receipt=proposal.executionReceipt,
+                    )
                 await db.commit()
             elif proposal.executionReceipt:
                 result = proposal.executionReceipt.get("result", {})

@@ -84,6 +84,8 @@ def _deterministic_count_output(
         payload = json.loads(sources_text) if sources_text else {}
     except json.JSONDecodeError:
         payload = {}
+    if isinstance(payload, dict) and (payload.get("ok") is False or payload.get("error")):
+        return None
     if step.agent_id == "life_os":
         counts = payload.get("counts") if isinstance(payload, dict) else {}
         if not isinstance(counts, dict):
@@ -129,36 +131,65 @@ def ready_step_keys(steps: list[Any]) -> list[str]:
 
 
 async def _collect_sources(
-    db: AsyncSession, step: SwarmStepPlan, redis_client: Any = None
-) -> tuple[str, list[str]]:
+    db: AsyncSession,
+    step: SwarmStepPlan,
+    redis_client: Any = None,
+    *,
+    run_id: str = "",
+    scope: AccountScope | None = None,
+) -> tuple[str, list[str], list[Any]]:
+    from app.services.execution_receipt import build_tool_receipt
+
+    receipts: list[Any] = []
+
+    def _receipt(tool: str, result: Any) -> Any:
+        receipt = build_tool_receipt(
+            tool=tool,
+            result=result if isinstance(result, dict) else {"ok": True, "hits": result},
+            scope=scope,
+            run_id=run_id or "swarm",
+        )
+        receipts.append(receipt)
+        return receipt
+
     if step.agent_id not in ALLOWED_AGENT_IDS:
-        return "", []
+        return "", [], receipts
     try:
         if step.agent_id == "life_os":
             snap = await read_life_os_snapshot(db, redis_client=redis_client)
-            return json.dumps(snap, default=str), ["life_os_read"]
+            _receipt("life_os_read", snap if isinstance(snap, dict) else {"ok": False})
+            return json.dumps(snap, default=str), ["life_os_read"], receipts
         if step.agent_id == "workspace":
             settings_row = await get_jarvis_settings(db)
             tz_name = resolve_settings_timezone(settings_row)
             _now_local, start, end = local_day_bounds_utc(datetime.now(UTC), tz_name=tz_name)
             result = await work.google_read(db, "calendar", start, end)
             events = result.get("events") if isinstance(result, dict) else []
-            return json.dumps(result, default=str), [
-                f"workspace_read:{len(events) if isinstance(events, list) else 0}"
-            ]
+            _receipt("workspace_read", result if isinstance(result, dict) else {"ok": False})
+            return (
+                json.dumps(result, default=str),
+                [f"workspace_read:{len(events) if isinstance(events, list) else 0}"],
+                receipts,
+            )
         if step.agent_id == "gmail":
             result = await sync_and_triage_gmail(db, redis_client, max_messages=15)
-            return json.dumps(result, default=str)[:4000], ["gmail_check_attention"]
+            _receipt(
+                "gmail_check_attention",
+                result if isinstance(result, dict) else {"ok": False, "items": []},
+            )
+            return json.dumps(result, default=str)[:4000], ["gmail_check_attention"], receipts
         if step.agent_id == "obsidian":
             hits = await vault_service.search_obsidian_vault(db, step.brief[:240], top_k=5)
-            return json.dumps(hits, default=str)[:4000], ["obsidian_search_vault"]
+            _receipt("obsidian_search_vault", {"ok": True, "hits": hits})
+            return json.dumps(hits, default=str)[:4000], ["obsidian_search_vault"], receipts
         if step.agent_id not in {"research", "strategy", "auto"}:
-            return "", []
+            return "", [], receipts
         result = await unified_research(db, step.brief[:500])
+        _receipt("research", result if isinstance(result, dict) else {"ok": True, "data": result})
     except Exception as exc:
-        return json.dumps({"ok": False, "error": type(exc).__name__}), [
-            f"{step.agent_id}_read_failed"
-        ]
+        failed = {"ok": False, "error": type(exc).__name__}
+        _receipt(f"{step.agent_id}_read", failed)
+        return json.dumps(failed), [f"{step.agent_id}_read_failed"], receipts
     snippets: list[str] = []
     data = result.get("data") if isinstance(result, dict) else None
     if isinstance(data, list):
@@ -172,7 +203,7 @@ async def _collect_sources(
     elif isinstance(result, dict):
         snippets.append(str(result.get("summary") or result.get("answer") or "")[:800])
     text = "\n".join(s for s in snippets if s)
-    return text, snippets
+    return text, snippets, receipts
 
 
 async def _run_worker(
@@ -183,13 +214,21 @@ async def _run_worker(
     step: SwarmStepPlan,
     assigned: AssignedModel | None,
     prior: dict[str, str],
-) -> tuple[str, list[str], str | None]:
+    run_id: str = "",
+    scope: AccountScope | None = None,
+) -> tuple[str, list[str], str | None, list[Any]]:
     if step.agent_id not in ALLOWED_AGENT_IDS:
-        return "", [], "unknown_agent"
-    sources_text, sources = await _collect_sources(db, step, redis_client)
+        return "", [], "unknown_agent", []
+    sources_text, sources, receipts = await _collect_sources(
+        db,
+        step,
+        redis_client,
+        run_id=run_id,
+        scope=scope,
+    )
     counted = _deterministic_count_output(step, sources_text, sources)
     if counted:
-        return counted, sources, "deterministic"
+        return counted, sources, "deterministic", receipts
     dep_notes = "\n".join(f"{key}: {prior[key][:800]}" for key in step.depends_on if key in prior)
     user = (
         f"Objective: {step.objective}\n"
@@ -216,9 +255,9 @@ async def _run_worker(
         )
         text = str(result.get("text") or "").strip()
         model = str(result.get("model") or (assigned.model_id if assigned else ""))
-        return text, sources, model
+        return text, sources, model, receipts
     except Exception as exc:
-        return "", sources, f"error:{type(exc).__name__}"
+        return "", sources, f"error:{type(exc).__name__}", receipts
 
 
 async def _output_ok(
@@ -396,14 +435,19 @@ async def execute_swarm_run(
                 own_session = maker()
                 worker_db = await own_session.__aenter__()
             try:
-                text, sources, model_used = await _run_worker(
+                text, sources, model_used, receipts = await _run_worker(
                     worker_db,
                     redis_client,
                     plan=plan,
                     step=plan_step,
                     assigned=assigned.get(step_key),
                     prior=prior,
+                    run_id=run_id,
+                    scope=scope,
                 )
+                receipt_payload = [
+                    item.to_dict() if hasattr(item, "to_dict") else item for item in receipts
+                ]
                 ok = await _output_ok(
                     worker_db,
                     redis_client,
@@ -426,7 +470,12 @@ async def execute_swarm_run(
                     return
                 if ok:
                     live.status = "completed"
-                    live.outputJson = {"text": text, "sources": sources, "model": model_used}
+                    live.outputJson = {
+                        "text": text,
+                        "sources": sources,
+                        "model": model_used,
+                        "receipts": receipt_payload,
+                    }
                     live.completedAt = utc_now()
                     live.errorCode = None
                 elif model_used == "unknown_agent":
@@ -436,6 +485,7 @@ async def execute_swarm_run(
                         "text": text,
                         "sources": sources,
                         "model": model_used,
+                        "receipts": receipt_payload,
                         "errorMessage": "unknown_agent",
                     }
                     live.completedAt = utc_now()
@@ -448,6 +498,7 @@ async def execute_swarm_run(
                         "text": text,
                         "sources": sources,
                         "model": model_used,
+                        "receipts": receipt_payload,
                         "errorMessage": live.errorCode,
                     }
                     previous = assigned.get(step_key)
@@ -470,6 +521,7 @@ async def execute_swarm_run(
                         "text": text,
                         "sources": sources,
                         "model": model_used,
+                        "receipts": receipt_payload,
                         "errorMessage": live.errorCode,
                     }
                     live.completedAt = utc_now()

@@ -105,10 +105,10 @@ function readDotEnvValue(key) {
 function backendRedisUrl() {
   const configured =
     process.env.REDIS_URL?.trim() || readDotEnvValue("REDIS_URL");
-  if (!configured) return "redis://127.0.0.1:6379/0";
+  if (!configured) return "redis://127.0.0.1:6380/0";
   try {
     if (new URL(configured).hostname === "redis") {
-      return "redis://127.0.0.1:6379/0";
+      return "redis://127.0.0.1:6380/0";
     }
   } catch {
     return configured;

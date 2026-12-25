@@ -47,6 +47,14 @@ export interface ToolCallEventDto {
   payload?: Record<string, unknown> | null;
   latencyMs: number | null;
   createdAt: string | null;
+  traceId?: string | null;
+  spanId?: string | null;
+  phase?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  tokens?: number | null;
+  retryReason?: string | null;
+  receiptId?: string | null;
 }
 
 export interface SubToolSpec {
