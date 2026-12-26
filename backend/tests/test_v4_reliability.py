@@ -275,9 +275,10 @@ def test_manual_draft_datetime_round_trips_in_account_timezone() -> None:
         {"dueDate": "2026-12-27T12:30:00Z"},
     ):
         assert resolve_draft_datetimes("task", data)["dueDate"] == "2026-12-27T12:30:00Z"
-    assert resolve_draft_datetimes(
-        "task", {"dueDate": "2026-12-27T18:00"}, tz_name="UTC"
-    )["dueDate"] == "2026-12-27T18:00:00Z"
+    assert (
+        resolve_draft_datetimes("task", {"dueDate": "2026-12-27T18:00"}, tz_name="UTC")["dueDate"]
+        == "2026-12-27T18:00:00Z"
+    )
     assert resolve_draft_datetimes("habit_log", {"logDate": "2026-12-27"}) == {
         "logDate": "2026-12-27"
     }
