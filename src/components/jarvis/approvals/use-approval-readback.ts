@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 const LIST_PATH: Record<string, string> = {
   task: "tasks",
@@ -18,14 +18,26 @@ const LIST_PATH: Record<string, string> = {
 };
 
 export interface ReadbackResult {
-  status: "idle" | "matched" | "differences" | "refresh-failed";
+  status: "idle" | "matched" | "differences" | "refresh-failed" | "unavailable";
   record: Record<string, unknown> | null;
   diffs: Array<{ field: string; preview: unknown; saved: unknown }>;
 }
 
-function normalize(value: unknown): string {
+const TIMESTAMP_FIELDS = new Set([
+  "dueDate",
+  "startAt",
+  "targetDate",
+  "dueAt",
+  "date",
+]);
+
+function normalize(field: string, value: unknown): string {
   if (value == null) return "";
-  if (Array.isArray(value)) return value.map(String).join(",");
+  if (typeof value === "string" && TIMESTAMP_FIELDS.has(field)) {
+    const timestamp = Date.parse(value);
+    if (Number.isFinite(timestamp)) return new Date(timestamp).toISOString();
+  }
+  if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
 
@@ -39,14 +51,35 @@ export function comparePreviewToRecord(
     if (["id", "tenantId", "ownerId", "createdAt", "updatedAt"].includes(field))
       continue;
     if (!(field in preview)) continue;
-    if (normalize(preview[field]) !== normalize(saved[field])) {
+    if (
+      !Object.hasOwn(saved, field) ||
+      normalize(field, preview[field]) !== normalize(field, saved[field])
+    ) {
       diffs.push({ field, preview: preview[field], saved: saved[field] });
     }
   }
   return diffs;
 }
 
+export function classifyReadback(
+  preview: Record<string, unknown>,
+  record: Record<string, unknown> | null,
+): ReadbackResult {
+  if (
+    !record ||
+    !Object.keys(preview).some(
+      (key) =>
+        !["id", "tenantId", "ownerId", "createdAt", "updatedAt"].includes(key),
+    )
+  ) {
+    return { status: "unavailable", record, diffs: [] };
+  }
+  const diffs = comparePreviewToRecord(preview, record);
+  return { status: diffs.length ? "differences" : "matched", record, diffs };
+}
+
 export function useApprovalReadback() {
+  const sequence = useRef(0);
   const [result, setResult] = useState<ReadbackResult>({
     status: "idle",
     record: null,
@@ -59,9 +92,11 @@ export function useApprovalReadback() {
       savedId: string,
       preview: Record<string, unknown>,
     ) => {
+      const requestId = ++sequence.current;
+      setResult({ status: "idle", record: null, diffs: [] });
       const path = LIST_PATH[entity];
       if (!path) {
-        setResult({ status: "matched", record: null, diffs: [] });
+        setResult(classifyReadback(preview, null));
         return;
       }
       try {
@@ -81,18 +116,16 @@ export function useApprovalReadback() {
               String((row as { id?: unknown }).id) === savedId,
             ),
           ) || null;
+        if (requestId !== sequence.current) return;
         if (!record) {
           setResult({ status: "refresh-failed", record: null, diffs: [] });
           return;
         }
-        const diffs = comparePreviewToRecord(preview, record);
-        setResult({
-          status: diffs.length ? "differences" : "matched",
-          record,
-          diffs,
-        });
+        setResult(classifyReadback(preview, record));
       } catch {
-        setResult({ status: "refresh-failed", record: null, diffs: [] });
+        if (requestId === sequence.current) {
+          setResult({ status: "refresh-failed", record: null, diffs: [] });
+        }
       }
     },
     [],

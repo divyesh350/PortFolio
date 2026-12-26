@@ -5,6 +5,7 @@ import {
   parseRupeeInputToPaise,
   toLocalInput,
 } from "../src/components/jarvis/approvals/field-renderer";
+import { classifyReadback } from "../src/components/jarvis/approvals/use-approval-readback";
 import { mayApplySuggestion, reviewKeys } from "../src/lib/review-keys";
 
 test("mayApplySuggestion rejects stale, dirty, or mismatched stamps", () => {
@@ -80,4 +81,28 @@ test("ApprovalEditor scopes focus-approve events and disables uncertain approve"
   assert.ok(source.includes("mayApplySuggestion("));
   assert.ok(source.includes("!decision.uncertain"));
   assert.ok(source.includes("Check status"));
+});
+
+test("read-back requires an observed record and compares canonical values", () => {
+  assert.equal(classifyReadback({ title: "Test" }, null).status, "unavailable");
+  assert.equal(classifyReadback({}, { title: "Test" }).status, "unavailable");
+  assert.equal(
+    classifyReadback({ title: "Test" }, { title: "Test" }).status,
+    "matched",
+  );
+  assert.equal(
+    classifyReadback({ title: "Test" }, { title: "Other" }).status,
+    "differences",
+  );
+  assert.equal(
+    classifyReadback({ description: null }, {}).status,
+    "differences",
+  );
+  assert.equal(
+    classifyReadback(
+      { dueDate: "2026-12-27T12:30:00Z" },
+      { dueDate: "2026-12-27T18:00:00+05:30" },
+    ).status,
+    "matched",
+  );
 });

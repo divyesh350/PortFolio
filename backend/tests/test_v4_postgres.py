@@ -263,7 +263,7 @@ async def test_durable_resume_pending_recovers_verified_and_mismatch(
                     ownerId=scope.owner_id,
                     proposalId=pid,
                     workflowVersion=trg.WORKFLOW_VERSION,
-                    status="resume_pending",
+                    status="readback_pending" if pid == "p-match" else "resume_pending",
                     decisionId=f"dec-{pid}",
                 )
                 db.add(thread)

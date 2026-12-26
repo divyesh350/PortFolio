@@ -313,6 +313,7 @@ export function ApprovalEditor({
             <span className="mb-1 flex items-center gap-2 font-mono text-3xs text-cd-muted uppercase">
               {spec.label || key}
               {origin === "generated" ? <span>Generated</span> : null}
+              {origin === "template" ? <span>Template</span> : null}
               {origin === "default" ? <span>Default</span> : null}
               {invalid ? <span>Invalid</span> : null}
             </span>
@@ -494,7 +495,14 @@ export function ApprovalEditor({
                   return;
                 }
                 const saved = statusBody.executionReceipt?.result?.id;
-                if (saved) setReceiptId(saved);
+                if (saved && statusBody.status === "approved") {
+                  setReceiptId(saved);
+                  void readback.readBack(
+                    String(sync.detail?.entity || ""),
+                    saved,
+                    sync.detail?.after || sync.draft,
+                  );
+                }
                 void sync.load();
               })
             }

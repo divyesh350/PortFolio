@@ -21,7 +21,11 @@ from app.services.approval_fields import (
     materialize_create_defaults,
     required_missing,
 )
-from app.services.datetime_parser import DEFAULT_TIMEZONE, parse_natural_datetime
+from app.services.datetime_parser import (
+    DEFAULT_TIMEZONE,
+    parse_natural_datetime,
+    resolve_timezone,
+)
 from app.services.finance_amounts import apply_parsed_amount, parse_finance_amount
 from app.services.proposal_lock import lock_proposal
 
@@ -61,7 +65,7 @@ def resolve_draft_datetimes(
         try:
             parsed_iso = datetime.fromisoformat(text.replace("Z", "+00:00"))
             if parsed_iso.tzinfo is None:
-                parsed_iso = parsed_iso.replace(tzinfo=UTC)
+                parsed_iso = parsed_iso.replace(tzinfo=resolve_timezone(tz_name))
             out[key] = parsed_iso.astimezone(UTC).isoformat().replace("+00:00", "Z")
             continue
         except ValueError:
@@ -322,6 +326,7 @@ async def patch_proposal_draft(
     edit_id: str,
     set_fields: dict[str, Any],
     clear_fields: list[str],
+    field_origins: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     proposal = await _lock_if_supported(db, proposal)
     if proposal.status not in {"draft", "pending"}:
@@ -382,7 +387,7 @@ async def patch_proposal_draft(
         origins[key] = "owner"
     for key, value in set_fields.items():
         after[key] = value
-        origins[key] = "owner"
+        origins[key] = (field_origins or {}).get(key, "owner")
     if entity:
         after = resolve_draft_datetimes(entity, after)
     if entity in FINANCE_ENTITIES:

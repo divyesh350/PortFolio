@@ -113,7 +113,8 @@ async def _generate_with_model(
             if isinstance(raw, FieldSuggestionOutput)
             else FieldSuggestionOutput.model_validate(raw)
         )
-        return parsed.text.strip()[:MAX_SUGGESTION_LEN], "ok"
+        text = parsed.text.strip()[:MAX_SUGGESTION_LEN]
+        return (text, "ok") if text else (None, "invalid_result")
     except NotImplementedError:
         return None, "unsupported_schema"
     except TimeoutError:

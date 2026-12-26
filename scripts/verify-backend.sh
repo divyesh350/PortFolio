@@ -41,9 +41,9 @@ if [[ $# -gt 0 ]]; then
   shift
 fi
 
-pytest_flag="-q"
+pytest_flags=(-q)
 if [[ -n "${CI:-}" ]]; then
-  pytest_flag="-v -rs"
+  pytest_flags=(-v -rs)
 fi
 
 case "$mode" in
@@ -68,13 +68,13 @@ case "$mode" in
   --check)
     run_ruff format --check .
     run_ruff check .
-    run_pytest "$pytest_flag"
+    run_pytest "${pytest_flags[@]}"
     ;;
   --pre-commit)
     run_ruff format --check .
     run_ruff check .
     if git -C "$ROOT_DIR" diff --cached --name-only | grep -qE '^(backend/|docker-compose)'; then
-      run_pytest "$pytest_flag"
+      run_pytest "${pytest_flags[@]}"
     fi
     ;;
   *)
