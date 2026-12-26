@@ -597,11 +597,25 @@ export function TurnActionCards({
                     <div className="mt-0.5 font-medium wrap-anywhere text-cd-text">
                       {p.summary}
                     </div>
-                    <ProposalPreview payload={p.payload} />
+                    <ProposalPreview
+                      payload={{
+                        ...(p.payload || {}),
+                        entity: p.entity || p.payload?.entity,
+                        operation: p.operation || p.payload?.operation,
+                        after: p.after || p.payload?.after,
+                        before: p.before || p.payload?.before,
+                      }}
+                    />
                     {isPending ? (
                       <ApprovalEditor
                         proposalId={p.proposalId}
-                        payload={p.payload}
+                        payload={{
+                          ...(p.payload || {}),
+                          entity: p.entity || p.payload?.entity,
+                          operation: p.operation || p.payload?.operation,
+                          after: p.after || p.payload?.after,
+                          before: p.before || p.payload?.before,
+                        }}
                         onResolved={(status) => {
                           setResolvedIds((prev) => ({
                             ...prev,

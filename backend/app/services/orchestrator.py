@@ -63,7 +63,7 @@ from app.services.approval_conversation import (
     load_active_session_draft,
     same_draft_follow_up,
 )
-from app.services.approval_drafts import patch_proposal_draft
+from app.services.approval_drafts import as_utc, patch_proposal_draft
 from app.services.approval_fields import allowed_edit_fields
 from app.services.assistant_requests import browser_request, detail_request
 from app.services.calendar_mutations import (
@@ -4147,7 +4147,8 @@ async def decide_proposal_with_side_effect(
     payload = proposal.payload
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
     invalid = None
-    if proposal.expiresAt <= now:
+    expires_at = as_utc(proposal.expiresAt)
+    if expires_at is None or expires_at <= now:
         invalid = "expired"
     elif not isinstance(payload, dict) or not any(
         hmac.compare_digest(proposal.payloadHash, expected) for expected in (digest, digest[:24])

@@ -141,11 +141,11 @@ export function TodayHudClient() {
                 </button>
               ) : null}
             </div>
-            <div className="max-h-28 space-y-1.5 overflow-y-auto">
+            <div className="max-h-[min(70vh,32rem)] space-y-1.5 overflow-y-auto">
               {snapshot?.pendingProposals.map((p) => (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
+                  className="flex flex-col gap-2 rounded-lg border border-cd-line bg-cd-bg/60 px-2.5 py-1.5 text-xs"
                 >
                   <div className="min-w-0 wrap-anywhere text-cd-text">
                     {p.summary}

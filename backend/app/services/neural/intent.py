@@ -858,7 +858,12 @@ def _match_high_confidence_intent(
         ):
             task_m = _TASK_CREATE_RE.match(clean)
             if task_m:
-                title = task_m.group(1).strip(" .,!\"'")[:140]
+                title = re.sub(
+                    r"^(?:named|called|titled)\s+",
+                    "",
+                    task_m.group(1).strip(" .,!\"'"),
+                    flags=re.I,
+                )[:140]
                 if 2 <= len(title) <= 140 and not re.search(r"\bwith\s+\d+\s+tasks\b", low):
                     return {
                         "tool": "propose_crud",

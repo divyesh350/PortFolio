@@ -12,6 +12,7 @@ from app.db.models.life_os import HabitDefinition, HabitLog, JarvisTask
 from app.services.approval_drafts import patch_proposal_draft, serialize_proposal_detail
 from app.services.finance_planning import handle_planning_turn
 from app.services.life_os_crud import execute_crud_proposal, queue_crud_proposal
+from app.services.neural.intent import _match_high_confidence_intent
 from tests.fakes import FakeResult
 from tests.test_editable_approvals_finance import PLAN_PROMPT, _InMemSession
 
@@ -37,6 +38,31 @@ async def test_task_create_materializes_defaults_and_stays_unwritten() -> None:
     detail = serialize_proposal_detail(prop)
     assert detail["canApprove"] is True
     assert detail["fieldDefs"]["title"]["required"] is True
+
+
+async def test_serialize_proposal_detail_accepts_naive_expiry() -> None:
+    db = _InMemSession()
+    await queue_crud_proposal(
+        db,  # type: ignore[arg-type]
+        entity="task",
+        operation="create",
+        data={"title": "Jarvis Test"},
+    )
+    prop = db.rows[JarvisProposal][0]
+    prop.expiresAt = prop.expiresAt.replace(tzinfo=None)
+    detail = serialize_proposal_detail(prop)
+    assert detail["canApprove"] is True
+    assert detail["status"] == "pending"
+
+
+def test_named_task_prompt_strips_named_prefix() -> None:
+    matched = _match_high_confidence_intent(
+        "Create a task named Jarvis Test",
+        requested_agent="auto",
+        active_agents=["life_os"],
+    )
+    assert matched is not None
+    assert matched["args"]["data"]["title"] == "Jarvis Test"
 
 
 async def test_patch_increments_revision_and_stale_approve_conflicts() -> None:

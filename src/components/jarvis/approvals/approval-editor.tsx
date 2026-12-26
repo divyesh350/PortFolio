@@ -223,7 +223,6 @@ export function ApprovalEditor({
   };
 
   if (!enabled) return null;
-  if (!payload?.entity && !detail?.entity && !detail?.fieldDefs) return null;
 
   const destination =
     DESTINATION_HREF[String(detail?.entity || detail?.kind || "")] ||

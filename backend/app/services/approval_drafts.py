@@ -24,6 +24,17 @@ from app.services.finance_amounts import apply_parsed_amount, parse_finance_amou
 
 HISTORY_LIMIT = 20
 FINANCE_ENTITIES = frozenset({"finance_entry", "finance_budget", "recurring_commitment"})
+
+
+def as_utc(value: datetime | None) -> datetime | None:
+    """Treat naive timestamps from local Postgres as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 DATETIME_FIELDS = {
     "task": ("dueDate", "startAt"),
     "project": ("targetDate",),
@@ -150,10 +161,12 @@ def evaluate_draft(proposal: JarvisProposal) -> dict[str, Any]:
                 changed.append(key)
         if not changed and not after:
             errors.append({"field": "_", "message": "No changes"})
+    expires_at = as_utc(proposal.expiresAt)
     can_approve = (
         proposal.status in {"draft", "pending"}
         and not errors
-        and proposal.expiresAt > datetime.now(UTC)
+        and expires_at is not None
+        and expires_at > datetime.now(UTC)
         and (operation != "update" or bool(changed) or not before)
     )
     if operation == "update" and before and not changed:
@@ -251,7 +264,8 @@ async def patch_proposal_draft(
 ) -> dict[str, Any]:
     if proposal.status not in {"draft", "pending"}:
         raise HTTPException(409, f"Proposal already {proposal.status}")
-    if proposal.expiresAt <= datetime.now(UTC):
+    expires_at = as_utc(proposal.expiresAt)
+    if expires_at is None or expires_at <= datetime.now(UTC):
         raise HTTPException(410, "Proposal expired. Copy it into a fresh review.")
     draft = dict(proposal.draftJson or {})
     if draft.get("lastEditId") == edit_id:

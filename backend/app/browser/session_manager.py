@@ -223,7 +223,10 @@ async def decide_submission(
         and session.stage == "awaiting_submit_approval"
     )
     if action == "approve":
-        if not active or prop.expiresAt <= now or review_payload(session) != prop.payload:
+        expires_at = prop.expiresAt
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=now.tzinfo)
+        if not active or expires_at <= now or review_payload(session) != prop.payload:
             raise HTTPException(409, "Review expired or changed. Prepare a new application.")
         if redis_client is None:
             raise HTTPException(503, "Browser worker unavailable. No approval sent.")
