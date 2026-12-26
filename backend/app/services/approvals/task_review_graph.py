@@ -374,7 +374,8 @@ async def resume_thread_after_decision(
         return {
             "threadId": thread.threadId,
             "status": thread.status,
-            "executedOnce": True,
+            "executedOnce": thread.status == "verified",
+            "verified": thread.status == "verified",
             "duplicate": True,
         }
     current_revision = int(proposal.revision or 1)
@@ -444,12 +445,12 @@ async def resume_thread_after_decision(
 async def recover_pending_task_reviews(
     db: AsyncSession, *, limit: int = 20
 ) -> list[dict[str, Any]]:
-    """Claim and resume durable `resume_pending` workflow threads after crashes."""
+    """Recover interrupted reviews and retry pending read-back without another write."""
     if not langgraph_task_review_enabled() or DURABLE_REVIEW_UNAVAILABLE:
         return []
     stmt = (
         select(JarvisWorkflowThread)
-        .where(JarvisWorkflowThread.status == "resume_pending")
+        .where(JarvisWorkflowThread.status.in_(("resume_pending", "readback_pending")))
         .order_by(JarvisWorkflowThread.updatedAt.asc())
         .limit(limit)
     )

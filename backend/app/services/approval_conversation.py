@@ -14,7 +14,7 @@ from app.services.approvals.interpretation import (
     interpret_draft_edit_deterministic,
     interpret_draft_edit_with_provenance,
 )
-from app.services.approvals.suggestions import grounded_suggestion
+from app.services.approvals.suggestions import suggest_proposal_fields
 from app.services.approvals.targets import list_session_drafts, resolve_draft_target
 from app.services.feature_flags import langchain_draft_edits_enabled
 
@@ -57,9 +57,17 @@ async def handle_draft_conversation(
     if not drafts:
         return None
     if _LOOKS_GOOD_RE.match(prompt or ""):
-        active = drafts[0]
-        if focused_id:
-            active = next((row for row in drafts if row.id == focused_id), active)
+        target = resolve_draft_target(
+            drafts, prompt, focused_id=focused_id, displayed_ids=displayed_ids
+        )
+        active = target["proposal"]
+        if active is None:
+            return {
+                "reply": str(target.get("question") or "Which draft should I review?"),
+                "model": "approval_draft",
+                "proposals": [serialize_proposal_detail(row) for row in drafts],
+                "choices": target.get("choices") or [],
+            }
         return {
             "reply": (
                 f"Draft {active.revision} is ready. Use **Approve** on the review card "
@@ -86,6 +94,7 @@ async def handle_draft_conversation(
             "choices": target.get("choices") or [],
         }
     active = target["proposal"]
+    base_revision = int(active.revision or 1)
     payload = active.payload if isinstance(active.payload, dict) else {}
     entity = str(payload.get("entity") or "")
     result = await interpret_draft_edit_with_provenance(
@@ -108,13 +117,24 @@ async def handle_draft_conversation(
             "schemaVersion": result.schema_version,
         }
     set_fields = dict(interpretation.set)
-    after = dict(payload.get("after") or {})
-    generated = False
-    for field in interpretation.generate:
-        if field in set_fields:
-            continue
-        set_fields[field] = grounded_suggestion(entity, field, after, prompt)
-        generated = True
+    origins: dict[str, str] = {}
+    suggestion_meta: dict[str, Any] = {}
+    generate_fields = [
+        field
+        for field in interpretation.generate
+        if field not in set_fields and field not in interpretation.clear
+    ]
+    if generate_fields:
+        suggestion_meta = await suggest_proposal_fields(
+            active,
+            base_revision=base_revision,
+            fields=generate_fields,
+            instruction=prompt,
+            db=db,
+            redis_client=redis_client,
+        )
+        set_fields.update(suggestion_meta["suggestions"])
+        origins.update(suggestion_meta["origins"])
     for field in interpretation.clear:
         set_fields.pop(field, None)
     if not set_fields and not interpretation.clear:
@@ -122,18 +142,12 @@ async def handle_draft_conversation(
     patched = await patch_proposal_draft(
         db,
         active,
-        base_revision=int(active.revision or 1),
+        base_revision=base_revision,
         edit_id=str(uuid4()),
         set_fields=set_fields,
         clear_fields=list(interpretation.clear),
+        field_origins=origins,
     )
-    if generated:
-        origins = dict(patched.get("fieldOrigins") or {})
-        for field in interpretation.generate:
-            origins[field] = "generated"
-        active.draftJson = {**(active.draftJson or {}), "fieldOrigins": origins}
-        await db.commit()
-        patched = serialize_proposal_detail(active)
     changed_list = list(set_fields) + list(interpretation.clear)
     changed = ", ".join(changed_list)
     return {
@@ -147,6 +161,8 @@ async def handle_draft_conversation(
         "interpreterReason": result.reason_code,
         "schemaVersion": result.schema_version,
         "interpreterLatencyMs": result.latency_ms,
+        "suggestionSources": suggestion_meta.get("sources", {}),
+        "suggestionFallbackReason": suggestion_meta.get("fallbackReason"),
     }
 
 

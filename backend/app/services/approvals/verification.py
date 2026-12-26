@@ -21,6 +21,8 @@ TASK_COMPARE_FIELDS = (
     "priority",
     "projectTag",
     "dueDate",
+    "startAt",
+    "recurrenceRule",
     "estimatedMinutes",
     "workspaceProjectId",
     "goalId",
@@ -150,6 +152,8 @@ async def read_back_task_for_verification(
     except Exception:
         return None, []
     if row is None:
+        return None, []
+    if not any(field in expected_after for field in TASK_COMPARE_FIELDS):
         return None, []
     diffs = compare_expected_to_task(expected_after, row)
     return (len(diffs) == 0), diffs

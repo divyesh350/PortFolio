@@ -22,9 +22,11 @@ export function ApprovalReceipt({
           ? "Saved with differences"
           : readback.status === "refresh-failed"
             ? "Saved · Unable to refresh"
-            : readback.status === "matched"
-              ? `Verified · ${title}`
-              : `Saved · ${title}`}
+            : readback.status === "unavailable"
+              ? "Saved · Verification unavailable"
+              : readback.status === "matched"
+                ? `Verified · ${title}`
+                : `Saved · ${title}`}
       </p>
       {readback.status === "differences" ? (
         <ul className="mt-2 space-y-1 text-cd-muted">

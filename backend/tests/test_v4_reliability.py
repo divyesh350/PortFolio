@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.db.models.jarvis import JarvisProposal
+from app.services.approval_drafts import resolve_draft_datetimes
 from app.services.approvals.interpretation import (
     TaskEditIntent,
     interpret_draft_edit_deterministic,
@@ -265,3 +266,18 @@ def test_obscura_benchmark_scorer_gates() -> None:
     dup[-1] = dict(dup[0])
     with pytest.raises(ValueError, match="invalid sample identity"):
         score(dup)
+
+
+def test_manual_draft_datetime_round_trips_in_account_timezone() -> None:
+    for data in (
+        {"dueDate": "2026-12-27T18:00"},
+        {"dueDate": "2026-12-27T18:00:00+05:30"},
+        {"dueDate": "2026-12-27T12:30:00Z"},
+    ):
+        assert resolve_draft_datetimes("task", data)["dueDate"] == "2026-12-27T12:30:00Z"
+    assert resolve_draft_datetimes(
+        "task", {"dueDate": "2026-12-27T18:00"}, tz_name="UTC"
+    )["dueDate"] == "2026-12-27T18:00:00Z"
+    assert resolve_draft_datetimes("habit_log", {"logDate": "2026-12-27"}) == {
+        "logDate": "2026-12-27"
+    }

@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from fastapi import HTTPException
 
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import HabitDefinition, HabitLog, JarvisTask
+from app.services import approval_conversation
 from app.services.approval_drafts import patch_proposal_draft, serialize_proposal_detail
 from app.services.finance_planning import handle_planning_turn
 from app.services.life_os_crud import execute_crud_proposal, queue_crud_proposal
@@ -169,3 +171,45 @@ async def test_habit_log_repeat_does_not_toggle_off() -> None:
 
 def test_inmem_fake_result_present() -> None:
     assert FakeResult(scalar=None, scalars_list=[]).scalar_one_or_none() is None
+
+
+async def test_chat_generation_uses_shared_service_and_persists_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = _InMemSession()
+    await queue_crud_proposal(
+        db,  # type: ignore[arg-type]
+        entity="task",
+        operation="create",
+        data={"title": "Jarvis Test"},
+        session_id="chat-1",
+    )
+    prop = db.rows[JarvisProposal][0]
+
+    async def drafts(*_args: Any) -> list[JarvisProposal]:
+        return [prop]
+
+    async def suggest(proposal: JarvisProposal, **kwargs: Any) -> dict[str, Any]:
+        assert proposal.id == prop.id
+        assert kwargs["base_revision"] == 1
+        assert kwargs["fields"] == ["description"]
+        return {
+            "suggestions": {"description": "Verify persistence after refresh."},
+            "origins": {"description": "generated"},
+            "sources": {"description": "generated"},
+        }
+
+    monkeypatch.setattr(approval_conversation, "list_session_drafts", drafts)
+    monkeypatch.setattr(approval_conversation, "suggest_proposal_fields", suggest)
+    monkeypatch.setenv("LANGCHAIN_DRAFT_EDITS", "false")
+    result = await approval_conversation.handle_draft_conversation(
+        db,  # type: ignore[arg-type]
+        session_id="chat-1",
+        prompt="Add a description",
+    )
+    assert result is not None
+    detail = result["proposals"][0]
+    assert detail["revision"] == 2
+    assert detail["fieldOrigins"]["description"] == "generated"
+    assert detail["after"]["description"] == "Verify persistence after refresh."
+    assert db.rows.get(JarvisTask, []) == []
