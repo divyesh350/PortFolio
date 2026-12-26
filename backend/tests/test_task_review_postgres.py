@@ -46,11 +46,21 @@ async def test_postgres_checkpoint_survives_recompile() -> None:
         snapshot = await restarted.aget_state(config)
         assert snapshot.next
         resumed = await restarted.ainvoke(
-            Command(resume={"decisionId": "dec-pg", "action": "approve", "revision": 2}),
+            Command(
+                resume={
+                    "decisionId": "dec-pg",
+                    "action": "approve",
+                    "revision": 2,
+                    "proposalStatus": "approved",
+                    "receiptMatches": True,
+                    "observedMatches": True,
+                }
+            ),
             config=config,
         )
         value = getattr(resumed, "value", resumed)
         assert value["verified"] is True
+        assert value["status"] == "verified"
         assert value["decision_id"] == "dec-pg"
     finally:
         await pool.close()

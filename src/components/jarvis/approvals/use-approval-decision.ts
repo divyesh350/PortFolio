@@ -1,10 +1,11 @@
 "use client";
 
 import { decideProposalRequest } from "@/lib/proposal-decide";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 export function useApprovalDecision(proposalId: string) {
   const decisionLock = useRef(false);
+  const [uncertain, setUncertain] = useState(false);
 
   const tryBeginDecision = (revision: number) => {
     if (decisionLock.current) return false;
@@ -21,8 +22,51 @@ export function useApprovalDecision(proposalId: string) {
     revision: number;
     payloadHash: string;
   }) => {
-    return decideProposalRequest(proposalId, "approve", binding);
+    try {
+      const res = await decideProposalRequest(proposalId, "approve", binding);
+      setUncertain(false);
+      return res;
+    } catch (error) {
+      setUncertain(true);
+      throw error;
+    }
   };
 
-  return { tryBeginDecision, endDecision, submitOrReconcile, decisionLock };
+  const reconcileStatus = async (): Promise<{
+    status?: string;
+    executionReceipt?: {
+      status?: string;
+      result?: { id?: string; ok?: boolean };
+    } | null;
+  } | null> => {
+    try {
+      const res = await fetch(
+        `/api/jarvis/proposals/${encodeURIComponent(proposalId)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return null;
+      const body = (await res.json()) as {
+        status?: string;
+        executionReceipt?: {
+          status?: string;
+          result?: { id?: string; ok?: boolean };
+        } | null;
+      };
+      if (body.status && body.status !== "executing") {
+        setUncertain(false);
+      }
+      return body;
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    tryBeginDecision,
+    endDecision,
+    submitOrReconcile,
+    reconcileStatus,
+    uncertain,
+    decisionLock,
+  };
 }

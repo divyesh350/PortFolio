@@ -9,7 +9,11 @@ export function shouldApplyVoiceTranscript(isFinal: boolean): boolean {
   return isFinal;
 }
 
-export function focusApproveControl(): void {
+export function focusApproveControl(proposalId?: string): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new CustomEvent("jarvis:focus-approve"));
+  window.dispatchEvent(
+    new CustomEvent("jarvis:focus-approve", {
+      detail: proposalId ? { proposalId } : undefined,
+    }),
+  );
 }

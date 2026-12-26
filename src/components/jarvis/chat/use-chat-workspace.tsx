@@ -200,7 +200,15 @@ export function useChatWorkspace() {
         (res as { focusApprove?: boolean }).focusApprove &&
         typeof window !== "undefined"
       ) {
-        window.dispatchEvent(new CustomEvent("jarvis:focus-approve"));
+        const focusProposalId = (res as { focusProposalId?: string })
+          .focusProposalId;
+        window.dispatchEvent(
+          new CustomEvent("jarvis:focus-approve", {
+            detail: focusProposalId
+              ? { proposalId: focusProposalId }
+              : undefined,
+          }),
+        );
       }
       void loadMessages(activeSessionId);
       void loadSessions(activeSessionId);

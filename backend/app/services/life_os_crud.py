@@ -138,9 +138,15 @@ async def read_life_os_snapshot(
 
     settings_row = None
     with contextlib.suppress(Exception):
-        settings_row = (
-            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
-        ).scalar_one_or_none()
+        if hasattr(db, "begin_nested"):
+            async with db.begin_nested():
+                settings_row = (
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                ).scalar_one_or_none()
+        else:
+            settings_row = (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
     now_utc = datetime.now(UTC)
     _, day_start_utc, day_end_utc = local_day_bounds_utc(now_utc, tz_name=tz_name)
@@ -1070,9 +1076,15 @@ async def queue_crud_proposal(
             working = apply_parsed_amount(working, parsed, budget=norm_entity == "finance_budget")
     settings_row = None
     with contextlib.suppress(Exception):
-        settings_row = (
-            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
-        ).scalar_one_or_none()
+        if hasattr(db, "begin_nested"):
+            async with db.begin_nested():
+                settings_row = (
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                ).scalar_one_or_none()
+        else:
+            settings_row = (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
     working = resolve_draft_datetimes(
         norm_entity, working, tz_name=resolve_settings_timezone(settings_row)
     )
@@ -1160,9 +1172,15 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     settings_row = None
     with contextlib.suppress(Exception):
-        settings_row = (
-            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
-        ).scalar_one_or_none()
+        if hasattr(db, "begin_nested"):
+            async with db.begin_nested():
+                settings_row = (
+                    await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+                ).scalar_one_or_none()
+        else:
+            settings_row = (
+                await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+            ).scalar_one_or_none()
     tz_name = resolve_settings_timezone(settings_row)
 
     if entity == "project":

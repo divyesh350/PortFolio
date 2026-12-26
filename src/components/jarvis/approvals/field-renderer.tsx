@@ -37,14 +37,44 @@ function asList(value: unknown): string[] {
   return [];
 }
 
-function toLocalInput(value: unknown, withTime: boolean): string {
+export const DEFAULT_ACCOUNT_TIMEZONE = "Asia/Kolkata";
+
+export function toLocalInput(
+  value: unknown,
+  withTime: boolean,
+  timeZone: string = DEFAULT_ACCOUNT_TIMEZONE,
+): string {
   if (value == null || value === "") return "";
   const raw = String(value);
   if (!withTime) return raw.slice(0, 10);
   const date = new Date(raw);
   if (Number.isNaN(date.getTime())) return raw.slice(0, 16);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(date);
+    const get = (type: string) =>
+      parts.find((part) => part.type === type)?.value || "";
+    const hour = get("hour") === "24" ? "00" : get("hour");
+    return `${get("year")}-${get("month")}-${get("day")}T${hour}:${get("minute")}`;
+  } catch {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+  }
+}
+
+export function parseRupeeInputToPaise(raw: string): number | string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(trimmed)) return trimmed;
+  const [whole, frac = ""] = trimmed.split(".");
+  return Number(whole) * 100 + Number(frac.padEnd(2, "0"));
 }
 
 function paiseToRupees(value: unknown): string {
@@ -188,8 +218,7 @@ export function FieldRenderer({
               onChange(next);
               return;
             }
-            const rupees = Number(next);
-            onChange(Number.isFinite(rupees) ? Math.round(rupees * 100) : next);
+            onChange(parseRupeeInputToPaise(next));
           }}
         />
       </label>

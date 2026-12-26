@@ -7,6 +7,7 @@ import { useApprovalDecision } from "@/components/jarvis/approvals/use-approval-
 import { useApprovalReadback } from "@/components/jarvis/approvals/use-approval-readback";
 import { useDraftSync } from "@/components/jarvis/approvals/use-draft-sync";
 import { decideProposalRequest } from "@/lib/proposal-decide";
+import { mayApplySuggestion } from "@/lib/review-keys";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -51,18 +52,24 @@ export function ApprovalEditor({
   const [mobileSheet, setMobileSheet] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [suggestion, setSuggestion] = useState<string | null>(null);
+  const [suggestionSource, setSuggestionSource] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const approveRef = useRef<HTMLButtonElement | null>(null);
   const suggestSeq = useRef(0);
-  const localEditSeq = useRef(0);
+  const suggestAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const focusApprove = () => approveRef.current?.focus();
+    const focusApprove = (event: Event) => {
+      const targetId = (event as CustomEvent<{ proposalId?: string }>).detail
+        ?.proposalId;
+      if (targetId && targetId !== proposalId) return;
+      approveRef.current?.focus();
+    };
     window.addEventListener("jarvis:focus-approve", focusApprove);
     return () =>
       window.removeEventListener("jarvis:focus-approve", focusApprove);
-  }, []);
+  }, [proposalId]);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 639px)");
@@ -79,9 +86,11 @@ export function ApprovalEditor({
 
   const generateDescription = async () => {
     if (!sync.detail) return;
+    suggestAbort.current?.abort();
+    const controller = new AbortController();
+    suggestAbort.current = controller;
     const seq = ++suggestSeq.current;
-    const startedEdits = localEditSeq.current;
-    const baseRevision = sync.detail.revision;
+    const requestStamp = sync.getStamp();
     setGenerating(true);
     try {
       const res = await fetch(
@@ -89,51 +98,74 @@ export function ApprovalEditor({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({
-            baseRevision,
+            baseRevision: requestStamp.revision,
             fields: ["description"],
             instruction: "Add a description",
-            editSeq: seq,
           }),
         },
       );
       if (!res.ok || seq !== suggestSeq.current) return;
-      if (localEditSeq.current !== startedEdits) return;
-      if (sync.detail.revision !== baseRevision) return;
       const body = (await res.json()) as {
         suggestions?: Record<string, unknown>;
+        source?: string;
+        sources?: Record<string, string>;
       };
       const value = body.suggestions?.description;
       if (typeof value !== "string") return;
+      const latest = sync.getStamp();
+      if (!mayApplySuggestion(requestStamp, latest, latest.dirty)) {
+        sync.setStatusLine("Manual edit kept · suggestion discarded");
+        return;
+      }
+      const sourceLabel =
+        body.sources?.description || body.source || "template";
       const current = sync.draft.description;
       if (typeof current === "string" && current.trim()) {
         setSuggestion(value);
+        setSuggestionSource(sourceLabel);
         return;
       }
       sync.queueEdit("description", value);
-    } catch {
+      sync.setStatusLine(
+        sourceLabel === "template"
+          ? "Template suggestion added · edit before approving"
+          : "Generated suggestion added · edit before approving",
+      );
+    } catch (error) {
+      if ((error as { name?: string })?.name === "AbortError") return;
       sync.setStatusLine("Suggestion failed · edit manually");
     } finally {
       if (seq === suggestSeq.current) setGenerating(false);
     }
   };
 
+  useEffect(() => () => suggestAbort.current?.abort(), []);
+
   const approveVisible = async () => {
     if (
       sync.phase !== "clean" ||
       sync.hasLocalEdits ||
       !sync.online ||
-      generating
+      generating ||
+      decision.uncertain
     )
       return;
     const current = sync.detail;
     if (!current?.canApprove) return;
     if (!decision.tryBeginDecision(current.revision)) return;
     try {
-      const res = await decision.submitOrReconcile({
-        revision: current.revision,
-        payloadHash: current.payloadHash,
-      });
+      let res: Response;
+      try {
+        res = await decision.submitOrReconcile({
+          revision: current.revision,
+          payloadHash: current.payloadHash,
+        });
+      } catch {
+        sync.setStatusLine("Outcome uncertain · check status before retrying");
+        return;
+      }
       if (!res.ok) {
         await sync.load();
         sync.setStatusLine("Approval was not accepted. Refresh.");
@@ -226,6 +258,7 @@ export function ApprovalEditor({
     sync.online &&
     !dirty &&
     !generating &&
+    !decision.uncertain &&
     !(sync.detail?.errors && sync.detail.errors.length > 0);
   const advancedCount = fields.filter(([, spec]) => spec.advanced).length;
   const visibleFields = fields.filter(
@@ -290,7 +323,6 @@ export function ApprovalEditor({
                 value={value}
                 readOnly={readOnly && key !== "reason"}
                 onChange={(next) => {
-                  localEditSeq.current += 1;
                   sync.queueEdit(key, next);
                 }}
               />
@@ -327,7 +359,13 @@ export function ApprovalEditor({
       ) : null}
       {suggestion ? (
         <div className="rounded-md border border-cd-line p-2 text-xs">
-          <p className="text-cd-muted">Suggested description</p>
+          <p className="text-cd-muted">
+            {suggestionSource === "template"
+              ? "Suggested description (template fallback)"
+              : suggestionSource === "literal"
+                ? "Description (owner text)"
+                : "Suggested description (generated)"}
+          </p>
           <p>{suggestion}</p>
           {compareOpen ? (
             <p className="mt-2 text-cd-muted">
@@ -445,6 +483,25 @@ export function ApprovalEditor({
         <span className="font-mono text-3xs text-cd-muted" aria-live="polite">
           {sync.statusLine}
         </span>
+        {decision.uncertain ? (
+          <button
+            type="button"
+            className="min-h-11 rounded-md border border-cd-line px-3 text-xs underline"
+            onClick={() =>
+              void decision.reconcileStatus().then((statusBody) => {
+                if (!statusBody) {
+                  sync.setStatusLine("Still unable to check status. Retry.");
+                  return;
+                }
+                const saved = statusBody.executionReceipt?.result?.id;
+                if (saved) setReceiptId(saved);
+                void sync.load();
+              })
+            }
+          >
+            Check status
+          </button>
+        ) : null}
       </div>
     </form>
   );

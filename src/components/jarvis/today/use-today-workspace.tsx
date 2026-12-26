@@ -489,7 +489,15 @@ export function useTodayWorkspace() {
         (data as { focusApprove?: boolean }).focusApprove &&
         typeof window !== "undefined"
       ) {
-        window.dispatchEvent(new CustomEvent("jarvis:focus-approve"));
+        const focusProposalId = (data as { focusProposalId?: string })
+          .focusProposalId;
+        window.dispatchEvent(
+          new CustomEvent("jarvis:focus-approve", {
+            detail: focusProposalId
+              ? { proposalId: focusProposalId }
+              : undefined,
+          }),
+        );
       }
       setLastReply({
         reply: data.reply,

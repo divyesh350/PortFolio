@@ -18,6 +18,9 @@ from app.core.utils import AccountScope
 from app.db.models.jarvis import JarvisProposal
 from app.db.models.life_os import FinanceEntry
 from app.services.approval_drafts import as_utc
+from app.services.approvals.task_review_graph import (
+    mark_thread_resume_pending,
+)
 from app.services.life_os_crud import execute_crud_proposal, invalidate_life_os_snapshot_cache
 from app.services.proposal_lock import lock_proposal
 from app.services.skill_architect import materialize_skill_from_proposal
@@ -186,12 +189,26 @@ async def decide_proposal_with_side_effect(
                 await mark_operation_failed(
                     db, operation, error_code="execution_failed", receipt=proposal.executionReceipt
                 )
+            await mark_thread_resume_pending(
+                db,
+                proposal=proposal,
+                decision_id=str(idempotency_key or operation.operationKey or proposal.id),
+            )
             committing = True
             if commit:
                 await db.commit()
             else:
                 await db.flush()
         except Exception as error:
+            # When participating in a caller-owned atomic transaction (commit=False),
+            # never call db.rollback() or swallow the failure — let the batch abort cleanly.
+            if not commit:
+                logger.warning(
+                    "Proposal %s execution failed inside atomic transaction: %s",
+                    proposal_id,
+                    type(error).__name__,
+                )
+                raise
             # Commit or transport errors may leave the outcome ambiguous. Preserve a
             # committed receipt and never turn an unknown outcome into a retry.
             logger.warning(
@@ -230,10 +247,7 @@ async def decide_proposal_with_side_effect(
                         error_code="execution_failed",
                         receipt=proposal.executionReceipt,
                     )
-                if commit:
-                    await db.commit()
-                else:
-                    await db.flush()
+                await db.commit()
             elif proposal.executionReceipt:
                 result = proposal.executionReceipt.get("result", {})
 

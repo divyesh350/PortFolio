@@ -162,6 +162,7 @@ async def patch_proposal(
 async def suggest_proposal(
     proposal_id: str,
     payload: ProposalSuggest,
+    request: Request,
     admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
@@ -171,6 +172,8 @@ async def suggest_proposal(
         base_revision=payload.baseRevision,
         fields=payload.fields,
         instruction=payload.instruction,
+        db=db,
+        redis_client=get_redis(request),
     )
 
 
@@ -187,8 +190,14 @@ async def decide_proposal(
         raise HTTPException(status_code=409, detail=f"Proposal already {proposal.status}")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
-    _require_binding(payload, proposal)
     header_key = request.headers.get("X-Idempotency-Key")
+    if payload.idempotencyKey and header_key and payload.idempotencyKey != header_key:
+        raise HTTPException(
+            status_code=409,
+            detail="Conflicting idempotency key between request header and body.",
+        )
+    _require_binding(payload, proposal)
+    decision_id = str(payload.idempotencyKey or header_key or proposal.id)
     result = await decide_proposal_with_side_effect(
         db,
         get_redis(request),
@@ -200,13 +209,19 @@ async def decide_proposal(
     )
     from app.services.approvals.task_review_graph import resume_thread_after_decision
 
-    await resume_thread_after_decision(
+    review = await resume_thread_after_decision(
         db,
         proposal=proposal,
-        decision_id=str(payload.idempotencyKey or header_key or proposal.id),
+        decision_id=decision_id,
         action=payload.action,
         revision=int(payload.revision or proposal.revision or 1),
     )
+    if review is not None:
+        result["reviewOutcome"] = review.get("status")
+        result["verified"] = bool(review.get("verified"))
+        if review.get("diffs"):
+            result["verificationDiffs"] = review["diffs"]
+        await db.commit()
     return result
 
 
@@ -223,6 +238,18 @@ async def batch_decide_proposals(
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
     items = payload.items or [BatchProposalItem(proposalId=pid) for pid in payload.proposalIds[:20]]
     ids = [item.proposalId for item in items][:20]
+    if len(ids) != len(set(ids)):
+        raise HTTPException(
+            status_code=422,
+            detail="Duplicate proposal IDs in batch selection. Remove duplicates and retry.",
+        )
+    if payload.action == "approve":
+        keys = [item.idempotencyKey for item in items[:20] if item.idempotencyKey]
+        if len(keys) != len(set(keys)):
+            raise HTTPException(
+                status_code=422,
+                detail="Each item in a batch approval requires a unique idempotency key.",
+            )
     results: list[dict[str, Any]] = []
     if (
         payload.action == "approve"

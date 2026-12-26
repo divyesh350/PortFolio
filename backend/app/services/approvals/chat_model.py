@@ -1,68 +1,93 @@
-"""LangChain chat model that delegates selection and invocation to llm_router."""
+"""Structured-output LangChain model factory backed by llm_router selection."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.llm_router import call_llm
+from app.services.llm_router import select_candidate_models
+
+DEFAULT_STRUCTURED_TIMEOUT_S = 8.0
+SUPPORTED_STRUCTURED_PROVIDERS = frozenset({"gemini"})
 
 
-class RouterChatModel(BaseChatModel):
-    """Thin adapter so structured output still uses the existing router."""
+@dataclass(frozen=True, slots=True)
+class StructuredModelSelection:
+    """Selected LangChain chat model and non-sensitive provenance metadata."""
 
-    db: Any = None
-    redis_client: Any = None
-    agent_id: str = "life_os"
+    model: Any | None
+    provider: str | None = None
+    model_id: str | None = None
+    reason_code: str = "ok"
 
-    @property
-    def _llm_type(self) -> str:
-        return "jarvis-llm-router"
 
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        del stop, run_manager, kwargs
-        raise RuntimeError("RouterChatModel is async-only; use ainvoke.")
+async def build_structured_chat_model(
+    db: AsyncSession | None,
+    redis_client: Redis | None,
+    *,
+    agent_id: str = "life_os",
+    task_type: str = "classify",
+    timeout_s: float = DEFAULT_STRUCTURED_TIMEOUT_S,
+    isolated_keys: dict[str, str] | None = None,
+) -> StructuredModelSelection:
+    """Return a real tool/schema-capable LangChain model selected via `llm_router`.
 
-    async def _agenerate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: Any = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        del stop, run_manager, kwargs
-        system = ""
-        user_parts: list[str] = []
-        history: list[dict[str, str]] = []
-        for message in messages:
-            role = "user"
-            if message.type == "system":
-                system = str(message.content)
-                continue
-            if message.type == "ai":
-                role = "assistant"
-            history.append({"role": role, "content": str(message.content)})
-            user_parts.append(str(message.content))
-        db = self.db if isinstance(self.db, AsyncSession) or self.db is None else None
-        result = await call_llm(
-            db,
-            self.redis_client,
-            system_prompt=system or "Return only the requested structured fields.",
-            user_prompt="\n".join(user_parts),
-            history=history[:-1] or None,
-            agent_id=self.agent_id,
-            task_type="classify",
-            free_only=True,
+    Keeps provider policy, free-first rotation, cooldowns, and per-account keys
+    inside `llm_router.select_candidate_models`. Does not fabricate `bind_tools`
+    for unsupported providers.
+    """
+    candidates, keys = await select_candidate_models(
+        db,
+        redis_client,
+        agent_id=agent_id,
+        require_tools=True,
+        prefer_fast_non_reasoning=True,
+        task_type=task_type,
+        isolated_keys=isolated_keys,
+    )
+    if not candidates or not keys:
+        return StructuredModelSelection(model=None, reason_code="no_eligible_provider")
+
+    chosen = next(
+        (
+            spec
+            for spec in candidates
+            if spec.provider in SUPPORTED_STRUCTURED_PROVIDERS and keys.get(spec.provider)
+        ),
+        None,
+    )
+    if chosen is None:
+        return StructuredModelSelection(
+            model=None,
+            provider=candidates[0].provider,
+            model_id=candidates[0].model_id,
+            reason_code="unsupported_structured_provider",
         )
-        text = str(result.get("text") or "")
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+
+    api_key = keys[chosen.provider]
+    if chosen.provider == "gemini":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        model = ChatGoogleGenerativeAI(
+            model=chosen.model_id,
+            google_api_key=api_key,
+            temperature=0,
+            timeout=timeout_s,
+            max_retries=0,
+        )
+        return StructuredModelSelection(
+            model=model,
+            provider=chosen.provider,
+            model_id=chosen.model_id,
+            reason_code="ok",
+        )
+
+    return StructuredModelSelection(
+        model=None,
+        provider=chosen.provider,
+        model_id=chosen.model_id,
+        reason_code="unsupported_structured_provider",
+    )

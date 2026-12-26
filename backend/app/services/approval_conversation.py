@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models.jarvis import JarvisProposal
 from app.services.approval_drafts import patch_proposal_draft, serialize_proposal_detail
 from app.services.approvals.interpretation import (
-    interpret_draft_edit,
     interpret_draft_edit_deterministic,
+    interpret_draft_edit_with_provenance,
 )
 from app.services.approvals.suggestions import grounded_suggestion
 from app.services.approvals.targets import list_session_drafts, resolve_draft_target
@@ -49,6 +49,7 @@ async def handle_draft_conversation(
     prompt: str,
     focused_id: str | None = None,
     displayed_ids: list[str] | None = None,
+    redis_client: Any = None,
 ) -> dict[str, Any] | None:
     if not session_id:
         return None
@@ -57,6 +58,8 @@ async def handle_draft_conversation(
         return None
     if _LOOKS_GOOD_RE.match(prompt or ""):
         active = drafts[0]
+        if focused_id:
+            active = next((row for row in drafts if row.id == focused_id), active)
         return {
             "reply": (
                 f"Draft {active.revision} is ready. Use **Approve** on the review card "
@@ -65,6 +68,7 @@ async def handle_draft_conversation(
             "model": "approval_draft",
             "proposals": [serialize_proposal_detail(active)],
             "focusApprove": True,
+            "focusProposalId": active.id,
         }
     target = resolve_draft_target(
         drafts, prompt, focused_id=focused_id, displayed_ids=displayed_ids
@@ -84,16 +88,24 @@ async def handle_draft_conversation(
     active = target["proposal"]
     payload = active.payload if isinstance(active.payload, dict) else {}
     entity = str(payload.get("entity") or "")
-    interpretation = await interpret_draft_edit(
-        prompt, entity=entity or "task", kind=active.kind, db=db
+    result = await interpret_draft_edit_with_provenance(
+        prompt,
+        entity=entity or "task",
+        kind=active.kind,
+        db=db,
+        redis_client=redis_client,
     )
-    if interpretation is None:
+    if result.path == "route_to_chat" or result.interpretation is None:
         return None
+    interpretation = result.interpretation
     if interpretation.unresolved:
         return {
             "reply": interpretation.unresolved[0],
             "model": "approval_draft",
             "proposals": [serialize_proposal_detail(active)],
+            "interpreter": result.path,
+            "interpreterReason": result.reason_code,
+            "schemaVersion": result.schema_version,
         }
     set_fields = dict(interpretation.set)
     after = dict(payload.get("after") or {})
@@ -122,8 +134,8 @@ async def handle_draft_conversation(
         active.draftJson = {**(active.draftJson or {}), "fieldOrigins": origins}
         await db.commit()
         patched = serialize_proposal_detail(active)
-    changed = ", ".join(set_fields)
-    source = "langchain" if langchain_draft_edits_enabled() else "deterministic"
+    changed_list = list(set_fields) + list(interpretation.clear)
+    changed = ", ".join(changed_list)
     return {
         "reply": (
             f"Draft {patched['revision']} now updates {changed}. "
@@ -131,7 +143,10 @@ async def handle_draft_conversation(
         ),
         "model": "approval_draft",
         "proposals": [patched],
-        "interpreter": source,
+        "interpreter": result.path,
+        "interpreterReason": result.reason_code,
+        "schemaVersion": result.schema_version,
+        "interpreterLatencyMs": result.latency_ms,
     }
 
 

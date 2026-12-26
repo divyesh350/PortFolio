@@ -357,6 +357,7 @@ export function useDraftSync(proposalId: string) {
   };
 
   const queueEdit = (key: string, value: unknown) => {
+    editSeq.current += 1;
     setDraft((prev) => ({ ...prev, [key]: value }));
     pending.current = { ...pending.current, [key]: value };
     pendingClear.current = pendingClear.current.filter((item) => item !== key);
@@ -370,6 +371,7 @@ export function useDraftSync(proposalId: string) {
   };
 
   const queueClear = (key: string) => {
+    editSeq.current += 1;
     setDraft((prev) => ({ ...prev, [key]: null }));
     pendingClear.current = Array.from(new Set([...pendingClear.current, key]));
     const nextPending = { ...pending.current };
@@ -391,6 +393,7 @@ export function useDraftSync(proposalId: string) {
   const undo = async () => {
     const previous = detail?.history?.[detail.history.length - 1]?.after;
     if (!previous || !detail) return;
+    editSeq.current += 1;
     const reverse = reverseDraftPatch(draft, previous);
     pending.current = { ...reverse.set };
     pendingClear.current = reverse.clear;
@@ -399,6 +402,19 @@ export function useDraftSync(proposalId: string) {
     setPhase("dirty");
     await flush();
   };
+
+  const getStamp = useCallback(
+    () => ({
+      id: proposalId,
+      revision: detailRef.current?.revision ?? 0,
+      editSeq: editSeq.current,
+      dirty:
+        Object.keys(pending.current).length > 0 ||
+        pendingClear.current.length > 0 ||
+        inflight.current,
+    }),
+    [proposalId],
+  );
 
   useEffect(() => {
     flushRef.current = flush;
@@ -442,6 +458,7 @@ export function useDraftSync(proposalId: string) {
     hasLocalEdits,
     snapshot,
     editSeq,
+    getStamp,
     load,
     flush,
     queueEdit,

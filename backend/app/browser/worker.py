@@ -23,7 +23,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.browser.providers import execute_browser_session
 from app.core.config import get_settings
 from app.core.utils import account_context, close_http_clients
-from app.db.models.jarvis import BrowserSession, JarvisMessage
+from app.db.models.jarvis import BrowserSession, JarvisMessage, JarvisProposal
 from app.db.session import get_db_manager
 from app.rag.session_memory import distill_turn_memory
 from app.services.background_agents import run_specialist
@@ -36,13 +36,18 @@ logger = logging.getLogger(__name__)
 
 async def startup(ctx: dict[str, Any]) -> None:
     from app.core.config import load_repo_dotenv
+    from app.services.approvals.task_review_graph import start_graph_runtime
 
     load_repo_dotenv()
     settings = get_settings()
     ctx["redis"] = Redis.from_url(settings.redis_url, decode_responses=True)
+    await start_graph_runtime(settings.normalized_sync_database_url())
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
+    from app.services.approvals.task_review_graph import stop_graph_runtime
+
+    await stop_graph_runtime()
     await close_http_clients()
     redis_client = ctx.get("redis")
     if redis_client is not None:
@@ -165,6 +170,36 @@ async def qa_form_job(ctx: dict[str, Any]) -> bool:
             await browser.close()
 
 
+async def resume_task_review_job(
+    ctx: dict[str, Any],
+    proposal_id: str,
+    decision_id: str,
+    action: str = "approve",
+    revision: int = 1,
+    tenant_id: str = "default",
+    owner_id: str = "default",
+) -> dict[str, Any] | None:
+    """Resume a paused LangGraph task-review thread using authoritative DB evidence."""
+    from app.services.approvals.task_review_graph import resume_thread_after_decision
+
+    del ctx
+    maker = get_db_manager().get_active_session_maker()
+    async with maker() as db:
+        with account_context(tenant_id, owner_id):
+            proposal = await db.get(JarvisProposal, proposal_id)
+            if proposal is None or proposal.tenantId != tenant_id or proposal.ownerId != owner_id:
+                return {"status": "missing"}
+            resumed = await resume_thread_after_decision(
+                db,
+                proposal=proposal,
+                decision_id=decision_id,
+                action=action,
+                revision=revision,
+            )
+            await db.commit()
+            return resumed
+
+
 def _redis_settings() -> RedisSettings:
     return RedisSettings.from_dsn(get_settings().redis_url)
 
@@ -177,6 +212,7 @@ class WorkerSettings:
         execute_browser_session_job,
         suggest_skill_from_turn_job,
         distill_turn_memory_job,
+        resume_task_review_job,
     ]
     on_startup = startup
     on_shutdown = shutdown

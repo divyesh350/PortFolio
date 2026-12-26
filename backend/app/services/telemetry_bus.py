@@ -186,10 +186,13 @@ class TelemetryRunHandle:
         db: AsyncSession,
         redis_client: Redis | None,
         run: JarvisExecutionRun,
+        *,
+        auto_commit: bool = True,
     ) -> None:
         self.db = db
         self.redis_client = redis_client
         self.run = run
+        self.auto_commit = auto_commit
         self._sequence = 0
         self._started_mono = time.monotonic()
         self.started_epoch = time.time()
@@ -322,17 +325,21 @@ class TelemetryRunHandle:
             )
             self.run.activeRegion = region_id
             self.db.add(event)
-            await self.db.commit()
-            await self.db.refresh(event)
-            await self.db.refresh(self.run)
+            if self.auto_commit:
+                await self.db.commit()
+                await self.db.refresh(event)
+                await self.db.refresh(self.run)
+            else:
+                await self.db.flush()
 
-            frame = {
-                "kind": "event",
-                "event": serialize_event(event),
-                "run": serialize_run(self.run),
-                **self._scope_meta(),
-            }
-            await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
+            if self.auto_commit:
+                frame = {
+                    "kind": "event",
+                    "event": serialize_event(event),
+                    "run": serialize_run(self.run),
+                    **self._scope_meta(),
+                }
+                await _publish_live_frame(self.redis_client, frame, cache_in_recent=True)
             return event
 
     async def finish(
@@ -349,15 +356,18 @@ class TelemetryRunHandle:
                 self.run.endedAt = datetime.now(UTC)
                 if summary is not None:
                     self.run.summary = redact_secrets(summary)[:1000]
-            await self.db.commit()
-        await self.db.refresh(self.run)
-
-        frame = {
-            "kind": "run_status",
-            "run": serialize_run(self.run),
-            **self._scope_meta(),
-        }
-        await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
+            if self.auto_commit:
+                await self.db.commit()
+            else:
+                await self.db.flush()
+        if self.auto_commit:
+            await self.db.refresh(self.run)
+            frame = {
+                "kind": "run_status",
+                "run": serialize_run(self.run),
+                **self._scope_meta(),
+            }
+            await _publish_live_frame(self.redis_client, frame, cache_in_recent=False)
         return self.run
 
 
@@ -389,20 +399,20 @@ async def start_run(
     if commit:
         await db.commit()
         await db.refresh(run)
+        await _publish_live_frame(
+            redis_client,
+            {
+                "kind": "run_status",
+                "run": serialize_run(run),
+                "tenantId": active_scope.tenant_id,
+                "ownerId": active_scope.owner_id,
+            },
+            cache_in_recent=False,
+        )
     else:
         await db.flush()
 
-    await _publish_live_frame(
-        redis_client,
-        {
-            "kind": "run_status",
-            "run": serialize_run(run),
-            "tenantId": active_scope.tenant_id,
-            "ownerId": active_scope.owner_id,
-        },
-        cache_in_recent=False,
-    )
-    return TelemetryRunHandle(db, redis_client, run)
+    return TelemetryRunHandle(db, redis_client, run, auto_commit=commit)
 
 
 async def attach_run(

@@ -241,6 +241,20 @@ async def _scheduled_proactive_tick(redis_client: Redis | None = None) -> None:
         logger.error("Scheduled proactive assistant tick failed: %s", exc)
 
 
+async def _scheduled_task_review_recovery() -> None:
+    from app.services.approvals.task_review_graph import recover_pending_task_reviews
+    from app.services.feature_flags import langgraph_task_review_enabled
+
+    if not langgraph_task_review_enabled():
+        return
+    maker = get_db_manager().get_active_session_maker()
+    try:
+        async with maker() as session:
+            await recover_pending_task_reviews(session)
+    except (SQLAlchemyError, OSError, RuntimeError) as exc:
+        logger.error("Scheduled task review recovery failed: %s", type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage startup and shutdown for DB pools, Redis, and APScheduler."""
@@ -334,6 +348,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         IntervalTrigger(seconds=30),
         args=[redis_client],
         id="research_archive",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _scheduled_task_review_recovery,
+        IntervalTrigger(seconds=30),
+        id="task_review_recovery",
+        max_instances=1,
+        coalesce=True,
         replace_existing=True,
     )
     scheduler.start()

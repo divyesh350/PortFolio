@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import secrets
+from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -12,8 +14,13 @@ from langgraph.types import Command, interrupt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import resolve_account_scope
+from app.core.utils import AccountScope, resolve_account_scope
 from app.db.models.jarvis import JarvisProposal, JarvisWorkflowThread
+from app.services.approvals.verification import (
+    read_back_task_for_verification,
+    review_outcome,
+    verify_receipt_matches,
+)
 from app.services.feature_flags import langgraph_task_review_enabled
 
 logger = logging.getLogger(__name__)
@@ -22,7 +29,12 @@ WORKFLOW_VERSION = "task-review-v1"
 GRAPH = None
 CHECKPOINTER = None
 POOL = None
-TERMINAL_ACTIONS = {"reject", "expire", "cancel"}
+DURABLE_REVIEW_UNAVAILABLE = False
+TERMINAL_ACTIONS = frozenset({"reject", "expire", "cancel"})
+NON_VERIFY_STATUSES = frozenset(
+    {"queued", "executing", "failed", "rejected", "expired", "cancelled"}
+)
+FINAL_THREAD_STATUSES = frozenset({"verified", "rejected", "cancelled", "expired"})
 
 
 class TaskReviewState(TypedDict, total=False):
@@ -34,6 +46,9 @@ class TaskReviewState(TypedDict, total=False):
     verified: bool
     status: str
     already_executed: bool
+    receipt_matches: bool | None
+    observed_matches: bool | None
+    diffs: list[dict[str, Any]]
 
 
 def _draft_node(state: TaskReviewState) -> TaskReviewState:
@@ -61,6 +76,10 @@ def _review_node(state: TaskReviewState) -> TaskReviewState:
         "action": str(payload.get("action") or "approve"),
         "revision": int(payload.get("revision") or state.get("revision") or 1),
         "already_executed": bool(payload.get("alreadyExecuted")),
+        "status": str(payload.get("proposalStatus") or ""),
+        "receipt_matches": payload.get("receiptMatches"),
+        "observed_matches": payload.get("observedMatches"),
+        "diffs": list(payload.get("diffs") or []),
     }
 
 
@@ -68,8 +87,11 @@ def _route_after_review(
     state: TaskReviewState,
 ) -> Literal["execute", "verify", "terminate"]:
     action = str(state.get("action") or "approve")
-    if action in TERMINAL_ACTIONS:
+    status = str(state.get("status") or "").lower()
+    if action in TERMINAL_ACTIONS or status in {"rejected", "expired", "cancelled", "failed"}:
         return "terminate"
+    if status in {"queued", "executing"}:
+        return "verify"
     if state.get("already_executed"):
         return "verify"
     return "execute"
@@ -77,18 +99,37 @@ def _route_after_review(
 
 def _execute_node(state: TaskReviewState) -> TaskReviewState:
     # Execution stays in the decision service. The graph only records progress.
-    return {"executed": True, "status": str(state.get("action") or "approve")}
+    return {"executed": True, "status": str(state.get("status") or "approved")}
 
 
 def _verify_node(state: TaskReviewState) -> TaskReviewState:
-    return {"verified": True, "status": "verified"}
+    status = str(state.get("status") or "").lower()
+    if not status and state.get("action") == "approve":
+        status = "approved"
+    outcome = review_outcome(
+        status,
+        state.get("receipt_matches"),
+        state.get("observed_matches"),
+    )
+    return {
+        "verified": outcome == "verified",
+        "status": outcome,
+        "diffs": list(state.get("diffs") or []),
+    }
 
 
 def _terminate_node(state: TaskReviewState) -> TaskReviewState:
+    action = str(state.get("action") or "cancelled")
+    status = str(state.get("status") or "")
+    normalized = (
+        status
+        if status in {"rejected", "expired", "cancelled", "failed"}
+        else ("rejected" if action == "reject" else action)
+    )
     return {
         "executed": False,
         "verified": False,
-        "status": str(state.get("action") or "cancelled"),
+        "status": normalized,
     }
 
 
@@ -112,16 +153,31 @@ def compile_task_review_graph(checkpointer: Any | None = None) -> Any:
     return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
 
+def is_durable_review_available() -> bool:
+    return langgraph_task_review_enabled() and not DURABLE_REVIEW_UNAVAILABLE and GRAPH is not None
+
+
 def get_compiled_graph() -> Any:
     global GRAPH
+    if DURABLE_REVIEW_UNAVAILABLE and langgraph_task_review_enabled():
+        raise RuntimeError("Durable task review runtime is unavailable.")
     if GRAPH is None:
         GRAPH = compile_task_review_graph(CHECKPOINTER)
     return GRAPH
 
 
-async def start_graph_runtime(database_url_sync: str) -> None:
-    """Keep one AsyncPostgresSaver pool for process lifetime when the flag is on."""
-    global CHECKPOINTER, GRAPH, POOL
+async def start_graph_runtime(
+    database_url_sync: str,
+    *,
+    allow_memory_fallback: bool = False,
+) -> None:
+    """Keep one AsyncPostgresSaver pool for process lifetime when the flag is on.
+
+    In production (`allow_memory_fallback=False`), a saver startup failure marks
+    durable review unavailable instead of silently creating volatile memory state.
+    """
+    global CHECKPOINTER, GRAPH, POOL, DURABLE_REVIEW_UNAVAILABLE
+    DURABLE_REVIEW_UNAVAILABLE = False
     if not langgraph_task_review_enabled():
         GRAPH = compile_task_review_graph(InMemorySaver())
         return
@@ -135,36 +191,59 @@ async def start_graph_runtime(database_url_sync: str) -> None:
             kwargs={"autocommit": True, "row_factory": dict_row},
             open=False,
         )
-        await POOL.open()
+        await POOL.open(wait=True, timeout=5.0)
         CHECKPOINTER = AsyncPostgresSaver(POOL)
         GRAPH = compile_task_review_graph(CHECKPOINTER)
     except Exception as exc:
-        logger.warning("Task review graph fell back to memory checkpoints: %s", type(exc).__name__)
-        GRAPH = compile_task_review_graph(InMemorySaver())
+        if POOL is not None:
+            with contextlib.suppress(Exception):
+                await POOL.close()
+        if allow_memory_fallback:
+            logger.warning(
+                "Task review graph using isolated test memory saver: %s",
+                type(exc).__name__,
+            )
+            CHECKPOINTER = InMemorySaver()
+            GRAPH = compile_task_review_graph(CHECKPOINTER)
+            return
+        logger.error(
+            "Task review graph durable saver unavailable: %s",
+            type(exc).__name__,
+        )
+        POOL = None
+        CHECKPOINTER = None
+        GRAPH = None
+        DURABLE_REVIEW_UNAVAILABLE = True
 
 
 async def stop_graph_runtime() -> None:
-    global POOL, GRAPH, CHECKPOINTER
+    global POOL, GRAPH, CHECKPOINTER, DURABLE_REVIEW_UNAVAILABLE
     if POOL is not None:
         await POOL.close()
     POOL = None
     GRAPH = None
     CHECKPOINTER = None
+    DURABLE_REVIEW_UNAVAILABLE = False
 
 
 async def issue_thread_for_proposal(
     db: AsyncSession, proposal: JarvisProposal
 ) -> JarvisWorkflowThread | None:
-    if not langgraph_task_review_enabled():
+    if not langgraph_task_review_enabled() or DURABLE_REVIEW_UNAVAILABLE:
         return None
     from app.core.storage_guard import get_database_size_bytes, graph_runs_allowed
 
     try:
         used = await get_database_size_bytes(db)
         if not graph_runs_allowed(used):
+            logger.warning("Task review graph admission paused: storage threshold exceeded")
             return None
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "Task review graph admission paused: storage check failed (%s)",
+            type(exc).__name__,
+        )
+        return None
     payload = proposal.payload if isinstance(proposal.payload, dict) else {}
     if (
         str(payload.get("entity") or "") != "task"
@@ -196,17 +275,20 @@ async def issue_thread_for_proposal(
     return thread
 
 
-async def resume_thread_after_decision(
+async def mark_thread_resume_pending(
     db: AsyncSession,
     *,
     proposal: JarvisProposal,
     decision_id: str,
-    action: str,
-    revision: int,
-) -> dict[str, Any] | None:
+) -> JarvisWorkflowThread | None:
+    """Persist a durable resume event inside the decision SQL transaction.
+
+    Call with the same `AsyncSession` before commit so a crash between commit
+    and ARQ delivery leaves `status='resume_pending'` recoverable by workers.
+    """
     if not langgraph_task_review_enabled():
         return None
-    scope = resolve_account_scope()
+    scope = AccountScope(proposal.tenantId, proposal.ownerId)
     thread = (
         await db.execute(
             select(JarvisWorkflowThread).where(
@@ -216,11 +298,79 @@ async def resume_thread_after_decision(
             )
         )
     ).scalar_one_or_none()
+    if thread is None or thread.status in FINAL_THREAD_STATUSES:
+        return None
+    thread.status = "resume_pending"
+    thread.decisionId = decision_id
+    thread.updatedAt = datetime.now(UTC)
+    await db.flush()
+    return thread
+
+
+async def _evaluate_proposal_evidence(
+    db: AsyncSession,
+    proposal: JarvisProposal,
+    *,
+    scope: AccountScope,
+    action: str,
+    revision: int,
+) -> tuple[str, bool, bool | None, list[dict[str, Any]]]:
+    proposal_status = str(proposal.status or "").lower()
+    if action in TERMINAL_ACTIONS or proposal_status in NON_VERIFY_STATUSES:
+        outcome = review_outcome(
+            "rejected" if action == "reject" else proposal_status or action,
+            None,
+            None,
+        )
+        return outcome, False, None, []
+    receipt_matches, saved_id = verify_receipt_matches(
+        proposal,
+        scope=scope,
+        expected_revision=revision,
+    )
+    observed_matches: bool | None = None
+    diffs: list[dict[str, Any]] = []
+    if receipt_matches and saved_id:
+        payload = proposal.payload if isinstance(proposal.payload, dict) else {}
+        expected_after = payload.get("after") if isinstance(payload.get("after"), dict) else {}
+        observed_matches, diffs = await read_back_task_for_verification(
+            db,
+            task_id=saved_id,
+            scope=scope,
+            expected_after=expected_after,
+        )
+    outcome = review_outcome(proposal_status, receipt_matches, observed_matches)
+    return outcome, receipt_matches, observed_matches, diffs
+
+
+async def resume_thread_after_decision(
+    db: AsyncSession,
+    *,
+    proposal: JarvisProposal,
+    decision_id: str,
+    action: str,
+    revision: int,
+    scope: AccountScope | None = None,
+) -> dict[str, Any] | None:
+    if not langgraph_task_review_enabled():
+        return None
+    if DURABLE_REVIEW_UNAVAILABLE:
+        return {"status": "durable_review_unavailable", "executedOnce": False}
+    active_scope = scope or AccountScope(proposal.tenantId, proposal.ownerId)
+    thread = (
+        await db.execute(
+            select(JarvisWorkflowThread).where(
+                JarvisWorkflowThread.proposalId == proposal.id,
+                JarvisWorkflowThread.tenantId == active_scope.tenant_id,
+                JarvisWorkflowThread.ownerId == active_scope.owner_id,
+            )
+        )
+    ).scalar_one_or_none()
     if thread is None:
         return None
     if thread.workflowVersion != WORKFLOW_VERSION:
-        return {"status": "version_mismatch"}
-    if thread.status in {"verified", "rejected", "cancelled", "expired"}:
+        return {"threadId": thread.threadId, "status": "version_mismatch"}
+    if thread.status in FINAL_THREAD_STATUSES:
         return {
             "threadId": thread.threadId,
             "status": thread.status,
@@ -234,38 +384,106 @@ async def resume_thread_after_decision(
             "status": "stale",
             "executedOnce": False,
         }
+
+    outcome, receipt_matches, observed_matches, diffs = await _evaluate_proposal_evidence(
+        db,
+        proposal,
+        scope=active_scope,
+        action=action,
+        revision=current_revision,
+    )
+    already_executed = proposal.status in {"approved", "rejected", "failed", "queued"}
     graph = get_compiled_graph()
     config = {"configurable": {"thread_id": thread.threadId}}
     snapshot = await graph.aget_state(config)
-    already_executed = proposal.status in {"approved", "rejected", "failed", "queued"}
     if not snapshot.next:
-        recovered = {
+        thread.status = outcome
+        thread.decisionId = decision_id
+        thread.updatedAt = datetime.now(UTC)
+        await db.flush()
+        return {
             "threadId": thread.threadId,
-            "status": proposal.status,
+            "status": outcome,
+            "verified": outcome == "verified",
+            "diffs": diffs,
             "executedOnce": already_executed,
             "recovered": True,
         }
-        thread.status = (
-            "verified" if proposal.status == "approved" else str(proposal.status or "paused")
-        )
-        thread.decisionId = decision_id
-        await db.flush()
-        return recovered
+
     result = await graph.ainvoke(
         Command(
             resume={
                 "decisionId": decision_id,
                 "action": action,
-                "revision": revision,
+                "revision": current_revision,
                 "alreadyExecuted": already_executed,
+                "proposalStatus": proposal.status,
+                "receiptMatches": receipt_matches,
+                "observedMatches": observed_matches,
+                "diffs": diffs,
             }
         ),
         config=config,
     )
+    value = getattr(result, "value", result)
+    graph_status = str(value.get("status") or outcome) if isinstance(value, dict) else outcome
     thread.decisionId = decision_id
-    if action in TERMINAL_ACTIONS or proposal.status in {"rejected", "expired"}:
-        thread.status = "rejected" if action == "reject" else action
-    else:
-        thread.status = "verified" if already_executed or action == "approve" else "resumed"
+    thread.status = graph_status
+    thread.updatedAt = datetime.now(UTC)
     await db.flush()
-    return {"threadId": thread.threadId, "result": result, "executedOnce": already_executed}
+    return {
+        "threadId": thread.threadId,
+        "status": graph_status,
+        "verified": graph_status == "verified",
+        "diffs": diffs,
+        "result": value,
+        "executedOnce": already_executed,
+    }
+
+
+async def recover_pending_task_reviews(
+    db: AsyncSession, *, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Claim and resume durable `resume_pending` workflow threads after crashes."""
+    if not langgraph_task_review_enabled() or DURABLE_REVIEW_UNAVAILABLE:
+        return []
+    stmt = (
+        select(JarvisWorkflowThread)
+        .where(JarvisWorkflowThread.status == "resume_pending")
+        .order_by(JarvisWorkflowThread.updatedAt.asc())
+        .limit(limit)
+    )
+    if hasattr(db, "sync_session"):
+        stmt = stmt.with_for_update(skip_locked=True)
+    threads = (await db.execute(stmt)).scalars().all()
+    outcomes: list[dict[str, Any]] = []
+    for thread in threads:
+        proposal = (
+            await db.execute(
+                select(JarvisProposal).where(
+                    JarvisProposal.id == thread.proposalId,
+                    JarvisProposal.tenantId == thread.tenantId,
+                    JarvisProposal.ownerId == thread.ownerId,
+                )
+            )
+        ).scalar_one_or_none()
+        if proposal is None:
+            thread.status = "reconcile"
+            thread.updatedAt = datetime.now(UTC)
+            await db.flush()
+            outcomes.append({"threadId": thread.threadId, "status": "reconcile"})
+            continue
+        action = "reject" if proposal.status == "rejected" else "approve"
+        resumed = await resume_thread_after_decision(
+            db,
+            proposal=proposal,
+            decision_id=thread.decisionId or proposal.id,
+            action=action,
+            revision=int(proposal.revision or 1),
+            scope=AccountScope(thread.tenantId, thread.ownerId),
+        )
+        if resumed is not None:
+            outcomes.append(resumed)
+    if outcomes:
+        await db.commit()
+    return outcomes
