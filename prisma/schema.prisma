@@ -270,6 +270,24 @@ model JarvisProposal {
   @@index([kind, payloadHash, status])
   @@index([tenantId, ownerId, status, expiresAt])
   @@index([tenantId, ownerId, destinationKey])
+  @@index([tenantId, ownerId, sessionId])
+}
+
+model JarvisWorkflowThread {
+  id               String   @id @default(cuid())
+  threadId         String   @unique
+  tenantId         String   @default("default")
+  ownerId          String   @default("default")
+  sessionId        String?
+  proposalId       String
+  workflowVersion  String
+  status           String   @default("paused")
+  decisionId       String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([tenantId, ownerId, proposalId])
+  @@index([tenantId, ownerId, sessionId])
 }
 
 model LifeArea {

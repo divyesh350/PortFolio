@@ -1,7 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { decideProposalRequest } from "@/lib/proposal-decide";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { workspace } from "@/lib/workspace-client";
 type Entry = {
   id: string;
@@ -98,14 +98,7 @@ export default function CalendarPanel() {
     setError("");
     try {
       if (preview) {
-        const decideRes = await decideProposalRequest(
-          preview.proposalId,
-          action as "approve" | "reject",
-        );
-        if (!decideRes.ok) throw new Error("Could not record this decision.");
-        review(undefined);
-        edit(undefined);
-        refresh((x) => x + 1);
+        return;
       } else if (editor) {
         const { entry, start, end, title } = editor;
         review(
@@ -199,20 +192,19 @@ export default function CalendarPanel() {
           {preview ? (
             <div className="space-y-2 wrap-break-word">
               <p>{preview.summary}</p>
-              <button
-                disabled={busy}
-                className={button}
-                onClick={() => act("approve")}
-              >
-                Confirm change
-              </button>{" "}
-              <button
-                className={button}
-                disabled={busy}
-                onClick={() => act("reject")}
-              >
-                Reject
-              </button>
+              <ApprovalEditor
+                proposalId={preview.proposalId}
+                payload={{ kind: "workspace_write", summary: preview.summary }}
+                onResolved={(status) => {
+                  if (status === "approved") {
+                    refresh((x) => x + 1);
+                    return;
+                  }
+                  review(undefined);
+                  edit(undefined);
+                  refresh((x) => x + 1);
+                }}
+              />
             </div>
           ) : editor ? (
             <form

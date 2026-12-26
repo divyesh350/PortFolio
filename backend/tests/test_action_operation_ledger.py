@@ -117,7 +117,7 @@ async def test_duplicate_approval_does_not_repeat_finance_write(
         del _db
         return proposal if proposal.id == proposal_id else None
 
-    monkeypatch.setattr("app.services.orchestrator.lock_proposal", _lock)
+    monkeypatch.setattr("app.services.approvals.decision.lock_proposal", _lock)
     first = await decide_proposal_with_side_effect(
         db,  # type: ignore[arg-type]
         FakeRedis(),  # type: ignore[arg-type]

@@ -1,19 +1,23 @@
 # JARVIS & Portfolio — documentation index
 
-See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0028_editable_approvals`**.
+See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0029_task_review_graph`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 
 ## Read this first
 
-| Document                                                             | Purpose                                                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| [jarvis-system-design.md](./jarvis-system-design.md)                 | **Current** feature behavior in §22. Sections 1–21 are the v1–v15 lineage.            |
-| [two-host-production-layout.md](./two-host-production-layout.md)     | **Current** hosts: `divyesh` portfolio + CMS, `jarvis` JARVIS OS. One API on `:8000`. |
-| [../README.md](../README.md)                                         | Product overview, quick start, commands                                               |
-| [../backend/README.md](../backend/README.md)                         | FastAPI layout, routes, scheduler, worker                                             |
-| [../AGENTS.md](../AGENTS.md)                                         | Agent map and invariants                                                              |
-| [jarvis-decision-intelligence.md](./jarvis-decision-intelligence.md) | Perplexity Decider V1.3 routing layer (shadow default)                                |
+| Document                                                                         | Purpose                                                                               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| [jarvis-system-design.md](./jarvis-system-design.md)                             | **Current** feature behavior in §22. Sections 1–21 are the v1–v15 lineage.            |
+| [jarvis-frameworks-approvals-prd-v3.md](./jarvis-frameworks-approvals-prd-v3.md) | Frameworks, editable approvals, and browser integration requirements.                 |
+| [jarvis-v3-baseline.md](./jarvis-v3-baseline.md)                                 | v3 CI, dependency, and duplicate-path inventory.                                      |
+| [jarvis-v3-acceptance.md](./jarvis-v3-acceptance.md)                             | v3 A/T/F/PR evidence. Not a rollout or improvement claim.                             |
+| [jarvis-v3-swarm-eval.md](./jarvis-v3-swarm-eval.md)                             | Why the read-only swarm stays on ARQ.                                                 |
+| [two-host-production-layout.md](./two-host-production-layout.md)                 | **Current** hosts: `divyesh` portfolio + CMS, `jarvis` JARVIS OS. One API on `:8000`. |
+| [../README.md](../README.md)                                                     | Product overview, quick start, commands                                               |
+| [../backend/README.md](../backend/README.md)                                     | FastAPI layout, routes, scheduler, worker                                             |
+| [../AGENTS.md](../AGENTS.md)                                                     | Agent map and invariants                                                              |
+| [jarvis-decision-intelligence.md](./jarvis-decision-intelligence.md)             | Perplexity Decider V1.3 routing layer (shadow default)                                |
 
 ## Historical PRDs (newest snapshot first)
 
@@ -57,4 +61,5 @@ Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` stay aligned
 | `0025_drop_persona_single_active`  | Drops `idx_persona_single_active`                                         |
 | `0026_skill_learning`              | Skill versions, learning episodes, evaluation results                     |
 | `0027_skill_learning_rls`          | FORCE RLS on `SkillVersion`, `LearningEpisode`, `EvaluationResult`        |
-| **`0028_editable_approvals`**      | Proposal drafts, revision binding, and `editableApprovalsEnabled`         |
+| `0028_editable_approvals`          | Proposal drafts, revision binding, and `editableApprovalsEnabled`         |
+| **`0029_task_review_graph`**       | `JarvisWorkflowThread` and LangGraph checkpoint tables                    |

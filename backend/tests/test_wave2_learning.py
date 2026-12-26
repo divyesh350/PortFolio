@@ -70,11 +70,11 @@ def test_alembic_head_is_skill_learning() -> None:
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["0028_editable_approvals"]
+    assert heads == ["0029_task_review_graph"]
     assert len(heads[0]) <= 32
     rev = script.get_revision(heads[0])
     assert rev is not None
-    assert rev.down_revision == "0027_skill_learning_rls"
+    assert rev.down_revision == "0028_editable_approvals"
 
 
 def test_models_export_learning_tables() -> None:

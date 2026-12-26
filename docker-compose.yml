@@ -139,6 +139,9 @@ services:
       REDIS_URL: redis://redis:6379/0
       OBSIDIAN_VAULT_PATH: /vault
       AUTH_SECRET: ${AUTH_SECRET}
+      OBSCURA_ENABLED: ${OBSCURA_ENABLED:-false}
+      OBSCURA_CDP_URL: ${OBSCURA_CDP_URL:-ws://obscura:9222/devtools/browser}
+      OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN:-}
     volumes:
       - ./data/obsidian-vault:/vault
     networks:
@@ -151,6 +154,24 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  obscura:
+    profiles: ["obscura"]
+    image: h4ckf0r0day/obscura@sha256:75d13c945fd13596575cc26ac256944650834d7dea343a1a0b4f94d2098afe0d
+    container_name: jarvis-obscura
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_limit: 512m
+    mem_reservation: 128m
+    cpus: 0.50
+    pids_limit: 256
+    environment:
+      OBSCURA_CDP_TOKEN: ${OBSCURA_CDP_TOKEN:-}
+    networks:
+      - jarvis-network
+    logging: *default-logging
+    expose:
+      - "9222"
 
   migrate:
     image: node:22-alpine

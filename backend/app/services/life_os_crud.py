@@ -1057,7 +1057,7 @@ async def queue_crud_proposal(
     resolved_target_id = row.id if row is not None else target_id
     working = dict(data)
     if norm_entity == "finance_entry" and norm_op == "delete":
-        working.setdefault("reason", "Voided via reviewed approval")
+        working.setdefault("reason", working.get("voidReason") or "")
     if (
         norm_entity in {"finance_entry", "finance_budget", "recurring_commitment"}
         and norm_op != "delete"
@@ -1124,6 +1124,11 @@ async def queue_crud_proposal(
     db.add(prop)
     await db.commit()
     await db.refresh(prop)
+    from app.services.approvals.task_review_graph import issue_thread_for_proposal
+
+    thread = await issue_thread_for_proposal(db, prop)
+    if thread is not None:
+        await db.commit()
     return {
         "proposalId": prop.id,
         "kind": prop.kind,
@@ -1738,6 +1743,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                     voiceBriefing=bool(data.get("voiceBriefing", False)),
                     rationale=data.get("rationale"),
                     skillSlug=data.get("skillSlug"),
+                    skillEffort=data.get("skillEffort"),
+                    isPaused=bool(data.get("isPaused", False)),
                 ),
                 scope,
             )
@@ -1765,6 +1772,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             "isActive",
             "isPaused",
             "skillSlug",
+            "skillEffort",
             "voiceBriefing",
             "rationale",
         ):

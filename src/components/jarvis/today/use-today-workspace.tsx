@@ -485,6 +485,12 @@ export function useTodayWorkspace() {
           }),
         );
       }
+      if (
+        (data as { focusApprove?: boolean }).focusApprove &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(new CustomEvent("jarvis:focus-approve"));
+      }
       setLastReply({
         reply: data.reply,
         runId: data.runId,

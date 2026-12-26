@@ -279,6 +279,14 @@ SECRET_CATALOG: tuple[SecretSpec, ...] = (
     SecretSpec(
         "b2_app_key", "B2_APP_KEY", "storage", "Backblaze B2 App Key", "S3 secret key", False
     ),
+    SecretSpec(
+        "obscura_cdp_token",
+        "OBSCURA_CDP_TOKEN",
+        "browser",
+        "Obscura CDP Token",
+        "Worker-only experimental browser CDP auth",
+        False,
+    ),
 )
 
 _SPEC_BY_KEY: dict[str, SecretSpec] = {spec.key_name: spec for spec in SECRET_CATALOG}

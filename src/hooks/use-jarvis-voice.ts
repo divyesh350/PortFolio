@@ -17,7 +17,6 @@ import {
   createNoiseCleanedAudioPipeline,
   requestCleanMicStream,
   type CleanedAudioPipeline,
-  type EndpointReason,
   type PausePhase,
 } from "@/lib/audio-dsp";
 import {
@@ -34,82 +33,52 @@ import {
   normalizeSpeechLocale,
   sttIso6391,
 } from "@/lib/speech-locale";
-import type {
-  BrowserChoiceDto,
-  BrowserLaunchedDto,
-  SavedNoteDto,
-  SkillSuggestionDto,
-  TurnProposalDto,
-} from "@/components/jarvis/types";
 import { SpeechRecognitionRestartState } from "@/lib/speech-captions";
-
-export type LiveEndpointReason = EndpointReason | "send-now";
+import { shouldApplyVoiceTranscript } from "@/hooks/voice/voice-draft-commands";
+import {
+  bargeInEnergyThreshold,
+  bargeInSustained,
+} from "@/hooks/voice/voice-barge-in";
+import { clearWindowTimer, stopMediaTracks } from "@/hooks/voice/voice-cleanup";
+import {
+  liveVoiceWsUrl,
+  openLiveVoiceSocket,
+} from "@/hooks/voice/voice-live-ws";
+import {
+  audioFilenameForBlob,
+  hasLiveMicTracks,
+  preferredRecorderMime,
+  recordedBlob,
+} from "@/hooks/voice/voice-mic";
+import {
+  haltPlaybackAudio,
+  playbackEnergyBars,
+  playbackEnergyLevel,
+} from "@/hooks/voice/voice-playback";
+import {
+  applyFinalVoiceTranscript,
+  createTurnId,
+  isStopSpeakingCommand,
+} from "@/hooks/voice/voice-turn";
+import type {
+  LiveEndpointReason,
+  SpeechRecEventLike,
+  SpeechRecLike,
+  UseJarvisVoiceOptions,
+  VoiceState,
+  VoiceTurnResult,
+} from "@/hooks/voice/voice-types";
 import {
   DEFAULT_LIVE_CALL_CONFIG,
   type LiveCallConfig,
 } from "@/lib/voice-provider";
 
-export type VoiceState = "idle" | "listening" | "thinking" | "speaking";
-
-export interface VoiceTurnResult {
-  transcript: string;
-  reply: string;
-  runId?: string;
-  model: string;
-  agents?: string[];
-  regions?: string[];
-  proposals?: TurnProposalDto[];
-  browserChoice?: BrowserChoiceDto | null;
-  browserLaunched?: BrowserLaunchedDto | null;
-  notesSaved?: SavedNoteDto[];
-  skillSuggestion?: SkillSuggestionDto | null;
-  voiceEngine?: string | null;
-  mediaAction?: Record<string, unknown> | null;
-  jobListings?: Array<Record<string, unknown>> | null;
-  turnId?: string | null;
-}
-
-function createTurnId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-interface SpeechRecLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: SpeechRecEventLike) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-interface SpeechRecEventLike {
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string; confidence?: number };
-  }>;
-}
-
-interface UseJarvisVoiceOptions {
-  agentId: string;
-  providerOverride: string | null;
-  modelOverride: string | null;
-  sessionId?: string | null;
-  autoSpeak?: boolean;
-  defaultLiveMode?: boolean;
-  silenceDurationMs?: number;
-  speechLocale?: string;
-  liveCall?: Partial<LiveCallConfig>;
-  onEnergy?: (rms: number) => void;
-  onTurnResult?: (res: VoiceTurnResult) => void;
-}
+export type {
+  LiveEndpointReason,
+  UseJarvisVoiceOptions,
+  VoiceState,
+  VoiceTurnResult,
+} from "@/hooks/voice/voice-types";
 
 export function useJarvisVoice({
   agentId,
@@ -268,33 +237,19 @@ export function useJarvisVoice({
         return;
       }
       lastPaint = now;
-      const t = now * 0.01;
-      const level = 0.35 + Math.abs(Math.sin(t)) * 0.45;
-      onEnergyRef.current?.(level);
-      setBars(
-        Array.from(
-          { length: 16 },
-          (_, i) => 0.16 + Math.abs(Math.sin(t * 1.2 + i * 0.55)) * 0.72,
-        ),
-      );
+      onEnergyRef.current?.(playbackEnergyLevel(now));
+      setBars(playbackEnergyBars(now));
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
   }, [stopEnergyLoop]);
 
   const stopBargeInMonitor = useCallback(() => {
-    if (bargeTimerRef.current !== null) {
-      window.clearInterval(bargeTimerRef.current);
-      bargeTimerRef.current = null;
-    }
+    bargeTimerRef.current = clearWindowTimer(bargeTimerRef.current, "interval");
     bargePipelineRef.current?.close();
     bargePipelineRef.current = null;
-    if (bargeStreamRef.current) {
-      for (const track of bargeStreamRef.current.getTracks()) {
-        track.stop();
-      }
-      bargeStreamRef.current = null;
-    }
+    stopMediaTracks(bargeStreamRef.current);
+    bargeStreamRef.current = null;
   }, []);
 
   const stopPlayback = useCallback(() => {
@@ -307,20 +262,9 @@ export function useJarvisVoice({
         // ignore
       }
     }
-    if (audioElRef.current) {
-      const audio = audioElRef.current;
-      audioElRef.current = null;
-      audio.onplaying = null;
-      audio.onended = null;
-      audio.onerror = null;
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
+    const halted = haltPlaybackAudio(audioElRef.current, objectUrlRef.current);
+    audioElRef.current = halted.audio;
+    objectUrlRef.current = halted.objectUrl;
     voiceClient.stopClientFallback();
     stopEnergyLoop();
     if (voiceStateRef.current === "speaking") {
@@ -329,18 +273,15 @@ export function useJarvisVoice({
   }, [setVState, stopBargeInMonitor, stopEnergyLoop]);
 
   const clearSpeechRestartTimer = useCallback(() => {
-    if (speechRestartTimerRef.current !== null) {
-      window.clearTimeout(speechRestartTimerRef.current);
-      speechRestartTimerRef.current = null;
-    }
+    speechRestartTimerRef.current = clearWindowTimer(
+      speechRestartTimerRef.current,
+      "timeout",
+    );
   }, []);
 
   const stopUtteranceCapture = useCallback(() => {
     clearSpeechRestartTimer();
-    if (vadTimerRef.current !== null) {
-      window.clearInterval(vadTimerRef.current);
-      vadTimerRef.current = null;
-    }
+    vadTimerRef.current = clearWindowTimer(vadTimerRef.current, "interval");
     if (speechRecRef.current) {
       speechRestartRef.current.markIntentionalStop();
       try {
@@ -359,12 +300,8 @@ export function useJarvisVoice({
     stopUtteranceCapture();
     dspPipelineRef.current?.close();
     dspPipelineRef.current = null;
-    if (mediaStreamRef.current) {
-      for (const track of mediaStreamRef.current.getTracks()) {
-        track.stop();
-      }
-      mediaStreamRef.current = null;
-    }
+    stopMediaTracks(mediaStreamRef.current);
+    mediaStreamRef.current = null;
     if (liveWsRef.current) {
       try {
         liveWsRef.current.close();
@@ -403,9 +340,9 @@ export function useJarvisVoice({
       }
       let speechAboveSince = 0;
       const lc = liveCallRef.current;
-      const threshold = Math.max(
+      const threshold = bargeInEnergyThreshold(
         lc.bargeInMinEnergy,
-        noiseFloorRef.current * 2.8 + 0.04,
+        noiseFloorRef.current,
       );
       const sustainMs = lc.bargeInSustainMs;
 
@@ -415,15 +352,17 @@ export function useJarvisVoice({
           return;
         }
         const { voiceEnergy } = pipe.sampleSpeechBands();
-        const now = Date.now();
-        if (voiceEnergy >= threshold) {
-          if (speechAboveSince === 0) speechAboveSince = now;
-          if (now - speechAboveSince >= sustainMs) {
-            stopPlayback();
-            void startListeningRef.current?.();
-          }
-        } else {
-          speechAboveSince = 0;
+        const next = bargeInSustained(
+          voiceEnergy,
+          threshold,
+          speechAboveSince,
+          Date.now(),
+          sustainMs,
+        );
+        speechAboveSince = next.speechAboveSince;
+        if (next.triggered) {
+          stopPlayback();
+          void startListeningRef.current?.();
         }
       }, 40);
     } catch {
@@ -787,36 +726,13 @@ export function useJarvisVoice({
       }
       liveWsRef.current = null;
     }
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/api/voice/realtime/ws`;
-    return new Promise<WebSocket | null>((resolve) => {
-      let settled = false;
-      const ws = new WebSocket(wsUrl);
-      const timer = window.setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          resolve(null);
-        }
-      }, 2500);
-      ws.onopen = () => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        liveWsRef.current = ws;
-        resolve(ws);
-      };
-      ws.onerror = () => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        resolve(null);
-      };
-    });
+    const wsUrl = liveVoiceWsUrl(
+      window.location.protocol,
+      window.location.host,
+    );
+    const ws = await openLiveVoiceSocket(wsUrl);
+    if (ws) liveWsRef.current = ws;
+    return ws;
   }, []);
 
   const runLiveWsTurn = useCallback(
@@ -1314,11 +1230,7 @@ export function useJarvisVoice({
       setVState("thinking");
       setError(null);
       try {
-        const filename = blob.type.includes("mp4")
-          ? "voice.mp4"
-          : blob.type.includes("ogg")
-            ? "voice.ogg"
-            : "voice.webm";
+        const filename = audioFilenameForBlob(blob);
         const lang = sttIso6391(speechLocaleRef.current);
         if (liveModeRef.current && speakEnabled) {
           const audioBase64 = await blobToBase64(blob);
@@ -1522,7 +1434,7 @@ export function useJarvisVoice({
         liveModeRef.current &&
         existingStream &&
         existingPipe &&
-        existingStream.getAudioTracks().some((t) => t.readyState === "live"),
+        hasLiveMicTracks(existingStream),
       );
 
       let pipeline: CleanedAudioPipeline;
@@ -1667,12 +1579,7 @@ export function useJarvisVoice({
               }
             }
             const trimmed = full.trim();
-            if (
-              allFinal &&
-              /^(stop talking|stop speaking|चुप रहो|બોલવાનું બંધ કરો)[.!]?$/i.test(
-                trimmed,
-              )
-            ) {
+            if (allFinal && isStopSpeakingCommand(trimmed)) {
               setSpeakEnabled(false);
               stopLocal();
               return;
@@ -1739,11 +1646,7 @@ export function useJarvisVoice({
 
       attachSpeechRecognition();
 
-      const mimeType = [
-        "audio/webm;codecs=opus",
-        "audio/mp4",
-        "audio/ogg;codecs=opus",
-      ].find((candidate) => MediaRecorder.isTypeSupported(candidate));
+      const mimeType = preferredRecorderMime();
       const recorder = new MediaRecorder(
         pipeline.cleanedStream,
         mimeType ? { mimeType } : undefined,
@@ -1769,7 +1672,11 @@ export function useJarvisVoice({
         } else {
           releaseMic();
         }
-        if (canUseBrowserFinal) {
+        const transcriptDecision = applyFinalVoiceTranscript(
+          browserFinal,
+          canUseBrowserFinal && shouldApplyVoiceTranscript(true),
+        );
+        if (transcriptDecision.apply) {
           setUsingServerTranscription(false);
           lastAudioBlobRef.current = null;
           lastAudioTurnIdRef.current = null;
@@ -1778,10 +1685,7 @@ export function useJarvisVoice({
           return;
         }
 
-        const blob = new Blob(chunks, {
-          type:
-            chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm",
-        });
+        const blob = recordedBlob(chunks, recorder, mimeType);
         if (blob.size > 256) {
           setUsingServerTranscription(true);
           void executeAudioBlob(blob);

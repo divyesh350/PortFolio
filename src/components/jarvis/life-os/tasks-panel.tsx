@@ -29,6 +29,7 @@ export default function TasksPanel({
   setTaskFilter,
   taskFilter,
   tasks,
+  focusedRecordId,
   nowMs,
   isLoading,
   updateTask,
@@ -189,6 +190,7 @@ export default function TasksPanel({
             return (
               <ul className="divide-y divide-cd-line">
                 {filteredTasks.map((task) => {
+                  const focused = focusedRecordId === task.id;
                   const done = task.status === "completed";
                   const isOverdue =
                     !done &&
@@ -200,7 +202,7 @@ export default function TasksPanel({
                   return (
                     <li
                       key={task.id}
-                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      className={`flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${focused ? "bg-cd-btn-bg/10" : ""}`}
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-3">
                         <Button

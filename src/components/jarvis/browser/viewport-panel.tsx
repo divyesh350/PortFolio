@@ -1,4 +1,5 @@
 import { useStore } from "zustand";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { LiveBrowser } from "@/components/jarvis/live-browser";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,8 +30,7 @@ export default function ViewportPanel({
   handleCaptureCookies,
   review,
   resolved,
-  deciding,
-  decideApplication,
+  setResolved,
   setVideoSession,
   frameStore,
   imgRef,
@@ -156,22 +156,14 @@ export default function ViewportPanel({
                 </p>
               )}
               {review.id ? (
-                <div className="flex gap-2">
-                  <Button
-                    variant="primary"
-                    disabled={deciding}
-                    onClick={() => void decideApplication("approve")}
-                  >
-                    Approve submission
-                  </Button>
-                  <Button
-                    variant="outline"
-                    disabled={deciding}
-                    onClick={() => void decideApplication("reject")}
-                  >
-                    Reject
-                  </Button>
-                </div>
+                <ApprovalEditor
+                  proposalId={review.id}
+                  payload={{
+                    kind: "browser_apply_submit",
+                    url: review.site,
+                  }}
+                  onResolved={() => setResolved(review.id ?? null)}
+                />
               ) : (
                 <p>
                   Use Take Over to continue. JARVIS will leave submission to

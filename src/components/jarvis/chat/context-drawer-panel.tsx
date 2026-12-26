@@ -7,7 +7,6 @@
 "use client";
 import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { ProposalPreview } from "@/components/jarvis/proposal-preview";
-import { decideProposalRequest } from "@/lib/proposal-decide";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -47,12 +46,16 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
 
   if (!open) return null;
 
   const pendingProposals = messages.flatMap((m) =>
     (m.metadata?.proposals ?? []).filter((p) => p.status === "pending"),
+  );
+  const reviewProposals = messages.flatMap((m) =>
+    (m.metadata?.proposals ?? []).filter(
+      (p) => p.status === "pending" || p.status === "approved",
+    ),
   );
   const sources = messages.flatMap((m) => {
     const out: { key: string; label: string; href: string; kind: string }[] =
@@ -75,19 +78,6 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
     }
     return out;
   });
-
-  const decideProposal = async (
-    proposalId: string,
-    action: "approve" | "reject",
-  ) => {
-    setBusyId(proposalId);
-    try {
-      await decideProposalRequest(proposalId, action);
-      await loadMessages(activeSessionId);
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   return (
     <aside
@@ -299,13 +289,13 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
         ) : null}
 
         {tab === "approvals" ? (
-          pendingProposals.length === 0 ? (
+          reviewProposals.length === 0 ? (
             <p className="text-2xs text-cd-muted">
               No pending approvals. Writes, emails, and job submissions wait
               here before running.
             </p>
           ) : (
-            pendingProposals.map((p) => (
+            reviewProposals.map((p) => (
               <div
                 key={p.proposalId}
                 className="space-y-2 rounded-xl border border-cd-line bg-cd-surface-2/70 p-2.5"
@@ -315,25 +305,13 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
                 <ApprovalEditor
                   proposalId={p.proposalId}
                   payload={p.payload}
-                  onResolved={() => void loadMessages(activeSessionId)}
+                  onResolved={() => {
+                    void loadMessages(activeSessionId);
+                  }}
                 />
                 <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busyId === p.proposalId}
-                    onClick={() => void decideProposal(p.proposalId, "approve")}
-                    className="min-h-8 rounded-md bg-cd-btn-bg px-3 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase disabled:opacity-50"
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === p.proposalId}
-                    onClick={() => void decideProposal(p.proposalId, "reject")}
-                    className="min-h-8 rounded-md border border-cd-line px-3 py-1 font-mono text-3xs text-cd-muted uppercase hover:text-cd-bad disabled:opacity-50"
-                  >
-                    Reject
-                  </button>
+                  {/* editorOwnsDecision */}
+                  <span className="sr-only">editorOwnsDecision</span>
                 </div>
               </div>
             ))

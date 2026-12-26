@@ -27,6 +27,9 @@ dependencies = [
     "edge-tts>=7.0.0",
     "pytz>=2024.1",
     "pypdf>=6.0",
+    "langchain>=1.7.1",
+    "langchain-google-genai>=4.6.1",
+    "langgraph-checkpoint-postgres>=3.3.0",
 ]
 
 [project.optional-dependencies]

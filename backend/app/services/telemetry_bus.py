@@ -371,6 +371,7 @@ async def start_run(
     active_region: str = "router",
     session_id: str | None = None,
     scope: AccountScope | None = None,
+    commit: bool = True,
 ) -> TelemetryRunHandle:
     """Create a scoped `JarvisExecutionRun` row and notify SSE listeners."""
     active_scope = scope or AccountScope()
@@ -385,8 +386,11 @@ async def start_run(
         activeRegion=active_region,
     )
     db.add(run)
-    await db.commit()
-    await db.refresh(run)
+    if commit:
+        await db.commit()
+        await db.refresh(run)
+    else:
+        await db.flush()
 
     await _publish_live_frame(
         redis_client,

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { unescapeHtml } from "@/lib/html-unescape";
-import { decideProposalRequest } from "@/lib/proposal-decide";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { workspace } from "@/lib/workspace-client";
 type Inbox = {
   account: string;
@@ -52,7 +52,8 @@ export default function Mail() {
     [draft, edit] = useState(""),
     [busy, lock] = useState(false),
     [notice, say] = useState(""),
-    [filter, search] = useState("");
+    [filter, search] = useState(""),
+    [keptApprovals, setKeptApprovals] = useState<Inbox["approvals"]>([]);
   useEffect(() => {
     const c = new AbortController();
     workspace<Inbox>(
@@ -68,6 +69,18 @@ export default function Mail() {
       });
     return () => c.abort();
   }, [tab, cursor, rev]);
+  const liveApprovals = data?.approvals ?? [];
+  if (
+    liveApprovals.some(
+      (item) => !keptApprovals.some((kept) => kept.id === item.id),
+    )
+  ) {
+    const next = [...keptApprovals];
+    for (const item of liveApprovals) {
+      if (!next.some((existing) => existing.id === item.id)) next.push(item);
+    }
+    setKeptApprovals(next);
+  }
   function change(i: number) {
     choose(i);
     page("");
@@ -376,7 +389,12 @@ export default function Mail() {
                   </div>
                 ))}
             {tab === 3 &&
-              data.approvals
+              [
+                ...data.approvals,
+                ...keptApprovals.filter(
+                  (kept) => !data.approvals.some((item) => item.id === kept.id),
+                ),
+              ]
                 .filter((a) => match(a.to + a.subject))
                 .map((a) => (
                   <article
@@ -388,32 +406,25 @@ export default function Mail() {
                     </p>
                     <h2 className="font-semibold">{a.subject}</h2>
                     <p className="whitespace-pre-wrap">{a.body}</p>
-                    {["reject", "approve"].map((decision) => (
-                      <button
-                        className={btn + "mr-2"}
-                        disabled={busy}
-                        key={decision}
-                        onClick={() =>
-                          action(async () => {
-                            const decideRes = await decideProposalRequest(
-                              a.id,
-                              decision as "approve" | "reject",
-                            );
-                            const result = (await decideRes.json()) as {
-                              status: string;
-                            };
-                            if (!decideRes.ok)
-                              throw new Error(
-                                "Could not record this decision.",
-                              );
-                            say("Reply " + result.status);
-                            refresh((x) => x + 1);
-                          })
+                    <ApprovalEditor
+                      proposalId={a.id}
+                      payload={{
+                        kind: "gmail_send",
+                        to: a.to,
+                        subject: a.subject,
+                        body: a.body,
+                      }}
+                      onResolved={(status) => {
+                        if (status === "approved") {
+                          setKeptApprovals((prev) =>
+                            prev.some((item) => item.id === a.id)
+                              ? prev
+                              : [...prev, a],
+                          );
                         }
-                      >
-                        {decision === "approve" ? "Approve & send" : "Reject"}
-                      </button>
-                    ))}
+                        refresh((x) => x + 1);
+                      }}
+                    />
                   </article>
                 ))}
             {!(
@@ -422,7 +433,10 @@ export default function Mail() {
                 : tab === 2
                   ? data.attention
                   : data.approvals
-            ).length && <p>Nothing in this view.</p>}
+            ).length &&
+              !(tab === 3 && keptApprovals.length) && (
+                <p>Nothing in this view.</p>
+              )}
           </section>
         </div>
       )}

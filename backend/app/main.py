@@ -253,6 +253,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.redis = redis_client
     app.state.http_client = get_http_client()
 
+    from app.services.approvals.task_review_graph import start_graph_runtime
+
+    await start_graph_runtime(settings.normalized_sync_database_url())
+
     from app.rag.backfill import backfill_embeddings
     from app.services.background_agents import sweep_tasks
     from app.services.swarm.runner import sweep_swarms
@@ -348,6 +352,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         vault_watcher.stop()
         scheduler.shutdown(wait=False)
+        from app.services.approvals.task_review_graph import stop_graph_runtime
+
+        await stop_graph_runtime()
         await close_http_clients()
         await close_arq_pools()
         await redis_client.aclose()

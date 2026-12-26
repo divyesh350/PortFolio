@@ -16,11 +16,12 @@ from app.db.models.jarvis import (
 from app.services.approval_drafts import (
     patch_proposal_draft,
     serialize_proposal_detail,
-    suggest_proposal_fields,
 )
+from app.services.approvals.suggestions import suggest_proposal_fields
 from app.services.orchestrator import (
     decide_proposal_with_side_effect,
 )
+from app.services.proposal_lock import lock_proposal
 
 router = APIRouter()
 
@@ -188,7 +189,7 @@ async def decide_proposal(
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
     _require_binding(payload, proposal)
     header_key = request.headers.get("X-Idempotency-Key")
-    return await decide_proposal_with_side_effect(
+    result = await decide_proposal_with_side_effect(
         db,
         get_redis(request),
         proposal=proposal,
@@ -197,6 +198,16 @@ async def decide_proposal(
         payload_hash=payload.payloadHash,
         idempotency_key=payload.idempotencyKey or header_key,
     )
+    from app.services.approvals.task_review_graph import resume_thread_after_decision
+
+    await resume_thread_after_decision(
+        db,
+        proposal=proposal,
+        decision_id=str(payload.idempotencyKey or header_key or proposal.id),
+        action=payload.action,
+        revision=int(payload.revision or proposal.revision or 1),
+    )
+    return result
 
 
 @router.post("/proposals/batch-decide")
@@ -257,8 +268,11 @@ async def batch_decide_proposals(
             )
             continue
         if payload.action == "approve":
-            if item.revision is None or not item.payloadHash:
-                raise HTTPException(422, "Batch approval requires each item's reviewed revision.")
+            if item.revision is None or not item.payloadHash or not item.idempotencyKey:
+                raise HTTPException(
+                    422,
+                    "Batch approval requires each item's reviewed revision, payload binding, and idempotency key.",
+                )
             if (
                 int(item.revision) != int(prop.revision or 1)
                 or item.payloadHash != prop.payloadHash
@@ -267,15 +281,40 @@ async def batch_decide_proposals(
         loaded.append((item, prop))
     if payload.action == "approve" and any(not row[0].revision for row in loaded):
         raise HTTPException(422, "Batch approval requires each item's reviewed revision.")
-    for item, prop in loaded:
-        res = await decide_proposal_with_side_effect(
-            db,
-            get_redis(request),
-            proposal=prop,
-            action=payload.action,
-            revision=item.revision,
-            payload_hash=item.payloadHash,
-            idempotency_key=item.idempotencyKey,
-        )
-        results.append(res)
+    loaded.sort(key=lambda row: row[0].proposalId)
+    local_kinds = {"life_os_crud", "finance_crud", "finance_expense", "skill_create"}
+    atomic = payload.action == "approve" and all(prop.kind in local_kinds for _, prop in loaded)
+    try:
+        for item, prop in loaded:
+            locked = await lock_proposal(db, prop.id) if hasattr(db, "sync_session") else prop
+            if locked is None:
+                raise HTTPException(404, "Proposal not found")
+            res = await decide_proposal_with_side_effect(
+                db,
+                get_redis(request),
+                proposal=locked,
+                action=payload.action,
+                revision=item.revision,
+                payload_hash=item.payloadHash,
+                idempotency_key=item.idempotencyKey,
+                commit=not atomic,
+            )
+            if atomic and (
+                res.get("success") is False or (res.get("execution") or {}).get("ok") is False
+            ):
+                raise HTTPException(
+                    409,
+                    "A selected approval failed. No local writes were committed.",
+                )
+            results.append(res)
+        if atomic:
+            await db.commit()
+    except HTTPException:
+        if atomic:
+            await db.rollback()
+        raise
+    except Exception:
+        if atomic:
+            await db.rollback()
+        raise
     return {"success": True, "count": len(results), "results": results}

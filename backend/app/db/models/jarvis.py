@@ -300,6 +300,12 @@ class JarvisProposal(Base):
             "ownerId",
             "destinationKey",
         ),
+        Index(
+            "JarvisProposal_sessionId_idx",
+            "tenantId",
+            "ownerId",
+            "sessionId",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
@@ -335,6 +341,32 @@ class JarvisProposal(Base):
     resolvedAt: Mapped[datetime | None] = mapped_column(
         "resolvedAt", DateTime(timezone=True), nullable=True
     )
+    createdAt: Mapped[datetime] = mapped_column(
+        "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    updatedAt: Mapped[datetime] = mapped_column(
+        "updatedAt", DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class JarvisWorkflowThread(Base):
+    """Server-issued LangGraph thread mapping. Clients never supply thread ids."""
+
+    __tablename__ = "JarvisWorkflowThread"
+    __table_args__ = (
+        Index("JarvisWorkflowThread_proposal_idx", "tenantId", "ownerId", "proposalId"),
+        Index("JarvisWorkflowThread_session_idx", "tenantId", "ownerId", "sessionId"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    threadId: Mapped[str] = mapped_column("threadId", String, unique=True, nullable=False)
+    tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
+    ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
+    sessionId: Mapped[str | None] = mapped_column("sessionId", String, nullable=True)
+    proposalId: Mapped[str] = mapped_column("proposalId", String, nullable=False)
+    workflowVersion: Mapped[str] = mapped_column("workflowVersion", String, nullable=False)
+    status: Mapped[str] = mapped_column(String, default="paused", nullable=False)
+    decisionId: Mapped[str | None] = mapped_column("decisionId", String, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False
     )

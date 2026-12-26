@@ -62,6 +62,28 @@ class _InMemSession:
         return FakeResult(scalar=None, scalars_list=[])
 
 
+def test_planning_survives_session_refresh() -> None:
+    from app.services.finance_planning import handle_planning_turn
+
+    ctx: dict[str, object] = {}
+    opened = handle_planning_turn(PLAN_PROMPT, ctx)
+    assert opened is not None
+    refreshed = dict(ctx)
+    number = handle_planning_turn("1", refreshed)
+    assert number is not None
+    assert "Planning only" in str(number["reply"])
+    sheet = handle_planning_turn(
+        "Take-home ₹23,300, rent ₹8,000, food ₹4,000.",
+        refreshed,
+    )
+    assert sheet is not None
+    assert refreshed.get("financePlanningOnly") is True
+    plan = refreshed.get("financePlan")
+    assert isinstance(plan, dict)
+    assert plan["allocated"] == 12000
+    assert plan["unallocated"] == 11300
+
+
 def test_planning_prompt_is_not_a_ledger_write() -> None:
     assert is_planning_only_finance_request(PLAN_PROMPT) is True
     assert is_non_action_finance_statement(PLAN_PROMPT) is True

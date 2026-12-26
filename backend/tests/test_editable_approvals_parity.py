@@ -44,7 +44,7 @@ CREATE_CASES = [
         RecurringCommitment,
     ),
     ("reminder", {"title": "Renew passport"}, Reminder),
-    ("schedule", {"name": "Deep work"}, ScheduleWindow),
+    ("schedule", {"name": "Deep work", "skillEffort": "high"}, ScheduleWindow),
 ]
 
 
@@ -63,6 +63,8 @@ async def test_create_stays_unwritten_until_approve(entity: str, data: dict, mod
     result = await execute_crud_proposal(db, prop)  # type: ignore[arg-type]
     assert result.get("ok") is not False
     assert len(db.rows.get(model, [])) == 1
+    if entity == "schedule":
+        assert db.rows[ScheduleWindow][0].skillEffort == "high"
 
 
 async def test_subtask_requires_accessible_parent() -> None:

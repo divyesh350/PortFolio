@@ -34,6 +34,23 @@ jobs:
   backend:
     name: Backend (FastAPI / Ruff / Pytest)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg17
+        env:
+          POSTGRES_USER: jarvis
+          POSTGRES_PASSWORD: jarvis
+          POSTGRES_DB: jarvis
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready -U jarvis -d jarvis
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AUTH_SECRET: jarvis-ci-ephemeral-secret-32chars
+      JARVIS_TEST_POSTGRES_URL: postgresql+asyncpg://jarvis:jarvis@localhost:5432/jarvis
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
-import hmac
 import json
 import logging
 import re
@@ -23,7 +21,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.browser.providers import list_browser_provider_options
 from app.browser.session_manager import (
     create_browser_session,
-    decide_submission,
     get_active_browser_session,
 )
 from app.core.config import get_settings
@@ -39,11 +36,10 @@ from app.core.utils import (
 from app.db.models.jarvis import (
     JarvisChatSession,
     JarvisMessage,
-    JarvisProposal,
     JarvisSettings,
     PersonaConfig,
 )
-from app.db.models.life_os import FinanceEntry, ScheduleWindow
+from app.db.models.life_os import ScheduleWindow
 from app.db.models.obsidian import ObsidianNoteIndex
 from app.db.models.skills_artifacts import JarvisArtifact, JarvisSkill, JarvisSkillRun
 from app.obsidian import vault_service
@@ -63,8 +59,11 @@ from app.services.approval_conversation import (
     load_active_session_draft,
     same_draft_follow_up,
 )
-from app.services.approval_drafts import as_utc, patch_proposal_draft
+from app.services.approval_drafts import patch_proposal_draft
 from app.services.approval_fields import allowed_edit_fields
+from app.services.approvals.decision import (
+    decide_proposal_with_side_effect as decide_proposal_with_side_effect,
+)
 from app.services.assistant_requests import browser_request, detail_request
 from app.services.calendar_mutations import (
     calendar_delete_reply,
@@ -101,8 +100,6 @@ from app.services.job_workflow import (
     prepare_job_application_draft,
 )
 from app.services.life_os_crud import (
-    execute_crud_proposal,
-    invalidate_life_os_snapshot_cache,
     queue_crud_proposal,
     read_life_os_snapshot,
 )
@@ -178,7 +175,6 @@ from app.services.obsidian_tools import (
     save_brainstorm_or_research_note,
 )
 from app.services.proactive_assistant import build_daily_briefing_payload
-from app.services.proposal_lock import lock_proposal
 from app.services.research_router import (
     ResearchContext,
     check_research_clarification,
@@ -198,7 +194,6 @@ from app.services.session_context import (
     resolve_referenced_entity,
     save_session_context,
 )
-from app.services.skill_architect import materialize_skill_from_proposal
 from app.services.skill_queries import load_owned_skill_by_slug
 from app.services.skill_run_guards import (
     apply_news_window_to_tool_results,
@@ -4107,225 +4102,6 @@ async def run_schedule_window(
         latency_ms=dt,
     )
     return {"scheduleId": schedule.id, "status": status, "summary": result_summary}
-
-
-async def decide_proposal_with_side_effect(
-    db: AsyncSession,
-    redis_client: Redis | None,
-    *,
-    proposal: JarvisProposal,
-    action: str,
-    revision: int | None = None,
-    payload_hash: str | None = None,
-    idempotency_key: str | None = None,
-) -> dict[str, Any]:
-    """Reserve an approval before dispatch and persist its outcome."""
-    if action not in ("approve", "reject"):
-        raise HTTPException(400, "Invalid proposal decision.")
-    proposal_id = proposal.id
-    if proposal.kind == "browser_apply_submit":
-        return await decide_submission(db, redis_client, proposal_id, action)
-
-    proposal = await lock_proposal(db, proposal_id)
-    if proposal is None:
-        raise HTTPException(404, "Proposal not found.")
-    if proposal.status == "draft":
-        raise HTTPException(422, "This draft is incomplete and cannot be approved yet.")
-    if proposal.status != "pending":
-        raise HTTPException(409, f"Proposal already {proposal.status}.")
-    if revision is not None and int(revision) != int(proposal.revision or 1):
-        raise HTTPException(409, "This approval is stale. Refresh and review the current revision.")
-    if payload_hash and payload_hash not in {proposal.payloadHash, proposal.payloadHash[:24]}:
-        raise HTTPException(409, "This approval is stale. Refresh and review the current revision.")
-    if idempotency_key:
-        proposal.destinationKey = proposal.destinationKey or idempotency_key[:120]
-
-    now = datetime.now(UTC)
-    kind = proposal.kind
-    summary = proposal.summary
-    region = "finance" if "finance" in kind else "ops"
-    payload = proposal.payload
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
-    invalid = None
-    expires_at = as_utc(proposal.expiresAt)
-    if expires_at is None or expires_at <= now:
-        invalid = "expired"
-    elif not isinstance(payload, dict) or not any(
-        hmac.compare_digest(proposal.payloadHash, expected) for expected in (digest, digest[:24])
-    ):
-        invalid = "invalidated"
-    if invalid:
-        proposal.status = invalid
-        proposal.resolvedAt = now
-        await db.commit()
-        code = 410 if invalid == "expired" else 409
-        raise HTTPException(code, f"Proposal {invalid}. Prepare a new proposal.")
-
-    from app.services.action_ledger import (
-        mark_operation_dispatching,
-        mark_operation_failed,
-        mark_operation_succeeded,
-        mark_operation_unknown,
-        replay_result,
-        reserve_operation,
-        stamp_proposal_operation_key,
-    )
-
-    stamp_proposal_operation_key(proposal)
-    operation = await reserve_operation(db, proposal, actor_id=proposal.actorId or proposal.ownerId)
-    replayed = replay_result(operation)
-    if replayed is not None:
-        return replayed
-
-    supported = {
-        "workspace_write",
-        "finance_expense",
-        "life_os_crud",
-        "finance_crud",
-        "skill_create",
-        "gmail_send",
-    }
-    if action == "approve" and kind not in supported:
-        raise HTTPException(422, "This proposal cannot be executed.")
-    proposal.resolvedAt = now
-    if action == "approve" and kind == "gmail_send":
-        proposal.status = "queued"
-        proposal.executionReceipt = {"action": "approve", "status": "queued", "attempts": 0}
-        await mark_operation_dispatching(db, operation)
-        await db.commit()
-        return {"success": True, "proposalId": proposal_id, "status": "queued", "execution": {}}
-
-    proposal.status = "executing" if action == "approve" else "rejected"
-    if action == "reject":
-        proposal.executionReceipt = {"action": "reject", "status": "rejected"}
-        operation.status = "cancelled"
-    elif action == "approve":
-        await mark_operation_dispatching(db, operation)
-
-    # start_run commits the locked state transition and run in the same transaction.
-    handle = await start_run(
-        db,
-        redis_client,
-        trigger_type="approval",
-        trigger_ref_id=proposal_id,
-        scope=AccountScope(proposal.tenantId, proposal.ownerId),
-        title=f"Approval · {summary}",
-        active_region=region,
-    )
-    result: dict[str, Any] = {}
-    status = "rejected"
-    if action == "approve":
-        local_task = kind == "life_os_crud" and payload.get("entity") == "task"
-        committing = False
-        try:
-            if kind == "finance_expense":
-                from app.services.finance_amounts import parse_finance_amount
-
-                parsed = parse_finance_amount(payload, allow_missing=False)
-                if parsed is None:
-                    raise ValueError("Enter an amount in rupees")
-                entry = FinanceEntry(
-                    amount=parsed.rupees,
-                    amountPaise=parsed.paise,
-                    type=str(payload.get("type") or "expense"),
-                    category=str(payload.get("category") or "general"),
-                    description=str(payload.get("description") or summary),
-                )
-                db.add(entry)
-                await db.flush()
-                result = {"ok": True, "kind": kind, "id": entry.id}
-            elif kind in ("life_os_crud", "finance_crud"):
-                result = await execute_crud_proposal(db, proposal)
-            elif kind == "workspace_write":
-                from app.services.workspace_actions import execute
-
-                result = await execute(db, proposal)
-            elif kind == "skill_create":
-                result = await materialize_skill_from_proposal(db, proposal)
-            status = "failed" if result.get("ok") is False else "approved"
-            proposal.status = status
-            proposal.executionReceipt = {
-                "action": action,
-                "status": status,
-                "runId": handle.run.id,
-                "result": result,
-            }
-            if status == "approved":
-                await mark_operation_succeeded(
-                    db,
-                    operation,
-                    receipt=proposal.executionReceipt,
-                    provider_receipt_id=str(result.get("id") or "") or None,
-                )
-            else:
-                await mark_operation_failed(
-                    db, operation, error_code="execution_failed", receipt=proposal.executionReceipt
-                )
-            committing = True
-            await db.commit()
-        except Exception as error:
-            # Commit or transport errors may leave the outcome ambiguous. Preserve a
-            # committed receipt and never turn an unknown outcome into a retry.
-            logger.warning(
-                "Proposal %s execution interrupted: %s", proposal_id, type(error).__name__
-            )
-            await db.rollback()
-            await db.refresh(proposal)
-            await db.refresh(handle.run)
-            status = proposal.status
-            if status == "executing":
-                if local_task and not committing:
-                    status = "failed"
-                    code = getattr(getattr(error, "orig", None), "sqlstate", None)
-                    result = {
-                        "ok": False,
-                        "error": "Task write rolled back. Check database migrations through 0024."
-                        if code in ("42703", "42P01")
-                        else "Task write rolled back. No task changes were committed.",
-                    }
-                else:
-                    status = "unknown"
-                    result = {"ok": False, "error": "Execution outcome requires reconciliation."}
-                proposal.status = status
-                proposal.executionReceipt = {
-                    "action": action,
-                    "status": status,
-                    "runId": handle.run.id,
-                    "result": result,
-                }
-                if status == "unknown":
-                    await mark_operation_unknown(db, operation, error_code="ambiguous_timeout")
-                else:
-                    await mark_operation_failed(
-                        db,
-                        operation,
-                        error_code="execution_failed",
-                        receipt=proposal.executionReceipt,
-                    )
-                await db.commit()
-            elif proposal.executionReceipt:
-                result = proposal.executionReceipt.get("result", {})
-
-    success = status in ("approved", "rejected")
-    if kind in ("life_os_crud", "finance_crud", "finance_expense") and status == "approved":
-        await invalidate_life_os_snapshot_cache(redis_client)
-    await handle.emit(
-        "tool_done",
-        region,
-        f"Proposal {status}: {summary}",
-        tool_id="finance" if region == "finance" else "life_os",
-        tool_name="decide_proposal",
-        orbit_id="money" if region == "finance" else "tasks",
-        status="ok" if success else "error",
-        payload={"proposalId": proposal_id, "action": action, "execution": result},
-    )
-    await handle.finish("completed" if success else "failed", f"Proposal {status}")
-    return {
-        "success": success,
-        "proposalId": proposal_id,
-        "status": status,
-        "execution": result,
-    }
 
 
 __all__ = [

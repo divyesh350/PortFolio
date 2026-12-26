@@ -26,7 +26,7 @@ Current behavior is [docs/jarvis-system-design.md](docs/jarvis-system-design.md)
 ## Stack & Safety Rules
 
 - Frontend: Next.js 16 App Router (standalone output for Docker), React 19, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme inline`), Three.js, GSAP + ScrollTrigger + Lenis on `/` only.
-- Unified backend (`backend/`): Python 3.12+, FastAPI, SQLAlchemy 2 async, Alembic head **`0028_editable_approvals`**, APScheduler + ARQ (`app.browser.worker`), Redis 7, local PG17 (`pgvector/pgvector:0.8.7-pg17`). Neural Core turns live in `app/services/orchestrator.py`. Voice providers live in `app/services/voice/`.
+- Unified backend (`backend/`): Python 3.12+, FastAPI, SQLAlchemy 2 async, Alembic head **`0029_task_review_graph`**, APScheduler + ARQ (`app.browser.worker`), Redis 7, local PG17 (`pgvector/pgvector:0.8.7-pg17`). Neural Core turns live in `app/services/orchestrator.py`. Voice providers live in `app/services/voice/`.
 - Docker (`docker-compose.yml`, `infra/caddy/Caddyfile`, `infra/cloudflare/setup.md`): Never publish ports `3000` or `8000` on `0.0.0.0`. Do not mount the Docker socket into app containers. Cloudflare Access gates `/admin` and the JARVIS prefixes. Leave `/` and public portfolio JSON public on `divyesh`.
 - Memory split: tasks, finance, goals, and habits stay in Postgres. Narrative notes stay in `/vault` Markdown (`ObsidianNoteIndex`, sha256). Gmail send and model-originated CRUD wait for `JarvisProposal` when `requireApprovalForCrud` is true. Live browser URLs and vault cookies stay out of logs and Telegram.
 - AI routing: `app/services/llm_router.py` (`llmRotationPolicy`, default `free_first_best`) across keys present in `ProviderSecret`. Tool hops prefer fast non-reasoning models. Embeddings stay 768-d.

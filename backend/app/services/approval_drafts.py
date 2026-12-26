@@ -15,12 +15,15 @@ from app.db.models.jarvis import JarvisProposal
 from app.services.action_ledger import stamp_proposal_operation_key
 from app.services.approval_fields import (
     allowed_edit_fields,
+    destination_route,
+    effect_badges,
     field_defs,
     materialize_create_defaults,
     required_missing,
 )
 from app.services.datetime_parser import DEFAULT_TIMEZONE, parse_natural_datetime
 from app.services.finance_amounts import apply_parsed_amount, parse_finance_amount
+from app.services.proposal_lock import lock_proposal
 
 HISTORY_LIMIT = 20
 FINANCE_ENTITIES = frozenset({"finance_entry", "finance_budget", "recurring_commitment"})
@@ -73,6 +76,49 @@ def compute_payload_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     ).hexdigest()[:24]
+
+
+def compute_edit_fingerprint(
+    *,
+    owner_id: str,
+    proposal_id: str,
+    edit_id: str,
+    set_fields: dict[str, Any],
+    clear_fields: list[str],
+) -> str:
+    body = {
+        "ownerId": owner_id,
+        "proposalId": proposal_id,
+        "editId": edit_id,
+        "set": set_fields,
+        "clear": list(clear_fields),
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def reverse_draft_patch(
+    current: dict[str, Any], previous: dict[str, Any]
+) -> dict[str, list[str] | dict[str, Any]]:
+    """Build a reverse PATCH over the union of keys, including explicit clears."""
+    set_fields: dict[str, Any] = {}
+    clear_fields: list[str] = []
+    keys = set(current) | set(previous)
+    for key in sorted(keys):
+        in_current = key in current
+        in_previous = key in previous
+        current_value = current.get(key) if in_current else None
+        previous_value = previous.get(key) if in_previous else None
+        if not in_previous:
+            if in_current:
+                clear_fields.append(key)
+            continue
+        if previous_value is None:
+            if in_current and current_value is not None:
+                clear_fields.append(key)
+            continue
+        if (not in_current) or current_value != previous_value:
+            set_fields[key] = previous_value
+    return {"set": set_fields, "clear": clear_fields}
 
 
 def _history_entry(proposal: JarvisProposal) -> dict[str, Any]:
@@ -145,6 +191,10 @@ def evaluate_draft(proposal: JarvisProposal) -> dict[str, Any]:
             errors.append(
                 {"field": "current", "message": "Current must be a number, including zero"}
             )
+    if entity == "finance_entry" and operation == "delete":
+        reason = str(after.get("reason") or after.get("voidReason") or "").strip()
+        if not reason:
+            errors.append({"field": "reason", "message": "Void requires a reason"})
     if operation == "delete" and entity in {"project", "area", "goal"}:
         impact = (
             (proposal.draftJson or {}).get("impact") if isinstance(proposal.draftJson, dict) else {}
@@ -216,6 +266,8 @@ def serialize_proposal_detail(proposal: JarvisProposal) -> dict[str, Any]:
         "impact": draft.get("impact") or {},
         "executionReceipt": proposal.executionReceipt,
         "history": draft.get("history") or [],
+        "destinationRoute": destination_route(entity, kind),
+        "effects": effect_badges(entity, kind, str(payload.get("operation") or "")),
     }
 
 
@@ -253,6 +305,15 @@ def refresh_proposal_state(proposal: JarvisProposal) -> dict[str, Any]:
     return evaluation
 
 
+async def _lock_if_supported(db: AsyncSession, proposal: JarvisProposal) -> JarvisProposal:
+    if not hasattr(db, "sync_session"):
+        return proposal
+    locked = await lock_proposal(db, proposal.id)
+    if locked is None:
+        raise HTTPException(404, "Proposal not found")
+    return locked
+
+
 async def patch_proposal_draft(
     db: AsyncSession,
     proposal: JarvisProposal,
@@ -262,14 +323,31 @@ async def patch_proposal_draft(
     set_fields: dict[str, Any],
     clear_fields: list[str],
 ) -> dict[str, Any]:
+    proposal = await _lock_if_supported(db, proposal)
     if proposal.status not in {"draft", "pending"}:
         raise HTTPException(409, f"Proposal already {proposal.status}")
     expires_at = as_utc(proposal.expiresAt)
     if expires_at is None or expires_at <= datetime.now(UTC):
         raise HTTPException(410, "Proposal expired. Copy it into a fresh review.")
     draft = dict(proposal.draftJson or {})
-    if draft.get("lastEditId") == edit_id:
-        return serialize_proposal_detail(proposal)
+    fingerprint = compute_edit_fingerprint(
+        owner_id=str(proposal.ownerId or ""),
+        proposal_id=str(proposal.id),
+        edit_id=edit_id,
+        set_fields=set_fields,
+        clear_fields=clear_fields,
+    )
+    stored = dict(draft.get("editFingerprints") or {})
+    previous_fingerprint = stored.get(edit_id) or (
+        draft.get("lastEditFingerprint") if draft.get("lastEditId") == edit_id else None
+    )
+    if previous_fingerprint:
+        if previous_fingerprint == fingerprint:
+            return serialize_proposal_detail(proposal)
+        raise HTTPException(
+            409,
+            "This edit id was already used with a different body. Refresh and review.",
+        )
     if proposal.revision != base_revision:
         raise HTTPException(
             409,
@@ -326,6 +404,11 @@ async def patch_proposal_draft(
     draft["fieldOrigins"] = origins
     draft["history"] = history[-HISTORY_LIMIT:]
     draft["lastEditId"] = edit_id
+    draft["lastEditFingerprint"] = fingerprint
+    stored[edit_id] = fingerprint
+    if len(stored) > 40:
+        stored = dict(list(stored.items())[-40:])
+    draft["editFingerprints"] = stored
     proposal.draftJson = draft
     proposal.updatedAt = datetime.now(UTC)
     refresh_proposal_state(proposal)
@@ -335,14 +418,9 @@ async def patch_proposal_draft(
 
 
 def grounded_suggestion(entity: str, field: str, after: dict[str, Any], instruction: str) -> Any:
-    title = str(after.get("title") or after.get("name") or "this record")
-    if field == "description" or field == "summary" or field == "message":
-        if instruction.lower().startswith("set "):
-            return instruction.split(" ", 2)[-1]
-        return f"{title}: complete the requested work and verify the saved record matches this preview."
-    if field == "priority" and "high" in instruction.lower():
-        return "high"
-    return after.get(field)
+    from app.services.approvals.suggestions import grounded_suggestion as canonical
+
+    return canonical(entity, field, after, instruction)
 
 
 async def suggest_proposal_fields(
@@ -352,22 +430,14 @@ async def suggest_proposal_fields(
     fields: list[str],
     instruction: str,
 ) -> dict[str, Any]:
-    if proposal.revision != base_revision:
-        raise HTTPException(409, "This draft changed. Refresh before applying suggestions.")
-    payload = proposal.payload if isinstance(proposal.payload, dict) else {}
-    after = dict(payload.get("after") or payload)
-    entity = str(payload.get("entity") or "")
-    suggestions: dict[str, Any] = {}
-    for field in fields:
-        if field not in allowed_edit_fields(entity, proposal.kind):
-            raise HTTPException(422, f"Unknown field '{field}'")
-        suggestions[field] = grounded_suggestion(entity, field, after, instruction)
-    return {
-        "proposalId": proposal.id,
-        "baseRevision": proposal.revision,
-        "suggestions": suggestions,
-        "origins": {field: "generated" for field in suggestions},
-    }
+    from app.services.approvals.suggestions import suggest_proposal_fields as canonical
+
+    return await canonical(
+        proposal,
+        base_revision=base_revision,
+        fields=fields,
+        instruction=instruction,
+    )
 
 
 def prepare_queued_payload(

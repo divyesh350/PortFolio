@@ -43,7 +43,7 @@ fi
 
 pytest_flag="-q"
 if [[ -n "${CI:-}" ]]; then
-  pytest_flag="-v"
+  pytest_flag="-v -rs"
 fi
 
 case "$mode" in

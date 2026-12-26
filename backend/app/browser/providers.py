@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -74,7 +75,14 @@ async def list_browser_provider_options(
 ) -> dict[str, Any]:
     """Return all 4 browser configurations with readiness, cost profile, and AI recommendation."""
     keys = await resolve_many_secrets(
-        db, ["browserless_token", "browserless_proxy", "anchor_api_key", "kernel_api_key"]
+        db,
+        [
+            "browserless_token",
+            "browserless_proxy",
+            "anchor_api_key",
+            "kernel_api_key",
+            "obscura_cdp_token",
+        ],
     )
     configs = (await db.execute(select(BrowserProviderConfig))).scalars().all()
     cfg_map = {c.provider: c for c in configs}
@@ -117,6 +125,12 @@ async def list_browser_provider_options(
     ) and _enabled("browserless")
     kernel_ready = bool(keys.get("kernel_api_key")) and _enabled("kernel")
     docker_ready = _enabled("docker_chromium", True)
+    from app.services.feature_flags import obscura_enabled
+
+    obscura_ready = obscura_enabled() and bool(
+        (keys.get("obscura_cdp_token") or "").strip()
+        or os.environ.get("OBSCURA_CDP_TOKEN", "").strip()
+    )
 
     recommended = "docker_chromium"
     if not docker_ready:
@@ -168,6 +182,18 @@ async def list_browser_provider_options(
             "missingKey": None if keys.get("kernel_api_key") else "KERNEL_API_KEY",
         },
     ]
+    if obscura_enabled():
+        options.append(
+            {
+                "id": "obscura",
+                "name": "Obscura (experimental)",
+                "configured": obscura_ready,
+                "cost": "Local optional profile",
+                "bestFor": "Eligible public reads after the isolation benchmark",
+                "recommended": False,
+                "missingKey": None if obscura_ready else "OBSCURA_CDP_TOKEN",
+            }
+        )
     return {
         "recommended": recommended,
         "hasSavedCookies": has_cookies,
@@ -178,8 +204,26 @@ async def list_browser_provider_options(
 async def _resolve_remote_cdp_endpoint(db: AsyncSession, provider: str) -> tuple[str, str | None]:
     """Provision a remote CDP WebSocket URL for Browserless, Anchor, or Kernel."""
     keys = await resolve_many_secrets(
-        db, ["browserless_token", "browserless_proxy", "anchor_api_key", "kernel_api_key"]
+        db,
+        [
+            "browserless_token",
+            "browserless_proxy",
+            "anchor_api_key",
+            "kernel_api_key",
+            "obscura_cdp_token",
+        ],
     )
+    if provider == "obscura":
+        from app.services.feature_flags import obscura_enabled
+
+        if not obscura_enabled():
+            raise RuntimeError("Obscura is disabled.")
+        token = (keys.get("obscura_cdp_token") or os.environ.get("OBSCURA_CDP_TOKEN") or "").strip()
+        url = (os.environ.get("OBSCURA_CDP_URL") or "ws://obscura:9222/devtools/browser").strip()
+        if not token:
+            raise RuntimeError("OBSCURA_CDP_TOKEN is not configured.")
+        return url, token
+
     if provider == "browserless":
         proxy = (keys.get("browserless_proxy") or "").strip()
         if proxy:
@@ -265,9 +309,23 @@ async def execute_browser_session(
         await db.commit()
         raise RuntimeError("Playwright is required for cloud CDP execution.") from exc
 
+    obscura_token = None
     try:
         cdp_url, ext_id = await _resolve_remote_cdp_endpoint(db, provider)
+        if provider == "obscura":
+            obscura_token = ext_id
+            ext_id = None
     except Exception as exc:
+        if provider == "obscura":
+            session_row.providerUsed = "docker_chromium"
+            append_step_log(
+                session_row,
+                f"Obscura unavailable ({exc}); one Chromium retry for this read.",
+            )
+            await db.commit()
+            return await execute_local_browser_session(
+                db, redis_client, session_id, max_duration_sec=max_duration_sec
+            )
         session_row.status = "failed"
         session_row.errorKind = "provider_config_error"
         session_row.endedAt = datetime.now(UTC)
@@ -301,9 +359,13 @@ async def execute_browser_session(
 
     browser = None
     ctrl_task: asyncio.Task[None] | None = None
+    obscura_fallback = False
     try:
         async with async_playwright() as p:
-            browser = await p.chromium.connect_over_cdp(cdp_url)
+            connect_kwargs = (
+                {"headers": {"Authorization": f"Bearer {obscura_token}"}} if obscura_token else {}
+            )
+            browser = await p.chromium.connect_over_cdp(cdp_url, **connect_kwargs)
             context = (
                 browser.contexts[0]
                 if browser.contexts
@@ -536,12 +598,22 @@ async def execute_browser_session(
                         screenshot_bytes=await page.screenshot(type="jpeg", quality=60),
                     )
     except Exception as exc:
-        session_row.status = "failed"
-        session_row.stage = "error"
-        session_row.endedAt = datetime.now(UTC)
-        append_step_log(session_row, f"{provider} session failed: {str(exc)[:180]}")
-        with contextlib.suppress(Exception):
-            await db.commit()
+        if provider == "obscura":
+            obscura_fallback = True
+            session_row.providerUsed = "docker_chromium"
+            append_step_log(
+                session_row,
+                f"Obscura read failed ({str(exc)[:120]}); one Chromium retry.",
+            )
+            with contextlib.suppress(Exception):
+                await db.commit()
+        else:
+            session_row.status = "failed"
+            session_row.stage = "error"
+            session_row.endedAt = datetime.now(UTC)
+            append_step_log(session_row, f"{provider} session failed: {str(exc)[:180]}")
+            with contextlib.suppress(Exception):
+                await db.commit()
     finally:
         stop_event.set()
         if ctrl_task is not None:
@@ -554,4 +626,8 @@ async def execute_browser_session(
         await release_browser_lock(redis_client, session_id)
         await redis_delete(redis_client, browser_latest_frame_key(session_id))
 
+    if obscura_fallback:
+        return await execute_local_browser_session(
+            db, redis_client, session_id, max_duration_sec=max_duration_sec
+        )
     return {"ok": True, "sessionId": session_id, "provider": provider, "status": session_row.status}

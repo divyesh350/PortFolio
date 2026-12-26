@@ -1,4 +1,5 @@
 "use client";
+import { Suspense } from "react";
 import { PageHeader } from "@/components/admin/page-header";
 import {
   JarvisPageShell,
@@ -60,6 +61,14 @@ const NotificationsPanel = dynamic(
   },
 );
 export default function LifeOsPage() {
+  return (
+    <Suspense fallback={<PanelLoading />}>
+      <LifeOsPageInner />
+    </Suspense>
+  );
+}
+
+function LifeOsPageInner() {
   const workspace = useLifeOsWorkspace();
   const {
     notice,

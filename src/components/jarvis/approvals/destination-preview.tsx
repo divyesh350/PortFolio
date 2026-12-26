@@ -101,6 +101,65 @@ export function DestinationPreview({
     );
   }
 
+  if (entity === "finance_budget") {
+    const oldLimit = before?.monthlyLimitPaise ?? before?.monthlyLimitRupees;
+    const newLimit = after.monthlyLimitPaise ?? after.monthlyLimitRupees;
+    return (
+      <div className="mt-2 rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2">
+        <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+          Preview in Monthly budgets
+        </p>
+        <p className="mt-2 text-xs text-cd-text">
+          {String(after.category || before?.category || "Category")} · old{" "}
+          {text(oldLimit)} → new {text(newLimit)}
+        </p>
+        <p className="mt-1 font-mono text-3xs text-cd-muted">
+          Spend stays on the ledger. Saving a limit writes zero transactions.
+        </p>
+      </div>
+    );
+  }
+
+  if (entity === "finance_entry" && operation === "delete") {
+    return (
+      <div className="mt-2 rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2">
+        <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+          Preview in Ledger
+        </p>
+        <p className="mt-2 text-xs text-cd-text">
+          Void entry and keep history
+          {after.reason || after.voidReason
+            ? ` · ${String(after.reason || after.voidReason)}`
+            : ""}
+        </p>
+      </div>
+    );
+  }
+
+  if (entity === "schedule") {
+    const days = Array.isArray(after.weekdays)
+      ? after.weekdays.map(String)
+      : [];
+    return (
+      <div className="mt-2 rounded-lg border border-cd-line bg-cd-bg/60 px-3 py-2">
+        <p className="font-mono text-3xs tracking-label text-cd-muted uppercase">
+          Preview in Schedules
+        </p>
+        <p className="mt-2 text-xs text-cd-text">
+          {String(after.name || "Untitled schedule")} ·{" "}
+          {String(after.startTime || "09:00")}
+          {after.skillEffort ? ` · ${String(after.skillEffort)}` : ""}
+        </p>
+        <p className="mt-1 font-mono text-3xs text-cd-muted">
+          Next runs: {days.slice(0, 3).join(", ") || "weekdays pending"}
+        </p>
+        <p className="mt-2 font-mono text-3xs text-cd-faint">
+          Editing never starts a run.
+        </p>
+      </div>
+    );
+  }
+
   if (!entity) {
     const kind = String(payload.kind || "");
     if (!kind && !payload.to && !payload.range && !payload.path) return null;

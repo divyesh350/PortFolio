@@ -1,4 +1,6 @@
 import { type JarvisBannerNotice } from "@/components/jarvis/jarvis-hud-nav";
+import { parseLifeOsSearch, type LifeOsTab } from "@/lib/life-os-deep-link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import type {
   Area,
@@ -76,17 +78,18 @@ export function useLifeData() {
   const [taskFilter, setTaskFilter] = useState<
     "all" | "pending" | "overdue" | "completed"
   >("all");
-  const [activeTab, setActiveTab] = useState<
-    | "tasks"
-    | "habits"
-    | "goals"
-    | "projects"
-    | "finance"
-    | "areas"
-    | "schedules"
-    | "reminders"
-    | "notifications"
-  >("tasks");
+  const searchParams = useSearchParams();
+  const searchKey = searchParams.toString();
+  const link = parseLifeOsSearch(searchKey);
+  const [tabOverride, setTabOverride] = useState<LifeOsTab | null>(null);
+  const [seenSearch, setSeenSearch] = useState(searchKey);
+  if (seenSearch !== searchKey) {
+    setSeenSearch(searchKey);
+    setTabOverride(null);
+  }
+  const activeTab = tabOverride ?? link.tab ?? "tasks";
+  const focusedRecordId = link.id;
+  const setActiveTab = (tab: LifeOsTab) => setTabOverride(tab);
 
   const areasQuery = useRecords(client, "areas");
   const areas = areasQuery.data ?? [];
@@ -147,6 +150,7 @@ export function useLifeData() {
     notice,
     activeTab,
     setActiveTab,
+    focusedRecordId,
     areas,
     schedules,
     reminders,

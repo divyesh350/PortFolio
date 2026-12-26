@@ -79,6 +79,43 @@ class PruneReport:
     skipped_tables: list[str] = field(default_factory=list)
 
 
+GRAPH_WARN_RATIO = 0.75
+GRAPH_STOP_RATIO = 0.85
+
+
+def graph_runs_allowed(used_bytes: int, hard_cap_bytes: int = DEFAULT_HARD_CAP_BYTES) -> bool:
+    """Stop optional new graph runs at 85 percent pending owner review."""
+    safe_cap = max(1, hard_cap_bytes)
+    return (max(0, used_bytes) / safe_cap) < GRAPH_STOP_RATIO
+
+
+def graph_storage_warning(used_bytes: int, hard_cap_bytes: int = DEFAULT_HARD_CAP_BYTES) -> bool:
+    safe_cap = max(1, hard_cap_bytes)
+    return (max(0, used_bytes) / safe_cap) >= GRAPH_WARN_RATIO
+
+
+def graph_storage_forecast(
+    *,
+    avg_checkpoint_bytes: int,
+    writes_per_run: int,
+    runs_per_day: int,
+    used_bytes: int = 0,
+    hard_cap_bytes: int = DEFAULT_HARD_CAP_BYTES,
+) -> dict[str, int | float]:
+    """Project checkpoint growth. Pending approvals are never pruned to free space."""
+    bytes_per_run = max(0, avg_checkpoint_bytes) * max(0, writes_per_run)
+    bytes_per_day = bytes_per_run * max(0, runs_per_day)
+    remaining_to_warn = max(0, int(hard_cap_bytes * GRAPH_WARN_RATIO) - max(0, used_bytes))
+    days_to_warn = (remaining_to_warn / bytes_per_day) if bytes_per_day else 0
+    return {
+        "bytesPerRun": bytes_per_run,
+        "bytesPerDay": bytes_per_day,
+        "daysToWarnAtEmpty": round(days_to_warn, 2),
+        "warnAtBytes": int(hard_cap_bytes * GRAPH_WARN_RATIO),
+        "stopAtBytes": int(hard_cap_bytes * GRAPH_STOP_RATIO),
+    }
+
+
 def evaluate_storage_status(
     used_bytes: int,
     hard_cap_bytes: int = DEFAULT_HARD_CAP_BYTES,

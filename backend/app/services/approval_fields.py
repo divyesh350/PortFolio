@@ -252,6 +252,49 @@ def allowed_edit_fields(entity: str, kind: str | None = None) -> set[str]:
     return set(field_defs(entity, kind))
 
 
+DESTINATION_ROUTES = {
+    "task": "/life-os?tab=tasks",
+    "subtask": "/life-os?tab=tasks",
+    "project": "/life-os?tab=projects",
+    "area": "/life-os?tab=areas",
+    "goal": "/life-os?tab=goals",
+    "habit": "/life-os?tab=habits",
+    "habit_log": "/life-os?tab=habits",
+    "finance_entry": "/life-os?tab=finance",
+    "finance_budget": "/life-os?tab=finance",
+    "recurring_commitment": "/life-os?tab=finance",
+    "reminder": "/life-os?tab=reminders",
+    "schedule": "/life-os?tab=schedules",
+    "gmail_send": "/mail",
+    "workspace_write": "/today",
+    "skill_create": "/skills",
+    "obsidian_write": "/obsidian",
+    "career_apply": "/browser",
+    "browser_apply_submit": "/browser",
+}
+
+EFFECT_BADGES = {
+    "gmail_send": ["Sends email"],
+    "workspace_write": ["Invites attendees"],
+    "browser_apply_submit": ["Submits application"],
+    "career_apply": ["Submits application"],
+    "obsidian_write": ["Writes vault note"],
+    "skill_create": ["Saves skill"],
+}
+
+
+def destination_route(entity: str, kind: str | None = None) -> str:
+    return DESTINATION_ROUTES.get(entity or kind or "", "/life-os")
+
+
+def effect_badges(entity: str, kind: str | None = None, operation: str | None = None) -> list[str]:
+    key = entity or kind or ""
+    badges = list(EFFECT_BADGES.get(key, ["Local only"]))
+    if operation == "delete" and key == "finance_entry":
+        badges = ["Local only", "Voids ledger entry"]
+    return badges
+
+
 def materialize_create_defaults(
     entity: str, data: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, str]]:

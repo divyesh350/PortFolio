@@ -124,6 +124,71 @@ async def test_approval_reserves_once_and_persists_receipts(
         await engine.dispose()
 
 
+async def test_concurrent_patch_keeps_one_winning_revision(
+    postgres_app: Any,  # noqa: F811
+) -> None:
+    app, engine = postgres_app()
+    app.dependency_overrides[get_current_admin] = object
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    payload = {
+        "entity": "task",
+        "operation": "create",
+        "after": {"title": "Jarvis Test", "priority": "medium", "status": "pending"},
+    }
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:24]
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(JarvisProposal.__table__.create)
+            await conn.execute(
+                text(
+                    'ALTER TABLE "JarvisProposal" ALTER COLUMN "expiresAt" TYPE TIMESTAMP(3) '
+                    "USING \"expiresAt\" AT TIME ZONE 'UTC'"
+                )
+            )
+        async with sessions.begin() as db:
+            db.add(
+                JarvisProposal(
+                    id="draft-1",
+                    source="test",
+                    kind="life_os_crud",
+                    summary="Create task",
+                    expiresAt=now + timedelta(hours=1),
+                    payload=payload,
+                    payloadHash=digest,
+                    status="pending",
+                    revision=1,
+                )
+            )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+
+            async def patch_title(title: str, edit_id: str):
+                return await client.patch(
+                    "/api/jarvis/proposals/draft-1",
+                    json={
+                        "baseRevision": 1,
+                        "editId": edit_id,
+                        "set": {"title": title},
+                        "clear": [],
+                    },
+                )
+
+            responses = await asyncio.gather(
+                patch_title("Tab A", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+                patch_title("Tab B", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"),
+            )
+            codes = sorted(response.status_code for response in responses)
+            assert codes == [200, 409]
+        async with sessions() as db:
+            row = await db.get(JarvisProposal, "draft-1")
+            assert row is not None
+            assert row.revision in {2, 3}
+            title = (row.payload or {}).get("after", {}).get("title")
+            assert title in {"Tab A", "Tab B"}
+    finally:
+        await engine.dispose()
+
+
 async def test_delivery_backoff_and_abandoned_claim(
     postgres_app: Any,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

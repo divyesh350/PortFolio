@@ -22,7 +22,6 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   Briefcase,
-  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -597,16 +596,18 @@ export function TurnActionCards({
                     <div className="mt-0.5 font-medium wrap-anywhere text-cd-text">
                       {p.summary}
                     </div>
-                    <ProposalPreview
-                      payload={{
-                        ...(p.payload || {}),
-                        entity: p.entity || p.payload?.entity,
-                        operation: p.operation || p.payload?.operation,
-                        after: p.after || p.payload?.after,
-                        before: p.before || p.payload?.before,
-                      }}
-                    />
-                    {isPending ? (
+                    {isPending || finalState === "approved" ? null : (
+                      <ProposalPreview
+                        payload={{
+                          ...(p.payload || {}),
+                          entity: p.entity || p.payload?.entity,
+                          operation: p.operation || p.payload?.operation,
+                          after: p.after || p.payload?.after,
+                          before: p.before || p.payload?.before,
+                        }}
+                      />
+                    )}
+                    {isPending || finalState === "approved" ? (
                       <ApprovalEditor
                         proposalId={p.proposalId}
                         payload={{
@@ -617,6 +618,7 @@ export function TurnActionCards({
                           before: p.before || p.payload?.before,
                         }}
                         onResolved={(status) => {
+                          if (status === "editing-exit") return;
                           setResolvedIds((prev) => ({
                             ...prev,
                             [p.proposalId]: status,
@@ -628,24 +630,8 @@ export function TurnActionCards({
                   </div>
                   {isPending ? (
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={busyId === p.proposalId}
-                        onClick={() => void decideOne(p.proposalId, "approve")}
-                        className="inline-flex min-h-7 items-center gap-1 rounded-md bg-cd-btn-bg px-2.5 py-1 font-mono text-3xs font-semibold text-cd-btn-ink uppercase hover:bg-cd-btn-bg-hover disabled:opacity-50 max-sm:min-h-10"
-                      >
-                        <Check className="size-3" aria-hidden="true" />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === p.proposalId}
-                        onClick={() => void decideOne(p.proposalId, "reject")}
-                        className="inline-flex min-h-7 items-center gap-1 rounded-md border border-cd-line px-2 py-1 font-mono text-3xs text-cd-muted uppercase hover:border-cd-bad hover:text-cd-bad max-sm:min-h-10"
-                      >
-                        <X className="size-3" aria-hidden="true" />
-                        Reject
-                      </button>
+                      {/* editorOwnsDecision */}
+                      <span className="sr-only">editorOwnsDecision</span>
                     </div>
                   ) : (
                     <span

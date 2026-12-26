@@ -5,15 +5,14 @@ export interface ProposalDecisionBinding {
 
 export async function loadProposalBinding(
   proposalId: string,
-  fallback?: ProposalDecisionBinding,
+  _fallback?: ProposalDecisionBinding,
 ): Promise<{ revision: number; payloadHash: string }> {
-  if (fallback?.revision && fallback.payloadHash) {
-    return { revision: fallback.revision, payloadHash: fallback.payloadHash };
-  }
   const res = await fetch(
     `/api/jarvis/proposals/${encodeURIComponent(proposalId)}`,
   );
-  if (!res.ok) throw new Error("Could not load the current approval revision.");
+  if (!res.ok) {
+    throw new Error("Could not load the current approval revision.");
+  }
   const detail = (await res.json()) as {
     revision?: number;
     payloadHash?: string;
@@ -28,26 +27,31 @@ export async function decideProposalRequest(
   action: "approve" | "reject",
   fallback?: ProposalDecisionBinding,
 ): Promise<Response> {
+  const reviewed =
+    fallback?.revision && fallback.payloadHash
+      ? { revision: fallback.revision, payloadHash: fallback.payloadHash }
+      : null;
   const binding =
     action === "approve"
-      ? await loadProposalBinding(proposalId, fallback)
+      ? (reviewed ?? (await loadProposalBinding(proposalId)))
       : {
           revision: fallback?.revision ?? 1,
           payloadHash: fallback?.payloadHash ?? "",
         };
+  const idempotencyKey = `${action}-${proposalId}-${binding.revision}`;
   return fetch(
     `/api/jarvis/proposals/${encodeURIComponent(proposalId)}/decide`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Idempotency-Key": `${action}-${proposalId}-${binding.revision}`,
+        "X-Idempotency-Key": idempotencyKey,
       },
       body: JSON.stringify({
         action,
         revision: binding.revision,
         payloadHash: binding.payloadHash || undefined,
-        idempotencyKey: `${action}-${proposalId}-${binding.revision}`,
+        idempotencyKey,
       }),
     },
   );

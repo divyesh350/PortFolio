@@ -6,75 +6,40 @@ import re
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.utils import resolve_account_scope
 from app.db.models.jarvis import JarvisProposal
 from app.services.approval_drafts import patch_proposal_draft, serialize_proposal_detail
+from app.services.approvals.interpretation import (
+    interpret_draft_edit,
+    interpret_draft_edit_deterministic,
+)
+from app.services.approvals.suggestions import grounded_suggestion
+from app.services.approvals.targets import list_session_drafts, resolve_draft_target
+from app.services.feature_flags import langchain_draft_edits_enabled
 
 _LOOKS_GOOD_RE = re.compile(
     r"^\s*(?:looks good|looks fine|that looks good|that's good|thats good)\s*[.!]?\s*$",
     re.IGNORECASE,
 )
-_ADD_DESCRIPTION_RE = re.compile(r"^\s*add a description(?: too)?\s*[.!]?\s*$", re.IGNORECASE)
-_SET_DESCRIPTION_RE = re.compile(r"^\s*set (?:the )?description to\s+(.+)$", re.IGNORECASE)
-_PRIORITY_RE = re.compile(
-    r"\b(?:make (?:this|it)|set(?: this)?(?: to)?)\s+(high|medium|low)(?:\s+priority)?\b",
-    re.IGNORECASE,
-)
-_DUE_RE = re.compile(r"\b(?:due|deadline)\s+(.+)$", re.IGNORECASE)
-_ESTIMATE_RE = re.compile(
-    r"\b(?:effort|estimate)\s*(?:to|=)?\s*(\d+)\s*(?:min|minutes)?\b", re.IGNORECASE
-)
 
 
 async def load_active_session_draft(db: AsyncSession, session_id: str) -> JarvisProposal | None:
-    scope = resolve_account_scope()
-    rows = (
-        (
-            await db.execute(
-                select(JarvisProposal)
-                .where(
-                    JarvisProposal.sessionId == session_id,
-                    JarvisProposal.tenantId == scope.tenant_id,
-                    JarvisProposal.ownerId == scope.owner_id,
-                    JarvisProposal.status.in_(("draft", "pending")),
-                )
-                .order_by(desc(JarvisProposal.updatedAt), desc(JarvisProposal.createdAt))
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return rows[0] if rows else None
+    drafts = await list_session_drafts(db, session_id)
+    return drafts[0] if len(drafts) == 1 else None
 
 
 def parse_draft_edit(prompt: str) -> dict[str, Any] | None:
-    text = (prompt or "").strip()
-    if not text:
+    parsed = interpret_draft_edit_deterministic(prompt)
+    if parsed is None:
         return None
-    set_fields: dict[str, Any] = {}
-    instruction = ""
-    if _ADD_DESCRIPTION_RE.match(text):
-        instruction = "Add a description"
-    set_m = _SET_DESCRIPTION_RE.match(text)
-    if set_m:
-        set_fields["description"] = set_m.group(1).strip(" .")
-    pri_m = _PRIORITY_RE.search(text)
-    if pri_m:
-        set_fields["priority"] = pri_m.group(1).lower()
-    due_m = _DUE_RE.search(text)
-    if due_m:
-        set_fields["dueDate"] = due_m.group(1).strip(" .")
-    est_m = _ESTIMATE_RE.search(text)
-    if est_m:
-        set_fields["estimatedMinutes"] = int(est_m.group(1))
-    if "shorten the description" in text.lower():
+    instruction = "Add a description" if "description" in parsed.generate else ""
+    if "shorten the description" in (prompt or "").lower():
         instruction = "Shorten the description"
-    if not set_fields and not instruction:
-        return None
-    return {"set": set_fields, "instruction": instruction}
+    set_fields = dict(parsed.set)
+    if parsed.resolveTime:
+        set_fields[parsed.resolveTime["field"]] = parsed.resolveTime["expression"]
+    return {"set": set_fields, "instruction": instruction, "generate": parsed.generate}
 
 
 async def handle_draft_conversation(
@@ -82,13 +47,16 @@ async def handle_draft_conversation(
     *,
     session_id: str | None,
     prompt: str,
+    focused_id: str | None = None,
+    displayed_ids: list[str] | None = None,
 ) -> dict[str, Any] | None:
     if not session_id:
         return None
-    active = await load_active_session_draft(db, session_id)
-    if active is None:
+    drafts = await list_session_drafts(db, session_id)
+    if not drafts:
         return None
     if _LOOKS_GOOD_RE.match(prompt or ""):
+        active = drafts[0]
         return {
             "reply": (
                 f"Draft {active.revision} is ready. Use **Approve** on the review card "
@@ -98,38 +66,64 @@ async def handle_draft_conversation(
             "proposals": [serialize_proposal_detail(active)],
             "focusApprove": True,
         }
-    edit = parse_draft_edit(prompt)
-    if edit is None:
+    target = resolve_draft_target(
+        drafts, prompt, focused_id=focused_id, displayed_ids=displayed_ids
+    )
+    if target["proposal"] is None:
+        if (
+            interpret_draft_edit_deterministic(prompt) is None
+            and not langchain_draft_edits_enabled()
+        ):
+            return None
+        return {
+            "reply": str(target.get("question") or "Which draft should I edit?"),
+            "model": "approval_draft",
+            "proposals": [serialize_proposal_detail(row) for row in drafts],
+            "choices": target.get("choices") or [],
+        }
+    active = target["proposal"]
+    payload = active.payload if isinstance(active.payload, dict) else {}
+    entity = str(payload.get("entity") or "")
+    interpretation = await interpret_draft_edit(
+        prompt, entity=entity or "task", kind=active.kind, db=db
+    )
+    if interpretation is None:
         return None
-    set_fields = dict(edit["set"])
-    if edit["instruction"]:
-        payload = active.payload if isinstance(active.payload, dict) else {}
-        after = dict(payload.get("after") or {})
-        title = str(after.get("title") or after.get("name") or "this record")
-        if "shorten" in edit["instruction"].lower() and after.get("description"):
-            words = str(after["description"]).split()
-            set_fields["description"] = " ".join(words[: max(4, len(words) // 2)])
-        else:
-            set_fields["description"] = (
-                f"{title}: complete the requested work and verify the saved record matches this preview."
-            )
-    if not set_fields:
+    if interpretation.unresolved:
+        return {
+            "reply": interpretation.unresolved[0],
+            "model": "approval_draft",
+            "proposals": [serialize_proposal_detail(active)],
+        }
+    set_fields = dict(interpretation.set)
+    after = dict(payload.get("after") or {})
+    generated = False
+    for field in interpretation.generate:
+        if field in set_fields:
+            continue
+        set_fields[field] = grounded_suggestion(entity, field, after, prompt)
+        generated = True
+    for field in interpretation.clear:
+        set_fields.pop(field, None)
+    if not set_fields and not interpretation.clear:
         return None
     patched = await patch_proposal_draft(
         db,
         active,
         base_revision=int(active.revision or 1),
-        edit_id=f"chat-{uuid4().hex[:10]}",
+        edit_id=str(uuid4()),
         set_fields=set_fields,
-        clear_fields=[],
+        clear_fields=list(interpretation.clear),
     )
-    origins = dict(patched.get("fieldOrigins") or {})
-    if "description" in set_fields and edit["instruction"]:
-        origins["description"] = "generated"
+    if generated:
+        origins = dict(patched.get("fieldOrigins") or {})
+        for field in interpretation.generate:
+            origins[field] = "generated"
         active.draftJson = {**(active.draftJson or {}), "fieldOrigins": origins}
         await db.commit()
         patched = serialize_proposal_detail(active)
     changed = ", ".join(set_fields)
+    source = "langchain" if langchain_draft_edits_enabled() else "deterministic"
     return {
         "reply": (
             f"Draft {patched['revision']} now updates {changed}. "
@@ -137,6 +131,7 @@ async def handle_draft_conversation(
         ),
         "model": "approval_draft",
         "proposals": [patched],
+        "interpreter": source,
     }
 
 
