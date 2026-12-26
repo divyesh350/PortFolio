@@ -243,6 +243,7 @@ model JarvisProposal {
   ownerId           String    @default("default")
   tenantId          String    @default("default")
   actorId           String?
+  sessionId         String?
   destinationKey    String?
   operationKey      String?
   resourceVersion   String?
@@ -254,6 +255,8 @@ model JarvisProposal {
   kind              String
   summary           String
   payload           Json
+  originalPayload   Json?
+  draftJson         Json?
   payloadHash       String
   executionReceipt  Json?
   status            String    @default("pending")
@@ -651,6 +654,7 @@ model JarvisSettings {
   proactiveJobFollowupEnabled Boolean  @default(true)
   proactiveTelegramEnabled    Boolean  @default(false)
   skillLearningEnabled        Boolean  @default(false)
+  editableApprovalsEnabled    Boolean  @default(true)
   createdAt                   DateTime @default(now())
   updatedAt                   DateTime @updatedAt
 

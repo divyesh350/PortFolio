@@ -14,9 +14,8 @@ Created: 2026-12-15
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -49,6 +48,12 @@ from app.db.models.life_os import (
     TaskSubtask,
     WorkspaceProject,
 )
+from app.services.approval_drafts import (
+    compute_payload_hash,
+    prepare_queued_payload,
+    refresh_proposal_state,
+    resolve_draft_datetimes,
+)
 from app.services.datetime_parser import (
     DEFAULT_TIMEZONE,
     format_local_datetime,
@@ -57,6 +62,7 @@ from app.services.datetime_parser import (
     resolve_settings_timezone,
     resolve_timezone,
 )
+from app.services.finance_amounts import apply_parsed_amount, parse_finance_amount
 
 LIFE_OS_SNAPSHOT_CACHE_KEY = "jarvis:cache:life_os:snapshot"
 LIFE_OS_SNAPSHOT_TTL_SEC = 60
@@ -500,165 +506,517 @@ async def read_life_os_snapshot(
     return snap
 
 
+def _iso(value: Any) -> Any:
+    if value is None:
+        return None
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return value
+
+
+def snapshot_row(entity: str, row: Any) -> dict[str, Any]:
+    if entity == "task":
+        return {
+            "id": row.id,
+            "title": row.title,
+            "description": row.description,
+            "status": row.status,
+            "priority": row.priority,
+            "projectTag": row.projectTag,
+            "workspaceProjectId": row.workspaceProjectId,
+            "goalId": getattr(row, "goalId", None),
+            "dueDate": _iso(row.dueDate),
+            "estimatedMinutes": row.estimatedMinutes,
+            "startAt": _iso(getattr(row, "startAt", None)),
+            "recurrenceRule": getattr(row, "recurrenceRule", None),
+        }
+    if entity == "project":
+        return {
+            "id": row.id,
+            "title": row.title,
+            "summary": row.summary,
+            "status": row.status,
+            "priority": row.priority,
+            "targetDate": _iso(row.targetDate),
+            "obsidianPath": row.obsidianPath,
+            "areaId": row.areaId,
+            "goalId": row.goalId,
+        }
+    if entity == "subtask":
+        return {
+            "id": row.id,
+            "taskId": row.taskId,
+            "title": row.title,
+            "isCompleted": row.isCompleted,
+            "sortOrder": row.sortOrder,
+        }
+    if entity == "habit":
+        return {
+            "id": row.id,
+            "name": row.name,
+            "description": row.description,
+            "cadence": row.cadence,
+            "scheduledDays": list(row.scheduledDays or []),
+            "targetPerWeek": row.targetPerWeek,
+            "areaId": row.areaId,
+            "goalId": row.goalId,
+            "isActive": row.isActive,
+            "sortOrder": row.sortOrder,
+        }
+    if entity == "habit_log":
+        return {
+            "id": row.id,
+            "habitName": row.habitName,
+            "logDate": _iso(row.logDate),
+            "completed": row.completed,
+            "notes": row.notes,
+        }
+    if entity == "goal":
+        return {
+            "id": row.id,
+            "title": row.title,
+            "kind": row.kind,
+            "goalType": row.goalType,
+            "unit": row.unit,
+            "current": row.current if row.current is not None else 0,
+            "target": row.target,
+            "horizon": row.horizon,
+            "targetDate": _iso(row.targetDate),
+            "note": row.note,
+            "status": row.status,
+            "areaId": row.areaId,
+            "parentGoalId": row.parentGoalId,
+        }
+    if entity == "area":
+        return {
+            "id": row.id,
+            "name": row.name,
+            "description": row.description,
+            "icon": row.icon,
+            "colorToken": row.colorToken,
+            "sortOrder": row.sortOrder,
+            "isArchived": row.isArchived,
+            "slug": row.slug,
+        }
+    if entity == "finance_entry":
+        return {
+            "id": row.id,
+            "type": row.type,
+            "amount": row.amount,
+            "amountRupees": row.amountPaise / 100.0,
+            "amountPaise": row.amountPaise,
+            "category": row.category,
+            "description": row.description,
+            "date": _iso(row.date),
+            "voidedAt": _iso(row.voidedAt),
+            "reason": row.voidReason,
+        }
+    if entity == "finance_budget":
+        return {
+            "id": row.id,
+            "category": row.category,
+            "monthlyLimitRupees": row.monthlyLimitPaise / 100.0,
+            "monthlyLimitPaise": row.monthlyLimitPaise,
+            "isActive": row.isActive,
+        }
+    if entity == "recurring_commitment":
+        return {
+            "id": row.id,
+            "title": row.title,
+            "category": row.category,
+            "amountRupees": row.amountPaise / 100.0,
+            "amountPaise": row.amountPaise,
+            "dayOfMonth": row.dayOfMonth,
+            "note": row.note,
+            "isActive": row.isActive,
+        }
+    if entity == "reminder":
+        return {
+            "id": row.id,
+            "title": row.title,
+            "message": row.message,
+            "dueAt": _iso(row.dueAt),
+            "recurrence": row.recurrence,
+            "relatedTaskId": getattr(row, "relatedTaskId", None),
+            "relatedHabitName": getattr(row, "relatedHabitName", None),
+            "category": getattr(row, "category", None),
+            "isPaused": row.isPaused,
+            "isCompleted": row.isCompleted,
+            "rationale": row.rationale,
+        }
+    if entity == "schedule":
+        return {
+            "id": row.id,
+            "name": row.name,
+            "kind": row.kind,
+            "weekdays": list(row.weekdays or []),
+            "startTime": row.startTime,
+            "endTime": row.endTime,
+            "isActive": row.isActive,
+            "isPaused": row.isPaused,
+            "voiceBriefing": row.voiceBriefing,
+            "rationale": row.rationale,
+            "skillSlug": row.skillSlug,
+            "skillEffort": row.skillEffort,
+        }
+    return {"id": getattr(row, "id", None)}
+
+
+async def compute_draft_impact(
+    db: AsyncSession,
+    *,
+    entity: str,
+    operation: str,
+    target_id: str | None,
+    after: dict[str, Any],
+    scope: AccountScope,
+) -> dict[str, Any]:
+    impact: dict[str, Any] = {}
+    try:
+        if entity == "project" and target_id:
+            tasks = (
+                (
+                    await db.execute(
+                        select(JarvisTask).where(
+                            JarvisTask.workspaceProjectId == target_id, *owned(JarvisTask, scope)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            impact["linkedTaskCount"] = len(tasks)
+            impact["linkedTaskTitles"] = [task.title for task in tasks[:8]]
+            if operation == "delete":
+                impact["summary"] = (
+                    f"{len(tasks)} linked tasks stay in Tasks and lose this project link."
+                )
+        elif entity == "area" and target_id:
+            projects = (
+                (
+                    await db.execute(
+                        select(WorkspaceProject).where(
+                            WorkspaceProject.areaId == target_id, *owned(WorkspaceProject, scope)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            impact["linkedProjectCount"] = len(projects)
+            impact["summary"] = "Delete archives this area. Linked records stay in place."
+        elif entity == "goal" and target_id:
+            children = (
+                (
+                    await db.execute(
+                        select(LifeGoal).where(
+                            LifeGoal.parentGoalId == target_id, *owned(LifeGoal, scope)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            impact["childGoalCount"] = len(children)
+        elif entity == "subtask":
+            parent_id = after.get("taskId") or target_id
+            if parent_id:
+                parent = (
+                    await db.execute(
+                        select(JarvisTask).where(
+                            JarvisTask.id == str(parent_id), *owned(JarvisTask, scope)
+                        )
+                    )
+                ).scalar_one_or_none()
+                if parent is not None:
+                    impact["parentTitle"] = parent.title
+        elif entity == "finance_entry" and operation == "create":
+            amount = after.get("amountPaise")
+            if amount:
+                matches = (
+                    (
+                        await db.execute(
+                            select(FinanceEntry).where(
+                                FinanceEntry.amountPaise == int(amount),
+                                FinanceEntry.voidedAt.is_(None),
+                                *owned(FinanceEntry, scope),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if matches:
+                    impact["possibleDuplicate"] = True
+                    impact["summary"] = (
+                        "A ledger entry with this amount already exists. Review before approving."
+                    )
+        elif entity == "finance_budget" and operation == "update":
+            impact["summary"] = (
+                "This updates the existing category limit. It does not reactivate a paused budget unless you set Active."
+            )
+        elif entity == "habit_log":
+            impact["summary"] = (
+                "Repeating a completion keeps the log completed and does not toggle it off."
+            )
+        elif entity == "recurring_commitment":
+            impact["summary"] = "Saving a commitment does not create a ledger transaction."
+        elif entity == "reminder":
+            impact["summary"] = "Preview does not send a test alert."
+        elif entity == "schedule":
+            impact["summary"] = "Saving a schedule does not start a run."
+    except Exception:
+        if operation == "delete":
+            impact["unknown"] = True
+            impact["summary"] = "Dependency impact is unknown."
+    return impact
+
+
 async def _find_target_before(
-    db: AsyncSession, entity: str, target_id: str | None, match_title: str | None
+    db: AsyncSession,
+    entity: str,
+    target_id: str | None,
+    match_title: str | None,
+    *,
+    scope: AccountScope | None = None,
 ) -> tuple[Any | None, dict[str, Any] | None]:
+    resolved = scope or resolve_account_scope()
     row = None
     if entity == "project":
         if target_id:
             row = (
-                await db.execute(select(WorkspaceProject).where(WorkspaceProject.id == target_id))
+                await db.execute(
+                    select(WorkspaceProject).where(
+                        WorkspaceProject.id == target_id, *owned(WorkspaceProject, resolved)
+                    )
+                )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
-                    select(WorkspaceProject).where(WorkspaceProject.title.ilike(f"%{match_title}%"))
+                    select(WorkspaceProject).where(
+                        *owned(WorkspaceProject, resolved),
+                        WorkspaceProject.title.ilike(f"%{match_title}%"),
+                    )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "title": row.title,
-                "status": row.status,
-                "priority": row.priority,
-            }
+            return row, snapshot_row("project", row)
     elif entity == "task":
         if target_id:
             row = (
                 await db.execute(
-                    select(JarvisTask).where(*owned(JarvisTask), JarvisTask.id == target_id)
+                    select(JarvisTask).where(
+                        *owned(JarvisTask, resolved), JarvisTask.id == target_id
+                    )
                 )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
                     select(JarvisTask).where(
-                        *owned(JarvisTask), JarvisTask.title.ilike(f"%{match_title}%")
+                        *owned(JarvisTask, resolved), JarvisTask.title.ilike(f"%{match_title}%")
                     )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "title": row.title,
-                "status": row.status,
-                "priority": row.priority,
-            }
+            return row, snapshot_row("task", row)
     elif entity == "habit":
         if target_id:
             row = (
-                await db.execute(select(HabitDefinition).where(HabitDefinition.id == target_id))
+                await db.execute(
+                    select(HabitDefinition).where(
+                        HabitDefinition.id == target_id, *owned(HabitDefinition, resolved)
+                    )
+                )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
-                    select(HabitDefinition).where(HabitDefinition.name.ilike(f"%{match_title}%"))
+                    select(HabitDefinition).where(
+                        *owned(HabitDefinition, resolved),
+                        HabitDefinition.name.ilike(f"%{match_title}%"),
+                    )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "name": row.name,
-                "cadence": row.cadence,
-                "isActive": row.isActive,
-            }
+            return row, snapshot_row("habit", row)
     elif entity == "goal":
         if target_id:
             row = (
-                await db.execute(select(LifeGoal).where(LifeGoal.id == target_id))
-            ).scalar_one_or_none()
-        elif match_title:
-            row = (
-                await db.execute(select(LifeGoal).where(LifeGoal.title.ilike(f"%{match_title}%")))
-            ).scalar_one_or_none()
-        if row:
-            return row, {
-                "id": row.id,
-                "title": row.title,
-                "current": row.current,
-                "target": row.target,
-                "status": row.status,
-            }
-    elif entity == "finance_entry" and target_id:
-        row = (
-            await db.execute(select(FinanceEntry).where(FinanceEntry.id == target_id))
-        ).scalar_one_or_none()
-        if row:
-            return row, {
-                "id": row.id,
-                "description": row.description,
-                "amountRupees": row.amountPaise / 100.0,
-                "category": row.category,
-                "type": row.type,
-            }
-    elif entity == "finance_budget":
-        if target_id:
-            row = (
-                await db.execute(select(FinanceBudget).where(FinanceBudget.id == target_id))
+                await db.execute(
+                    select(LifeGoal).where(LifeGoal.id == target_id, *owned(LifeGoal, resolved))
+                )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
-                    select(FinanceBudget).where(FinanceBudget.category.ilike(match_title))
+                    select(LifeGoal).where(
+                        *owned(LifeGoal, resolved), LifeGoal.title.ilike(f"%{match_title}%")
+                    )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "category": row.category,
-                "monthlyLimitRupees": row.monthlyLimitPaise / 100.0,
-            }
+            return row, snapshot_row("goal", row)
+    elif entity == "finance_entry" and target_id:
+        row = (
+            await db.execute(
+                select(FinanceEntry).where(
+                    FinanceEntry.id == target_id, *owned(FinanceEntry, resolved)
+                )
+            )
+        ).scalar_one_or_none()
+        if row:
+            return row, snapshot_row("finance_entry", row)
+    elif entity == "finance_budget":
+        if target_id:
+            row = (
+                await db.execute(
+                    select(FinanceBudget).where(
+                        FinanceBudget.id == target_id, *owned(FinanceBudget, resolved)
+                    )
+                )
+            ).scalar_one_or_none()
+        elif match_title:
+            row = (
+                await db.execute(
+                    select(FinanceBudget).where(
+                        *owned(FinanceBudget, resolved),
+                        FinanceBudget.category.ilike(match_title),
+                    )
+                )
+            ).scalar_one_or_none()
+        if row:
+            return row, snapshot_row("finance_budget", row)
     elif entity == "recurring_commitment":
         if target_id:
             row = (
                 await db.execute(
-                    select(RecurringCommitment).where(RecurringCommitment.id == target_id)
+                    select(RecurringCommitment).where(
+                        RecurringCommitment.id == target_id, *owned(RecurringCommitment, resolved)
+                    )
                 )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
                     select(RecurringCommitment).where(
-                        RecurringCommitment.title.ilike(f"%{match_title}%")
+                        RecurringCommitment.title.ilike(f"%{match_title}%"),
+                        *owned(RecurringCommitment, resolved),
                     )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "title": row.title,
-                "amountRupees": row.amountPaise / 100.0,
-                "dayOfMonth": row.dayOfMonth,
-            }
+            return row, snapshot_row("recurring_commitment", row)
     elif entity == "reminder":
         if target_id:
             row = (
-                await db.execute(select(Reminder).where(Reminder.id == target_id))
-            ).scalar_one_or_none()
-        elif match_title:
-            row = (
-                await db.execute(select(Reminder).where(Reminder.title.ilike(f"%{match_title}%")))
-            ).scalar_one_or_none()
-        if row:
-            return row, {"id": row.id, "title": row.title, "isCompleted": row.isCompleted}
-    elif entity == "schedule":
-        if target_id:
-            row = (
-                await db.execute(select(ScheduleWindow).where(ScheduleWindow.id == target_id))
+                await db.execute(
+                    select(Reminder).where(Reminder.id == target_id, *owned(Reminder, resolved))
+                )
             ).scalar_one_or_none()
         elif match_title:
             row = (
                 await db.execute(
-                    select(ScheduleWindow).where(ScheduleWindow.name.ilike(f"%{match_title}%"))
+                    select(Reminder).where(
+                        *owned(Reminder, resolved), Reminder.title.ilike(f"%{match_title}%")
+                    )
                 )
             ).scalar_one_or_none()
         if row:
-            return row, {
-                "id": row.id,
-                "name": row.name,
-                "startTime": row.startTime,
-                "isActive": row.isActive,
-            }
+            return row, snapshot_row("reminder", row)
+    elif entity == "schedule":
+        if target_id:
+            row = (
+                await db.execute(
+                    select(ScheduleWindow).where(
+                        ScheduleWindow.id == target_id, *owned(ScheduleWindow, resolved)
+                    )
+                )
+            ).scalar_one_or_none()
+        elif match_title:
+            row = (
+                await db.execute(
+                    select(ScheduleWindow).where(
+                        *owned(ScheduleWindow, resolved),
+                        ScheduleWindow.name.ilike(f"%{match_title}%"),
+                    )
+                )
+            ).scalar_one_or_none()
+        if row:
+            return row, snapshot_row("schedule", row)
+    elif entity == "area":
+        if target_id:
+            row = (
+                await db.execute(
+                    select(LifeArea).where(LifeArea.id == target_id, *owned(LifeArea, resolved))
+                )
+            ).scalar_one_or_none()
+        elif match_title:
+            row = (
+                await db.execute(
+                    select(LifeArea).where(
+                        *owned(LifeArea, resolved), LifeArea.name.ilike(f"%{match_title}%")
+                    )
+                )
+            ).scalar_one_or_none()
+        if row:
+            return row, snapshot_row("area", row)
+    elif entity == "subtask":
+        if target_id:
+            row = (
+                await db.execute(select(TaskSubtask).where(TaskSubtask.id == target_id))
+            ).scalar_one_or_none()
+            if row is not None:
+                parent = (
+                    await db.execute(
+                        select(JarvisTask).where(
+                            JarvisTask.id == row.taskId, *owned(JarvisTask, resolved)
+                        )
+                    )
+                ).scalar_one_or_none()
+                if parent is None:
+                    return None, None
+                return row, snapshot_row("subtask", row)
+        elif match_title:
+            parents = (
+                (await db.execute(select(JarvisTask).where(*owned(JarvisTask, resolved))))
+                .scalars()
+                .all()
+            )
+            parent_ids = {parent.id for parent in parents}
+            candidates = (
+                (
+                    await db.execute(
+                        select(TaskSubtask).where(TaskSubtask.title.ilike(f"%{match_title}%"))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for candidate in candidates:
+                if candidate.taskId in parent_ids:
+                    return candidate, snapshot_row("subtask", candidate)
+    elif entity == "habit_log":
+        habit_name = match_title
+        if target_id:
+            row = (
+                await db.execute(
+                    select(HabitLog).where(HabitLog.id == target_id, *owned(HabitLog, resolved))
+                )
+            ).scalar_one_or_none()
+            if row:
+                return row, snapshot_row("habit_log", row)
+        if habit_name:
+            row = (
+                await db.execute(
+                    select(HabitLog).where(
+                        HabitLog.habitName == habit_name, *owned(HabitLog, resolved)
+                    )
+                )
+            ).scalar_one_or_none()
+            if row:
+                return row, snapshot_row("habit_log", row)
     return None, None
 
 
@@ -673,6 +1031,7 @@ async def queue_crud_proposal(
     summary: str | None = None,
     batch_group_id: str | None = None,
     source: str = "neural_core",
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a pending `JarvisProposal` for ANY Life OS or Finance CRUD mutation (never auto-approved)."""
     norm_entity = entity.strip().lower()
@@ -681,53 +1040,86 @@ async def queue_crud_proposal(
         return {"ok": False, "error": f"Unsupported entity '{norm_entity}'"}
     if norm_op not in LIFE_OS_CRUD_OPS:
         return {"ok": False, "error": f"Unsupported operation '{norm_op}'"}
-    row, before = await _find_target_before(db, norm_entity, target_id, match_title)
+    scope = resolve_account_scope()
+    lookup_title = match_title
+    if norm_entity == "finance_budget" and not target_id and not lookup_title:
+        lookup_title = str(data.get("category") or "") or None
+    row, before = await _find_target_before(db, norm_entity, target_id, lookup_title, scope=scope)
+    if norm_entity == "finance_budget" and norm_op == "create" and row is not None:
+        norm_op = "update"
+        before = {
+            "id": row.id,
+            "category": row.category,
+            "monthlyLimitPaise": row.monthlyLimitPaise,
+            "monthlyLimitRupees": row.monthlyLimitPaise / 100.0,
+            "isActive": row.isActive,
+        }
     resolved_target_id = row.id if row is not None else target_id
+    working = dict(data)
+    if norm_entity == "finance_entry" and norm_op == "delete":
+        working.setdefault("reason", "Voided via reviewed approval")
+    if (
+        norm_entity in {"finance_entry", "finance_budget", "recurring_commitment"}
+        and norm_op != "delete"
+    ):
+        try:
+            parsed = parse_finance_amount(working, allow_missing=True)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if parsed is not None:
+            working = apply_parsed_amount(working, parsed, budget=norm_entity == "finance_budget")
+    settings_row = None
+    with contextlib.suppress(Exception):
+        settings_row = (
+            await db.execute(select(JarvisSettings).where(*owned(JarvisSettings)))
+        ).scalar_one_or_none()
+    working = resolve_draft_datetimes(
+        norm_entity, working, tz_name=resolve_settings_timezone(settings_row)
+    )
 
-    if not summary:
-        title_hint = (
-            data.get("title")
-            or data.get("name")
-            or data.get("description")
-            or data.get("category")
-            or data.get("habitName")
-            or match_title
-            or resolved_target_id
-            or norm_entity
-        )
-        summary = f"{norm_op.upper()} {norm_entity}: {title_hint}"
-
-    payload_data: dict[str, Any] = {
-        "entity": norm_entity,
-        "operation": norm_op,
-        "targetId": resolved_target_id,
-        "before": before,
-        "after": data,
-        "batchGroupId": batch_group_id or uuid4().hex[:12],
-    }
-    payload_hash = hashlib.sha256(
-        json.dumps(payload_data, sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()[:24]
+    payload_data, draft = prepare_queued_payload(
+        entity=norm_entity,
+        operation=norm_op,
+        data=working,
+        before=before,
+        target_id=resolved_target_id,
+        batch_group_id=batch_group_id or uuid4().hex[:12],
+    )
+    draft["impact"] = await compute_draft_impact(
+        db,
+        entity=norm_entity,
+        operation=norm_op,
+        target_id=resolved_target_id,
+        after=payload_data["after"],
+        scope=scope,
+    )
+    payload_hash = compute_payload_hash(payload_data)
 
     kind = (
         "finance_crud"
         if norm_entity.startswith("finance_") or norm_entity == "recurring_commitment"
         else "life_os_crud"
     )
-    scope = resolve_account_scope()
     prop = JarvisProposal(
         ownerId=scope.owner_id,
         tenantId=scope.tenant_id,
+        sessionId=session_id,
         source=source,
         kind=kind,
-        summary=summary[:240],
+        summary=(summary or f"{norm_op.upper()} {norm_entity}")[:240],
         payload=payload_data,
+        originalPayload=payload_data,
+        draftJson=draft,
         payloadHash=payload_hash,
         status="pending",
         expiresAt=datetime.now(UTC) + timedelta(hours=24),
+        revision=1,
     )
     from app.services.action_ledger import stamp_proposal_operation_key
 
+    evaluation = refresh_proposal_state(prop)
+    if summary:
+        prop.summary = summary[:240]
     stamp_proposal_operation_key(prop)
     db.add(prop)
     await db.commit()
@@ -739,9 +1131,13 @@ async def queue_crud_proposal(
         "entity": norm_entity,
         "operation": norm_op,
         "before": before,
-        "after": data,
+        "after": payload_data["after"],
         "batchGroupId": payload_data["batchGroupId"],
-        "status": "pending",
+        "status": prop.status,
+        "revision": prop.revision,
+        "payloadHash": prop.payloadHash,
+        "canApprove": evaluation["canApprove"],
+        "ok": True,
     }
 
 
@@ -796,7 +1192,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             await db.delete(row)
             return {"entity": "project", "operation": "delete", "id": target_id}
         for key in ("title", "summary", "status", "priority", "obsidianPath", "areaId", "goalId"):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
         if "targetDate" in data:
             row.targetDate = _parse_dt(data.get("targetDate"), tz_name=tz_name)
@@ -823,6 +1219,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 else None,
                 workspaceProjectId=data.get("workspaceProjectId"),
                 goalId=data.get("goalId"),
+                startAt=_parse_dt(data.get("startAt"), tz_name=tz_name),
+                recurrenceRule=data.get("recurrenceRule"),
             )
             db.add(row)
             await db.flush()
@@ -845,21 +1243,36 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             "projectTag",
             "workspaceProjectId",
             "goalId",
+            "recurrenceRule",
         ):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
-        if data.get("estimatedMinutes") is not None:
-            row.estimatedMinutes = int(data["estimatedMinutes"])
+        if "estimatedMinutes" in data:
+            row.estimatedMinutes = (
+                int(data["estimatedMinutes"]) if data.get("estimatedMinutes") is not None else None
+            )
         if "dueDate" in data:
             row.dueDate = _parse_dt(data.get("dueDate"), tz_name=tz_name)
+        if "startAt" in data:
+            row.startAt = _parse_dt(data.get("startAt"), tz_name=tz_name)
         return {"entity": "task", "operation": "update", "id": row.id}
 
     if entity == "subtask":
         if op == "create" and data.get("taskId"):
+            parent = (
+                await db.execute(
+                    select(JarvisTask).where(
+                        JarvisTask.id == str(data["taskId"]), *owned(JarvisTask, scope)
+                    )
+                )
+            ).scalar_one_or_none()
+            if parent is None:
+                return {"ok": False, "error": "Parent task not found"}
             sub = TaskSubtask(
                 taskId=str(data["taskId"]),
                 title=str(data.get("title") or "Subtask")[:200],
                 isCompleted=bool(data.get("isCompleted", False)),
+                sortOrder=int(data.get("sortOrder") or 0),
             )
             db.add(sub)
             await db.flush()
@@ -867,6 +1280,14 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         sub = (
             await db.execute(select(TaskSubtask).where(TaskSubtask.id == target_id))
         ).scalar_one_or_none()
+        if sub is not None:
+            parent = (
+                await db.execute(
+                    select(JarvisTask).where(JarvisTask.id == sub.taskId, *owned(JarvisTask, scope))
+                )
+            ).scalar_one_or_none()
+            if parent is None:
+                return {"ok": False, "error": "Subtask not found"}
         if sub is None:
             return {"ok": False, "error": "Subtask not found"}
         if op == "delete":
@@ -876,6 +1297,19 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             sub.title = str(data["title"])
         if "isCompleted" in data:
             sub.isCompleted = bool(data["isCompleted"])
+        if "sortOrder" in data and data.get("sortOrder") is not None:
+            sub.sortOrder = int(data["sortOrder"])
+        if "taskId" in data and data.get("taskId"):
+            next_parent = (
+                await db.execute(
+                    select(JarvisTask).where(
+                        JarvisTask.id == str(data["taskId"]), *owned(JarvisTask, scope)
+                    )
+                )
+            ).scalar_one_or_none()
+            if next_parent is None:
+                return {"ok": False, "error": "Parent task not found"}
+            sub.taskId = next_parent.id
         return {"entity": "subtask", "operation": "update", "id": sub.id}
 
     if entity == "habit":
@@ -887,8 +1321,12 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 description=data.get("description"),
                 targetDays=int(data.get("targetDays") or 7),
                 cadence=str(data.get("cadence") or "daily"),
+                scheduledDays=list(data.get("scheduledDays") or []),
                 targetPerWeek=int(data.get("targetPerWeek") or 7),
+                areaId=data.get("areaId"),
+                goalId=data.get("goalId"),
                 isActive=bool(data.get("isActive", True)),
+                sortOrder=int(data.get("sortOrder") or 0),
             )
             db.add(row)
             await db.flush()
@@ -906,8 +1344,17 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             await db.delete(row)
             return {"entity": "habit", "operation": "delete", "id": target_id}
-        for key in ("name", "description", "cadence", "isActive", "areaId", "goalId"):
-            if key in data and data[key] is not None:
+        for key in (
+            "name",
+            "description",
+            "cadence",
+            "isActive",
+            "areaId",
+            "goalId",
+            "scheduledDays",
+            "sortOrder",
+        ):
+            if key in data:
                 setattr(row, key, data[key])
         if data.get("targetDays") is not None:
             row.targetDays = int(data["targetDays"])
@@ -919,7 +1366,22 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         habit_name = str(data.get("habitName") or data.get("name") or "").strip()
         if not habit_name:
             return {"ok": False, "error": "Missing habitName"}
-        today_date = datetime.now(UTC).astimezone(resolve_timezone(tz_name)).date()
+        hdef = (
+            await db.execute(
+                select(HabitDefinition).where(
+                    HabitDefinition.name == habit_name,
+                    *owned(HabitDefinition, scope),
+                )
+            )
+        ).scalar_one_or_none()
+        if hdef is None:
+            return {"ok": False, "error": "Habit not found"}
+        log_date = data.get("logDate")
+        today_date = (
+            date.fromisoformat(str(log_date)[:10])
+            if log_date
+            else datetime.now(UTC).astimezone(resolve_timezone(tz_name)).date()
+        )
         existing = (
             await db.execute(
                 select(HabitLog).where(
@@ -929,35 +1391,30 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                 )
             )
         ).scalar_one_or_none()
+        desired = bool(data.get("completed", True))
         if existing is None:
-            hdef = (
-                await db.execute(
-                    select(HabitDefinition).where(
-                        HabitDefinition.name == habit_name,
-                        *owned(HabitDefinition, scope),
-                    )
-                )
-            ).scalar_one_or_none()
-            if hdef is None:
-                db.add(
-                    stamp_scope(
-                        HabitDefinition(name=habit_name),
-                        scope,
-                    )
-                )
             db.add(
                 stamp_scope(
                     HabitLog(
                         habitName=habit_name,
                         logDate=today_date,
-                        completed=bool(data.get("completed", True)),
+                        completed=desired,
                         notes=data.get("notes"),
                     ),
                     scope,
                 )
             )
+        elif desired and existing.completed:
+            return {
+                "entity": "habit_log",
+                "operation": "noop",
+                "habitName": habit_name,
+                "completed": True,
+            }
         else:
-            existing.completed = bool(data.get("completed", True))
+            existing.completed = desired
+            if "notes" in data:
+                existing.notes = data.get("notes")
         return {"entity": "habit_log", "operation": "upsert", "habitName": habit_name}
 
     if entity == "goal":
@@ -974,6 +1431,8 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
                     goalType=str(data.get("goalType") or "numeric"),
                     status=str(data.get("status") or "active"),
                     targetDate=_parse_dt(data.get("targetDate")),
+                    areaId=data.get("areaId"),
+                    parentGoalId=data.get("parentGoalId"),
                 ),
                 scope,
             )
@@ -1001,12 +1460,14 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             "areaId",
             "parentGoalId",
         ):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
-        if data.get("target") is not None:
-            row.target = float(data["target"])
-        if data.get("current") is not None:
-            row.current = float(data["current"])
+        if "target" in data:
+            row.target = float(data["target"]) if data.get("target") is not None else None
+        if "current" in data:
+            row.current = float(data["current"]) if data.get("current") is not None else 0.0
+        if data.get("parentGoalId") and str(data["parentGoalId"]) == str(row.id):
+            return {"ok": False, "error": "A goal cannot be its own parent"}
         if "targetDate" in data:
             row.targetDate = _parse_dt(data.get("targetDate"), tz_name=tz_name)
         return {"entity": "goal", "operation": "update", "id": row.id}
@@ -1015,8 +1476,23 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "create":
             title = str(data.get("name") or proposal.summary)[:100]
             slug = str(data.get("slug") or title.lower().replace(" ", "-"))[:80]
+            collision = (
+                await db.execute(
+                    select(LifeArea).where(LifeArea.slug == slug, *owned(LifeArea, scope))
+                )
+            ).scalar_one_or_none()
+            if collision is not None:
+                return {"ok": False, "error": "An area with this slug already exists"}
             row = stamp_scope(
-                LifeArea(slug=slug, name=title, description=data.get("description")),
+                LifeArea(
+                    slug=slug,
+                    name=title,
+                    description=data.get("description"),
+                    icon=str(data.get("icon") or "compass"),
+                    colorToken=str(data.get("colorToken") or "neutral"),
+                    sortOrder=int(data.get("sortOrder") or 0),
+                    isArchived=bool(data.get("isArchived", False)),
+                ),
                 scope,
             )
             db.add(row)
@@ -1032,22 +1508,27 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if op == "delete":
             row.isArchived = True
             return {"entity": "area", "operation": "archive", "id": target_id}
-        for key in ("name", "description", "isArchived"):
-            if key in data and data[key] is not None:
+        for key in ("name", "description", "isArchived", "icon", "colorToken", "sortOrder", "slug"):
+            if key in data:
                 setattr(row, key, data[key])
         return {"entity": "area", "operation": "update", "id": row.id}
 
     if entity == "finance_entry":
         if op == "create":
-            rupees = float(data.get("amount") or data.get("amountRupees") or 0.0)
-            paise = int(data.get("amountPaise") or max(1, round(rupees * 100)))
+            try:
+                parsed = parse_finance_amount(data, allow_missing=False)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            if parsed is None:
+                return {"ok": False, "error": "Enter an amount in rupees"}
             row = stamp_scope(
                 FinanceEntry(
-                    amount=rupees or (paise / 100.0),
-                    amountPaise=paise,
+                    amount=parsed.rupees,
+                    amountPaise=parsed.paise,
                     type=str(data.get("type") or "expense"),
                     category=str(data.get("category") or "general"),
                     description=str(data.get("description") or proposal.summary),
+                    date=_parse_dt(data.get("date"), tz_name=tz_name) or datetime.now(UTC),
                 ),
                 scope,
             )
@@ -1065,16 +1546,24 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
         if row is None:
             return {"ok": False, "error": "Finance entry not found"}
         if op == "delete":
+            reason = str(data.get("reason") or data.get("voidReason") or "").strip()
+            if not reason:
+                return {"ok": False, "error": "Void requires a reason"}
             row.voidedAt = datetime.now(UTC)
-            row.voidReason = str(data.get("reason") or "Voided via AI approval")
+            row.voidReason = reason
             return {"entity": "finance_entry", "operation": "void", "id": target_id}
         for key in ("category", "description", "type"):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
-        if data.get("amount") is not None or data.get("amountRupees") is not None:
-            rupees = float(data.get("amount") or data.get("amountRupees") or 0.0)
-            row.amount = rupees
-            row.amountPaise = round(rupees * 100)
+        if any(key in data for key in ("amount", "amountRupees", "amountPaise")):
+            try:
+                parsed = parse_finance_amount(data, allow_missing=False)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            if parsed is None:
+                return {"ok": False, "error": "Enter an amount in rupees"}
+            row.amount = parsed.rupees
+            row.amountPaise = parsed.paise
         return {"entity": "finance_entry", "operation": "update", "id": row.id}
 
     if entity == "finance_budget":
@@ -1091,26 +1580,48 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             if row:
                 await db.delete(row)
             return {"entity": "finance_budget", "operation": "delete", "id": target_id}
-        rupees = float(data.get("monthlyLimitRupees") or data.get("amount") or 0.0)
-        paise = int(data.get("monthlyLimitPaise") or max(1, round(rupees * 100)))
-        existing = (
-            await db.execute(
-                select(FinanceBudget).where(
-                    FinanceBudget.category == cat,
-                    *owned(FinanceBudget, scope),
+        try:
+            parsed = parse_finance_amount(data, allow_missing=False)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if parsed is None:
+            return {"ok": False, "error": "Enter an amount in rupees"}
+        paise = parsed.paise
+        existing = None
+        if target_id:
+            existing = (
+                await db.execute(
+                    select(FinanceBudget).where(
+                        FinanceBudget.id == target_id,
+                        *owned(FinanceBudget, scope),
+                    )
                 )
-            )
-        ).scalar_one_or_none()
+            ).scalar_one_or_none()
+        if existing is None:
+            existing = (
+                await db.execute(
+                    select(FinanceBudget).where(
+                        FinanceBudget.category == cat,
+                        *owned(FinanceBudget, scope),
+                    )
+                )
+            ).scalar_one_or_none()
         if existing:
+            if op == "create":
+                return {
+                    "ok": False,
+                    "error": "A budget already exists for this category. Review the update instead.",
+                }
             existing.monthlyLimitPaise = paise
-            existing.isActive = True
+            if "isActive" in data and data["isActive"] is not None:
+                existing.isActive = bool(data["isActive"])
             return {"entity": "finance_budget", "operation": "update", "id": existing.id}
         row = FinanceBudget(
             tenantId=scope.tenant_id,
             ownerId=scope.owner_id,
             category=cat,
             monthlyLimitPaise=paise,
-            isActive=True,
+            isActive=bool(data.get("isActive", True)),
         )
         db.add(row)
         await db.flush()
@@ -1118,8 +1629,13 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
 
     if entity == "recurring_commitment":
         if op == "create":
-            rupees = float(data.get("amountRupees") or data.get("amount") or 0.0)
-            paise = int(data.get("amountPaise") or max(1, round(rupees * 100)))
+            try:
+                parsed = parse_finance_amount(data, allow_missing=False)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            if parsed is None:
+                return {"ok": False, "error": "Enter an amount in rupees"}
+            paise = parsed.paise
             row = stamp_scope(
                 RecurringCommitment(
                     title=str(data.get("title") or proposal.summary),
@@ -1147,8 +1663,17 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             await db.delete(row)
             return {"entity": "recurring_commitment", "operation": "delete", "id": target_id}
         for key in ("title", "category", "note", "isActive"):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
+        if any(key in data for key in ("amount", "amountRupees", "amountPaise")):
+            try:
+                parsed = parse_finance_amount(data, allow_missing=False)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            if parsed is not None:
+                row.amountPaise = parsed.paise
+        if data.get("dayOfMonth") is not None:
+            row.dayOfMonth = int(data["dayOfMonth"])
         return {"entity": "recurring_commitment", "operation": "update", "id": row.id}
 
     if entity == "reminder":
@@ -1192,9 +1717,9 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             "relatedTaskId",
             "relatedHabitName",
         ):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
-        if data.get("dueAt") is not None:
+        if "dueAt" in data:
             parsed_due = _parse_dt(data.get("dueAt"), tz_name=tz_name)
             if parsed_due is not None:
                 row.dueAt = parsed_due
@@ -1243,7 +1768,7 @@ async def execute_crud_proposal(db: AsyncSession, proposal: JarvisProposal) -> d
             "voiceBriefing",
             "rationale",
         ):
-            if key in data and data[key] is not None:
+            if key in data:
                 setattr(row, key, data[key])
         if isinstance(data.get("weekdays"), list):
             row.weekdays = [str(w) for w in data["weekdays"]]

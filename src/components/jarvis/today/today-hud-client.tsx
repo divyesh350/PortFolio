@@ -1,4 +1,5 @@
 "use client";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { ProposalPreview } from "@/components/jarvis/proposal-preview";
 import { ConnectedToolsPanel } from "@/components/jarvis/today/connected-tools-panel";
 import { NeuralCoreCanvas } from "@/components/jarvis/today/neural-core-canvas";
@@ -149,6 +150,7 @@ export function TodayHudClient() {
                   <div className="min-w-0 wrap-anywhere text-cd-text">
                     {p.summary}
                     <ProposalPreview payload={p.payload} />
+                    <ApprovalEditor proposalId={p.id} payload={p.payload} />
                   </div>
                   {p.kind === "browser_apply_submit" ? (
                     <Link href="/browser" className="shrink-0 underline">

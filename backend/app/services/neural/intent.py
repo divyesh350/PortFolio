@@ -61,6 +61,20 @@ _NON_ACTION_FINANCE_RE = re.compile(
     r"unpaid|estimate[sd]?|budget(?:ing)?\s+for|earn|income|salary|if\s+i|suppose)\b",
     re.IGNORECASE,
 )
+_PLANNING_ONLY_FINANCE_RE = re.compile(
+    r"\b(?:plan(?:ning)?\s+(?:my\s+)?(?:monthly\s+)?budget|monthly\s+budget|"
+    r"without\s+creating\s+(?:any\s+)?(?:ledger\s+)?transactions|"
+    r"no\s+ledger\s+transactions|planning\s+only)\b",
+    re.IGNORECASE,
+)
+_SAVE_BUDGETS_RE = re.compile(
+    r"\b(?:save\s+(?:these\s+)?budgets?|set\s+(?:the\s+)?(?:monthly\s+)?budgets?)\b",
+    re.IGNORECASE,
+)
+_LOG_PAYMENT_RE = re.compile(
+    r"\b(?:i\s+paid|log|record|spent)\b.{0,40}\b(?:₹|rs\.?|inr|\d)",
+    re.IGNORECASE,
+)
 
 _ACK_ONLY_ENABLE_RE = re.compile(
     r"\b(?:just\s+acknowledge|only\s+acknowledge|acknowledge\s+only|"
@@ -443,6 +457,22 @@ def extract_job_constraints(prompt: str) -> dict[str, Any]:
     return out
 
 
+def is_planning_only_finance_request(prompt: str) -> bool:
+    """True when the owner asked to plan money without writing ledger records."""
+    clean = prompt or ""
+    if _SAVE_BUDGETS_RE.search(clean) or _LOG_PAYMENT_RE.search(clean):
+        return False
+    return bool(_PLANNING_ONLY_FINANCE_RE.search(clean))
+
+
+def is_save_budgets_request(prompt: str) -> bool:
+    return bool(_SAVE_BUDGETS_RE.search(prompt or ""))
+
+
+def is_explicit_finance_log_request(prompt: str) -> bool:
+    return bool(_LOG_PAYMENT_RE.search(prompt or ""))
+
+
 def is_non_action_finance_statement(prompt: str) -> bool:
     """Return True for future, hypothetical, planning, or negated payment statements."""
     if _REMINDER_CREATE_RE.match(prompt or "") or _TASK_CREATE_RE.match(prompt or ""):
@@ -450,6 +480,8 @@ def is_non_action_finance_statement(prompt: str) -> bool:
     # Job-search queries mentioning salary/pay filters are NOT personal finance statements.
     if is_job_search_request(prompt):
         return False
+    if is_planning_only_finance_request(prompt):
+        return True
     return bool(_NON_ACTION_FINANCE_RE.search(prompt or ""))
 
 
@@ -716,7 +748,10 @@ def _match_high_confidence_intent(
                 )
             )
         ):
-            rupees = float(amt_m.group(1))
+            from app.services.finance_amounts import parse_amount_value
+
+            parsed_amt = parse_amount_value(amt_m.group(1))
+            rupees = parsed_amt.rupees if parsed_amt else 0
             return {
                 "tool": "propose_crud",
                 "output_key": "life_os_proposal",
@@ -726,7 +761,7 @@ def _match_high_confidence_intent(
                     "summary": f"Log ₹{rupees:.0f} expense",
                     "data": {
                         "amount": rupees,
-                        "amountPaise": max(1, round(rupees * 100)),
+                        "amountPaise": parsed_amt.paise if parsed_amt else None,
                         "type": "expense",
                         "category": "food"
                         if any(k in low for k in ("lunch", "dinner", "coffee"))

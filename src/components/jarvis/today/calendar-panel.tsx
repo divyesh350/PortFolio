@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { decideProposalRequest } from "@/lib/proposal-decide";
 import { workspace } from "@/lib/workspace-client";
 type Entry = {
   id: string;
@@ -97,9 +98,11 @@ export default function CalendarPanel() {
     setError("");
     try {
       if (preview) {
-        await workspace("proposals/" + preview.proposalId + "/decide", {
-          action,
-        });
+        const decideRes = await decideProposalRequest(
+          preview.proposalId,
+          action as "approve" | "reject",
+        );
+        if (!decideRes.ok) throw new Error("Could not record this decision.");
         review(undefined);
         edit(undefined);
         refresh((x) => x + 1);

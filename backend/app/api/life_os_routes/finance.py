@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -17,6 +17,7 @@ from app.db.models.life_os import (
     FinanceEntry,
     RecurringCommitment,
 )
+from app.services.finance_amounts import parse_finance_amount
 from app.services.life_os_crud import invalidate_life_os_snapshot_cache
 
 router = APIRouter()
@@ -150,8 +151,16 @@ async def create_budget(
         raise HTTPException(
             status_code=409, detail=f"Budget for '{payload.category}' already exists"
         )
+    try:
+        parsed = parse_finance_amount(
+            {"monthlyLimitPaise": payload.monthlyLimitPaise}, allow_missing=False
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if parsed is None:
+        raise HTTPException(status_code=422, detail="Enter an amount in rupees")
     budget = stamp_scope(
-        FinanceBudget(category=payload.category, monthlyLimitPaise=payload.monthlyLimitPaise),
+        FinanceBudget(category=payload.category, monthlyLimitPaise=parsed.paise),
         scope,
     )
     db.add(budget)
@@ -180,7 +189,18 @@ async def update_budget(
     ).scalar_one_or_none()
     if not budget:
         raise HTTPException(status_code=404, detail="Budget not found")
-    for field, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "monthlyLimitPaise" in updates:
+        try:
+            parsed = parse_finance_amount(
+                {"monthlyLimitPaise": updates["monthlyLimitPaise"]}, allow_missing=False
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if parsed is None:
+            raise HTTPException(status_code=422, detail="Enter an amount in rupees")
+        updates["monthlyLimitPaise"] = parsed.paise
+    for field, val in updates.items():
         setattr(budget, field, val)
     await commit_life_os_write(db, action="Budget")
     await db.refresh(budget)
@@ -243,10 +263,19 @@ async def create_finance_entry(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     scope = resolve_account_scope()
+    try:
+        parsed = parse_finance_amount(
+            {"amount": payload.amount, "amountPaise": payload.amountPaise},
+            allow_missing=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if parsed is None:
+        raise HTTPException(status_code=422, detail="Enter an amount in rupees")
     entry = stamp_scope(
         FinanceEntry(
-            amount=payload.amount,
-            amountPaise=payload.amountPaise,
+            amount=parsed.rupees,
+            amountPaise=parsed.paise,
             type=payload.type,
             category=payload.category,
             description=payload.description,
@@ -280,7 +309,17 @@ async def update_finance_entry(
     ).scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Finance entry not found")
-    for field, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "amount" in updates or "amountPaise" in updates:
+        try:
+            parsed = parse_finance_amount(updates, allow_missing=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if parsed is None:
+            raise HTTPException(status_code=422, detail="Enter an amount in rupees")
+        updates["amount"] = parsed.rupees
+        updates["amountPaise"] = parsed.paise
+    for field, val in updates.items():
         setattr(entry, field, val)
     await commit_life_os_write(db, action="Finance entry")
     await db.refresh(entry)
@@ -306,7 +345,8 @@ async def delete_finance_entry(
     ).scalar_one_or_none()
     if not entry:
         raise HTTPException(status_code=404, detail="Finance entry not found")
-    await db.delete(entry)
+    entry.voidedAt = datetime.now(UTC)
+    entry.voidReason = entry.voidReason or "Voided from Life OS"
     await commit_life_os_write(db, action="Finance entry")
     await invalidate_life_os_snapshot_cache(get_redis(request))
     return {"success": True}
@@ -335,11 +375,17 @@ async def create_commitment(
     db: DatabaseSession,
 ) -> dict[str, Any]:
     scope = resolve_account_scope()
+    try:
+        parsed = parse_finance_amount({"amountPaise": payload.amountPaise}, allow_missing=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if parsed is None:
+        raise HTTPException(status_code=422, detail="Enter an amount in rupees")
     commitment = stamp_scope(
         RecurringCommitment(
             title=payload.title,
             category=payload.category,
-            amountPaise=payload.amountPaise,
+            amountPaise=parsed.paise,
             dayOfMonth=payload.dayOfMonth,
             note=payload.note,
         ),
@@ -371,7 +417,18 @@ async def update_commitment(
     ).scalar_one_or_none()
     if not commitment:
         raise HTTPException(status_code=404, detail="Commitment not found")
-    for field, val in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    if "amountPaise" in updates:
+        try:
+            parsed = parse_finance_amount(
+                {"amountPaise": updates["amountPaise"]}, allow_missing=False
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if parsed is None:
+            raise HTTPException(status_code=422, detail="Enter an amount in rupees")
+        updates["amountPaise"] = parsed.paise
+    for field, val in updates.items():
         setattr(commitment, field, val)
     await commit_life_os_write(db, action="Commitment")
     await db.refresh(commitment)

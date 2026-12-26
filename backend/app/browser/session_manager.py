@@ -319,6 +319,9 @@ async def ensure_submit_proposal(
     from app.services.action_ledger import stamp_proposal_operation_key
 
     stamp_proposal_operation_key(prop)
+    from app.services.approval_drafts import prepare_connected_proposal
+
+    prepare_connected_proposal(prop)
     db.add(prop)
     await db.flush()
     session_row.submitProposalId = prop.id

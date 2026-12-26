@@ -25,6 +25,10 @@ export default function FinancePanel({
   return (
     <>
       <div className="space-y-4">
+        <p className="font-mono text-3xs text-cd-muted">
+          Transactions ({entries.length}) · Monthly budgets ({budgets.length}) ·
+          Commitments ({commitments.length}) · Planning stays off the ledger
+        </p>
         <form
           onSubmit={createFinanceEntry}
           className="flex flex-wrap gap-2 rounded-xl border border-cd-line bg-cd-surface/85 p-3 backdrop-blur-md"
@@ -115,8 +119,8 @@ export default function FinancePanel({
                         ).toLocaleString("en-IN")}
                       </span>
                       <ConfirmDialog
-                        title="Delete entry"
-                        description={`Delete "${entry.description}" permanently?`}
+                        title="Void entry"
+                        description={`Void "${entry.description}" and keep the history?`}
                         onConfirm={() => deleteFinanceEntry(entry.id)}
                         trigger={
                           <Button variant="ghost" size="sm">

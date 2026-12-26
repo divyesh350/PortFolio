@@ -1,6 +1,6 @@
 # JARVIS & Portfolio — documentation index
 
-See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0027_skill_learning_rls`**.
+See [the v17 review](./jarvis-v17-review.md) for changes and outstanding requirements since [the system design baseline](./jarvis-system-design.md#22-current-product-how-every-feature-works). The migration head is **`0028_editable_approvals`**.
 
 Older PRDs are release snapshots. They describe the design at that version. They are not the running architecture.
 
@@ -56,4 +56,5 @@ Prisma `prisma/migrations/` and Alembic `backend/alembic/versions/` stay aligned
 | `0024_task_dependencies`           | Task scheduling fields and `TaskDependency`                               |
 | `0025_drop_persona_single_active`  | Drops `idx_persona_single_active`                                         |
 | `0026_skill_learning`              | Skill versions, learning episodes, evaluation results                     |
-| **`0027_skill_learning_rls`**      | FORCE RLS on `SkillVersion`, `LearningEpisode`, `EvaluationResult`        |
+| `0027_skill_learning_rls`          | FORCE RLS on `SkillVersion`, `LearningEpisode`, `EvaluationResult`        |
+| **`0028_editable_approvals`**      | Proposal drafts, revision binding, and `editableApprovalsEnabled`         |

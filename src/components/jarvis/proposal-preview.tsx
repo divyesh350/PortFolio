@@ -1,9 +1,13 @@
+import { DestinationPreview } from "@/components/jarvis/approvals/destination-preview";
+
 export function ProposalPreview({
   payload,
 }: {
   payload?: Record<string, unknown>;
 }) {
   if (!payload) return null;
+  if (typeof payload.entity === "string")
+    return <DestinationPreview payload={payload} />;
   if (typeof payload.body === "string" && payload.to)
     return (
       <div className="mt-2 max-h-52 overflow-auto rounded-md border border-cd-line p-3 text-xs wrap-anywhere whitespace-pre-wrap">

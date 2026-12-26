@@ -5,7 +5,9 @@
  */
 
 "use client";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { ProposalPreview } from "@/components/jarvis/proposal-preview";
+import { decideProposalRequest } from "@/lib/proposal-decide";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -80,14 +82,7 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
   ) => {
     setBusyId(proposalId);
     try {
-      await fetch(
-        `/api/jarvis/proposals/${encodeURIComponent(proposalId)}/decide`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        },
-      );
+      await decideProposalRequest(proposalId, action);
       await loadMessages(activeSessionId);
     } finally {
       setBusyId(null);
@@ -317,6 +312,11 @@ export default function ContextDrawerPanel(workspace: ChatWorkspace) {
               >
                 <p className="text-xs font-medium text-cd-text">{p.summary}</p>
                 <ProposalPreview payload={p.payload} />
+                <ApprovalEditor
+                  proposalId={p.proposalId}
+                  payload={p.payload}
+                  onResolved={() => void loadMessages(activeSessionId)}
+                />
                 <div className="flex gap-1.5">
                   <button
                     type="button"

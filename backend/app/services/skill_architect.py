@@ -167,6 +167,9 @@ async def maybe_suggest_skill_from_turn(
     from app.services.action_ledger import stamp_proposal_operation_key
 
     stamp_proposal_operation_key(prop)
+    from app.services.approval_drafts import prepare_connected_proposal
+
+    prepare_connected_proposal(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)

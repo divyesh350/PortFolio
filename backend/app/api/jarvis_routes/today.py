@@ -488,6 +488,8 @@ async def get_today_overview(
                 "kind": p.kind,
                 "summary": p.summary,
                 "payload": p.payload,
+                "payloadHash": p.payloadHash,
+                "revision": p.revision,
                 "status": p.status,
                 "expiresAt": p.expiresAt.isoformat() if p.expiresAt else None,
                 "createdAt": p.createdAt.isoformat() if p.createdAt else None,

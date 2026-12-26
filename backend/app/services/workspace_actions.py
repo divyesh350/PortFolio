@@ -215,6 +215,9 @@ async def queue_workspace_write(db, cred, data, summary):
     from app.services.action_ledger import stamp_proposal_operation_key
 
     stamp_proposal_operation_key(prop)
+    from app.services.approval_drafts import prepare_connected_proposal
+
+    prepare_connected_proposal(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)
@@ -222,8 +225,10 @@ async def queue_workspace_write(db, cred, data, summary):
         "proposalId": prop.id,
         "kind": prop.kind,
         "summary": prop.summary,
-        "status": "pending",
-        "payload": data,
+        "status": prop.status,
+        "payload": prop.payload,
+        "revision": prop.revision,
+        "payloadHash": prop.payloadHash,
     }
 
 

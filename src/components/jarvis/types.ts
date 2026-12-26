@@ -140,6 +140,8 @@ export interface PendingProposalDto {
   kind: string;
   summary: string;
   payload?: Record<string, unknown>;
+  payloadHash?: string;
+  revision?: number;
   status: string;
   expiresAt: string;
   createdAt: string;
@@ -156,6 +158,8 @@ export interface TurnProposalDto {
   after?: Record<string, unknown> | null;
   batchGroupId?: string;
   status: string;
+  revision?: number;
+  payloadHash?: string;
 }
 
 export interface BrowserProviderOptionDto {

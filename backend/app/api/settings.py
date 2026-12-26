@@ -107,6 +107,7 @@ class SettingsUpdate(BaseModel):
     proactiveJobFollowupEnabled: bool | None = None
     proactiveTelegramEnabled: bool | None = None
     skillLearningEnabled: bool | None = None
+    editableApprovalsEnabled: bool | None = None
     voiceFallbackConfig: dict[str, Any] | None = None
     decisionIntelligence: dict[str, Any] | None = None
     swarm: dict[str, Any] | None = None
@@ -191,6 +192,7 @@ async def get_settings(
         ),
         "proactiveTelegramEnabled": getattr(jarvis_settings, "proactiveTelegramEnabled", False),
         "skillLearningEnabled": getattr(jarvis_settings, "skillLearningEnabled", False),
+        "editableApprovalsEnabled": getattr(jarvis_settings, "editableApprovalsEnabled", False),
         "voiceFallbackConfig": merge_voice_fallback_config(
             (jarvis_settings.modelPreferences or {}).get("voice")
         ),
@@ -270,6 +272,7 @@ async def update_settings(
         "proactiveJobFollowupEnabled",
         "proactiveTelegramEnabled",
         "skillLearningEnabled",
+        "editableApprovalsEnabled",
     }
     for field, val in payload.model_dump(exclude_unset=True).items():
         if field in jarvis_fields:

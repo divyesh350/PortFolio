@@ -200,6 +200,70 @@ def format_cashflow_reply(plan: CashflowPlan, *, is_update: bool = False) -> str
     )
 
 
+_TAKEHOME_RE = re.compile(
+    rf"\b(?:take[- ]?home|income|salary)\s*(?:is|of|:)?\s*{_AMOUNT_PART}",
+    re.IGNORECASE,
+)
+_FOOD_RE = re.compile(
+    rf"(?:\bfood\b[^.\n]{{0,24}}?{_AMOUNT_PART}|{_AMOUNT_PART}\s+(?:on|for)\s+food\b)",
+    re.IGNORECASE,
+)
+_RENT_WORD_RE = re.compile(
+    rf"(?:\brent\b[^.\n]{{0,24}}?{_AMOUNT_PART}|{_AMOUNT_PART}\s+(?:on|for)\s+rent\b)",
+    re.IGNORECASE,
+)
+
+
+def parse_budget_worksheet(text: str) -> dict[str, Any] | None:
+    """Parse a planning worksheet from take-home plus named planned costs."""
+    income = None
+    inc_m = _TAKEHOME_RE.search(text) or _INCOME_RE.search(text)
+    if inc_m:
+        income = _to_rupees(
+            inc_m.group(1), inc_m.group(2) if inc_m.lastindex and inc_m.lastindex >= 2 else None
+        )
+    costs: dict[str, int] = {}
+    rent_m = _RENT_WORD_RE.search(text) or _RENT_SINGLE_RE.search(text)
+    if rent_m:
+        groups = [g for g in rent_m.groups() if g is not None]
+        if groups:
+            costs["rent"] = _to_rupees(groups[0], groups[1] if len(groups) > 1 else None)
+    food_m = _FOOD_RE.search(text)
+    if food_m:
+        groups = [g for g in food_m.groups() if g is not None]
+        if groups:
+            costs["food"] = _to_rupees(groups[0], groups[1] if len(groups) > 1 else None)
+    if income is None and not costs:
+        return None
+    allocated = sum(costs.values())
+    unallocated = (int(income) - allocated) if income is not None else None
+    return {
+        "income": income,
+        "incomeKind": "expected",
+        "costs": costs,
+        "costKind": "planned",
+        "allocated": allocated,
+        "unallocated": unallocated,
+        "planningOnly": True,
+    }
+
+
+def format_budget_worksheet_reply(sheet: dict[str, Any]) -> str:
+    income = sheet.get("income")
+    costs = sheet.get("costs") or {}
+    lines = ["**Planning only · No ledger transactions**", ""]
+    if income is not None:
+        lines.append(f"- Expected take-home: **{format_inr(int(income))}**")
+    for name, amount in costs.items():
+        lines.append(f"- Planned {name}: **{format_inr(int(amount))}**")
+    lines.append(f"- Allocated: **{format_inr(int(sheet.get('allocated') or 0))}**")
+    if sheet.get("unallocated") is not None:
+        lines.append(f"- Unallocated: **{format_inr(int(sheet['unallocated']))}**")
+    lines.append("")
+    lines.append("Income, expense, and net in the actual ledger stay unchanged.")
+    return "\n".join(lines)
+
+
 def load_cashflow_defaults_from_facts(facts: list[dict[str, Any]]) -> dict[str, Any]:
     """Reconstruct numeric cash-flow baselines strictly from active private memory facts."""
     out: dict[str, Any] = {}

@@ -10,7 +10,7 @@ Single Python API for the portfolio CMS and the JARVIS OS. How each feature beha
 | `app.browser.worker.WorkerSettings` | Compose service `worker` (`arq …`) | `execute_browser_session_job`, `suggest_skill_from_turn_job`, `distill_turn_memory_job` |
 | `app.owner_main:app`                | Not in `docker-compose.yml`        | Stub `GET /api/owner/health` only                                                       |
 
-Prisma deploys the shared schema. The aligned Alembic head is **`0027_skill_learning_rls`** (Prisma migration `20261225010000_skill_learning_rls`). See [JARVIS database migrations](../docs/JARVIS-DATABASE-MIGRATIONS.md) for ownership, verification, and recovery.
+Prisma deploys the shared schema. The aligned Alembic head is **`0028_editable_approvals`** (Prisma migration `20261226000000_editable_approvals`). See [JARVIS database migrations](../docs/JARVIS-DATABASE-MIGRATIONS.md) for ownership, verification, and recovery.
 
 ## What the API does
 
@@ -35,7 +35,7 @@ Prisma deploys the shared schema. The aligned Alembic head is **`0027_skill_lear
 
 ```text
 backend/
-├── alembic/versions/          # 0001 … 0027_skill_learning_rls
+├── alembic/versions/          # 0001 … 0028_editable_approvals
 ├── app/
 │   ├── main.py                # FastAPI app, IST scheduler, router mount
 │   ├── owner_main.py          # Health stub, not started by Compose

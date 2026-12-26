@@ -100,6 +100,15 @@ export default function WorkspacePanel({
             />
             <span>Learn from verified skill runs</span>
           </label>
+          <label className="flex items-center gap-3 text-xs text-cd-text">
+            <Switch
+              checked={formData.editableApprovalsEnabled}
+              onCheckedChange={(checked) =>
+                setFormData({ ...formData, editableApprovalsEnabled: checked })
+              }
+            />
+            <span>Edit AI approvals before saving</span>
+          </label>
           <div className="flex items-center gap-2">
             <label className="font-mono text-3xs text-cd-muted uppercase">
               Poll every (min)

@@ -58,6 +58,13 @@ from app.services.agent_registry import (
     AGENT_MAP,
     route_prompt_to_agents,
 )
+from app.services.approval_conversation import (
+    handle_draft_conversation,
+    load_active_session_draft,
+    same_draft_follow_up,
+)
+from app.services.approval_drafts import patch_proposal_draft
+from app.services.approval_fields import allowed_edit_fields
 from app.services.assistant_requests import browser_request, detail_request
 from app.services.calendar_mutations import (
     calendar_delete_reply,
@@ -79,6 +86,11 @@ from app.services.datetime_parser import (
 from app.services.decision import decision_engine, should_skip_decision_api
 from app.services.decision.telemetry import record_decision_event
 from app.services.decision.types import DecisionSettings
+from app.services.finance_planning import (
+    PLANNING_BANNER,
+    handle_planning_turn,
+    planning_blocks_finance_write,
+)
 from app.services.gmail_monitor import (
     queue_gmail_send_proposal,
     sync_and_triage_gmail,
@@ -127,6 +139,7 @@ from app.services.neural.intent import (
     is_done_signal,
     is_non_action_finance_statement,
     is_profile_recall_question,
+    is_save_budgets_request,
     review_entities,
 )
 from app.services.neural.listening import (
@@ -375,14 +388,44 @@ async def _dispatch_tool_call(
             orbit_id=orb,
             status="running",
         )
+        session_id = getattr(handle.run, "sessionId", None)
+        session_ctx = {}
+        if session_id:
+            from app.services.session_context import load_session_context
+
+            session_ctx = await load_session_context(db, redis_client, session_id)
+        if planning_blocks_finance_write(session_ctx, prompt, entity):
+            return {
+                "ok": False,
+                "error": f"{PLANNING_BANNER}. This turn cannot create ledger records.",
+            }
+        data = dict(args.get("data") or {})
+        if session_id:
+            existing = await load_active_session_draft(db, session_id)
+            if existing is not None and same_draft_follow_up(existing, entity, op, data):
+                allowed = allowed_edit_fields(entity)
+                set_fields = {key: value for key, value in data.items() if key in allowed}
+                if set_fields:
+                    patched = await patch_proposal_draft(
+                        db,
+                        existing,
+                        base_revision=int(existing.revision or 1),
+                        edit_id=f"tool-{existing.revision}-{entity}",
+                        set_fields=set_fields,
+                        clear_fields=[],
+                    )
+                    patched["ok"] = True
+                    patched["proposalId"] = existing.id
+                    return patched
         prop = await queue_crud_proposal(
             db,
             entity=entity,
             operation=op,
-            data=dict(args.get("data") or {}),
+            data=data,
             target_id=args.get("targetId"),
             match_title=args.get("matchTitle"),
             summary=args.get("summary"),
+            session_id=session_id,
         )
         if prop.get("ok") is False or not prop.get("proposalId"):
             await handle.emit(
@@ -1180,7 +1223,10 @@ async def _run_deterministic_fallback(
         if amt_m and any(
             k in low for k in ("log", "spent", "paid", "expense", "lunch", "dinner", "coffee")
         ):
-            rupees = float(amt_m.group(1))
+            from app.services.finance_amounts import parse_amount_value
+
+            parsed_amt = parse_amount_value(amt_m.group(1))
+            rupees = parsed_amt.rupees if parsed_amt else 0
             outputs["life_os_proposal"] = await _execute_tool_call(
                 db,
                 redis_client,
@@ -1192,7 +1238,7 @@ async def _run_deterministic_fallback(
                     "summary": f"Log ₹{rupees:.0f} expense",
                     "data": {
                         "amount": rupees,
-                        "amountPaise": max(1, round(rupees * 100)),
+                        "amountPaise": parsed_amt.paise if parsed_amt else None,
                         "type": "expense",
                         "category": "food"
                         if any(k in low for k in ("lunch", "dinner", "coffee"))
@@ -2201,6 +2247,106 @@ async def run_neural_turn(
             active_constraints.append(
                 "User asked to just acknowledge until they say done. Reply briefly confirming receipt only — no plans, advice, or actions."
             )
+
+        if session_ctx.get("financePlanningOnly"):
+            active_constraints.append(
+                "Planning only · No ledger transactions. Do not create expenses, budgets, or commitments unless the owner explicitly asks to save budgets or log a payment."
+            )
+        planning_turn = handle_planning_turn(effective_prompt, session_ctx)
+        if planning_turn is not None:
+            await save_session_context(db, redis_client, session_id, session_ctx)
+            reply_text = str(planning_turn["reply"])
+            model_used = str(planning_turn["model"])
+            await handle.finish("completed", reply_text)
+            if save_messages and session_id:
+                db.add(
+                    JarvisMessage(
+                        sessionId=session_id,
+                        role="assistant",
+                        content=reply_text,
+                        metadataJson={"runId": handle.run.id, "planningOnly": True},
+                    )
+                )
+                await db.commit()
+            return {
+                "reply": reply_text,
+                "sessionId": session_id,
+                "runId": handle.run.id,
+                "model": model_used,
+                "agents": ["life_os"],
+                "regions": regions,
+                "proposals": [],
+                "streamed": False,
+            }
+        if is_save_budgets_request(effective_prompt) and isinstance(
+            session_ctx.get("financePlan"), dict
+        ):
+            plan = session_ctx["financePlan"]
+            queued = []
+            for category, amount in (plan.get("costs") or {}).items():
+                queued.append(
+                    await queue_crud_proposal(
+                        db,
+                        entity="finance_budget",
+                        operation="create",
+                        data={
+                            "category": category,
+                            "monthlyLimitRupees": amount,
+                            "amount": amount,
+                        },
+                        summary=f"Save {category} budget ₹{amount}",
+                        session_id=session_id,
+                    )
+                )
+            session_ctx["financePlanningOnly"] = True
+            await save_session_context(db, redis_client, session_id, session_ctx)
+            reply_text = (
+                f"**{PLANNING_BANNER}**\n\nReview the planned category limits. "
+                "Saving them creates zero ledger entries."
+            )
+            await handle.finish("completed", reply_text)
+            return {
+                "reply": reply_text,
+                "sessionId": session_id,
+                "runId": handle.run.id,
+                "model": "finance_planning",
+                "agents": ["life_os"],
+                "regions": regions,
+                "proposals": queued,
+                "streamed": False,
+            }
+        if session_id:
+            draft_turn = await handle_draft_conversation(
+                db, session_id=session_id, prompt=effective_prompt
+            )
+            if draft_turn is not None:
+                reply_text = str(draft_turn["reply"])
+                model_used = str(draft_turn["model"])
+                await handle.finish("completed", reply_text)
+                if save_messages and session_id:
+                    db.add(
+                        JarvisMessage(
+                            sessionId=session_id,
+                            role="assistant",
+                            content=reply_text,
+                            metadataJson={
+                                "runId": handle.run.id,
+                                "focusApprove": bool(draft_turn.get("focusApprove")),
+                            },
+                        )
+                    )
+                    await db.commit()
+                return {
+                    "reply": reply_text,
+                    "sessionId": session_id,
+                    "runId": handle.run.id,
+                    "model": model_used,
+                    "agents": ["life_os"],
+                    "regions": regions,
+                    "proposals": list(draft_turn.get("proposals") or []),
+                    "streamed": False,
+                    "focusApprove": bool(draft_turn.get("focusApprove")),
+                }
 
         turn_intent = classify_turn_intent(effective_prompt)
         cashflow_plan = (
@@ -3969,6 +4115,9 @@ async def decide_proposal_with_side_effect(
     *,
     proposal: JarvisProposal,
     action: str,
+    revision: int | None = None,
+    payload_hash: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Reserve an approval before dispatch and persist its outcome."""
     if action not in ("approve", "reject"):
@@ -3980,8 +4129,16 @@ async def decide_proposal_with_side_effect(
     proposal = await lock_proposal(db, proposal_id)
     if proposal is None:
         raise HTTPException(404, "Proposal not found.")
+    if proposal.status == "draft":
+        raise HTTPException(422, "This draft is incomplete and cannot be approved yet.")
     if proposal.status != "pending":
         raise HTTPException(409, f"Proposal already {proposal.status}.")
+    if revision is not None and int(revision) != int(proposal.revision or 1):
+        raise HTTPException(409, "This approval is stale. Refresh and review the current revision.")
+    if payload_hash and payload_hash not in {proposal.payloadHash, proposal.payloadHash[:24]}:
+        raise HTTPException(409, "This approval is stale. Refresh and review the current revision.")
+    if idempotency_key:
+        proposal.destinationKey = proposal.destinationKey or idempotency_key[:120]
 
     now = datetime.now(UTC)
     kind = proposal.kind
@@ -4000,7 +4157,8 @@ async def decide_proposal_with_side_effect(
         proposal.status = invalid
         proposal.resolvedAt = now
         await db.commit()
-        raise HTTPException(409, f"Proposal {invalid}. Prepare a new proposal.")
+        code = 410 if invalid == "expired" else 409
+        raise HTTPException(code, f"Proposal {invalid}. Prepare a new proposal.")
 
     from app.services.action_ledger import (
         mark_operation_dispatching,
@@ -4060,9 +4218,14 @@ async def decide_proposal_with_side_effect(
         committing = False
         try:
             if kind == "finance_expense":
+                from app.services.finance_amounts import parse_finance_amount
+
+                parsed = parse_finance_amount(payload, allow_missing=False)
+                if parsed is None:
+                    raise ValueError("Enter an amount in rupees")
                 entry = FinanceEntry(
-                    amount=float(payload.get("amount") or 0.0),
-                    amountPaise=int(payload.get("amountPaise") or 0),
+                    amount=parsed.rupees,
+                    amountPaise=parsed.paise,
                     type=str(payload.get("type") or "expense"),
                     category=str(payload.get("category") or "general"),
                     description=str(payload.get("description") or summary),

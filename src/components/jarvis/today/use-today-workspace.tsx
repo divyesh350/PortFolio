@@ -13,6 +13,10 @@ import type {
   TodaySnapshotDto,
   TurnProposalDto,
 } from "@/components/jarvis/types";
+import {
+  batchDecideProposals,
+  decideProposalRequest,
+} from "@/lib/proposal-decide";
 import { useJarvisLiveStream } from "@/hooks/use-jarvis-live-stream";
 import { useTaskPresence } from "@/hooks/use-task-presence";
 import type { FallbackConfig } from "@/lib/voice-provider";
@@ -528,11 +532,7 @@ export function useTodayWorkspace() {
     setDecisionError("");
     try {
       coreRef.current?.pulseRegion("finance", "router", 2000);
-      const res = await fetch("/api/jarvis/proposals/batch-decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ proposalIds: ids, action: "approve" }),
-      });
+      const res = await batchDecideProposals(ids, "approve");
       if (res.ok) {
         const updates: Record<string, string> = {};
         const data = await res.json();
@@ -690,11 +690,7 @@ export function useTodayWorkspace() {
     setDecisionError("");
     try {
       coreRef.current?.pulseRegion("finance", "router", 2000);
-      const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
+      const res = await decideProposalRequest(proposalId, action);
       if (res.ok) {
         const { status: nextStatus, success, execution } = await res.json();
         if (typeof nextStatus !== "string")

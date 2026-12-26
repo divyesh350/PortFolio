@@ -11,7 +11,12 @@
  */
 
 "use client";
+import { ApprovalEditor } from "@/components/jarvis/approvals/approval-editor";
 import { ProposalPreview } from "@/components/jarvis/proposal-preview";
+import {
+  batchDecideProposals,
+  decideProposalRequest,
+} from "@/lib/proposal-decide";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -407,11 +412,7 @@ export function TurnActionCards({
     setBusyId(proposalId);
     setErrorMsg(null);
     try {
-      const res = await fetch(`/api/jarvis/proposals/${proposalId}/decide`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
+      const res = await decideProposalRequest(proposalId, action);
       if (res.ok) {
         const data = (await res.json()) as {
           status?: string;
@@ -470,11 +471,7 @@ export function TurnActionCards({
     setBusyId("batch");
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/jarvis/proposals/batch-decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ proposalIds: pendingIds, action: "approve" }),
-      });
+      const res = await batchDecideProposals(pendingIds, "approve");
       if (res.ok) {
         const next: Record<string, string> = {};
         const data = await res.json();
@@ -601,6 +598,19 @@ export function TurnActionCards({
                       {p.summary}
                     </div>
                     <ProposalPreview payload={p.payload} />
+                    {isPending ? (
+                      <ApprovalEditor
+                        proposalId={p.proposalId}
+                        payload={p.payload}
+                        onResolved={(status) => {
+                          setResolvedIds((prev) => ({
+                            ...prev,
+                            [p.proposalId]: status,
+                          }));
+                          onStateUpdated?.();
+                        }}
+                      />
+                    ) : null}
                   </div>
                   {isPending ? (
                     <div className="flex shrink-0 items-center gap-1.5">

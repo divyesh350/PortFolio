@@ -84,14 +84,22 @@ async def test_approval_reserves_once_and_persists_receipts(
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
 
             async def approve(proposal_id: str):
+                detail = await client.get(f"/api/jarvis/proposals/{proposal_id}")
+                body = detail.json() if detail.status_code == 200 else {}
                 return await client.post(
-                    f"/api/jarvis/proposals/{proposal_id}/decide", json={"action": "approve"}
+                    f"/api/jarvis/proposals/{proposal_id}/decide",
+                    json={
+                        "action": "approve",
+                        "revision": body.get("revision") or 1,
+                        "payloadHash": body.get("payloadHash") or digest,
+                        "idempotencyKey": f"approve-{proposal_id}",
+                    },
                 )
 
             responses = await asyncio.gather(approve("current"), approve("current"))
             assert len([response for response in responses if response.status_code == 200]) == 1
             assert all(response.status_code in (200, 409) for response in responses)
-            assert (await approve("expired")).status_code == 409
+            assert (await approve("expired")).status_code == 410
             assert (await approve("changed")).status_code == 409
             response = await approve("mail")
             assert response.json()["status"] == "queued"

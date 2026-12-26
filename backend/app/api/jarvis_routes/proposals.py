@@ -5,13 +5,18 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 
 from app.api.dependencies import DatabaseSession, SignedInAdmin
 from app.core.utils import get_redis, resolve_account_scope
 from app.db.models.jarvis import (
     JarvisProposal,
+)
+from app.services.approval_drafts import (
+    patch_proposal_draft,
+    serialize_proposal_detail,
+    suggest_proposal_fields,
 )
 from app.services.orchestrator import (
     decide_proposal_with_side_effect,
@@ -23,11 +28,84 @@ router = APIRouter()
 class ProposalDecision(BaseModel):
     action: str  # "approve" | "reject"
     reason: str | None = None
+    revision: int | None = None
+    payloadHash: str | None = None
+    idempotencyKey: str | None = None
+
+
+class BatchProposalItem(BaseModel):
+    proposalId: str
+    revision: int | None = None
+    payloadHash: str | None = None
+    idempotencyKey: str | None = None
 
 
 class BatchProposalDecision(BaseModel):
-    proposalIds: list[str]
+    proposalIds: list[str] = Field(default_factory=list)
+    items: list[BatchProposalItem] | None = None
     action: str  # "approve" | "reject"
+
+
+class ProposalPatch(BaseModel):
+    baseRevision: int
+    editId: str
+    set: dict[str, Any] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class ProposalSuggest(BaseModel):
+    baseRevision: int
+    fields: list[str]
+    instruction: str = ""
+
+
+def _serialize_list_row(p: JarvisProposal) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "source": p.source,
+        "kind": p.kind,
+        "summary": p.summary,
+        "payload": p.payload,
+        "payloadHash": p.payloadHash,
+        "revision": p.revision,
+        "executionReceipt": p.executionReceipt,
+        "status": p.status,
+        "sessionId": p.sessionId,
+        "expiresAt": p.expiresAt.isoformat(),
+        "resolvedAt": p.resolvedAt.isoformat() if p.resolvedAt else None,
+        "createdAt": p.createdAt.isoformat(),
+    }
+
+
+async def _load_scoped(db: Any, admin: Any, proposal_id: str) -> JarvisProposal:
+    scope = resolve_account_scope(admin)
+    proposal = (
+        await db.execute(
+            select(JarvisProposal).where(
+                JarvisProposal.id == proposal_id,
+                JarvisProposal.tenantId == scope.tenant_id,
+                JarvisProposal.ownerId == scope.owner_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not proposal:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    return proposal
+
+
+def _require_binding(payload: ProposalDecision, proposal: JarvisProposal) -> None:
+    if payload.action != "approve":
+        return
+    if payload.revision is None or not payload.payloadHash or not payload.idempotencyKey:
+        raise HTTPException(
+            status_code=422,
+            detail="Approval requires the current revision, payload binding, and idempotency key.",
+        )
+    if int(payload.revision) != int(proposal.revision or 1):
+        raise HTTPException(
+            status_code=409,
+            detail="This approval is stale. Refresh and review the current revision.",
+        )
 
 
 @router.get("/proposals")
@@ -48,22 +126,51 @@ async def list_proposals(
     if status:
         query = query.where(JarvisProposal.status == status)
     rows = (await db.execute(query)).scalars().all()
-    return [
-        {
-            "id": p.id,
-            "source": p.source,
-            "kind": p.kind,
-            "summary": p.summary,
-            "payload": p.payload,
-            "payloadHash": p.payloadHash,
-            "executionReceipt": p.executionReceipt,
-            "status": p.status,
-            "expiresAt": p.expiresAt.isoformat(),
-            "resolvedAt": p.resolvedAt.isoformat() if p.resolvedAt else None,
-            "createdAt": p.createdAt.isoformat(),
-        }
-        for p in rows
-    ]
+    return [_serialize_list_row(p) for p in rows]
+
+
+@router.get("/proposals/{proposal_id}")
+async def get_proposal(
+    proposal_id: str,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    proposal = await _load_scoped(db, admin, proposal_id)
+    return serialize_proposal_detail(proposal)
+
+
+@router.patch("/proposals/{proposal_id}")
+async def patch_proposal(
+    proposal_id: str,
+    payload: ProposalPatch,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    proposal = await _load_scoped(db, admin, proposal_id)
+    return await patch_proposal_draft(
+        db,
+        proposal,
+        base_revision=payload.baseRevision,
+        edit_id=payload.editId,
+        set_fields=payload.set,
+        clear_fields=payload.clear,
+    )
+
+
+@router.post("/proposals/{proposal_id}/suggest")
+async def suggest_proposal(
+    proposal_id: str,
+    payload: ProposalSuggest,
+    admin: SignedInAdmin,
+    db: DatabaseSession,
+) -> dict[str, Any]:
+    proposal = await _load_scoped(db, admin, proposal_id)
+    return await suggest_proposal_fields(
+        proposal,
+        base_revision=payload.baseRevision,
+        fields=payload.fields,
+        instruction=payload.instruction,
+    )
 
 
 @router.post("/proposals/{proposal_id}/decide")
@@ -74,28 +181,21 @@ async def decide_proposal(
     admin: SignedInAdmin,
     db: DatabaseSession,
 ) -> dict[str, Any]:
-    scope = resolve_account_scope(admin)
-    proposal = (
-        await db.execute(
-            select(JarvisProposal).where(
-                JarvisProposal.id == proposal_id,
-                JarvisProposal.tenantId == scope.tenant_id,
-                JarvisProposal.ownerId == scope.owner_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if not proposal:
-        raise HTTPException(status_code=404, detail="Proposal not found")
-    if proposal.status != "pending":
+    proposal = await _load_scoped(db, admin, proposal_id)
+    if proposal.status not in {"pending", "draft"}:
         raise HTTPException(status_code=409, detail=f"Proposal already {proposal.status}")
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
-
+    _require_binding(payload, proposal)
+    header_key = request.headers.get("X-Idempotency-Key")
     return await decide_proposal_with_side_effect(
         db,
         get_redis(request),
         proposal=proposal,
         action=payload.action,
+        revision=payload.revision,
+        payload_hash=payload.payloadHash,
+        idempotency_key=payload.idempotencyKey or header_key,
     )
 
 
@@ -110,6 +210,8 @@ async def batch_decide_proposals(
     scope = resolve_account_scope(admin)
     if payload.action not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail="Invalid action. Use 'approve' or 'reject'")
+    items = payload.items or [BatchProposalItem(proposalId=pid) for pid in payload.proposalIds[:20]]
+    ids = [item.proposalId for item in items][:20]
     results: list[dict[str, Any]] = []
     if (
         payload.action == "approve"
@@ -117,7 +219,7 @@ async def batch_decide_proposals(
             await db.execute(
                 select(JarvisProposal.id)
                 .where(
-                    JarvisProposal.id.in_(payload.proposalIds[:20]),
+                    JarvisProposal.id.in_(ids),
                     JarvisProposal.tenantId == scope.tenant_id,
                     JarvisProposal.ownerId == scope.owner_id,
                     JarvisProposal.kind.in_(
@@ -129,19 +231,51 @@ async def batch_decide_proposals(
         ).scalar_one_or_none()
     ):
         raise HTTPException(409, "Review each external action individually.")
-    for pid in payload.proposalIds[:20]:
+    loaded: list[tuple[BatchProposalItem, JarvisProposal]] = []
+    for item in items[:20]:
         prop = (
             await db.execute(
                 select(JarvisProposal).where(
-                    JarvisProposal.id == pid,
+                    JarvisProposal.id == item.proposalId,
                     JarvisProposal.tenantId == scope.tenant_id,
                     JarvisProposal.ownerId == scope.owner_id,
                 )
             )
         ).scalar_one_or_none()
-        if prop and prop.status == "pending":
-            res = await decide_proposal_with_side_effect(
-                db, get_redis(request), proposal=prop, action=payload.action
+        if not prop or prop.status != "pending":
+            if payload.action == "approve":
+                raise HTTPException(
+                    409,
+                    "A selected approval is no longer pending. Refresh before retrying.",
+                )
+            results.append(
+                {
+                    "proposalId": item.proposalId,
+                    "success": False,
+                    "status": getattr(prop, "status", "missing"),
+                }
             )
-            results.append(res)
+            continue
+        if payload.action == "approve":
+            if item.revision is None or not item.payloadHash:
+                raise HTTPException(422, "Batch approval requires each item's reviewed revision.")
+            if (
+                int(item.revision) != int(prop.revision or 1)
+                or item.payloadHash != prop.payloadHash
+            ):
+                raise HTTPException(409, "A selected approval is stale. Refresh before retrying.")
+        loaded.append((item, prop))
+    if payload.action == "approve" and any(not row[0].revision for row in loaded):
+        raise HTTPException(422, "Batch approval requires each item's reviewed revision.")
+    for item, prop in loaded:
+        res = await decide_proposal_with_side_effect(
+            db,
+            get_redis(request),
+            proposal=prop,
+            action=payload.action,
+            revision=item.revision,
+            payload_hash=item.payloadHash,
+            idempotency_key=item.idempotencyKey,
+        )
+        results.append(res)
     return {"success": True, "count": len(results), "results": results}

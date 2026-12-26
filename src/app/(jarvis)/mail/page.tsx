@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { unescapeHtml } from "@/lib/html-unescape";
+import { decideProposalRequest } from "@/lib/proposal-decide";
 import { workspace } from "@/lib/workspace-client";
 type Inbox = {
   account: string;
@@ -394,10 +395,17 @@ export default function Mail() {
                         key={decision}
                         onClick={() =>
                           action(async () => {
-                            const result = await workspace<{ status: string }>(
-                              "proposals/" + a.id + "/decide",
-                              { action: decision },
+                            const decideRes = await decideProposalRequest(
+                              a.id,
+                              decision as "approve" | "reject",
                             );
+                            const result = (await decideRes.json()) as {
+                              status: string;
+                            };
+                            if (!decideRes.ok)
+                              throw new Error(
+                                "Could not record this decision.",
+                              );
                             say("Reply " + result.status);
                             refresh((x) => x + 1);
                           })

@@ -100,7 +100,7 @@ async def test_expired_approval_cannot_execute() -> None:
             proposal=proposal,
             action="approve",
         )
-    assert getattr(exc.value, "status_code", None) == 409
+    assert getattr(exc.value, "status_code", None) == 410
     assert proposal.status == "expired"
 
 

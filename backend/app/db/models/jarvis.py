@@ -306,6 +306,7 @@ class JarvisProposal(Base):
     ownerId: Mapped[str] = mapped_column("ownerId", String, default="default", nullable=False)
     tenantId: Mapped[str] = mapped_column("tenantId", String, default="default", nullable=False)
     actorId: Mapped[str | None] = mapped_column("actorId", String, nullable=True)
+    sessionId: Mapped[str | None] = mapped_column("sessionId", String, nullable=True)
     destinationKey: Mapped[str | None] = mapped_column("destinationKey", String, nullable=True)
     operationKey: Mapped[str | None] = mapped_column("operationKey", String, nullable=True)
     resourceVersion: Mapped[str | None] = mapped_column("resourceVersion", String, nullable=True)
@@ -321,6 +322,10 @@ class JarvisProposal(Base):
     kind: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    originalPayload: Mapped[dict[str, Any] | None] = mapped_column(
+        "originalPayload", JSONB, nullable=True
+    )
+    draftJson: Mapped[dict[str, Any] | None] = mapped_column("draftJson", JSONB, nullable=True)
     payloadHash: Mapped[str] = mapped_column("payloadHash", String, nullable=False)
     executionReceipt: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     status: Mapped[str] = mapped_column(String, default="pending", nullable=False)
@@ -515,6 +520,9 @@ class JarvisSettings(Base):
     )
     skillLearningEnabled: Mapped[bool] = mapped_column(
         "skillLearningEnabled", Boolean, default=False, nullable=False
+    )
+    editableApprovalsEnabled: Mapped[bool] = mapped_column(
+        "editableApprovalsEnabled", Boolean, default=True, nullable=False
     )
     createdAt: Mapped[datetime] = mapped_column(
         "createdAt", DateTime(timezone=True), default=utc_now, nullable=False

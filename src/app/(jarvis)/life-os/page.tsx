@@ -73,6 +73,8 @@ export default function LifeOsPage() {
     tasks,
     habits,
     entries,
+    budgets,
+    commitments,
     schedules,
     reminders,
     notifications,
@@ -128,7 +130,10 @@ export default function LifeOsPage() {
           </TabsTrigger>
           <TabsTrigger value="tasks">Tasks ({tasks.length})</TabsTrigger>
           <TabsTrigger value="habits">Habits ({habits.length})</TabsTrigger>
-          <TabsTrigger value="finance">Finance ({entries.length})</TabsTrigger>
+          <TabsTrigger value="finance">
+            Finance · {entries.length} transactions · {budgets.length} budgets ·{" "}
+            {commitments.length} commitments · Planning stays off-ledger
+          </TabsTrigger>
           <TabsTrigger value="schedules">
             Schedules ({schedules.length})
           </TabsTrigger>

@@ -522,15 +522,20 @@ async def queue_gmail_send_proposal(
     from app.services.action_ledger import stamp_proposal_operation_key
 
     stamp_proposal_operation_key(prop)
+    from app.services.approval_drafts import prepare_connected_proposal
+
+    prepare_connected_proposal(prop)
     db.add(prop)
     await db.commit()
     await db.refresh(prop)
     return {
         "proposalId": prop.id,
         "summary": prop.summary,
-        "status": "pending",
+        "status": prop.status,
         "kind": prop.kind,
         "payload": payload,
+        "revision": prop.revision,
+        "payloadHash": prop.payloadHash,
     }
 
 

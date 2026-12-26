@@ -1,3 +1,4 @@
+import { decideProposalRequest } from "@/lib/proposal-decide";
 import type { useBrowserData } from "./use-browser-data";
 import type { useBrowserState } from "./use-browser-state";
 import type { useLiveSession } from "./use-live-session";
@@ -57,14 +58,7 @@ export function useSessionControls({
     if (!review?.id || review.sessionId !== activeSessionId || deciding) return;
     setDeciding(true);
     try {
-      const res = await fetch(
-        "/api/jarvis/proposals/" + encodeURIComponent(review.id) + "/decide",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        },
-      );
+      const res = await decideProposalRequest(review.id, action);
       if (!res.ok) throw new Error();
       setResolved(review.id);
       setNotice({

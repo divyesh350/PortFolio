@@ -65,7 +65,7 @@ async def test_expired_approval_is_rejected() -> None:
             proposal=proposal,
             action="approve",
         )
-    assert getattr(exc.value, "status_code", None) == 409
+    assert getattr(exc.value, "status_code", None) == 410
     writes = [row for row in db.added if row.__class__.__name__ == "FinanceEntry"]
     assert writes == []
 
