@@ -1,0 +1,66 @@
+# AVX-only CPU build of llama.cpp for Intel Xeon E5-2665 (no AVX2 / no AVX-512).
+# Produces a minimal runtime image containing ONLY llama-server — no base model weights.
+
+FROM debian:bookworm-slim AS builder
+
+ARG LLAMA_CPP_REF=b5554
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential \
+      cmake \
+      git \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" https://github.com/ggml-org/llama.cpp.git . \
+    || (git clone --depth 1 https://github.com/ggml-org/llama.cpp.git .)
+
+# Strictly AVX-only: disable native host detection, AVX2, AVX-512, FMA, and F16C
+# so the image never emits illegal-instruction crashes on Xeon E5-2665.
+RUN cmake -B build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGGML_NATIVE=OFF \
+      -DGGML_AVX=ON \
+      -DGGML_AVX2=OFF \
+      -DGGML_AVX512=OFF \
+      -DGGML_FMA=OFF \
+      -DGGML_F16C=OFF \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLLAMA_CURL=OFF \
+    && cmake --build build --target llama-server -j 4
+
+FROM debian:bookworm-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgomp1 \
+      curl \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 10001 jarvis
+
+COPY --from=builder /src/build/bin/llama-server /usr/local/bin/llama-server
+
+USER jarvis
+WORKDIR /models
+
+EXPOSE 8080
+
+# Health check hits llama-server's built-in /health endpoint on loopback inside container
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/llama-server"]
+CMD [ \
+  "--model", "/models/JARVIS-Core-v1-Q4_K_M.gguf", \
+  "--host", "0.0.0.0", \
+  "--port", "8080", \
+  "--ctx-size", "2048", \
+  "--parallel", "1", \
+  "--threads", "4", \
+  "--threads-batch", "4", \
+  "--batch-size", "256", \
+  "--ubatch-size", "128", \
+  "--no-webui", \
+  "--reasoning-budget", "0" \
+]
