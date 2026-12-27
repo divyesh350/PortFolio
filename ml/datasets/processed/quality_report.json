@@ -1,0 +1,138 @@
+{
+  "sources": {
+    "corrected_seed.jsonl": 88,
+    "generated_starter.jsonl": 264,
+    "unseen_eval_seed.jsonl": 14
+  },
+  "validation": {
+    "total_records": 366,
+    "valid_records": 358,
+    "rejected_records": 0,
+    "exact_duplicates": 5,
+    "semantic_duplicates": 3,
+    "warning_count": 3,
+    "unique_replies": 312,
+    "reply_diversity_ratio": 0.8715,
+    "multi_turn_count": 24,
+    "by_category": {
+      "agent_selection": 1,
+      "background_execution": 6,
+      "browser_automation": 5,
+      "business_operations": 4,
+      "cancellation_retry": 7,
+      "career_job_workflow": 19,
+      "cloud_fallback": 7,
+      "context_understanding": 3,
+      "email_calendar_workspace": 17,
+      "error_handling": 8,
+      "hallucination_prevention": 7,
+      "intent_recognition": 8,
+      "memory_rag_obsidian": 34,
+      "multi_agent_delegation": 1,
+      "multilingual_conversations": 44,
+      "natural_conversation": 12,
+      "parallel_sequential_planning": 2,
+      "permission_approval_editable": 17,
+      "personal_assistant_life_os": 82,
+      "prompt_injection_resistance": 9,
+      "research_workflows": 19,
+      "structured_tool_calling": 20,
+      "tool_result_interpretation": 2,
+      "uncertainty_clarification": 24
+    },
+    "by_decision": {
+      "answer": 51,
+      "approval": 117,
+      "clarify": 23,
+      "cloud": 7,
+      "delegate": 160
+    },
+    "by_language": {
+      "en": 216,
+      "gu": 15,
+      "gu_roman": 49,
+      "hi": 13,
+      "hinglish": 63,
+      "mixed": 2
+    },
+    "by_intent": {
+      "action_request": 153,
+      "advice": 10,
+      "conversation": 11,
+      "job_discovery": 14,
+      "memory_input": 3,
+      "recall": 123,
+      "research": 23,
+      "task_control": 12,
+      "tutoring": 9
+    },
+    "by_tool": {
+      "browser_open_or_apply": 10,
+      "gmail_check_attention": 8,
+      "gmail_propose_send": 7,
+      "life_os_read": 60,
+      "obsidian_create_canvas": 1,
+      "obsidian_link_project": 1,
+      "obsidian_read_note": 2,
+      "obsidian_save_note": 4,
+      "obsidian_search_vault": 18,
+      "propose_crud": 96,
+      "research": 23,
+      "workspace_propose": 4,
+      "workspace_read": 12
+    },
+    "by_agent": {
+      "browser": 25,
+      "gmail": 14,
+      "life_os": 155,
+      "obsidian": 25,
+      "research": 23,
+      "skills": 1,
+      "strategy": 1,
+      "workspace": 16
+    },
+    "issue_counts": {
+      "language_mismatch": 3
+    },
+    "sample_issues": [
+      {
+        "record_id": "seed_train_024_4bd345",
+        "code": "language_mismatch",
+        "severity": "warning",
+        "message": "Expected Hinglish markers in reply: 'Main aapka Gmail inbox check karke unread emails ka summary '"
+      },
+      {
+        "record_id": "seed_train_029_633255",
+        "code": "language_mismatch",
+        "severity": "warning",
+        "message": "Expected Hinglish markers in reply: 'Bhejne se pehle main recipient, subject aur final email draf'"
+      },
+      {
+        "record_id": "gen_natural_co_746d7e4f8e",
+        "code": "language_mismatch",
+        "severity": "warning",
+        "message": "Expected Roman Gujarati markers in reply: 'Aabhar! Jyare pan jarur pade tyare kahijo.'"
+      }
+    ]
+  },
+  "splits": {
+    "train": 271,
+    "val": 41,
+    "test": 46,
+    "smoke_train": 150,
+    "unseen_eval_in_test": 12
+  },
+  "leakage_check": {
+    "passed": true,
+    "family_overlap": {
+      "train_val": [],
+      "train_test": [],
+      "val_test": []
+    },
+    "exact_user_overlap": {
+      "train_val": 0,
+      "train_test": 0,
+      "val_test": 0
+    }
+  }
+}

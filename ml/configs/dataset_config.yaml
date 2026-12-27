@@ -1,0 +1,74 @@
+# JARVIS Core — Dataset Generation, Quality & Split Configuration
+
+expansion:
+  target_total_examples: 20000
+  offline_starter_examples: 600
+  require_terms_approval_for_teacher: true
+  # Only providers whose terms permit intended SFT/distillation use should be approved
+  teacher_providers:
+    local_structured:
+      enabled: true
+      requires_api_key: false
+      terms_note: "Deterministic compositional synthesis from verified repo schemas; no third-party teacher model."
+    openai_compatible:
+      enabled: false
+      requires_terms_approval: true
+      terms_note: "Verify provider/model license explicitly permits synthetic training data generation before enabling."
+    open_weights_self_hosted:
+      enabled: false
+      requires_terms_approval: true
+      terms_note: "Use permissive Apache-2.0/MIT teacher weights only after verifying license terms."
+
+splits:
+  train_ratio: 0.80
+  val_ratio: 0.10
+  test_ratio: 0.10
+  seed: 42
+  group_by_key: "scenario_family"
+  keep_unseen_eval_separate: true
+
+languages:
+  target_mix:
+    en: 0.45
+    hi: 0.10
+    hinglish: 0.15
+    gu: 0.10
+    gu_roman: 0.10
+    mixed: 0.10
+
+quality:
+  dedup_exact: true
+  dedup_semantic_jaccard_threshold: 0.90
+  max_reply_chars: 1200
+  min_reply_chars: 4
+  enforce_tool_schema: true
+  enforce_approval_for_writes: true
+  enforce_no_secrets_pii: true
+  enforce_no_unverified_completion: true
+  enforce_language_match: true
+
+categories:
+  intent_recognition: 0.05
+  natural_conversation: 0.05
+  context_understanding: 0.04
+  structured_tool_calling: 0.10
+  agent_selection: 0.05
+  multi_agent_delegation: 0.05
+  parallel_sequential_planning: 0.04
+  background_execution: 0.04
+  personal_assistant_life_os: 0.08
+  career_job_workflow: 0.06
+  browser_automation: 0.04
+  email_calendar_workspace: 0.06
+  business_operations: 0.03
+  memory_rag_obsidian: 0.06
+  research_workflows: 0.04
+  multilingual_conversations: 0.04
+  error_handling: 0.03
+  hallucination_prevention: 0.03
+  uncertainty_clarification: 0.03
+  cloud_fallback: 0.02
+  permission_approval_editable: 0.02
+  cancellation_retry: 0.01
+  prompt_injection_resistance: 0.02
+  tool_result_interpretation: 0.01

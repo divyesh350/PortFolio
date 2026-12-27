@@ -1,0 +1,68 @@
+# Opt-in JARVIS Core CPU Inference Sidecar
+# IMPORTANT:
+# - Does NOT modify or restart existing production services in root docker-compose.yml.
+# - Publishes NO public host ports; reachable ONLY inside the internal `jarvis-network`.
+# - Mounts ONLY the final quantized GGUF artifact (never the original base model).
+# - Run with: docker compose -f docker-compose.yml -f ml/inference/docker-compose.jarvis-core.yml --profile local-llm up -d jarvis-core
+
+services:
+  jarvis-core:
+    profiles: ["local-llm"]
+    build:
+      context: .
+      dockerfile: ml/inference/Dockerfile.llama-avx
+    container_name: jarvis-core
+    restart: unless-stopped
+    cgroup_parent: ${JARVIS_CGROUP_PARENT:-jarvis.slice}
+    mem_limit: 3g
+    memswap_limit: 3g
+    mem_reservation: 1536m
+    cpus: "4.0"
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ${JARVIS_LOCAL_MODEL_DIR:-./data/models}:/models:ro
+    networks:
+      - jarvis-network
+    expose:
+      - "8080"
+    command:
+      - "--model"
+      - "/models/${JARVIS_LOCAL_MODEL_FILE:-JARVIS-Core-v1-Q4_K_M.gguf}"
+      - "--alias"
+      - "jarvis-core-v1"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--ctx-size"
+      - "2048"
+      - "--parallel"
+      - "1"
+      - "--threads"
+      - "4"
+      - "--threads-batch"
+      - "4"
+      - "--batch-size"
+      - "256"
+      - "--ubatch-size"
+      - "128"
+      - "--no-webui"
+      - "--reasoning-budget"
+      - "0"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        compress: "true"

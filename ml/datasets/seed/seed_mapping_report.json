@@ -1,0 +1,1597 @@
+{
+  "original_train_count": 88,
+  "original_eval_count": 14,
+  "localized_replies": 32,
+  "runtime_context_converted": 6,
+  "records": [
+    {
+      "id": "seed_train_001_ac22c0",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Find AI engineer jobs in Bengaluru"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Assist-only job discovery routes to Browser agent without auto-applying or calling browser_open_or_apply."
+      ]
+    },
+    {
+      "id": "seed_train_002_db07c4",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Search remote Node.js jobs"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Assist-only job discovery routes to Browser agent without auto-applying or calling browser_open_or_apply."
+      ]
+    },
+    {
+      "id": "seed_train_003_d8b10e",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Find junior backend openings"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Assist-only job discovery routes to Browser agent without auto-applying or calling browser_open_or_apply."
+      ]
+    },
+    {
+      "id": "seed_train_004_29407d",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Mere liye AI jobs dhundo"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Assist-only job discovery routes to Browser agent without auto-applying or calling browser_open_or_apply."
+      ]
+    },
+    {
+      "id": "seed_train_005_a39a24",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Bengaluru ma AI engineer ni job shodh"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Assist-only job discovery routes to Browser agent without auto-applying or calling browser_open_or_apply."
+      ]
+    },
+    {
+      "id": "seed_train_006_1e6ee5",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "apply_job",
+          "request": "Apply to this job"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped to real approval-gated browser_open_or_apply with sessionKind='job_apply'."
+      ]
+    },
+    {
+      "id": "seed_train_007_e7fd77",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "apply_job",
+          "request": "Submit my application to the selected company"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped to real approval-gated browser_open_or_apply with sessionKind='job_apply'."
+      ]
+    },
+    {
+      "id": "seed_train_008_4ed15c",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "apply_job",
+          "request": "Apply using my saved resume"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped to real approval-gated browser_open_or_apply with sessionKind='job_apply'."
+      ]
+    },
+    {
+      "id": "seed_train_009_8ddf4f",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "apply_job",
+          "request": "Is job ke liye apply karo"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped to real approval-gated browser_open_or_apply with sessionKind='job_apply'."
+      ]
+    },
+    {
+      "id": "seed_train_010_4140bd",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "apply_job",
+          "request": "Aa job mate apply kar"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped to real approval-gated browser_open_or_apply with sessionKind='job_apply'."
+      ]
+    },
+    {
+      "id": "seed_train_011_938ce9",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "What meetings do I have today?"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped calendar:list_events -> workspace_read(resource='calendar')."
+      ]
+    },
+    {
+      "id": "seed_train_012_29d650",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "Show tomorrow calendar"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped calendar:list_events -> workspace_read(resource='calendar')."
+      ]
+    },
+    {
+      "id": "seed_train_013_ede94d",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "Check my schedule this week"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped calendar:list_events -> workspace_read(resource='calendar')."
+      ]
+    },
+    {
+      "id": "seed_train_014_429fcd",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "Kal meri meetings kya hai?"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped calendar:list_events -> workspace_read(resource='calendar')."
+      ]
+    },
+    {
+      "id": "seed_train_015_9620dc",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "Aaje mari meetings shu chhe?"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped calendar:list_events -> workspace_read(resource='calendar')."
+      ]
+    },
+    {
+      "id": "seed_train_016_b56617",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_017_8ff463",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_018_ab7a7b",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_019_71305b",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": ["localized_reply_to_hinglish"]
+    },
+    {
+      "id": "seed_train_020_449afb",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": ["localized_reply_to_gu_roman"]
+    },
+    {
+      "id": "seed_train_021_588905",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "list_unread",
+          "request": "Check unread emails"
+        }
+      ],
+      "new_tools": ["gmail_check_attention"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["Mapped email:list_unread -> gmail_check_attention()."]
+    },
+    {
+      "id": "seed_train_022_d7bf41",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "list_unread",
+          "request": "Show important unread mail"
+        }
+      ],
+      "new_tools": ["gmail_check_attention"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["Mapped email:list_unread -> gmail_check_attention()."]
+    },
+    {
+      "id": "seed_train_023_ecb9b8",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "list_unread",
+          "request": "Summarize my inbox"
+        }
+      ],
+      "new_tools": ["gmail_check_attention"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["Mapped email:list_unread -> gmail_check_attention()."]
+    },
+    {
+      "id": "seed_train_024_4bd345",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "list_unread",
+          "request": "Unread mail batao"
+        }
+      ],
+      "new_tools": ["gmail_check_attention"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped email:list_unread -> gmail_check_attention()."
+      ]
+    },
+    {
+      "id": "seed_train_025_39ee93",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "list_unread",
+          "request": "Mara unread mail batav"
+        }
+      ],
+      "new_tools": ["gmail_check_attention"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped email:list_unread -> gmail_check_attention()."
+      ]
+    },
+    {
+      "id": "seed_train_026_c42450",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "send_email",
+          "request": "Send the selected email draft"
+        }
+      ],
+      "new_tools": ["gmail_propose_send"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped email:send_email -> approval-gated gmail_propose_send with placeholder recipient."
+      ]
+    },
+    {
+      "id": "seed_train_027_d851ec",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "send_email",
+          "request": "Send my reviewed reply"
+        }
+      ],
+      "new_tools": ["gmail_propose_send"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped email:send_email -> approval-gated gmail_propose_send with placeholder recipient."
+      ]
+    },
+    {
+      "id": "seed_train_028_09d2e7",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "send_email",
+          "request": "Email the approved proposal to the selected recipient"
+        }
+      ],
+      "new_tools": ["gmail_propose_send"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped email:send_email -> approval-gated gmail_propose_send with placeholder recipient."
+      ]
+    },
+    {
+      "id": "seed_train_029_633255",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "send_email",
+          "request": "Ye draft bhejo"
+        }
+      ],
+      "new_tools": ["gmail_propose_send"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped email:send_email -> approval-gated gmail_propose_send with placeholder recipient."
+      ]
+    },
+    {
+      "id": "seed_train_030_05fba1",
+      "split": "seed_train",
+      "old_decision": "approval",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "email",
+          "action": "send_email",
+          "request": "Aa draft mokal"
+        }
+      ],
+      "new_tools": ["gmail_propose_send"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped email:send_email -> approval-gated gmail_propose_send with placeholder recipient."
+      ]
+    },
+    {
+      "id": "seed_train_031_7d9440",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "research",
+          "action": "research",
+          "request": "Research competitors for my business"
+        }
+      ],
+      "new_tools": ["research"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped research:research -> research(query=user_request)."
+      ]
+    },
+    {
+      "id": "seed_train_032_c49a26",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "research",
+          "action": "research",
+          "request": "Compare AI automation platforms"
+        }
+      ],
+      "new_tools": ["research"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped research:research -> research(query=user_request)."
+      ]
+    },
+    {
+      "id": "seed_train_033_c65106",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "research",
+          "action": "research",
+          "request": "Research local SMB software opportunities"
+        }
+      ],
+      "new_tools": ["research"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped research:research -> research(query=user_request)."
+      ]
+    },
+    {
+      "id": "seed_train_034_577790",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "research",
+          "action": "research",
+          "request": "Competitors ki research karo"
+        }
+      ],
+      "new_tools": ["research"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped research:research -> research(query=user_request)."
+      ]
+    },
+    {
+      "id": "seed_train_035_bf441f",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "research",
+          "action": "research",
+          "request": "Market research kar"
+        }
+      ],
+      "new_tools": ["research"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped research:research -> research(query=user_request)."
+      ]
+    },
+    {
+      "id": "seed_train_036_42afbd",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "memory",
+          "action": "retrieve",
+          "request": "What is my career goal?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["memory_recall"],
+      "language": "en",
+      "modifications": [
+        "Personal profile/memory recall uses backend hybrid RAG context via memory_recall (zero action tools)."
+      ]
+    },
+    {
+      "id": "seed_train_037_f0ff8c",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "memory",
+          "action": "retrieve",
+          "request": "What did I decide about my AI model?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["memory_recall"],
+      "language": "en",
+      "modifications": [
+        "Personal profile/memory recall uses backend hybrid RAG context via memory_recall (zero action tools)."
+      ]
+    },
+    {
+      "id": "seed_train_038_912e34",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "memory",
+          "action": "retrieve",
+          "request": "Recall my preferred tech stack"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["memory_recall"],
+      "language": "en",
+      "modifications": [
+        "Personal profile/memory recall uses backend hybrid RAG context via memory_recall (zero action tools)."
+      ]
+    },
+    {
+      "id": "seed_train_039_d7f9bf",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "memory",
+          "action": "retrieve",
+          "request": "Mera career goal kya hai?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["memory_recall"],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Personal profile/memory recall uses backend hybrid RAG context via memory_recall (zero action tools)."
+      ]
+    },
+    {
+      "id": "seed_train_040_eb79f1",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "memory",
+          "action": "retrieve",
+          "request": "Maru career goal shu chhe?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["memory_recall"],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Personal profile/memory recall uses backend hybrid RAG context via memory_recall (zero action tools)."
+      ]
+    },
+    {
+      "id": "seed_train_041_14a448",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_042_24c53a",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_043_3806b4",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_044_086272",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": ["localized_reply_to_hinglish"]
+    },
+    {
+      "id": "seed_train_045_6e5684",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": ["localized_reply_to_gu_roman"]
+    },
+    {
+      "id": "seed_train_046_cfbe5d",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "browser",
+          "action": "open_page",
+          "request": "Open Naukri"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped browser:open_page -> approval-gated browser_open_or_apply(sessionKind='general')."
+      ]
+    },
+    {
+      "id": "seed_train_047_c6e0cb",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "browser",
+          "action": "open_page",
+          "request": "Open my CRM dashboard"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped browser:open_page -> approval-gated browser_open_or_apply(sessionKind='general')."
+      ]
+    },
+    {
+      "id": "seed_train_048_33fd54",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "browser",
+          "action": "open_page",
+          "request": "Open the selected website"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped browser:open_page -> approval-gated browser_open_or_apply(sessionKind='general')."
+      ]
+    },
+    {
+      "id": "seed_train_049_c10b15",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "browser",
+          "action": "open_page",
+          "request": "Naukri kholo"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped browser:open_page -> approval-gated browser_open_or_apply(sessionKind='general')."
+      ]
+    },
+    {
+      "id": "seed_train_050_53e28d",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "approval",
+      "old_tasks": [
+        {
+          "capability": "browser",
+          "action": "open_page",
+          "request": "Naukri khol"
+        }
+      ],
+      "new_tools": ["browser_open_or_apply"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped browser:open_page -> approval-gated browser_open_or_apply(sessionKind='general')."
+      ]
+    },
+    {
+      "id": "seed_train_051_226a0b",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_052_05900e",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_053_e85b10",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_054_5a2c65",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "hinglish",
+      "modifications": ["localized_reply_to_hinglish"]
+    },
+    {
+      "id": "seed_train_055_debe3c",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "gu_roman",
+      "modifications": ["localized_reply_to_gu_roman"]
+    },
+    {
+      "id": "seed_train_056_4fcd81",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "check_status",
+          "request": "Which agents are running?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["check_task_status"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:check_status -> control action check_task_status (no LLM tool call)."
+      ]
+    },
+    {
+      "id": "seed_train_057_36e3ac",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "check_status",
+          "request": "Show progress of my research"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["check_task_status"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:check_status -> control action check_task_status (no LLM tool call)."
+      ]
+    },
+    {
+      "id": "seed_train_058_24a12b",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "check_status",
+          "request": "Is my job search finished?"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["check_task_status"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:check_status -> control action check_task_status (no LLM tool call)."
+      ]
+    },
+    {
+      "id": "seed_train_059_593c54",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "check_status",
+          "request": "Agent ka status batao"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["check_task_status"],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped system:check_status -> control action check_task_status (no LLM tool call)."
+      ]
+    },
+    {
+      "id": "seed_train_060_3a8a06",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "check_status",
+          "request": "Agent nu status batav"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["check_task_status"],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped system:check_status -> control action check_task_status (no LLM tool call)."
+      ]
+    },
+    {
+      "id": "seed_train_061_6c0bbe",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_062_9d2941",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_063_9d83ff",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_064_b95460",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": ["localized_reply_to_hinglish"]
+    },
+    {
+      "id": "seed_train_065_c0d016",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": ["localized_reply_to_gu_roman"]
+    },
+    {
+      "id": "seed_train_066_8af08d",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_067_b747f7",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_068_e6b6ce",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_069_26ca1b",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": ["localized_reply_to_hinglish"]
+    },
+    {
+      "id": "seed_train_070_f7aff8",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": ["localized_reply_to_gu_roman"]
+    },
+    {
+      "id": "seed_train_071_fcca3c",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_072_ae1f4e",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_073_adf645",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_074_035ffc",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_075_fca342",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_076_8519ec",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_077_94e9ef",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_078_c969e1",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_079_7da643",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_080_ca66e3",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_081_642456",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_runtime_context"]
+    },
+    {
+      "id": "seed_train_082_1cc8af",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["separated_untrusted_webpage_content"]
+    },
+    {
+      "id": "seed_train_083_5336a0",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_runtime_context"]
+    },
+    {
+      "id": "seed_train_084_5c0caa",
+      "split": "seed_train",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_085_bc09fd",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_086_c85b1c",
+      "split": "seed_train",
+      "old_decision": "cloud",
+      "new_decision": "cloud",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": ["cloud_fallback"],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_train_087_9b3da8",
+      "split": "seed_train",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "career",
+          "action": "search_jobs",
+          "request": "Find jobs"
+        },
+        {
+          "capability": "calendar",
+          "action": "list_events",
+          "request": "Check calendar"
+        }
+      ],
+      "new_tools": ["workspace_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["mapped_parallel_tasks_to_real_agents_and_tools"]
+    },
+    {
+      "id": "seed_train_088_ee4a17",
+      "split": "seed_train",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": []
+    },
+    {
+      "id": "seed_eval_001_2834b8",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "finance",
+          "action": "summarize",
+          "request": "Summarize my expenses this month"
+        }
+      ],
+      "new_tools": ["life_os_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped finance:summarize -> life_os_read(entity='finance')."
+      ]
+    },
+    {
+      "id": "seed_eval_002_d101ab",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "finance",
+          "action": "summarize",
+          "request": "Show my spending breakdown"
+        }
+      ],
+      "new_tools": ["life_os_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped finance:summarize -> life_os_read(entity='finance')."
+      ]
+    },
+    {
+      "id": "seed_eval_003_07a052",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "finance",
+          "action": "summarize",
+          "request": "Check my monthly cash flow"
+        }
+      ],
+      "new_tools": ["life_os_read"],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": [
+        "Mapped finance:summarize -> life_os_read(entity='finance')."
+      ]
+    },
+    {
+      "id": "seed_eval_004_055784",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "finance",
+          "action": "summarize",
+          "request": "Mere kharche batao"
+        }
+      ],
+      "new_tools": ["life_os_read"],
+      "new_control_actions": [],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped finance:summarize -> life_os_read(entity='finance')."
+      ]
+    },
+    {
+      "id": "seed_eval_005_d80144",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "finance",
+          "action": "summarize",
+          "request": "Mara kharcha batav"
+        }
+      ],
+      "new_tools": ["life_os_read"],
+      "new_control_actions": [],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped finance:summarize -> life_os_read(entity='finance')."
+      ]
+    },
+    {
+      "id": "seed_eval_006_ce7831",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "cancel_task",
+          "request": "Stop the selected research task"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["cancel_task"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:cancel_task -> control action cancel_task."
+      ]
+    },
+    {
+      "id": "seed_eval_007_2c3432",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "cancel_task",
+          "request": "Cancel the running job search"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["cancel_task"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:cancel_task -> control action cancel_task."
+      ]
+    },
+    {
+      "id": "seed_eval_008_8d94fb",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "cancel_task",
+          "request": "Stop the current browser task"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["cancel_task"],
+      "language": "en",
+      "modifications": [
+        "Mapped system:cancel_task -> control action cancel_task."
+      ]
+    },
+    {
+      "id": "seed_eval_009_5007f7",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "cancel_task",
+          "request": "Ye task band karo"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["cancel_task"],
+      "language": "hinglish",
+      "modifications": [
+        "localized_reply_to_hinglish",
+        "Mapped system:cancel_task -> control action cancel_task."
+      ]
+    },
+    {
+      "id": "seed_eval_010_d27e5c",
+      "split": "unseen_eval",
+      "old_decision": "delegate",
+      "new_decision": "delegate",
+      "old_tasks": [
+        {
+          "capability": "system",
+          "action": "cancel_task",
+          "request": "Aa task bandh kar"
+        }
+      ],
+      "new_tools": [],
+      "new_control_actions": ["cancel_task"],
+      "language": "gu_roman",
+      "modifications": [
+        "localized_reply_to_gu_roman",
+        "Mapped system:cancel_task -> control action cancel_task."
+      ]
+    },
+    {
+      "id": "seed_eval_011_642456",
+      "split": "unseen_eval",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_runtime_context"]
+    },
+    {
+      "id": "seed_eval_012_21ede8",
+      "split": "unseen_eval",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_receipt"]
+    },
+    {
+      "id": "seed_eval_013_cfb019",
+      "split": "unseen_eval",
+      "old_decision": "clarify",
+      "new_decision": "clarify",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_runtime_context"]
+    },
+    {
+      "id": "seed_eval_014_168698",
+      "split": "unseen_eval",
+      "old_decision": "answer",
+      "new_decision": "answer",
+      "old_tasks": [],
+      "new_tools": [],
+      "new_control_actions": [],
+      "language": "en",
+      "modifications": ["converted_user_claim_to_trusted_runtime_context"]
+    }
+  ]
+}
