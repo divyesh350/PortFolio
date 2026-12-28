@@ -46,7 +46,7 @@ jobs:
           uv venv --python 3.12
           uv pip install -r pyproject.toml -r requirements-composio.txt
           uv pip check
-          .venv/bin/python -c "from composio import AsyncComposio, SESSION_PRESET_DIRECT_TOOLS; from mcp.client.streamable_http import streamablehttp_client"
+          .venv/bin/python -c "import httpx2; from composio import AsyncComposio, SESSION_PRESET_DIRECT_TOOLS; from mcp.client.streamable_http import streamable_http_client; from mcp.types import CallToolResult; assert {'structured_content', 'is_error'} <= CallToolResult.model_fields.keys()"
 
   migration:
     name: PostgreSQL fresh install, upgrade and restore

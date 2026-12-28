@@ -7,6 +7,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
+import { GithubReader } from "./github-reader";
 import { JarvisHudNav } from "@/components/jarvis/jarvis-hud-nav";
 import { StatusPill } from "@/components/jarvis/shared/status-pill";
 import { AgentListResponseSchema } from "@/lib/jarvis/contracts";
@@ -44,6 +45,7 @@ export function AgentsWorkspace() {
           permissions or bypass approvals.
         </p>
       </header>
+      <GithubReader />
 
       {query.isLoading ? (
         <div
